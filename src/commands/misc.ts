@@ -3,7 +3,8 @@
  *
  * - /steer：把一条排队消息改成插话（不中止当前生成）
  * - /unqueue：取消一条排队消息（不中止当前生成）
- * - /stop：中止当前生成；`/stop <id>` 中止指定已获取会话；`/stop all` 中止全部
+ * - /stop：中止当前生成并停止其后台任务；`/stop <id>` 对指定已获取会话；
+ *   `/stop all` 对全部已获取会话
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager, SessionRecord } from '../session/index.ts';
@@ -21,30 +22,56 @@ import { matchSessionTarget } from './sessions.ts';
 import { unavailableCommandReply } from './availability.ts';
 
 /**
- * 中止成功的回执：`⛔ 已中止「标题」 · #短id`，取不到标题时只给 id。
+ * 停止成功的回执（无目标或 all 用）：生成与后台任务各算一项，都没有时回警示。
  *
- * 命令的字符串回复按纯文本发出、不渲染 markdown，所以这里不包反引号（正文版
- * 才包）；标题经 `sourceTitle` 压成一行并截断，避免撑破反馈行数。
+ * 命令的字符串回复按纯文本发出、不渲染 markdown，所以这里不包反引号。
  */
-function cancelledReceipt(record: SessionRecord): string {
-  const id = `#${shortSessionId(record.sessionId)}`;
-  const title = sessionTitleOf(record);
-  return title === undefined ? `⛔ 已中止 ${id}` : `⛔ 已中止「${sourceTitle(title)}」 · ${id}`;
+function stopActivityReceipt(outcome: { cancelled: boolean; jobs: number }): string {
+  if (outcome.cancelled) {
+    return outcome.jobs > 0
+      ? `⛔ 已中止生成，并停止 ${outcome.jobs} 个后台任务`
+      : '⛔ 已中止';
+  }
+  return outcome.jobs > 0
+    ? `⛔ 已停止 ${outcome.jobs} 个后台任务`
+    : '⚠️ 当前没有进行中的生成或后台任务';
 }
 
-/** /stop — 中止当前生成；`/stop <id>` 中止指定会话；`/stop all` 中止全体（隐藏） */
+/**
+ * 指定会话的停止回执：`⛔ 已中止「标题」，并停止 N 个后台任务 · #短id`。
+ *
+ * 取不到标题时只给 id；标题经 `sourceTitle` 压成一行并截断，避免撑破反馈行数。
+ */
+function stoppedTargetReceipt(
+  record: SessionRecord,
+  outcome: { cancelled: boolean; jobs: number },
+): string {
+  const id = `#${shortSessionId(record.sessionId)}`;
+  if (outcome.cancelled) {
+    const title = sessionTitleOf(record);
+    const head = title === undefined ? '⛔ 已中止' : `⛔ 已中止「${sourceTitle(title)}」`;
+    return outcome.jobs > 0
+      ? `${head}，并停止 ${outcome.jobs} 个后台任务 · ${id}`
+      : `${head} · ${id}`;
+  }
+  return outcome.jobs > 0
+    ? `⛔ 已停止 ${outcome.jobs} 个后台任务 · ${id}`
+    : `⚠️ 没有进行中的生成或后台任务 · ${id}`;
+}
+
+/** /stop — 中止当前生成并停止后台任务；`/stop <id>` 指定会话；`/stop all` 全体（隐藏） */
 export function stopCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'stop',
     scope: 'all',
-    description: '中止生成',
+    description: '中止生成与后台任务',
     hidden: true,
     usage: [
       '### 📖 /stop 用法',
       '',
-      '`/stop` 中止当前生成',
-      '`/stop <id>` 中止指定会话',
-      '`/stop all` 中止全部生成',
+      '`/stop` 中止当前生成，并停止它名下的后台任务',
+      '`/stop <id>` 中止指定已获取会话，并停止它名下的后台任务',
+      '`/stop all` 中止全部已获取会话，并停止全部后台任务',
       '',
       '排队中的消息一并丢弃；只想插队用 /steer',
       '目标用 8 位短 id（行首 `#` 后那串）',
@@ -55,22 +82,25 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
 
       if (arg === '') {
         const record = manager.getSessionRecord(scope, peerId);
-        // 会话存在不等于正在生成：只有 agent 处于 running 才算有进行中的回复
-        if (record === undefined || record.agent.status !== 'running') {
-          return '⚠️ 当前没有进行中的生成';
-        }
+        // 没有会话就没有可停的生成或任务；空闲会话仍可能有后台任务，不能只看 running
+        if (record === undefined) return '⚠️ 当前没有进行中的生成或后台任务';
 
         // cancel 会让当前轮以 turn/end (kind=interrupted) 收尾，
-        // 出站侧据此收尾本轮并投递已生成内容。
-        record.agent.cancel({ kind: 'user' });
-        return '⛔ 已中止';
+        // 出站侧据此收尾本轮并投递已生成内容；任务停止由宿主的 jobs 注册表处理。
+        return stopActivityReceipt(manager.stopSessionActivity(record.sessionId));
       }
 
       if (arg.toLowerCase() === 'all') {
-        const cancelled = manager.cancelAllRunning();
-        return cancelled.length === 0
-          ? '⚠️ 当前没有进行中的生成'
-          : `⛔ 已中止 ${cancelled.length} 个会话`;
+        const outcome = manager.stopAllActivity();
+        if (outcome.cancelled.length === 0 && outcome.jobs === 0) {
+          return '⚠️ 当前没有进行中的生成或后台任务';
+        }
+        if (outcome.cancelled.length > 0 && outcome.jobs > 0) {
+          return `⛔ 已中止 ${outcome.cancelled.length} 个会话，停止 ${outcome.jobs} 个后台任务`;
+        }
+        return outcome.cancelled.length > 0
+          ? `⛔ 已中止 ${outcome.cancelled.length} 个会话`
+          : `⛔ 已停止 ${outcome.jobs} 个后台任务`;
       }
 
       // 目标可以是任何一个已获取会话，不限于当前指针；匹配规则与 /sessions 同一份
@@ -83,11 +113,7 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
         return `⚠️ ${target.error} · 用 /sessions 查看会话`;
       }
       const { record } = target.entry;
-      if (record.agent.status !== 'running') {
-        return `⚠️ 没有进行中的生成 · #${shortSessionId(record.sessionId)}`;
-      }
-      record.agent.cancel({ kind: 'user' });
-      return cancelledReceipt(record);
+      return stoppedTargetReceipt(record, manager.stopSessionActivity(record.sessionId));
     },
   };
 }

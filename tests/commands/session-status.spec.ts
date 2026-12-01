@@ -46,6 +46,8 @@ interface StubOptions {
   permission?: string;
   /** 生成中的现场（默认没有进度事件） */
   progress?: SessionTurnProgress;
+  /** 会话名下仍在跑的后台任务数（默认没有） */
+  liveJobs?: number;
 }
 
 function makeManager(options: StubOptions = {}) {
@@ -74,6 +76,7 @@ function makeManager(options: StubOptions = {}) {
     getSessionRecord: vi.fn(() => record),
     getContextUsage: vi.fn(() => options.context ?? {}),
     getTurnProgress: vi.fn(() => options.progress),
+    liveJobCount: vi.fn(() => options.liveJobs ?? 0),
     getEffortView: vi.fn(async () => options.effort ?? {
       options: [{ id: 'high', name: 'High' }],
       current: { id: 'high', name: 'High' },
@@ -203,6 +206,27 @@ describe('/status（有会话）', () => {
     expect(idle).not.toContain('**会话**: `#9d2c4410` · 空闲');
   });
 
+  it('空闲但后台任务还在跑时显示等待任务，不再写「空闲」', async () => {
+    const text = await run(makeManager({ agentStatus: 'idle', liveJobs: 2 }));
+    expect(text).toContain('**状态**: ⏳ 等待后台任务结束（2 个）');
+    expect(text).not.toContain('**状态**: 空闲');
+    expect(text).not.toContain('**后台任务**:');
+    expect(text).toContain('<qqbot-cmd-input text="/stop" show="停止后台任务"/>');
+  });
+
+  it('生成中与后台任务同时在跑时生成优先，仍给任务数', async () => {
+    const text = await run(makeManager({ agentStatus: 'running', liveJobs: 1 }));
+    expect(text).toContain('**状态**: ⚡ 生成中（后台任务 1 个正在运行）');
+    expect(text).toContain('<qqbot-cmd-input text="/stop" show="停止生成和后台任务"/>');
+    expect(text).not.toContain('**后台任务**:');
+  });
+
+  it('没有后台任务时状态行不带后缀', async () => {
+    const text = await run(makeManager());
+    expect(text).toContain('**状态**: 空闲');
+    expect(text).not.toContain('后台任务');
+  });
+
   it('上下文给出占用 / 窗口 / 百分比 / 剩余', async () => {
     const text = await run(makeManager({ context: { used: 12_345, window: 200_000 } }));
     expect(text).toContain('**上下文**: 12,345 / 200,000（6.2%，剩 187,655）');
@@ -301,6 +325,8 @@ describe('/status（有会话）', () => {
   it('空闲与没有会话时不给 /stop 入口', async () => {
     expect(await run(makeManager({ agentStatus: 'idle' }))).not.toContain('/stop');
     expect(await run(makeManager({ active: false }))).not.toContain('/stop');
+    // 没有会话时即使替身报有后台任务，也不越权给停止入口
+    expect(await run(makeManager({ active: false, liveJobs: 2 }))).not.toContain('/stop');
   });
 });
 
@@ -322,6 +348,11 @@ describe('/status（没有会话）', () => {
 
   it('没有团队意图时不说团队模式', async () => {
     expect(await run(makeManager({ active: false }))).not.toContain('团队模式');
+  });
+
+  it('没有会话时状态行不补后台任务', async () => {
+    // 替身照样报有任务：没有会话就没有归属，状态行不能带这个后缀
+    expect(await run(makeManager({ active: false, liveJobs: 2 }))).not.toContain('后台任务');
   });
 
   it('没有会话时不展示上下文', async () => {

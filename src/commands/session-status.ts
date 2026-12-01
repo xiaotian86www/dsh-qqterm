@@ -16,7 +16,7 @@ import { commandLink } from '../shared/inline.ts';
 import { sessionTargetLabel, sessionTitleOf } from '../transport/session-source.ts';
 import { effortLabel } from '../model/effort-label.ts';
 import { presetLabel } from './permission.ts';
-import { RUNNING_MARK } from './sessions.ts';
+import { RUNNING_MARK, WAITING_MARK, sessionActivity } from './sessions.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 /** 上下文占用：占用 / 窗口 / 剩余（窗口没上报时只给占用量） */
@@ -85,14 +85,26 @@ async function renderStatus(
 
   // 会话：标题 + 短 id（标题还没生成时只给 id）
   const running = record?.agent.status === 'running';
+  // 后台任务只属于已获取的会话；没有会话时不查，避免把替身 / 宿主残留读成状态
+  const jobs = status.active ? manager.liveJobCount(scope, peerId) : 0;
+  const activity = sessionActivity(running, jobs);
   if (status.active && status.sessionId) {
     const title = record === undefined ? undefined : sessionTitleOf(record);
     lines.push(`**会话**: ${sessionTargetLabel(status.sessionId, title)}`);
 
-    // 状态：生成中（⚡ 开头）与空闲都收在这一行
-    const progress = running ? manager.getTurnProgress(scope, peerId) : undefined;
-    lines.push(`**状态**: ${running ? renderState(progress) : '空闲'}`);
-    if (running && progress) {
+    // 状态：生成中（⚡）与等后台任务（⏳）互斥、生成优先；空闲是默认态。
+    // 后台任务数跟在状态值后面，不另起一行，免得先读到「空闲」就以为什么都没跑。
+    const progress = activity === 'running' ? manager.getTurnProgress(scope, peerId) : undefined;
+    const state = activity === 'running'
+      ? renderState(progress)
+      : activity === 'waiting'
+        ? `${WAITING_MARK} 等待后台任务结束`
+        : '空闲';
+    const jobsSuffix = jobs === 0
+      ? ''
+      : activity === 'waiting' ? `（${jobs} 个）` : `（后台任务 ${jobs} 个正在运行）`;
+    lines.push(`**状态**: ${state}${jobsSuffix}`);
+    if (activity === 'running' && progress) {
       const retry = renderRetry(progress);
       if (retry) lines.push(retry);
     }
@@ -153,9 +165,11 @@ async function renderStatus(
     if (contextLine) lines.push(`**上下文**: ${contextLine}`);
   }
 
-  // 生成中给一个可点击的停止入口：QQ 不能编辑消息，停止要能直接点到
-  if (running) {
-    lines.push('', commandLink('/stop', '停止生成'));
+  // 生成中 / 等后台任务都给一个可点击的停止入口：QQ 不能编辑消息，停止要能直接点到
+  if (activity === 'running') {
+    lines.push('', commandLink('/stop', jobs > 0 ? '停止生成和后台任务' : '停止生成'));
+  } else if (activity === 'waiting') {
+    lines.push('', commandLink('/stop', '停止后台任务'));
   }
 
   return lines.join('\n');

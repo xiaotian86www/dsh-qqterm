@@ -1,8 +1,8 @@
 /**
- * `/stop` 命令：裸命令停当前、`<id>` 停指定已获取会话、`all` 批量中止。
+ * `/stop` 命令：裸命令停当前、`<id>` 停指定已获取会话、`all` 批量停止。
  *
- * manager 用替身，只验证命令层的目标解析与文案；批量中止的筛选与 pending
- * 清理由 session-admin.spec.ts 覆盖。
+ * manager 用替身，只验证命令层的目标解析与文案；生成中止、后台任务关闭与
+ * pending 清理的筛选由 session-manager.spec.ts 覆盖。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
@@ -19,26 +19,31 @@ function record(
   status: 'idle' | 'running',
   opts: { sessionId?: string; title?: string } = {},
 ) {
-  const cancel = vi.fn();
   const sessionId = opts.sessionId ?? CURRENT;
   const events = opts.title === undefined
     ? []
     : [{ type: 'session/title', data: { title: opts.title } }];
   const value = {
     sessionId,
-    agent: { status, cancel, session: { id: sessionId, snapshotEvents: () => events } },
+    agent: {
+      status,
+      cancel: vi.fn(),
+      session: { id: sessionId, snapshotEvents: () => events },
+    },
   } as unknown as SessionRecord;
-  return { value, cancel };
+  return { value };
 }
 
 function makeManager(over: {
   current?: SessionRecord;
-  cancelled?: string[];
+  outcome?: { cancelled: boolean; jobs: number };
+  allOutcome?: { cancelled: string[]; jobs: number };
   acquired?: SessionRecord[];
 } = {}) {
   return {
     getSessionRecord: vi.fn(() => over.current),
-    cancelAllRunning: vi.fn(() => over.cancelled ?? []),
+    stopSessionActivity: vi.fn(() => over.outcome ?? { cancelled: false, jobs: 0 }),
+    stopAllActivity: vi.fn(() => over.allOutcome ?? { cancelled: [], jobs: 0 }),
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
   } as unknown as SessionManager;
 }
@@ -61,59 +66,99 @@ beforeEach(() => {
 });
 
 describe('/stop', () => {
-  it('当前会话在生成时 cancel，并回已中止', async () => {
-    const { value, cancel } = record('running');
-    const manager = makeManager({ current: value });
+  it('当前会话在生成时中止，并回已中止', async () => {
+    const { value } = record('running');
+    const manager = makeManager({ current: value, outcome: { cancelled: true, jobs: 0 } });
 
     expect(await run(manager, '')).toBe('⛔ 已中止');
-    expect(cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(manager.cancelAllRunning).not.toHaveBeenCalled();
+    expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
+    expect(manager.stopAllActivity).not.toHaveBeenCalled();
   });
 
-  it('当前会话空闲时只提示，不 cancel', async () => {
-    const { value, cancel } = record('idle');
+  it('生成中同时有后台任务时两项都回执', async () => {
+    const { value } = record('running');
+    const manager = makeManager({ current: value, outcome: { cancelled: true, jobs: 2 } });
+
+    expect(await run(manager, '')).toBe('⛔ 已中止生成，并停止 2 个后台任务');
+    expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
+  });
+
+  it('当前会话空闲但有后台任务时只停任务', async () => {
+    const { value } = record('idle');
+    const manager = makeManager({ current: value, outcome: { cancelled: false, jobs: 2 } });
+
+    expect(await run(manager, '')).toBe('⛔ 已停止 2 个后台任务');
+    expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
+  });
+
+  it('没有会话时只提示，不调用停止', async () => {
+    const manager = makeManager();
+
+    expect(await run(manager, '')).toBe('⚠️ 当前没有进行中的生成或后台任务');
+    expect(manager.stopSessionActivity).not.toHaveBeenCalled();
+  });
+
+  it('会话空闲且没有任务时只提示，不冒充成功', async () => {
+    const { value } = record('idle');
     const manager = makeManager({ current: value });
 
-    expect(await run(manager, '')).toBe('⚠️ 当前没有进行中的生成');
-    expect(cancel).not.toHaveBeenCalled();
+    expect(await run(manager, '')).toBe('⚠️ 当前没有进行中的生成或后台任务');
+    expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
   });
 });
 
 describe('/stop <id>', () => {
   it('按 8 位短 id 中止指定会话，回执带标题与 id', async () => {
-    const { value, cancel } = record('running', { sessionId: OTHER, title: '修登录' });
-    const manager = makeManager({ acquired: [value] });
+    const { value } = record('running', { sessionId: OTHER, title: '修登录' });
+    const manager = makeManager({
+      acquired: [value],
+      outcome: { cancelled: true, jobs: 0 },
+    });
 
     expect(await run(manager, '04de1556')).toBe('⛔ 已中止「修登录」 · #04de1556');
-    expect(cancel).toHaveBeenCalledWith({ kind: 'user' });
-    // 目标命令不碰当前会话，也不批量中止
+    expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
+    // 目标命令不碰当前指针，也不批量停止
     expect(manager.getSessionRecord).not.toHaveBeenCalled();
-    expect(manager.cancelAllRunning).not.toHaveBeenCalled();
+    expect(manager.stopAllActivity).not.toHaveBeenCalled();
   });
 
-  it('带 # 的完整 id 同样能选中，没有标题时只回 id', async () => {
-    const { value, cancel } = record('running', { sessionId: OTHER });
+  it('中止生成并停止后台任务时一起回执', async () => {
+    const { value } = record('running', { sessionId: OTHER, title: '修登录' });
+    const manager = makeManager({
+      acquired: [value],
+      outcome: { cancelled: true, jobs: 2 },
+    });
+
+    expect(await run(manager, '04de1556'))
+      .toBe('⛔ 已中止「修登录」，并停止 2 个后台任务 · #04de1556');
+  });
+
+  it('目标会话空闲但有后台任务时只停任务，回执带 id', async () => {
+    const { value } = record('idle', { sessionId: OTHER });
+    const manager = makeManager({
+      acquired: [value],
+      outcome: { cancelled: false, jobs: 3 },
+    });
+
+    expect(await run(manager, '#' + OTHER)).toBe('⛔ 已停止 3 个后台任务 · #04de1556');
+    expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
+  });
+
+  it('目标会话没有可停的东西时只提示', async () => {
+    const { value } = record('idle', { sessionId: OTHER });
     const manager = makeManager({ acquired: [value] });
 
-    expect(await run(manager, '#' + OTHER)).toBe('⛔ 已中止 #04de1556');
-    expect(cancel).toHaveBeenCalledWith({ kind: 'user' });
+    expect(await run(manager, '04de1556'))
+      .toBe('⚠️ 没有进行中的生成或后台任务 · #04de1556');
   });
 
-  it('目标会话空闲时只提示，不 cancel', async () => {
-    const { value, cancel } = record('idle', { sessionId: OTHER });
-    const manager = makeManager({ acquired: [value] });
-
-    expect(await run(manager, '04de1556')).toBe('⚠️ 没有进行中的生成 · #04de1556');
-    expect(cancel).not.toHaveBeenCalled();
-  });
-
-  it('找不到目标时给原因与下一步，不 cancel 任何会话', async () => {
-    const { value, cancel } = record('running', { sessionId: OTHER });
+  it('找不到目标时给原因与下一步，不停止任何会话', async () => {
+    const { value } = record('running', { sessionId: OTHER });
     const manager = makeManager({ acquired: [value] });
 
     expect(await run(manager, 'deadbeef'))
       .toBe('⚠️ 没有匹配的会话: deadbeef · 用 /sessions 查看会话');
-    expect(cancel).not.toHaveBeenCalled();
+    expect(manager.stopSessionActivity).not.toHaveBeenCalled();
   });
 
   it('太短的参数按 id 报错，不再回旧的用法行', async () => {
@@ -127,17 +172,32 @@ describe('/stop <id>', () => {
 
 describe('/stop all', () => {
   it('批量中止，并用数量回执', async () => {
-    const manager = makeManager({ cancelled: ['session-a', 'session-b'] });
+    const manager = makeManager({ allOutcome: { cancelled: ['session-a', 'session-b'], jobs: 0 } });
 
     expect(await run(manager, 'all')).toBe('⛔ 已中止 2 个会话');
-    expect(manager.cancelAllRunning).toHaveBeenCalledWith();
+    expect(manager.stopAllActivity).toHaveBeenCalledWith();
     expect(manager.getSessionRecord).not.toHaveBeenCalled();
   });
 
-  it('没有正在生成的会话时提示，不冒充成功', async () => {
+  it('生成与后台任务都有时一起回执', async () => {
+    const manager = makeManager({
+      allOutcome: { cancelled: ['session-a', 'session-b'], jobs: 3 },
+    });
+
+    expect(await run(manager, 'all'))
+      .toBe('⛔ 已中止 2 个会话，停止 3 个后台任务');
+  });
+
+  it('只有后台任务时按任务数回执', async () => {
+    const manager = makeManager({ allOutcome: { cancelled: [], jobs: 3 } });
+
+    expect(await run(manager, 'all')).toBe('⛔ 已停止 3 个后台任务');
+  });
+
+  it('没有正在生成或运行的任务时提示，不冒充成功', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, 'all')).toBe('⚠️ 当前没有进行中的生成');
-    expect(manager.cancelAllRunning).toHaveBeenCalledWith();
+    expect(await run(manager, 'all')).toBe('⚠️ 当前没有进行中的生成或后台任务');
+    expect(manager.stopAllActivity).toHaveBeenCalledWith();
   });
 });

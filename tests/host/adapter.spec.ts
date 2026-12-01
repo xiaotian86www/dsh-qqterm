@@ -512,3 +512,88 @@ describe('workingDirectory（已写进 inject）', () => {
     expect(adapter.defaultWorkspacePath()).toBeUndefined();
   });
 });
+
+describe('jobs（可选服务）', () => {
+  it('只数该会话名下仍在跑的任务', () => {
+    const adapter = createHostAdapter(makeCtx({
+      jobs: {
+        list: () => [
+          { owner: 's1', status: 'running' },
+          { owner: 's1', status: 'stopping' },
+          { owner: 's1', status: 'completed' },
+          { owner: 's2', status: 'running' },
+          { status: 'running' },
+        ],
+      },
+    }));
+    expect(adapter.liveJobCount('s1')).toBe(2);
+  });
+
+  it('按会话现查 list，服务缺失或读失败按 0', () => {
+    const list = vi.fn(() => [{ owner: 's1', status: 'running' }]);
+    expect(createHostAdapter(makeCtx({ jobs: { list } })).liveJobCount('s1')).toBe(1);
+    expect(list).toHaveBeenCalledWith('s1');
+
+    expect(createHostAdapter(makeCtx()).liveJobCount('s1')).toBe(0);
+    const failing = createHostAdapter(makeCtx({ jobs: { list: () => { throw new Error('boom'); } } }));
+    expect(failing.liveJobCount('s1')).toBe(0);
+  });
+
+  it('服务在时列进 capabilities', () => {
+    expect(createHostAdapter(makeCtx({ jobs: { list: () => [] } })).capabilities).toContain('jobs');
+    expect(createHostAdapter(makeCtx()).capabilities).not.toContain('jobs');
+  });
+
+  it('killLiveJobs：只 kill 该会话名下的在跑任务，并以会话为 caller', () => {
+    const kill = vi.fn(() => 'requested' as const);
+    const adapter = createHostAdapter(makeCtx({
+      jobs: {
+        list: () => [
+          { id: 'job-a', owner: 's1', status: 'running' },
+          { id: 'job-b', owner: 's1', status: 'stopping' },
+          { id: 'job-c', owner: 's1', status: 'completed' },
+          { id: 'job-d', owner: 's2', status: 'running' },
+          { id: 'job-e', status: 'running' },
+        ],
+        kill,
+      },
+    }));
+
+    expect(adapter.killLiveJobs('s1')).toBe(2);
+    expect(kill.mock.calls).toEqual([
+      ['job-a', 's1', '用户执行 /stop'],
+      ['job-b', 's1', '用户执行 /stop'],
+    ]);
+  });
+
+  it('killLiveJobs：已结束的任务不计入停止数', () => {
+    const adapter = createHostAdapter(makeCtx({
+      jobs: {
+        list: () => [
+          { id: 'job-a', owner: 's1', status: 'running' },
+          { id: 'job-b', owner: 's1', status: 'running' },
+        ],
+        kill: (id: string) => (id === 'job-a' ? 'requested' : 'already-finished'),
+      },
+    }));
+
+    expect(adapter.killLiveJobs('s1')).toBe(1);
+  });
+
+  it('killLiveJobs：服务缺失、读取或 kill 失败按 0', () => {
+    expect(createHostAdapter(makeCtx()).killLiveJobs('s1')).toBe(0);
+
+    const failingList = createHostAdapter(makeCtx({
+      jobs: { list: () => { throw new Error('boom'); }, kill: vi.fn() },
+    }));
+    expect(failingList.killLiveJobs('s1')).toBe(0);
+
+    const failingKill = createHostAdapter(makeCtx({
+      jobs: {
+        list: () => [{ id: 'job-a', owner: 's1', status: 'running' }],
+        kill: () => { throw new Error('EACCES'); },
+      },
+    }));
+    expect(failingKill.killLiveJobs('s1')).toBe(0);
+  });
+});
