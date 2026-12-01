@@ -508,32 +508,28 @@ describe('/new <提示词>', () => {
   it('--worktree 与提示词同时给：建树回执代替「已开启」首行', async () => {
     const manager = {
       ...makeManager(),
-      promptNewSession: vi.fn(async () => ({ sessionId: 's2', worktreeNotice: '✅ 已在新工作树 `feat` 里开启会话\n从 `main` 拉出 · 路径: `D:\\wt\\feat`' })),
+      promptNewSession: vi.fn(async () => ({ sessionId: 's2', worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话' })),
     };
 
     const text = await run(manager, '--worktree 查一下为什么启动慢');
 
     expect(manager.armWorktree).toHaveBeenCalledTimes(1);
-    expect(text.startsWith('✅ 已在新工作树')).toBe(true);
-    expect(text).toContain('路径:');
+    expect(text).toBe('✅ 已从 `main` 拉出新工作树，在工作区 repo 开启会话');
     expect(text).not.toContain('已开启新会话');
   });
 
-  it('--dir 与 --worktree 同给：工作区融进首行语句，路径不另起一行', async () => {
+  it('--dir 与 --worktree 同给：工作区融进同一句，不再单说路径', async () => {
     const manager = {
       ...makeManager(),
       promptNewSession: vi.fn(async () => ({
         sessionId: 's2',
-        worktreeNotice: '✅ 已在新工作树 `feat` 里开启会话\n从 `main` 拉出 · 路径: `D:\\wt\\feat`',
+        worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话',
       })),
     };
 
     const text = await run(manager, '--dir repo --worktree 查一下');
 
-    expect(text).toBe(
-      '✅ 已在工作区 repo 的新工作树 `feat` 里开启会话\n'
-      + '从 `main` 拉出 · 路径: `D:\\wt\\feat`',
-    );
+    expect(text).toBe('✅ 已从 `main` 拉出新工作树，在工作区 repo 开启会话');
   });
 
   it('建树回执与团队失败并存：首行不写团队模式，另起一行交代失败', async () => {
@@ -541,7 +537,7 @@ describe('/new <提示词>', () => {
       ...makeManager(),
       promptNewSession: vi.fn(async () => ({
         sessionId: 's2',
-        worktreeNotice: '✅ 已在新工作树 `feat` 里开启会话\n从 `main` 拉出 · 路径: `D:\\wt\\feat`',
+        worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话',
         teamError: 'flush failed',
       })),
     };
@@ -549,8 +545,7 @@ describe('/new <提示词>', () => {
     const text = await run(manager, '--worktree --team 查一下');
 
     expect(text).toBe(
-      '✅ 已在新工作树 `feat` 里开启会话\n'
-      + '从 `main` 拉出 · 路径: `D:\\wt\\feat`\n'
+      '✅ 已从 `main` 拉出新工作树，在工作区 repo 开启会话\n'
       + '⚠️ 团队模式没开: flush failed',
     );
   });
@@ -764,7 +759,7 @@ describe('/new --background', () => {
     expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
     expect(manager.armWorktree).not.toHaveBeenCalled();
     expect(manager.promptNewSession).not.toHaveBeenCalled();
-    expect(text.split('\n')[0]).toBe('✅ 已在后台开启会话 `#abcdef12`');
+    expect(text.split('\n')[0]).toBe('✅ 已在后台开启会话');
     expect(text).not.toContain('/sessions resume');
   });
 
@@ -775,7 +770,7 @@ describe('/new --background', () => {
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ team: true }));
     expect(manager.armTeam).not.toHaveBeenCalled();
-    expect(text).toBe('✅ 已在后台开启会话 `#abcdef12`（团队模式）');
+    expect(text).toBe('✅ 已在后台开启会话（团队模式）');
   });
 
   it('--dir 指定目录时在那一处开会话，工作区并进首行', async () => {
@@ -784,43 +779,41 @@ describe('/new --background', () => {
     const text = await run(manager, '-b --dir repo 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ directory: 'D:\\repo', prompt: '修一下' }));
-    expect(text).toBe('✅ 已在工作区 repo 开启后台会话 `#abcdef12`');
+    expect(text).toBe('✅ 已在工作区 repo 开启后台会话');
   });
 
-  it('--worktree 的建树回执并进首行，后台会话带短 id', async () => {
+  it('--worktree 的建树回执并进首行，后台会话不贴短 id', async () => {
     const manager = {
       ...makeManager(),
       startBackgroundSession: vi.fn(async () => ({
         sessionId: 'session-abcdef123',
-        worktreeNotice: '✅ 已在新工作树 `feat` 里开启会话\n从 `main` 拉出 · 路径: `D:/wt/feat`',
+        worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话',
       })),
     };
 
     const text = await run(manager, '-b -w 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ worktree: true }));
-    // 后台会话只能靠短 id 找回去，建树回执也必须带上
+    // 后台会话靠 `/sessions` 找；没有 --dir 时工作区取当前会话的
     expect(text).toBe(
-      '✅ 已在新工作树 `feat` 里开启后台会话 · `#abcdef12`\n'
-      + '从 `main` 拉出 · 路径: `D:/wt/feat`',
+      '✅ 已从 `main` 拉出新工作树，在工作区 repo 开启后台会话',
     );
     expect(text).not.toContain('/sessions resume');
   });
 
-  it('--dir 与 --worktree 在后台也把工作区融进首行语句', async () => {
+  it('--dir 与 --worktree 在后台也把工作区融进同一句', async () => {
     const manager = {
       ...makeManager(),
       startBackgroundSession: vi.fn(async () => ({
         sessionId: 'session-abcdef123',
-        worktreeNotice: '✅ 已在新工作树 `feat` 里开启会话\n从 `main` 拉出 · 路径: `D:/wt/feat`',
+        worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话',
       })),
     };
 
     const text = await run(manager, '--background --dir repo --worktree 查一下');
 
     expect(text).toBe(
-      '✅ 已在工作区 repo 的新工作树 `feat` 里开启后台会话 · `#abcdef12`\n'
-      + '从 `main` 拉出 · 路径: `D:/wt/feat`',
+      '✅ 已从 `main` 拉出新工作树，在工作区 repo 开启后台会话',
     );
   });
 
@@ -834,7 +827,7 @@ describe('/new --background', () => {
     };
 
     expect(await run(manager, '-b 修一下')).toBe(
-      '✅ 已在后台开启会话 `#abcdef12`\n⚠️ 提示词没能发出: boom',
+      '✅ 已在后台开启会话\n⚠️ 提示词没能发出: boom',
     );
   });
 
@@ -939,7 +932,7 @@ describe('/new 带引用', () => {
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({
       prompt: '[Quoted message begins]\n被引用的原文\n[Quoted message ends]',
     }));
-    expect(text.split('\n')[0]).toBe('✅ 已在后台开启会话 `#abcdef12`');
+    expect(text.split('\n')[0]).toBe('✅ 已在后台开启会话');
     expect(text).not.toContain('已带上引用');
   });
 

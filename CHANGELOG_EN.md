@@ -37,6 +37,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - `/status` now shows the model and reasoning effort on one line: the level follows the model in parentheses (`**Model**: <provider>/<model> (<level>)`), with no parentheses when no level is active; the separate "Reasoning effort" line is gone.
 - `/status` reports "New session" when no session exists and no longer shows the "**Next message**" line: when a session is created is an implementation detail for saving backend cost, not something the UI should promise; a pending team intent shows as "New session · team mode" on the same line.
 - The queued receipt's first line now reads `✅ 正在排队` instead of `✅ 已排队`: the message waits in the queue for the current turn to end, so the ongoing form replaces the completed one.
+- The `/new` receipt is slimmer again: a worktree session now starts with "pulled a new worktree from `<branch>`" (or the base commit when detached), folds the session and workspace into the same sentence, and closes with team mode; the tree's branch name and directory are no longer listed, and background sessions no longer show a short id (use `/status` to locate the tree and `/sessions` to find the background session). The in-place notice (read-only sandbox, non-Git directory) follows the same shape.
 
 ### Fixed
 
