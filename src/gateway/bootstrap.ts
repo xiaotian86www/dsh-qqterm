@@ -21,13 +21,14 @@ import { ApprovalChannel, type ApprovalChannelContext } from '../features/approv
 import { RetryChannel } from '../features/retry-channel.ts';
 import { SessionConfirmChannel } from '../features/session-confirm.ts';
 import { decodeButtonData } from '../features/button-utils.ts';
-import { buildUserAgent, isOwner, shortSessionId } from '../shared/index.ts';
+import { buildUserAgent, isOwner, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { SlashCommand } from '../commands/types.ts';
 import type { Logger, ReplyTarget } from '../types.ts';
 import { setupMiddlewares } from './middleware-setup.ts';
 import { createGatewaySession } from './gateway-session.ts';
+import { createGatewaySupervisor } from './supervisor.ts';
 import { startMediaCleanup } from '../media/media-cleaner.ts';
 import type { MediaSenderLike } from '../media/send-media.ts';
 import { OutboundImages, type AttachmentReaderLike, type ImageSenderLike } from '../transport/outbound-images.ts';
@@ -102,6 +103,13 @@ export async function bootstrapGateway(
   logger.info(`QQBot SDK initialized (UA: ${userAgent})`);
   // 所有发送方法统一接管被动回复凭证（含 SDK 内部 slashCommand 的回复）
   createReplyAwareBot(bot, replyStore);
+
+  // SDK 的 start() 一次失败就结束，不会自己再 start。没有这层监督，一次 token
+  // 抖动或握手失败就会让 QQ 通道静默到宿主重启（入站也走同一条 WebSocket）。
+  const gateway = createGatewaySupervisor({
+    start: (signal) => bot.start(signal),
+    logger,
+  });
 
   // ── 发送端口 ──
   // 所有「发到 QQ 的文本」都走它：分片、网络类重试、非当前会话署名、失败入队都在
@@ -245,6 +253,7 @@ export async function bootstrapGateway(
   });
 
   onGatewayConnected(bot, (event) => {
+    gateway.markConnected();
     console.log(`[qqterm] Bot ${event}! appId=${config.appId}`);
 
     // 通道恢复：补发断线期间积压的消息（按会话、按原顺序）
@@ -315,18 +324,15 @@ export async function bootstrapGateway(
   (ctx as unknown as { effect(fn: () => (() => Promise<void>) | void, name?: string): void })
     .effect(() => {
       logger.info(`Starting bot (appId=${config.appId})`);
-      bot.start().catch((err: unknown) => {
-        logger.error(`Bot start failed: ${errorMessage(err)}`);
-        // 握手就失败（例如 appSecret 失效）：同样是整条渠道不可用
-        outbound.clearPending();
-        manager.releaseAll('start');
-      });
+      // 启动与后续重试都放到 HMR 事务外：socket、定时器及其派生异步链一旦继承
+      // executing=true，入站消息写配置时会被宿主判成嵌套事务。
+      outsideHmrTransaction(ctx, () => gateway.run());
 
       return async () => {
         logger.info('Shutting down');
         // 先断接收再拆会话：disposeAll 期间还开着 socket 的话，新到的消息会被
         // 半活的 fiber 收下（seq 已落盘，新实例不会补发），等于静默丢掉。
-        bot.stop();
+        await gateway.stop();
         await manager.disposeAll();
         gatewaySession.flush();
         replyStore.dispose();
