@@ -1621,7 +1621,7 @@ export class SessionManager {
     };
 
     if (worktree !== undefined) {
-      record.worktreeNotice = worktreeNotice(worktree.tree, worktree.parent);
+      record.worktreeNotice = worktreeNotice(worktree.tree.baseCommit, worktree.parent);
     } else if (worktreeSkipped !== undefined) {
       record.worktreeNotice = worktreeSkipNotice(worktreeSkipped);
     }
@@ -2241,7 +2241,7 @@ export class SessionManager {
     );
 
     const notice = created.worktree !== undefined
-      ? worktreeNotice(created.worktree.tree, created.worktree.parent)
+      ? worktreeNotice(created.worktree.tree.baseCommit, created.worktree.parent)
       : created.worktreeSkipped === undefined
         ? undefined
         : worktreeSkipNotice(created.worktreeSkipped);

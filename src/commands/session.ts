@@ -13,7 +13,7 @@ import type { SessionConfirmAction } from '../features/session-confirm.ts';
 import { WorktreeError, worktreeErrorText, worktreeReceipt, type ChangeWorkspaceOutcome } from '../session/index.ts';
 import { buildPromptBody } from '../transport/prompt-body.ts';
 import { takeQuote } from './quote.ts';
-import { getScopePeer, sendMarkdownChunked, shortSessionId } from '../shared/index.ts';
+import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
 import { sessionResumeLink, sessionStopLink } from '../transport/session-source.ts';
 import { errorMessage } from '../shared/utils.ts';
@@ -60,17 +60,30 @@ const BACKGROUND_MISSING = '⚠️ --background 需要提示词 · 用法: /help
 const PROMPT_FORMAT = '⚠️ 提示词只能一段：有空格就用引号包起来，或写到 `--` 之后 · 用法: /help new';
 
 /**
- * `/new` 的开启回执：带工作区时并进首行，不再另起一行；后台保留短 id。
+ * `/new` 的开启回执：带工作区时并进首行，不再另起一行；后台只写「后台会话」，
+ * 短 id 留给 `/sessions` 找。
  */
-function newSessionHead(workspace: string | undefined, backgroundShort?: string, team?: boolean): string {
-  const head = backgroundShort !== undefined
+function newSessionHead(workspace: string | undefined, background?: boolean, team?: boolean): string {
+  const head = background === true
     ? workspace === undefined
-      ? `✅ 已在后台开启会话 \`#${backgroundShort}\``
-      : `✅ 已在工作区 ${workspace} 开启后台会话 \`#${backgroundShort}\``
+      ? '✅ 已在后台开启会话'
+      : `✅ 已在工作区 ${workspace} 开启后台会话`
     : workspace === undefined
       ? '✅ 已开启新会话'
       : `✅ 已在工作区 ${workspace} 开启新会话`;
   return team ? `${head}（团队模式）` : head;
+}
+
+/**
+ * 工作区标签：有 registry 用标题，否则贴完整路径（title 只是路径末段，只在 registry
+ * 里唯一）。建树回执只说会话落在哪个工作区；树在哪儿不在这里，`/status` 有工作树行。
+ */
+function workspaceLabelOf(
+  info: { title: string; path: string } | undefined,
+  registry: boolean,
+): string | undefined {
+  if (info === undefined) return undefined;
+  return registry && info.title !== '' ? info.title : `\`${info.path}\``;
 }
 
 /**
@@ -258,14 +271,15 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
         let directory: string;
         let workspaceLabel: string | undefined;
         if (arg === '') {
-          directory = (await manager.chatWorkspaceInfo(scope, peerId))?.path ?? '';
+          const info = await manager.chatWorkspaceInfo(scope, peerId);
+          directory = info?.path ?? '';
+          // 建树回执要交代工作区，没有 --dir 时只能从当前工作区取
+          if (worktree) workspaceLabel = workspaceLabelOf(info, manager.workspaceRegistryAvailable());
         } else {
           const resolved = manager.resolveWorkspace(arg);
           if (!resolved.ok) return describeChangeFailure(resolved);
           directory = resolved.path;
-          workspaceLabel = manager.workspaceRegistryAvailable()
-            ? resolved.title
-            : `\`${resolved.path}\``;
+          workspaceLabel = workspaceLabelOf(resolved, manager.workspaceRegistryAvailable());
         }
         if (directory === '') return '⚠️ 拿不到当前工作区 · 用 `/new --dir` 指定一个目录';
 
@@ -295,13 +309,12 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           const message = errorMessage(err);
           return `❌ 没能开启会话: ${message}`;
         }
-        const short = shortSessionId(started.sessionId);
         const teamOn = team && started.teamError === undefined;
         const head = started.worktreeNotice === undefined
-          ? newSessionHead(workspaceLabel, short, teamOn)
+          ? newSessionHead(workspaceLabel, true, teamOn)
           : worktreeReceipt(started.worktreeNotice, {
               ...(workspaceLabel === undefined ? {} : { workspace: workspaceLabel }),
-              backgroundShort: short,
+              background: true,
               team: teamOn,
             });
         const receipt = withPromptFailure(withTeamFailure(head, started.teamError), started.promptError);
@@ -322,10 +335,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
       if (arg !== '') {
         const changed = await manager.changeChatWorkspace(scope, peerId, arg);
         if (!changed.ok) return describeChangeFailure(changed);
-        // 没有 registry 时 title 只是路径末段，首行贴完整路径
-        workspaceLabel = manager.workspaceRegistryAvailable()
-          ? changed.title
-          : `\`${changed.path}\``;
+        workspaceLabel = workspaceLabelOf(changed, manager.workspaceRegistryAvailable());
       }
       if (worktree) manager.armWorktree();
       if (team) manager.armTeam();
@@ -355,9 +365,16 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           const message = errorMessage(err);
           return `❌ 没能开启会话: ${message}`;
         }
+        // 树会话的工作区是主仓库：没有 --dir 时从刚建好的会话取（header.cwd）
+        if (worktree && started.worktreeNotice !== undefined && workspaceLabel === undefined) {
+          workspaceLabel = workspaceLabelOf(
+            await manager.chatWorkspaceInfo(scope, peerId),
+            manager.workspaceRegistryAvailable(),
+          );
+        }
         const teamOn = team && started.teamError === undefined;
         const head = started.worktreeNotice === undefined
-          ? newSessionHead(workspaceLabel, undefined, teamOn)
+          ? newSessionHead(workspaceLabel, false, teamOn)
           : worktreeReceipt(started.worktreeNotice, {
               ...(workspaceLabel === undefined ? {} : { workspace: workspaceLabel }),
               team: teamOn,
@@ -368,8 +385,8 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
         return { kind: 'noop' as const };
       }
 
-      // 这里只报会话与落点：分支和路径要等树建好，由建树回执交代
-      return newSessionHead(workspaceLabel, undefined, team);
+      // 这里只报会话与落点：建没建树、从哪拉出由建树回执交代
+      return newSessionHead(workspaceLabel, false, team);
     },
   };
 }

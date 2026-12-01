@@ -155,61 +155,42 @@ describe('worktreeFailureText', () => {
 });
 
 describe('回执文案', () => {
-  it('两行：首行只说会话与分支，次行说基点与路径', () => {
-    expect(worktreeNotice({
-      branch: 'dsh-1a2b3c4d-9f0e',
-      baseCommit: '6b1f02c0ffee',
-      path: 'D:\\repo\\.agents\\worktrees\\dsh-1a2b3c4d-9f0e',
-    })).toBe(
-      '✅ 已在新工作树 `dsh-1a2b3c4d-9f0e` 里开启会话\n'
-      + '基点 `6b1f02c` · 路径: `D:\\repo\\.agents\\worktrees\\dsh-1a2b3c4d-9f0e`',
+  it('没有父分支：说从基点拉出，不报树分支名和路径', () => {
+    expect(worktreeNotice('6b1f02c0ffee')).toBe(
+      '✅ 已从基点 `6b1f02c` 拉出新工作树，开启会话',
     );
   });
 
-  it('知道父分支：次行说成「从 `main` 拉出」，不重复基点', () => {
-    expect(worktreeNotice({
-      branch: 'dsh-x',
-      baseCommit: '6b1f02c0ffee',
-      path: 'D:\\repo\\.agents\\worktrees\\dsh-x',
-    }, 'main')).toBe(
-      '✅ 已在新工作树 `dsh-x` 里开启会话\n'
-      + '从 `main` 拉出 · 路径: `D:\\repo\\.agents\\worktrees\\dsh-x`',
+  it('知道父分支：说成「从 `main` 拉出」，不重复基点', () => {
+    expect(worktreeNotice('6b1f02c0ffee', 'main')).toBe(
+      '✅ 已从 `main` 拉出新工作树，开启会话',
     );
   });
 
-
-  it('带工作区：名字并进首行语句，工作区路径不重复', () => {
-    const notice = worktreeNotice({
-      branch: 'dsh-x',
-      baseCommit: '6b1f02c0ffee',
-      path: 'D:\\repo\\.agents\\worktrees\\dsh-x',
-    }, 'main');
+  it('带工作区：工作区并进同一句，工作区路径不重复', () => {
+    const notice = worktreeNotice('6b1f02c0ffee', 'main');
     expect(worktreeReceipt(notice, { workspace: 'repo' })).toBe(
-      '✅ 已在工作区 repo 的新工作树 `dsh-x` 里开启会话\n'
-      + '从 `main` 拉出 · 路径: `D:\\repo\\.agents\\worktrees\\dsh-x`',
+      '✅ 已从 `main` 拉出新工作树，在工作区 repo 开启会话',
     );
   });
 
-  it('后台与团队并进首行：团队在后，短 id 收尾', () => {
-    const notice = worktreeNotice({
-      branch: 'dsh-x',
-      baseCommit: '6b1f02c0ffee',
-      path: 'D:\\repo\\.agents\\worktrees\\dsh-x',
-    }, 'main');
+  it('后台与团队收在同一句：不贴短 id，团队模式在行尾', () => {
+    const notice = worktreeNotice('6b1f02c0ffee', 'main');
     expect(worktreeReceipt(notice, {
       workspace: 'repo',
-      backgroundShort: 'abcdef12',
+      background: true,
       team: true,
     })).toBe(
-      '✅ 已在工作区 repo 的新工作树 `dsh-x` 里开启后台会话（团队模式） · `#abcdef12`\n'
-      + '从 `main` 拉出 · 路径: `D:\\repo\\.agents\\worktrees\\dsh-x`',
+      '✅ 已从 `main` 拉出新工作树，在工作区 repo 开启后台会话（团队模式）',
     );
   });
 
-  it('没有会话语句可并时原样接在行尾，不硬造一句', () => {
-    const skip = '⚠️ 当前目录不是 Git 仓库，本次就地开会话';
+  it('就地回执也并团队与后台：团队接行尾，后台改句子', () => {
+    const skip = '⚠️ 当前目录不是 Git 仓库，本次就地开启会话';
     expect(worktreeReceipt(skip, { team: true })).toBe(`${skip}（团队模式）`);
-    expect(worktreeReceipt(skip, { backgroundShort: 'abcdef12' })).toBe(`${skip} · \`#abcdef12\``);
+    expect(worktreeReceipt(skip, { background: true })).toBe(
+      '⚠️ 当前目录不是 Git 仓库，本次就地开启后台会话',
+    );
   });
 
   it('短号固定 7 位；不足时原样', () => {

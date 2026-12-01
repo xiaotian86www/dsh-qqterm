@@ -1529,8 +1529,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect((await manager.chatWorkspaceInfo('c2c', PEER))?.path).toBe(repo);
     expect((await manager.chatWorkspaceInfo('c2c', PEER))?.branch).toBe('main');
     expect((await manager.currentWorkspaceInfo('c2c', PEER))?.path).toBe(tree.path);
-    expect(record.worktreeNotice).toContain('✅ 已在新工作树 `dsh-1a2b3c4d-9f0e` 里开启会话');
-    expect(record.worktreeNotice).toContain('从 `main` 拉出');
+    expect(record.worktreeNotice).toBe('✅ 已从 `main` 拉出新工作树，开启会话');
     expect(manager.worktreeOf('c2c', PEER)).toEqual({
       branch: tree.branch,
       baseCommit: tree.baseCommit,
@@ -1614,7 +1613,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
 
     expect(create).not.toHaveBeenCalled();
     expect(manager.chatDirectory()).toBe(repo);
-    expect(record.worktreeNotice).toBe('⚠️ 沙箱已是只读，本次就地开会话');
+    expect(record.worktreeNotice).toBe('⚠️ 沙箱已是只读，本次就地开启会话');
     expect(manager.hasWorktree(record.sessionId)).toBe(false);
   });
 
@@ -1692,7 +1691,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
 
     expect(create).not.toHaveBeenCalled();
     expect(manager.chatDirectory()).toBe(plain);
-    expect(record.worktreeNotice).toBe('⚠️ 当前目录不是 Git 仓库，本次就地开会话');
+    expect(record.worktreeNotice).toBe('⚠️ 当前目录不是 Git 仓库，本次就地开启会话');
   });
 
   it('没要求开树就不建：/new 的意图被 remove 清掉', async () => {
