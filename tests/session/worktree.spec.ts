@@ -12,7 +12,6 @@ import {
   mainRepositoryRoot,
   shortCommit,
   worktreeFailureText,
-  worktreeNotice,
   worktreeReceipt,
   worktreeSourceRoot,
 } from '../../src/session/worktree.ts';
@@ -155,41 +154,36 @@ describe('worktreeFailureText', () => {
 });
 
 describe('回执文案', () => {
+  const tree = { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' } as const;
+
   it('没有父分支：说从基点拉出，不报树分支名和路径', () => {
-    expect(worktreeNotice('6b1f02c0ffee')).toBe(
-      '✅ 已从基点 `6b1f02c` 拉出新工作树，开启会话',
+    expect(worktreeReceipt({ kind: 'tree', baseCommit: '6b1f02c0ffee' })).toBe(
+      '✅ 已开启新会话（从基点 `6b1f02c` 拉出新工作树）',
     );
   });
 
   it('知道父分支：说成「从 `main` 拉出」，不重复基点', () => {
-    expect(worktreeNotice('6b1f02c0ffee', 'main')).toBe(
-      '✅ 已从 `main` 拉出新工作树，开启会话',
+    expect(worktreeReceipt(tree)).toBe('✅ 已开启新会话（从 `main` 拉出新工作树）');
+  });
+
+  it('带工作区：工作区先说，从哪拉出收在句末括号', () => {
+    expect(worktreeReceipt(tree, { workspace: 'repo' })).toBe(
+      '✅ 已在工作区 repo 开启新会话（从 `main` 拉出新工作树）',
     );
   });
 
-  it('带工作区：工作区并进同一句，工作区路径不重复', () => {
-    const notice = worktreeNotice('6b1f02c0ffee', 'main');
-    expect(worktreeReceipt(notice, { workspace: 'repo' })).toBe(
-      '✅ 已从 `main` 拉出新工作树，在工作区 repo 开启会话',
+  it('后台会话：只说后台，不贴短 id', () => {
+    expect(worktreeReceipt(tree, { workspace: 'repo', background: true })).toBe(
+      '✅ 已在工作区 repo 开启后台会话（从 `main` 拉出新工作树）',
     );
   });
 
-  it('后台与团队收在同一句：不贴短 id，团队模式在行尾', () => {
-    const notice = worktreeNotice('6b1f02c0ffee', 'main');
-    expect(worktreeReceipt(notice, {
-      workspace: 'repo',
-      background: true,
-      team: true,
-    })).toBe(
-      '✅ 已从 `main` 拉出新工作树，在工作区 repo 开启后台会话（团队模式）',
-    );
-  });
-
-  it('就地回执也并团队与后台：团队接行尾，后台改句子', () => {
-    const skip = '⚠️ 当前目录不是 Git 仓库，本次就地开启会话';
-    expect(worktreeReceipt(skip, { team: true })).toBe(`${skip}（团队模式）`);
-    expect(worktreeReceipt(skip, { background: true })).toBe(
+  it('没开成树：就地开启，后台改句子，团队模式不出现', () => {
+    expect(worktreeReceipt({ kind: 'skip', reason: 'not-repo' }, { background: true })).toBe(
       '⚠️ 当前目录不是 Git 仓库，本次就地开启后台会话',
+    );
+    expect(worktreeReceipt({ kind: 'skip', reason: 'read-only' })).toBe(
+      '⚠️ 沙箱已是只读，本次就地开启会话',
     );
   });
 
