@@ -40,6 +40,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Fixed
 
+- The QQ channel now retries startup with exponential backoff when startup fails or the gateway does not come up, instead of staying silent until the host restarts: this fixes `/plugins reload` leaving `/status` undeliverable after a token hiccup, handshake failure, or stuck gateway. Retries stop when the plugin unloads or reloads.
+
 - The `/sessions` workspace group header link now reads `/new --dir <path> -- `: everything after `--` is the prompt verbatim, so tapping it only needs the prompt text; prompts with spaces or a leading `-` need no extra quoting or separator.
 - `/new` no longer reports "could not open the session" when only the prompt failed to send: the session is reported normally and a second line states why the prompt did not go out.
 - `/new`'s worktree receipt is merged into the command receipt: the workspace, team mode, and background short id all go on the first line, so a background session can be found by its `#id` right from the receipt.
