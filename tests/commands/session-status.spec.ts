@@ -36,7 +36,7 @@ interface StubOptions {
   worktree?: { branch: string; baseCommit: string; path: string } | undefined;
   /** 会话团队模式（默认没有：投影缺失，该行不出现） */
   team?: boolean;
-  /** 下一条消息的团队意图（默认没有） */
+  /** 会话还没建时的团队意图（默认没有） */
   pendingTeam?: boolean;
   /** 思考强度视图：默认支持 high、未显式设置 */
   effort?: { options?: Array<{ id: string; name: string }>; current?: { id: string; name: string }; defaulted: boolean };
@@ -307,7 +307,7 @@ describe('/status（有会话）', () => {
 describe('/status（没有会话）', () => {
   it('展示模型（含思考强度）/ preset / 权限的默认值，不标「默认」', async () => {
     const text = await run(makeManager({ active: false }));
-    expect(text).toContain('**会话**: 未建立');
+    expect(text).toContain('**会话**: 新会话');
     expect(text).toContain('**工作区**: repo · `D:\\repo` (`main`)');
     expect(text).toContain('**模型**: deepseek/deepseek-v4（高）');
     expect(text).not.toContain('**思考强度**');
@@ -316,12 +316,12 @@ describe('/status（没有会话）', () => {
     expect(text).not.toContain('默认');
   });
 
-  it('没有会话但留了团队意图时写在下一条消息上', async () => {
-    expect(await run(makeManager({ active: false, pendingTeam: true }))).toContain('**下一条消息**: 团队模式');
+  it('没有会话但留了团队意图时写在同一行', async () => {
+    expect(await run(makeManager({ active: false, pendingTeam: true }))).toContain('**会话**: 新会话 · 团队模式');
   });
 
-  it('没有团队意图时不出现下一条消息行', async () => {
-    expect(await run(makeManager({ active: false }))).not.toContain('**下一条消息**');
+  it('没有团队意图时不说团队模式', async () => {
+    expect(await run(makeManager({ active: false }))).not.toContain('团队模式');
   });
 
   it('没有会话时不展示上下文', async () => {

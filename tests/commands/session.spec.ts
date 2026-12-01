@@ -201,7 +201,7 @@ describe('parseNewArgs', () => {
   it('一段裸文字是提示词，多段要引号或 --', () => {
     expect(parseNewArgs('修一下')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
     expect(parseNewArgs('"看下 这个 bug"')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: '看下 这个 bug', error: undefined });
-    expect(parseNewArgs('看下这个 bug')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: '⚠️ 提示词只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help new' });
+    expect(parseNewArgs('看下这个 bug')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: '⚠️ 提示词只能一段：有空格就用引号包起来，或写到 `--` 之后 · 用法: /help new' });
     expect(parseNewArgs('')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
   });
 
@@ -227,10 +227,10 @@ describe('parseNewArgs', () => {
   it('参数写在提示词前后都生效，但提示词只收一段', () => {
     expect(parseNewArgs('--dir repo -w 修一下')).toEqual({ arg: 'repo', worktree: true, team: false, background: false, prompt: '修一下', error: undefined });
     expect(parseNewArgs('修一下 -w')).toEqual({ arg: '', worktree: true, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('修一下 --dir repo 再跑测试')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: '⚠️ 提示词只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help new' });
+    expect(parseNewArgs('修一下 --dir repo 再跑测试')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: '⚠️ 提示词只能一段：有空格就用引号包起来，或写到 `--` 之后 · 用法: /help new' });
   });
 
-  it('提示词带空格时用引号包住，或写到 -- 之后', () => {
+  it('提示词带空格时用引号包住，或写到 `--` 之后', () => {
     expect(parseNewArgs('"看下 -w 这个参数"')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: '看下 -w 这个参数', error: undefined });
     expect(parseNewArgs('-- 看下 -w 这个参数')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: '看下 -w 这个参数', error: undefined });
     expect(parseNewArgs('-d "-w"')).toEqual({ arg: '-w', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
@@ -244,7 +244,7 @@ describe('parseNewArgs', () => {
 
   it('-- 之后一律当提示词', () => {
     expect(parseNewArgs('--dir repo -- 看下 --prompt 这个参数')).toEqual({ arg: 'repo', worktree: false, team: false, background: false, prompt: '看下 --prompt 这个参数', error: undefined });
-    expect(parseNewArgs('修一下 -- 再跑测试')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: '⚠️ 提示词只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help new' });
+    expect(parseNewArgs('修一下 -- 再跑测试')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: '⚠️ 提示词只能一段：有空格就用引号包起来，或写到 `--` 之后 · 用法: /help new' });
     expect(parseNewArgs('--')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
   });
 
@@ -311,7 +311,7 @@ describe('/new --dir', () => {
 
     expect(manager.remove).not.toHaveBeenCalled();
     expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
-    expect(text).toContain('目录不存在: `D:\\nope`');
+    expect(text).toContain('路径不存在或不是目录: `D:\\nope`');
   });
 
   it('没有 registry 的部署不能按名字新建，提示用绝对路径', async () => {
@@ -340,7 +340,7 @@ describe('/new --dir', () => {
     };
 
     const text = await run(manager, '--dir repo');
-    expect(text).toContain('目录不存在');
+    expect(text).toContain('路径不存在或不是目录');
     expect(text).not.toContain('已开启新会话');
   });
 
@@ -536,6 +536,34 @@ describe('/new <提示词>', () => {
     );
   });
 
+  it('建树回执与团队失败并存：首行不写团队模式，另起一行交代失败', async () => {
+    const manager = {
+      ...makeManager(),
+      promptNewSession: vi.fn(async () => ({
+        sessionId: 's2',
+        worktreeNotice: '✅ 已在新工作树 `feat` 里开启会话\n从 `main` 拉出 · 路径: `D:\\wt\\feat`',
+        teamError: 'flush failed',
+      })),
+    };
+
+    const text = await run(manager, '--worktree --team 查一下');
+
+    expect(text).toBe(
+      '✅ 已在新工作树 `feat` 里开启会话\n'
+      + '从 `main` 拉出 · 路径: `D:\\wt\\feat`\n'
+      + '⚠️ 团队模式没开: flush failed',
+    );
+  });
+
+  it('提示词没发出去时会话照常回执，另起一行说明', async () => {
+    const manager = {
+      ...makeManager(),
+      promptNewSession: vi.fn(async () => ({ sessionId: 's1', promptError: 'boom' })),
+    };
+
+    expect(await run(manager, '修一下')).toBe('✅ 已开启新会话\n⚠️ 提示词没能发出: boom');
+  });
+
   it('--prompt 按未知参数回绝，不动会话', async () => {
     const manager = makeManager();
 
@@ -696,7 +724,7 @@ describe('有会话时的二次确认', () => {
 
     const text = await runNew(manager, '--dir D:\\nope');
 
-    expect(String(text)).toContain('目录不存在');
+    expect(String(text)).toContain('路径不存在或不是目录');
     expect(channel.offer).not.toHaveBeenCalled();
     expect(manager.remove).not.toHaveBeenCalled();
   });
@@ -759,7 +787,7 @@ describe('/new --background', () => {
     expect(text).toBe('✅ 已在工作区 repo 开启后台会话 `#abcdef12`');
   });
 
-  it('--worktree 的建树回执代替首行', async () => {
+  it('--worktree 的建树回执并进首行，后台会话带短 id', async () => {
     const manager = {
       ...makeManager(),
       startBackgroundSession: vi.fn(async () => ({
@@ -771,8 +799,11 @@ describe('/new --background', () => {
     const text = await run(manager, '-b -w 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ worktree: true }));
-    expect(text.startsWith('✅ 已在新工作树')).toBe(true);
-    expect(text).not.toContain('已在后台开启会话');
+    // 后台会话只能靠短 id 找回去，建树回执也必须带上
+    expect(text).toBe(
+      '✅ 已在新工作树 `feat` 里开启后台会话 · `#abcdef12`\n'
+      + '从 `main` 拉出 · 路径: `D:/wt/feat`',
+    );
     expect(text).not.toContain('/sessions resume');
   });
 
@@ -788,8 +819,22 @@ describe('/new --background', () => {
     const text = await run(manager, '--background --dir repo --worktree 查一下');
 
     expect(text).toBe(
-      '✅ 已在工作区 repo 的新工作树 `feat` 里开启会话\n'
+      '✅ 已在工作区 repo 的新工作树 `feat` 里开启后台会话 · `#abcdef12`\n'
       + '从 `main` 拉出 · 路径: `D:/wt/feat`',
+    );
+  });
+
+  it('提示词没发出去时后台会话照常回执，另起一行说明', async () => {
+    const manager = {
+      ...makeManager(),
+      startBackgroundSession: vi.fn(async () => ({
+        sessionId: 'session-abcdef123',
+        promptError: 'boom',
+      })),
+    };
+
+    expect(await run(manager, '-b 修一下')).toBe(
+      '✅ 已在后台开启会话 `#abcdef12`\n⚠️ 提示词没能发出: boom',
     );
   });
 
@@ -814,7 +859,7 @@ describe('/new --background', () => {
   it('拿不到当前工作区时提示用 --dir', async () => {
     const manager = { ...makeManager(), chatWorkspaceInfo: vi.fn(async () => undefined) };
 
-    expect(await run(manager, '-b 修一下')).toBe('⚠️ 拿不到当前工作区 · 用 `--dir` 指定一个');
+    expect(await run(manager, '-b 修一下')).toBe('⚠️ 拿不到当前工作区 · 用 `/new --dir` 指定一个目录');
     expect(manager.startBackgroundSession).not.toHaveBeenCalled();
   });
 

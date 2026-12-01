@@ -13,7 +13,7 @@ import {
   shortCommit,
   worktreeFailureText,
   worktreeNotice,
-  worktreeNoticeWithWorkspace,
+  worktreeReceipt,
   worktreeSourceRoot,
 } from '../../src/session/worktree.ts';
 
@@ -184,10 +184,32 @@ describe('回执文案', () => {
       baseCommit: '6b1f02c0ffee',
       path: 'D:\\repo\\.agents\\worktrees\\dsh-x',
     }, 'main');
-    expect(worktreeNoticeWithWorkspace(notice, 'repo')).toBe(
+    expect(worktreeReceipt(notice, { workspace: 'repo' })).toBe(
       '✅ 已在工作区 repo 的新工作树 `dsh-x` 里开启会话\n'
       + '从 `main` 拉出 · 路径: `D:\\repo\\.agents\\worktrees\\dsh-x`',
     );
+  });
+
+  it('后台与团队并进首行：团队在后，短 id 收尾', () => {
+    const notice = worktreeNotice({
+      branch: 'dsh-x',
+      baseCommit: '6b1f02c0ffee',
+      path: 'D:\\repo\\.agents\\worktrees\\dsh-x',
+    }, 'main');
+    expect(worktreeReceipt(notice, {
+      workspace: 'repo',
+      backgroundShort: 'abcdef12',
+      team: true,
+    })).toBe(
+      '✅ 已在工作区 repo 的新工作树 `dsh-x` 里开启后台会话（团队模式） · `#abcdef12`\n'
+      + '从 `main` 拉出 · 路径: `D:\\repo\\.agents\\worktrees\\dsh-x`',
+    );
+  });
+
+  it('没有会话语句可并时原样接在行尾，不硬造一句', () => {
+    const skip = '⚠️ 当前目录不是 Git 仓库，本次就地开会话';
+    expect(worktreeReceipt(skip, { team: true })).toBe(`${skip}（团队模式）`);
+    expect(worktreeReceipt(skip, { backgroundShort: 'abcdef12' })).toBe(`${skip} · \`#abcdef12\``);
   });
 
   it('短号固定 7 位；不足时原样', () => {
