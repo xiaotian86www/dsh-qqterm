@@ -36,6 +36,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - `/sessions` no longer shows subagent sessions: the list contains only resumable sessions, subagent children no longer appear as entries under their parent, and a session's generating state is no longer turned into `⚡` by a running subagent child.
 - `/status` now shows the model and reasoning effort on one line: the level follows the model in parentheses (`**Model**: <provider>/<model> (<level>)`), with no parentheses when no level is active; the separate "Reasoning effort" line is gone.
 - `/status` reports "New session" when no session exists and no longer shows the "**Next message**" line: when a session is created is an implementation detail for saving backend cost, not something the UI should promise; a pending team intent shows as "New session · team mode" on the same line.
+- The queued receipt's first line now reads `✅ 正在排队` instead of `✅ 已排队`: the message waits in the queue for the current turn to end, so the ongoing form replaces the completed one.
 
 ### Fixed
 

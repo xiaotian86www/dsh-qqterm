@@ -213,7 +213,7 @@ describe('/to', () => {
 
     const text = await run(manager, '#3f2a9b1c -- 继续修登录');
 
-    expect(text).toContain('✅ 已排队');
+    expect(text).toContain('✅ 正在排队');
     expect(text).toContain('/steer #3f2a9b1c m-1');
     expect(text).toContain('插话');
     // 命令的纯文本回复不渲染标签，排队回执必须走 markdown
@@ -240,7 +240,7 @@ describe('/to', () => {
     });
 
     expect(await run(manager, '#3f2a9b1c -- hi'))
-      .toBe('✅ 已排队 · 「目标会话」 · `#3f2a9b1c`');
+      .toBe('✅ 正在排队 · 「目标会话」 · `#3f2a9b1c`');
   });
 
   it('目标在等答案时回「已回答」，不冒充新 prompt', async () => {
