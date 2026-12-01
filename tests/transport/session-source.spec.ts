@@ -125,21 +125,21 @@ describe('来源行与尾部动作', () => {
 });
 
 describe('排队 / 插话 / 取消回执', () => {
-  it('当前会话排队：首行只说已排队，空行后给可点的插话与取消入口', () => {
+  it('当前会话排队：首行只说正在排队，空行后给可点的插话与取消入口', () => {
     expect(queuedPromptReceipt('session-04de1556', undefined, 'm-1', true, true))
-      .toBe('✅ 已排队\n\n'
+      .toBe('✅ 正在排队\n\n'
         + '<qqbot-cmd-input text="/steer #04de1556 m-1" show="插话"/>'
         + ' · <qqbot-cmd-input text="/unqueue #04de1556 m-1" show="取消"/>');
   });
 
   it('别的会话排队：带上标题与短 id 署名', () => {
     expect(queuedPromptReceipt('session-04de1556', '修登录', 'm-1', false, false))
-      .toBe('✅ 已排队 · 「修登录」 · `#04de1556`');
+      .toBe('✅ 正在排队 · 「修登录」 · `#04de1556`');
   });
 
   it('没有排队改写能力时不带链接，也不解释部署差异', () => {
     expect(queuedPromptReceipt('session-04de1556', undefined, 'm-1', true, false))
-      .toBe('✅ 已排队');
+      .toBe('✅ 正在排队');
   });
 
   it('插话回执：当前只说效果，别的会话带署名', () => {

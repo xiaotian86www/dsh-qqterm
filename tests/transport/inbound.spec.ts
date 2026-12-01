@@ -123,7 +123,7 @@ describe('handleInbound：派发不等待本轮 turn', () => {
     expect(record.agent.followup).toHaveBeenCalledTimes(1);
     expect(sendText).toHaveBeenCalledTimes(1);
     const body = String(sendText.mock.calls[0]?.[1]);
-    expect(body).toContain('✅ 已排队');
+    expect(body).toContain('✅ 正在排队');
     expect(body).toContain('/steer #');
     expect(body).toContain('插话');
     release();

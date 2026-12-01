@@ -107,7 +107,7 @@ export function sessionUnqueueLink(sessionId: string, messageId: string, label =
 }
 
 /**
- * 排队回执：首行只说已排队，空行后给可点的插话与取消入口（部署有该能力时）。
+ * 排队回执：首行只说正在排队，空行后给可点的插话与取消入口（部署有该能力时）。
  *
  * 两个入口都只对这条消息有效：点下去走 sessionController.updateQueue，不 cancel，
  * 本轮继续跑；插话改在下一步消费，取消直接删掉。入口平铺、不进引用：动作本身
@@ -121,8 +121,8 @@ export function queuedPromptReceipt(
   canMutate: boolean,
 ): string {
   const first = current
-    ? '✅ 已排队'
-    : `✅ 已排队 · ${sessionTargetLabel(sessionId, title)}`;
+    ? '✅ 正在排队'
+    : `✅ 正在排队 · ${sessionTargetLabel(sessionId, title)}`;
   if (!canMutate) return first;
   return `${first}\n\n${sessionSteerLink(sessionId, messageId)} · ${sessionUnqueueLink(sessionId, messageId)}`;
 }
