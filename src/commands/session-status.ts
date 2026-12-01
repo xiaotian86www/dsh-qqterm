@@ -165,11 +165,10 @@ async function renderStatus(
     if (contextLine) lines.push(`**上下文**: ${contextLine}`);
   }
 
-  // 生成中 / 等后台任务都给一个可点击的停止入口：QQ 不能编辑消息，停止要能直接点到
-  if (activity === 'running') {
-    lines.push('', commandLink('/stop', jobs > 0 ? '停止生成和后台任务' : '停止生成'));
-  } else if (activity === 'waiting') {
-    lines.push('', commandLink('/stop', '停止后台任务'));
+  // 生成中 / 等后台任务都给一个可点击的停止入口：QQ 不能编辑消息，停止要能直接点到。
+  // 入口一律写「停止」：/stop 停的就是这个会话的前后台，不按当前在跑什么改说法
+  if (activity !== 'idle') {
+    lines.push('', commandLink('/stop', '停止'));
   }
 
   return lines.join('\n');
