@@ -2112,9 +2112,21 @@ export class SessionManager {
     senderId: string,
     prompt: string,
     replyTarget: ReplyTarget,
-  ): Promise<{ sessionId: string; worktreeNotice?: string }> {
+  ): Promise<{
+    sessionId: string;
+    worktreeNotice?: string;
+    teamError?: string;
+    promptError?: string;
+  }> {
     const record = await this.getOrCreate(scope, peerId, senderId, replyTarget);
-    this.submitPrompt(record, prompt);
+    // 会话已经建好：提示词发不出去只说这一句，不能让回执报「没能开启会话」
+    let promptError: string | undefined;
+    try {
+      this.submitPrompt(record, prompt);
+    } catch (err) {
+      promptError = errorText(err);
+      this.logger.warn(`prompt with /new failed: sessionId=${record.sessionId} err=${promptError}`);
+    }
     const notice = record.worktreeNotice;
     if (notice !== undefined) delete record.worktreeNotice;
     this.logger.info(`prompt sent with /new: sessionId=${record.sessionId}`);
@@ -2124,6 +2136,7 @@ export class SessionManager {
       sessionId: record.sessionId,
       ...(notice === undefined ? {} : { worktreeNotice: notice }),
       ...(teamError === undefined ? {} : { teamError }),
+      ...(promptError === undefined ? {} : { promptError }),
     };
   }
 
@@ -2143,7 +2156,12 @@ export class SessionManager {
     peerId: string;
     senderId: string;
     replyTarget: ReplyTarget;
-  }): Promise<{ sessionId: string; worktreeNotice?: string }> {
+  }): Promise<{
+    sessionId: string;
+    worktreeNotice?: string;
+    teamError?: string;
+    promptError?: string;
+  }> {
     const key = this.sessionKey();
     const sessionId = SessionId(mintSessionId());
     const presetId = await this.resolvePersistedPreset(sessionId);
@@ -2180,7 +2198,14 @@ export class SessionManager {
     const attachCwd = this.headerCwd(created.agent) ?? directory;
     if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
-    this.submitPrompt(record, input.prompt);
+    // 会话已经建好：提示词发不出去只说这一句，回执照给短 id
+    let promptError: string | undefined;
+    try {
+      this.submitPrompt(record, input.prompt);
+    } catch (err) {
+      promptError = errorText(err);
+      this.logger.warn(`background prompt failed: sessionId=${sessionId} err=${promptError}`);
+    }
     this.logger.info(
       `background session started: sessionId=${sessionId} dir=${created.directory} worktree=${input.worktree}`,
     );
@@ -2194,6 +2219,7 @@ export class SessionManager {
       sessionId,
       ...(notice === undefined ? {} : { worktreeNotice: notice }),
       ...(teamError === undefined ? {} : { teamError }),
+      ...(promptError === undefined ? {} : { promptError }),
     };
   }
 

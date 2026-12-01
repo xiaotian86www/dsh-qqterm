@@ -264,6 +264,22 @@ describe('handleInbound：工作树', () => {
     await handleInbound(second, manager, logger, sendTextOf(second));
     expect(sent(second)).toHaveLength(0);
   });
+
+  it('团队模式没开成：补一句，也只发一次', async () => {
+    const { record } = makeRecord('session-a');
+    record.teamError = 'agentTeams 未启用';
+    const manager = managerOf([record]);
+    const first = makeCtx('一');
+
+    await handleInbound(first, manager, logger, sendTextOf(first));
+
+    expect(sent(first).some(([, text]) => text === '⚠️ 团队模式没开: agentTeams 未启用')).toBe(true);
+    expect(record.teamError).toBeUndefined();
+
+    const second = makeCtx('二');
+    await handleInbound(second, manager, logger, sendTextOf(second));
+    expect(sent(second)).toHaveLength(0);
+  });
 });
 
 describe('handleInbound：引用消息', () => {

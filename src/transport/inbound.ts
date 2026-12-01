@@ -103,6 +103,18 @@ export async function handleInbound(
     }
   }
 
+  // `/new --team` 的团队模式要到建会话时才真正开启：没开成时在这里补一句——
+  // 回执已经说过团队模式，失败不能悄无声息地落空
+  if (record.teamError !== undefined) {
+    const teamError = record.teamError;
+    delete record.teamError;
+    try {
+      await sendText(replyTarget, `⚠️ 团队模式没开: ${teamError}`);
+    } catch (sendErr) {
+      logger.warn(`team notice failed: ${errorMessage(sendErr)}`);
+    }
+  }
+
   // ── 构建 UserMessage → 交给宿主 ──
   // submitPrompt 统一决定排队还是插话（读宿主 ui-conversation.busyEnter），并记下
   // 消息 id 与落点。这里绝不能 await whenIdle()：concurrencyGuard 以 QQ 用户为键，
