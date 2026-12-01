@@ -4,6 +4,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { ChatScope, ReplyTarget } from '../types.ts';
 import type { EffortOption } from '../model/types.ts';
+import type { WorktreeReceiptFacts } from './worktree.ts';
 
 export type { EffortOption } from '../model/types.ts';
 
@@ -296,10 +297,10 @@ export interface SessionRecord {
   /**
    * 待发送的建树回执（只发一次）。
    *
-   * `/new --worktree` 建出树后交代分支、父分支与路径，没开成时说明原因；
+   * 建出树后交代会话落在哪个工作区、从哪拉出；没开成时说明就地开启的原因。
    * 入站发完即清，后续消息不重复。
    */
-  worktreeNotice?: string;
+  worktreeReceipt?: WorktreeReceiptFacts;
   /** `/new --team` 建成会话但团队模式没开成的原因（回执用，读后即删） */
   teamError?: string;
 }

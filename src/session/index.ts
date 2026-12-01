@@ -4,7 +4,8 @@
  * 管理聊天会话 → dsh Agent 的映射和生命周期。
  */
 export { SessionManager } from './session-manager.ts';
-export { WorktreeError, worktreeErrorText, worktreeReceipt } from './worktree.ts';
+export { WorktreeError, worktreeErrorText, worktreeReceipt, sessionOpenedHead } from './worktree.ts';
+export type { WorktreeReceiptFacts, WorktreeSkipReason } from './worktree.ts';
 export type {
   AgentSetup,
   AgentOptionsLike,

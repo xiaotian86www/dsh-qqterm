@@ -62,43 +62,55 @@ export function worktreeFailureText(err: unknown): string {
   return text.length > FAILURE_LIMIT ? `${text.slice(0, FAILURE_LIMIT)}…` : text;
 }
 
+/** 明确要求开树却没能开成的原因（会话照常就地开了，不是失败） */
+export type WorktreeSkipReason = 'not-repo' | 'read-only';
+
 /**
- * 建树回执（只发一次）：先说从哪拉出，再说会话开没开——工作树自己叫什么、放在哪，
- * 要细节去 `/status`。工作区、后台与团队由命令层的 worktreeReceipt 并进这一句。
+ * 建树事实：回执从它拼句，命令层与入站路径共用。
+ *
+ * 会话落在哪个工作区、是不是后台会话不算事实：同一棵树落在前台还是后台，
+ * 取决于用户怎么要的，由调用方补进 options。
+ */
+export type WorktreeReceiptFacts =
+  | { kind: 'tree'; baseCommit: string; parent?: string }
+  | { kind: 'skip'; reason: WorktreeSkipReason };
+
+/**
+ * 会话开启回执的首行：带工作区时并进首行，后台只写「后台会话」，短 id 留给
+ * `/sessions`。建树回执也用它做首行，再把「从哪拉出」括在句末。
+ *
+ * 团队模式不并进首行：开成了是用户自己要求的，没开成由调用方另起一行说。
+ */
+export function sessionOpenedHead(workspace: string | undefined, background?: boolean): string {
+  if (background === true) {
+    return workspace === undefined ? '✅ 已在后台开启会话' : `✅ 已在工作区 ${workspace} 开启后台会话`;
+  }
+  return workspace === undefined ? '✅ 已开启新会话' : `✅ 已在工作区 ${workspace} 开启新会话`;
+}
+
+/**
+ * 建树回执（只发一次）：先说会话落在哪个工作区，从哪拉出收在句末括号里——
+ * 工作树自己叫什么、放在哪，要细节去 `/status`。
  *
  * `parent` 是创建那一刻 chatDir 的分支名；detached HEAD 没有分支名，退回基点短号。
  * 读不到基点提交时走不到这里——那种情况会话根本不创建。
  */
-export function worktreeNotice(baseCommit: string, parent?: string): string {
-  return parent === undefined
-    ? `✅ 已从基点 \`${shortCommit(baseCommit)}\` 拉出新工作树，开启会话`
-    : `✅ 已从 \`${parent}\` 拉出新工作树，开启会话`;
-}
-
-/**
- * 命令层并出的建树回执：工作区、后台与团队模式都并进同一句。
- *
- * 工作区给命令层的标签（没有 registry 时是完整路径）：只说会话落在哪个工作区，
- * 树在本机哪里留给 `/status`；后台会话不再贴短 id，要找回它用 `/sessions`。
- * 团队模式收在行尾括号，与 `/new` 的其他回执同一个位置。
- */
 export function worktreeReceipt(
-  notice: string,
-  options: { workspace?: string; background?: boolean; team?: boolean } = {},
+  facts: WorktreeReceiptFacts,
+  options: { workspace?: string; background?: boolean } = {},
 ): string {
-  let head = options.workspace === undefined
-    ? notice
-    : notice.replace('，开启会话', `，在工作区 ${options.workspace} 开启会话`);
-  if (options.background === true) head = head.replace('开启会话', '开启后台会话');
-  if (options.team === true) head = `${head}（团队模式）`;
-  return head;
-}
-
-/** 明确要求开树却没能开成时的就地提示（会话照常开了，不是失败） */
-export function worktreeSkipNotice(reason: 'not-repo' | 'read-only'): string {
-  return reason === 'not-repo'
-    ? '⚠️ 当前目录不是 Git 仓库，本次就地开启会话'
-    : '⚠️ 沙箱已是只读，本次就地开启会话';
+  const background = options.background === true;
+  if (facts.kind === 'skip') {
+    const mode = background ? '后台会话' : '会话';
+    return facts.reason === 'not-repo'
+      ? `⚠️ 当前目录不是 Git 仓库，本次就地开启${mode}`
+      : `⚠️ 沙箱已是只读，本次就地开启${mode}`;
+  }
+  const head = sessionOpenedHead(options.workspace, background);
+  if (facts.parent === undefined) {
+    return `${head}（从基点 \`${shortCommit(facts.baseCommit)}\` 拉出新工作树）`;
+  }
+  return `${head}（从 \`${facts.parent}\` 拉出新工作树）`;
 }
 
 /**

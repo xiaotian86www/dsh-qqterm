@@ -251,14 +251,14 @@ describe('handleInbound：工作树', () => {
 
   it('新会话建了树：回执只发一次，之后不再重复', async () => {
     const { record } = makeRecord('session-a');
-    record.worktreeNotice = '✅ 已从 `main` 拉出新工作树，开启会话';
+    record.worktreeReceipt = { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' };
     const manager = managerOf([record]);
     const first = makeCtx('一');
 
     await handleInbound(first, manager, logger, sendTextOf(first));
 
-    expect(sent(first).some(([, text]) => text === '✅ 已从 `main` 拉出新工作树，开启会话')).toBe(true);
-    expect(record.worktreeNotice).toBeUndefined();
+    expect(sent(first).some(([, text]) => text === '✅ 已开启新会话（从 `main` 拉出新工作树）')).toBe(true);
+    expect(record.worktreeReceipt).toBeUndefined();
 
     const second = makeCtx('二');
     await handleInbound(second, manager, logger, sendTextOf(second));
