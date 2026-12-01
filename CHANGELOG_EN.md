@@ -26,6 +26,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- `/new` receipts now offer the relevant next-step links at the bottom: a foreground prompt or reference adds "状态" (status), plus "停止" (stop) once the prompt was actually sent; `--background` adds that session's "恢复" (resume), plus "停止" (stop) once the prompt was actually sent; a bare `/new` without a prompt adds no links.
 - The QQ command panel now follows the same grouped catalog: groups in catalog order, registration order inside a group, and unclassified commands last without a group name; the settings page's manual over-limit truncation also uses this order instead of plain registration order.
 - Every command now parses arguments with the same parser: the tokens are final and are never re-joined. After `--` a command receives the rest verbatim (`/run`'s command, `/new` prompt, `/to` body, `/sessions rename` title); there is no second mode; `/new`'s prompt and `/sessions rename`'s title take exactly one argument, with unquoted multiple words rejected as a malformed argument, and `/help` takes exactly one command name.
 - Commands that take one whole value (`/ls`, `/get`, `/rename`, `/model`, and so on) no longer strip quotes when only the first part is quoted: the quotes are removed only when the whole text is wrapped in one matching pair, and `"a" "b"` is kept as is.
