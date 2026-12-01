@@ -400,6 +400,13 @@ export interface WorkspaceSession {
   held: boolean;
   /** 已获取且 agent 正在生成（只在 held 时有意义） */
   running: boolean;
+  /**
+   * 已获取会话名下仍在跑（running / stopping）的后台任务数。
+   *
+   * 未获取、没有 jobs 服务或读取失败按 0；只有进程内 tasks 注册表知道任务是否
+   * 结束，列表不拿会话日志重放猜。
+   */
+  liveJobs: number;
   /** 是否带继承前缀（宿主 seeded fork 产生的会话） */
   isSeeded: boolean;
   /** 是否在宿主的归档集里（归档 = 从列表/侧栏隐藏，日志仍在，可取消归档） */
@@ -410,6 +417,22 @@ export interface WorkspaceSession {
   workspacePath?: string;
   /** 所属工作区目录是否已不存在（分组标题行补 ⚠️ 用） */
   workspaceMissing?: boolean;
+}
+
+/** 停止一个会话的生成与后台任务的结果（/stop） */
+export interface StopActivityOutcome {
+  /** 是否中止了正在生成的轮次 */
+  cancelled: boolean;
+  /** 已请求停止的后台任务数（宿主真正受理的数量） */
+  jobs: number;
+}
+
+/** 停止全部已获取会话的生成与后台任务的结果（/stop all） */
+export interface StopAllActivityOutcome {
+  /** 被中止生成的会话 id */
+  cancelled: string[];
+  /** 已请求停止的后台任务总数 */
+  jobs: number;
 }
 
 /** 切换会话结果 */

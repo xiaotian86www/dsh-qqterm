@@ -1202,6 +1202,141 @@ describe('restoreCurrentSession — 启动恢复上次会话', () => {
   });
 });
 
+describe('liveJobCount — 会话名下的后台任务', () => {
+  /** persistence 替身上补一个 jobs 服务：adapter 只从 ctx.get 软读 */
+  function jobsCtx(
+    stat: (id: string) => Promise<{ header?: { agentPreset?: string } } | undefined>,
+    jobs: unknown,
+  ): Context {
+    const base = persistenceCtx(stat);
+    const get = (base as unknown as { get: (name: string) => unknown }).get;
+    return { ...base, get: (name: string) => (name === 'jobs' ? jobs : get(name)) } as unknown as Context;
+  }
+
+  it('有会话：按当前会话 id 数它名下的任务', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const jobs = { list: vi.fn(() => [{ owner: 'session-current', status: 'running' }]) };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, jobsCtx(async () => ({ header: {} }), jobs));
+    await manager.restoreCurrentSession();
+
+    expect(manager.liveJobCount('c2c', PEER)).toBe(1);
+    expect(jobs.list).toHaveBeenCalledWith('session-current');
+  });
+
+  it('没有会话：按 0，不去查宿主', () => {
+    const jobs = { list: vi.fn() };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, jobsCtx(async () => undefined, jobs));
+
+    expect(manager.liveJobCount('c2c', PEER)).toBe(0);
+    expect(jobs.list).not.toHaveBeenCalled();
+  });
+});
+
+describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务', () => {
+  /** persistence 替身上补 jobs 服务；kill 请求按会话配置 */
+  function stopCtx(
+    jobs: unknown,
+    stat: (id: string) => Promise<{ header?: { agentPreset?: string } } | undefined> = async () => ({ header: {} }),
+  ): Context {
+    const base = persistenceCtx(stat);
+    const get = (base as unknown as { get: (name: string) => unknown }).get;
+    return { ...base, get: (name: string) => (name === 'jobs' ? jobs : get(name)) } as unknown as Context;
+  }
+
+  it('先 cancel 生成再 kill 任务，回执按受理数算', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const order: string[] = [];
+    const jobs = {
+      list: vi.fn((sessionId: string) => {
+        order.push('list');
+        return sessionId === 'session-current' ? [{ id: 'job-a', owner: 'session-current', status: 'running' }] : [];
+      }),
+      kill: vi.fn(() => {
+        order.push('kill');
+        return 'requested' as const;
+      }),
+    };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, stopCtx(jobs));
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    record.agent.status = 'running';
+    const cancel = record.agent.cancel as unknown as ReturnType<typeof vi.fn>;
+    cancel.mockImplementation(() => { order.push('cancel'); });
+
+    expect(manager.stopSessionActivity(record.sessionId)).toEqual({ cancelled: true, jobs: 1 });
+    expect(cancel).toHaveBeenCalledWith({ kind: 'user' });
+    expect(jobs.kill).toHaveBeenCalledWith('job-a', record.sessionId, '用户执行 /stop');
+    expect(order).toEqual(['cancel', 'list', 'kill']);
+  });
+
+  it('空闲会话也能停后台任务，回执 cancelled=false', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const jobs = {
+      list: vi.fn(() => [{ id: 'job-a', owner: 'session-current', status: 'running' }]),
+      kill: vi.fn(() => 'requested' as const),
+    };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, stopCtx(jobs));
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    expect(manager.stopSessionActivity(record.sessionId)).toEqual({ cancelled: false, jobs: 1 });
+    expect(record.agent.cancel).not.toHaveBeenCalled();
+  });
+
+  it('没有获取过的会话按没有处理，不去查宿主', () => {
+    const jobs = { list: vi.fn(), kill: vi.fn() };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, stopCtx(jobs));
+
+    expect(manager.stopSessionActivity('session-missing')).toEqual({ cancelled: false, jobs: 0 });
+    expect(jobs.list).not.toHaveBeenCalled();
+  });
+
+  it('没有 jobs 服务时只停生成，任务数为 0', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, absentCtx());
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    record.agent.status = 'running';
+
+    expect(manager.stopSessionActivity(record.sessionId)).toEqual({ cancelled: true, jobs: 0 });
+  });
+
+  it('stopAllActivity：只中止正在生成的会话，但所有已获取会话的后台任务都停', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const jobs = {
+      list: vi.fn((sessionId: string) => (sessionId === 'session-other'
+        ? [{ id: 'job-b', owner: 'session-other', status: 'running' }]
+        : [])),
+      kill: vi.fn(() => 'requested' as const),
+    };
+    const otherAgent = fakeAgent('session-other');
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    registry.get = vi.fn((id: string) => (id === 'session-other' ? otherAgent : undefined));
+    const manager = createManagerWithCtx(registry, stopCtx(jobs));
+    const current = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    current.agent.status = 'running';
+    const switched = await manager.switchSession('c2c', PEER, 'session-other', PEER, REPLY, { openOnly: true });
+    expect(switched.ok).toBe(true);
+
+    expect(manager.stopAllActivity()).toEqual({ cancelled: [current.sessionId], jobs: 1 });
+    expect(current.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
+    expect(otherAgent.cancel).not.toHaveBeenCalled();
+    expect(jobs.kill).toHaveBeenCalledWith('job-b', 'session-other', '用户执行 /stop');
+  });
+
+  it('stopAllActivity：没有已获取会话时两项都为空', () => {
+    const jobs = { list: vi.fn(), kill: vi.fn() };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, stopCtx(jobs));
+
+    expect(manager.stopAllActivity()).toEqual({ cancelled: [], jobs: 0 });
+    expect(jobs.list).not.toHaveBeenCalled();
+  });
+});
+
 describe('getTurnProgress — 生成中的现场', () => {
   /** 已获取会话的事件流由用例提供；resume 成功即进入 records */
   function progressManager(events: SessionEventLike[]) {

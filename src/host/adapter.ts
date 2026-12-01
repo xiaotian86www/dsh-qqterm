@@ -105,6 +105,22 @@ export interface HostAdapter {
    */
   sessionDirectory(session: unknown): string | undefined;
   /**
+   * 该会话名下仍在跑的后台任务数（宿主 `jobs` 服务）。
+   *
+   * 只数 `running` / `stopping`：任务结束只有进程内的注册表知道，会话日志里的
+   * 登记与结束事件分不出重放时的幽灵任务。未归属的任务不算任何会话的；服务缺失
+   * 或读取失败按 0（`/status` 状态行不补后缀，其余字段照常）。
+   */
+  liveJobCount(sessionId: string): number;
+  /**
+   * 请求停止该会话名下仍在跑的后台任务（`/stop`）。
+   *
+   * 只处理 owner 匹配且处于 running / stopping 的任务；宿主 `kill` 是同步
+   * first-wins，返回真正受理（requested）的数量。服务缺失或调用失败按 0，
+   * 绝不抛出。
+   */
+  killLiveJobs(sessionId: string): number;
+  /**
    * 工作树服务（只有 web / Desktop 的 forge 组合包提供）。
    *
    * 每次现读、不缓存：组合包的服务注册顺序不保证在插件 apply 之前。
@@ -289,6 +305,21 @@ export interface WorktreeServiceLike {
  */
 export interface TeamServiceLike {
   setEnabled(agent: unknown, enabled: boolean, signal?: AbortSignal): Promise<void>;
+}
+
+/**
+ * jobs 服务最小契约（对齐 dsh-jobs JobRegistry.list）。
+ *
+ * `list(caller)` 会连同未归属的任务一起返回，所以归属要在这里再判一次；
+ * `kill(id, caller)` 同步返回是否真正受理。只读视图，不读输出、不 attach 控制器。
+ */
+interface JobsRegistryLike {
+  list(caller?: string): ReadonlyArray<{
+    readonly id: string;
+    readonly owner?: string;
+    readonly status?: string;
+  }>;
+  kill(id: string, caller?: string, reason?: string): 'requested' | 'already-finished';
 }
 
 /** sandboxPolicy 服务最小契约：只读当前沙箱模式（`/status` 与只读判定用，不在这里发起执行） */
@@ -531,6 +562,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
   const capabilities = (): string[] => [
     'sessionEvents(snapshotEvents)',
     'sessionPersistence.stat',
+    ...(optionalService<JobsRegistryLike>(ctx, 'jobs') === undefined ? [] : ['jobs']),
     ...(registryNow() === undefined ? [] : ['workspaceRegistry']),
     ...(optionalService<WorktreeServiceLike>(ctx, 'worktrees') === undefined ? [] : ['worktrees']),
     ...(optionalService<TeamServiceLike>(ctx, 'agentTeams') === undefined ? [] : ['agentTeams']),
@@ -650,6 +682,37 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
       }
       const header = (session as { header?: { cwd?: unknown } } | null | undefined)?.header;
       return typeof header?.cwd === 'string' && header.cwd !== '' ? header.cwd : undefined;
+    },
+
+    liveJobCount(sessionId) {
+      const jobs = optionalService<JobsRegistryLike>(ctx, 'jobs');
+      if (jobs === undefined) return 0;
+      try {
+        // list(caller) 也带回未归属的任务，归属在这里再判一次
+        return jobs.list(sessionId).filter((job) =>
+          job.owner === sessionId && (job.status === 'running' || job.status === 'stopping')).length;
+      } catch (err) {
+        logger?.debug?.(`host adapter: jobs.list 失败: ${errorMessage(err)}`);
+        return 0;
+      }
+    },
+
+    killLiveJobs(sessionId) {
+      const jobs = optionalService<JobsRegistryLike>(ctx, 'jobs');
+      if (jobs === undefined) return 0;
+      try {
+        let stopped = 0;
+        for (const job of jobs.list(sessionId)) {
+          // list(caller) 也带回未归属的任务，归属在这里再判一次
+          if (job.owner !== sessionId) continue;
+          if (job.status !== 'running' && job.status !== 'stopping') continue;
+          if (jobs.kill(job.id, sessionId, '用户执行 /stop') === 'requested') stopped += 1;
+        }
+        return stopped;
+      } catch (err) {
+        logger?.debug?.(`host adapter: jobs.kill 失败: ${errorMessage(err)}`);
+        return 0;
+      }
     },
 
     worktrees() {

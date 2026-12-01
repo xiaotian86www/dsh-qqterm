@@ -1389,7 +1389,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect(manager.size).toBe(0);
   });
 
-  it('cancelAllRunning 中止所有 running 会话，清掉待答状态', async () => {
+  it('stopAllActivity 中止所有 running 会话，清掉待答状态', async () => {
     const { agent, registry } = liveRegistry();
     const ctx = createCtx({ sessions: [{ id: 'session-current', cwd: WORKSPACE() }] });
     const { manager } = createManager(ctx, registry);
@@ -1403,23 +1403,24 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
       cancelPending,
     } as unknown as NonNullable<typeof manager.questionChannel>;
 
-    const cancelled = manager.cancelAllRunning();
+    const outcome = manager.stopAllActivity();
 
-    expect([...cancelled].sort()).toEqual([TARGET, current.sessionId].sort());
+    expect([...outcome.cancelled].sort()).toEqual([TARGET, current.sessionId].sort());
+    expect(outcome.jobs).toBe(0);
     expect(agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
     expect(current.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
     expect(cancelPending).toHaveBeenCalledWith(TARGET);
     expect(cancelPending).toHaveBeenCalledWith(current.sessionId);
   });
 
-  it('cancelAllRunning 不碰 idle 会话', async () => {
+  it('stopAllActivity 不碰 idle 会话', async () => {
     const { agent, registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
     const { manager } = createManager(ctx, registry);
     await manager.sendTo('c2c', PEER, PEER, TARGET, 'hi', REPLY);
     Object.assign(agent, { status: 'idle' });
 
-    expect(manager.cancelAllRunning()).toEqual([]);
+    expect(manager.stopAllActivity()).toEqual({ cancelled: [], jobs: 0 });
     expect(agent.cancel).not.toHaveBeenCalled();
   });
 

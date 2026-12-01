@@ -91,6 +91,8 @@ import type {
   RemoveQueuedOutcome,
   RetryPromptOutcome,
   WorktreeInfo,
+  StopActivityOutcome,
+  StopAllActivityOutcome,
 } from './types.ts';
 import { errorMessage } from '../shared/utils.ts';
 
@@ -1095,20 +1097,37 @@ export class SessionManager {
   }
 
   /**
-   * 中止所有正在生成的已获取会话（`/stop all`）。
+   * 停止一个已获取会话的生成与后台任务（`/stop <id>` 与无参 `/stop`）。
    *
-   * QQ 侧只有一个聊天，已获取会话本来就都回同一个聊天，所以不再按 peer
-   * 过滤。返回被中止的会话 id；没有正在生成的会话时返回空数组。
+   * 先 cancel 生成再 kill 任务：反过来任务结束可能先把已中止的轮次推进一步。
+   * 只处理已获取会话；不在集合里按没有处理，绝不偷偷拉起会话。
    */
-  cancelAllRunning(): string[] {
+  stopSessionActivity(sessionId: string): StopActivityOutcome {
+    const record = this.findBySessionId(sessionId);
+    if (record === undefined) return { cancelled: false, jobs: 0 };
+    const cancelled = record.agent.status === 'running';
+    if (cancelled) record.agent.cancel({ kind: 'user' });
+    return { cancelled, jobs: this.host.killLiveJobs(sessionId) };
+  }
+
+  /**
+   * 停止全部已获取会话的生成与后台任务（`/stop all`）。
+   *
+   * 与 cancelAllRunning 的区别：空闲但名下有后台任务的会话也要处理，不能只
+   * 遍历正在生成的记录。任务结束的回执由宿主 jobs 注册表给，这里只数受理数。
+   */
+  stopAllActivity(): StopAllActivityOutcome {
     const cancelled: string[] = [];
+    let jobs = 0;
     for (const record of [...this.records.values()]) {
-      if (record.agent.status !== 'running') continue;
-      record.agent.cancel({ kind: 'user' });
-      this.cancelPendingFor(record.sessionId);
-      cancelled.push(record.sessionId);
+      if (record.agent.status === 'running') {
+        record.agent.cancel({ kind: 'user' });
+        this.cancelPendingFor(record.sessionId);
+        cancelled.push(record.sessionId);
+      }
+      jobs += this.host.killLiveJobs(record.sessionId);
     }
-    return cancelled;
+    return { cancelled, jobs };
   }
 
   /** 当前聊天接的会话记录；没有获取过（或已被外部关掉）返回 undefined */
@@ -1129,6 +1148,17 @@ export class SessionManager {
       preset: record?.agentPreset,
       messageCount: this.countMessages(record),
     };
+  }
+
+  /**
+   * 当前会话名下仍在跑的后台任务数（`/status` 用）。
+   *
+   * 宿主 jobs 注册表是唯一事实源：任务是否结束只有进程内知道。没有会话或没有
+   * jobs 服务时按 0，`/status` 状态行不补后缀、不解释。
+   */
+  liveJobCount(scope: ChatScope, peerId: string): number {
+    const record = this.getSessionRecord(scope, peerId);
+    return record === undefined ? 0 : this.host.liveJobCount(record.sessionId);
   }
 
   getTokenUsage(scope: ChatScope, peerId: string): TokenUsageStats {
@@ -2293,6 +2323,7 @@ export class SessionManager {
         live: session.live,
         held: record !== undefined,
         running: record?.agent.status === 'running',
+        liveJobs: record === undefined ? 0 : this.host.liveJobCount(session.id),
         isSeeded: session.isSeeded,
         archived: archived.has(session.id),
         ...(titles.has(session.id) ? { title: titles.get(session.id) } : {}),
@@ -2373,6 +2404,7 @@ export class SessionManager {
         live: true,
         held: true,
         running: record.agent.status === 'running',
+        liveJobs: this.host.liveJobCount(record.sessionId),
         isSeeded: info?.isSeeded ?? false,
         archived: false,
         ...(workspaceTitle !== undefined ? { workspace: workspaceTitle } : {}),
@@ -2401,6 +2433,7 @@ export class SessionManager {
         live: false,
         held: false,
         running: false,
+        liveJobs: 0,
         isSeeded: info?.isSeeded ?? false,
         archived: false,
         ...(workspaceTitle !== undefined ? { workspace: workspaceTitle } : {}),
@@ -2587,6 +2620,7 @@ export class SessionManager {
         live: session.live,
         held: record !== undefined,
         running: record?.agent.status === 'running',
+        liveJobs: record === undefined ? 0 : this.host.liveJobCount(session.id),
         isSeeded: session.isSeeded,
         archived: archived.has(session.id),
         workspace,

@@ -47,7 +47,7 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 
 ### Quick actions: tapping fills in the command
 
-- Every `/sessions` row ends with its actions: Reply / Stop (only while generating) / Archive; every archived row offers Unarchive; a workspace group header taps into `/new --dir <path> -- `, with the prompt added after `--`.
+- Every `/sessions` row ends with its actions: Reply / Stop (while generating or holding background jobs) / Archive; every archived row offers Unarchive; a workspace group header taps into `/new --dir <path> -- `, with the prompt added after `--`.
 - Every reply, question, approval, and failure card from a non-current session ends with Reply and Resume; Stop is added while it generates, Archive when the deployment can archive.
 - A tap fills the smallest command (`/to #a1b2c3d4 -- `, `/stop #a1b2c3d4`, `/sessions archive #a1b2c3d4`) into the input box and **never executes it for you**: a stray tap changes nothing, and `/to` and the workspace header end with `--` and a space so the cursor lands at the start of the message body or prompt: whatever follows `--` is used verbatim, and words with spaces or a leading `-` need no quoting.
 - Tapping and typing take the same command path, so authorization, copy, and logs exist once; the equivalent command is always visible next to the action.
@@ -66,7 +66,7 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 | `/sessions resume <id>` | The current pointer (and reattaches history) | Other sessions |
 | `/new` | Clears the current pointer; the next message opens a new session | The old session keeps running |
 | `/new --background` | Opens a background session and sends the prompt now | The current pointer and workspace |
-| `/stop [<id>\|all]` | Aborts generation and discards that session's queued messages | The pointer |
+| `/stop [<id>\|all]` | Aborts generation, stops background jobs, and discards that session's queued messages | The pointer |
 | `/clear` / `/clear all` | Stops the current session (`all`: every session) and clears the pointer (`all` also empties the acquired set) | Session logs |
 | `/sessions archive` | The host's archive state | Session records |
 
@@ -84,7 +84,7 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 
 - Queueing only happens inside one session: messages to the same session run in arrival order and different sessions never block each other.
 - While a session generates, where a new prompt lands follows the host's `ui-conversation.busyEnter`: by default it queues after the current turn (receipt `✅ Queued`, with a `/steer` action); when the host is set to steer, it is consumed at the next step (receipt `✅ Steered`).
-- `/steer` changes only one queued message's placement without aborting the turn; `/stop` aborts and discards queued messages.
+- `/steer` changes only one queued message's placement without aborting the turn; `/stop` aborts generation, stops background jobs, and discards queued messages.
 
 ### Common forms
 
@@ -327,8 +327,8 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 | `/preset` | View or switch the current agent preset (only affects new sessions) |
 | `/permission` | View or switch the current session's permission preset (bound user only) |
 | `/cost` | View the current session's token usage |
-| `/status` | View session status: session, state, workspace, worktree, model (with reasoning effort), preset, permission, context |
-| `/stop` | Abort the current generation; `/stop <id>` stops a given acquired session; `/stop all` stops everything; queued messages are discarded |
+| `/status` | View session status: session, state (generating / waiting for background jobs / idle), workspace, worktree, model (with reasoning effort), preset, permission, context |
+| `/stop` | Abort the current generation and stop its background jobs; `/stop <id>` stops a given acquired session; `/stop all` stops everything; queued messages are discarded |
 | `/steer` | Change a queued prompt to steering (takes effect at the next step); no argument uses the latest queued message in the current session, `<id>` names an acquired session, `<id> <message-id>` picks one message |
 | `/retry` | Resend the current session's previous user message |
 | `/help` | Show all commands; `/help <command>` shows arguments and usage |
@@ -438,6 +438,7 @@ Resolution order: acquired record → in-process live agent → persisted restor
 | `workspaceRegistry` | `/sessions` still groups by directory, but headers show only paths and there is no `📌` / archive entry; archive subcommands are unknown; `/new --dir` accepts absolute paths only |
 | `worktrees` | `/new --worktree` is treated as an unknown argument; the session is created in place |
 | `sessionController` | `/sessions` sorting degrades to creation time |
+| `jobs` | `/sessions` shows no `⏳`; `/status` shows only idle / generating; `/stop` stops generation only |
 
 - **One current session + many acquired sessions** — any QQ window continues the same current session; sessions obtained through `/sessions resume` and `/to` stay alive and post their output back to QQ.
 - **Thin layer** — model, preset, reasoning effort, permission, compaction, and workspace are forwarded to the host; the plugin keeps only the channel-specific layer: inbound parsing, splitting, attachments, reply targets, binding, multi-session addressing, and copy rendering.

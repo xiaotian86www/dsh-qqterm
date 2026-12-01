@@ -38,6 +38,7 @@ function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
     live: false,
     held: false,
     running: false,
+    liveJobs: 0,
     isSeeded: false,
     archived: false,
     ...over,
@@ -256,6 +257,44 @@ describe('/sessions 持有视图', () => {
     expect(lineOf('#eeee3333')).toContain('text="/sessions archive #eeee3333"');
     // 空闲会话没有可停的东西，不给停止入口
     expect(lineOf('#eeee3333')).not.toContain('show="停止"');
+  });
+
+  it('空闲但名下有后台任务的会话标 ⏳，并给停止入口', async () => {
+    const manager = makeManager({
+      listHeldSessions: vi.fn(async () => [
+        entry({
+          id: 'session-aaaa1111',
+          current: true,
+          held: true,
+          live: true,
+          running: false,
+          liveJobs: 2,
+          title: '等任务',
+          workspace: 'repo',
+          workspacePath: '/repo',
+        }),
+        entry({
+          id: 'session-bbbb2222',
+          held: true,
+          live: true,
+          running: false,
+          liveJobs: 1,
+          title: '也在等',
+          workspace: 'repo',
+          workspacePath: '/repo',
+        }),
+      ]),
+      currentSessionId: vi.fn(() => 'session-aaaa1111'),
+    });
+
+    const text = await run(manager, '');
+    const lineOf = (id: string): string => text.split('\n').find((line) => line.includes(id)) ?? '';
+
+    expect(lineOf('#aaaa1111')).toContain('show="⏳ #aaaa1111 · 等任务 · ');
+    expect(lineOf('#aaaa1111')).toContain('text="/stop #aaaa1111" show="停止"');
+    expect(lineOf('#bbbb2222')).toContain('show="⏳ #bbbb2222 · 也在等 · ');
+    expect(lineOf('#bbbb2222')).toContain('text="/stop #bbbb2222" show="停止"');
+    expect(text).not.toContain('⚡');
   });
 
   it('当前不在持有列表时单独补一行', async () => {
