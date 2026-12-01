@@ -13,7 +13,9 @@ import type { SessionConfirmAction } from '../features/session-confirm.ts';
 import { WorktreeError, worktreeErrorText, worktreeReceipt, type ChangeWorkspaceOutcome } from '../session/index.ts';
 import { buildPromptBody } from '../transport/prompt-body.ts';
 import { takeQuote } from './quote.ts';
-import { getScopePeer, shortSessionId } from '../shared/index.ts';
+import { getScopePeer, sendMarkdownChunked, shortSessionId } from '../shared/index.ts';
+import { commandLink } from '../shared/inline.ts';
+import { sessionResumeLink, sessionStopLink } from '../transport/session-source.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 /**
@@ -85,6 +87,27 @@ function withTeamFailure(head: string, teamError: string | undefined): string {
  */
 function withPromptFailure(head: string, promptError: string | undefined): string {
   return promptError === undefined ? head : `${head}\n⚠️ 提示词没能发出: ${promptError}`;
+}
+
+/*
+ * 回执底部的可点入口。带标签的文本必须走 markdown 通道（sendMarkdownChunked）：
+ * handler 返回字符串时 SDK 按纯文本发出，`<qqbot-cmd-input>` 会原样露出来。
+ */
+
+/** 前台回执：新会话已经接上，给状态；提示词确实发出、正在生成时再加停止 */
+function foregroundNewLinks(generating: boolean): string {
+  return [
+    commandLink('/status', '状态'),
+    ...(generating ? [commandLink('/stop', '停止')] : []),
+  ].join(' · ');
+}
+
+/** 后台回执：会话不切走当前指针，只给恢复或单独停止它；/status 看的是当前会话，不给 */
+function backgroundNewLinks(sessionId: string, generating: boolean): string {
+  return [
+    sessionResumeLink(sessionId),
+    ...(generating ? [sessionStopLink(sessionId)] : []),
+  ].join(' · ');
 }
 
 /**
@@ -281,7 +304,10 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
               backgroundShort: short,
               team: teamOn,
             });
-        return withPromptFailure(withTeamFailure(head, started.teamError), started.promptError);
+        const receipt = withPromptFailure(withTeamFailure(head, started.teamError), started.promptError);
+        const links = backgroundNewLinks(started.sessionId, started.promptError === undefined);
+        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
+        return { kind: 'noop' as const };
       }
 
       // 先解析目标再动会话：路径写错不该把当前会话弄丢
@@ -336,7 +362,10 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
               ...(workspaceLabel === undefined ? {} : { workspace: workspaceLabel }),
               team: teamOn,
             });
-        return withPromptFailure(withTeamFailure(head, started.teamError), started.promptError);
+        const receipt = withPromptFailure(withTeamFailure(head, started.teamError), started.promptError);
+        const links = foregroundNewLinks(started.promptError === undefined);
+        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
+        return { kind: 'noop' as const };
       }
 
       // 这里只报会话与落点：分支和路径要等树建好，由建树回执交代
