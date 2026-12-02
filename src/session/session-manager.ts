@@ -27,9 +27,8 @@ import {
   WORKTREE_TIMEOUT_MS,
   WorktreeError,
   worktreeFailureText,
-  worktreeNotice,
-  worktreeSkipNotice,
   worktreeSourceRoot,
+  type WorktreeReceiptFacts,
 } from './worktree.ts';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import type { Context } from '@deepseek-ai/cordis';
@@ -1621,9 +1620,13 @@ export class SessionManager {
     };
 
     if (worktree !== undefined) {
-      record.worktreeNotice = worktreeNotice(worktree.tree.baseCommit, worktree.parent);
+      record.worktreeReceipt = {
+        kind: 'tree',
+        baseCommit: worktree.tree.baseCommit,
+        ...(worktree.parent === undefined ? {} : { parent: worktree.parent }),
+      };
     } else if (worktreeSkipped !== undefined) {
-      record.worktreeNotice = worktreeSkipNotice(worktreeSkipped);
+      record.worktreeReceipt = { kind: 'skip', reason: worktreeSkipped };
     }
     if (teamError !== undefined) record.teamError = teamError;
 
@@ -2144,7 +2147,7 @@ export class SessionManager {
     replyTarget: ReplyTarget,
   ): Promise<{
     sessionId: string;
-    worktreeNotice?: string;
+    worktreeReceipt?: WorktreeReceiptFacts;
     teamError?: string;
     promptError?: string;
   }> {
@@ -2157,14 +2160,14 @@ export class SessionManager {
       promptError = errorText(err);
       this.logger.warn(`prompt with /new failed: sessionId=${record.sessionId} err=${promptError}`);
     }
-    const notice = record.worktreeNotice;
-    if (notice !== undefined) delete record.worktreeNotice;
+    const receipt = record.worktreeReceipt;
+    if (receipt !== undefined) delete record.worktreeReceipt;
     this.logger.info(`prompt sent with /new: sessionId=${record.sessionId}`);
     const teamError = record.teamError;
     if (teamError !== undefined) delete record.teamError;
     return {
       sessionId: record.sessionId,
-      ...(notice === undefined ? {} : { worktreeNotice: notice }),
+      ...(receipt === undefined ? {} : { worktreeReceipt: receipt }),
       ...(teamError === undefined ? {} : { teamError }),
       ...(promptError === undefined ? {} : { promptError }),
     };
@@ -2188,7 +2191,7 @@ export class SessionManager {
     replyTarget: ReplyTarget;
   }): Promise<{
     sessionId: string;
-    worktreeNotice?: string;
+    worktreeReceipt?: WorktreeReceiptFacts;
     teamError?: string;
     promptError?: string;
   }> {
@@ -2240,14 +2243,18 @@ export class SessionManager {
       `background session started: sessionId=${sessionId} dir=${created.directory} worktree=${input.worktree}`,
     );
 
-    const notice = created.worktree !== undefined
-      ? worktreeNotice(created.worktree.tree.baseCommit, created.worktree.parent)
+    const receipt: WorktreeReceiptFacts | undefined = created.worktree !== undefined
+      ? {
+          kind: 'tree',
+          baseCommit: created.worktree.tree.baseCommit,
+          ...(created.worktree.parent === undefined ? {} : { parent: created.worktree.parent }),
+        }
       : created.worktreeSkipped === undefined
         ? undefined
-        : worktreeSkipNotice(created.worktreeSkipped);
+        : { kind: 'skip', reason: created.worktreeSkipped };
     return {
       sessionId,
-      ...(notice === undefined ? {} : { worktreeNotice: notice }),
+      ...(receipt === undefined ? {} : { worktreeReceipt: receipt }),
       ...(teamError === undefined ? {} : { teamError }),
       ...(promptError === undefined ? {} : { promptError }),
     };

@@ -433,12 +433,12 @@ describe('/new --dir', () => {
 });
 
 describe('/new --team', () => {
-  it('--team 交出意图，回执标团队模式', async () => {
+  it('--team 交出意图，回执不再标团队模式', async () => {
     const manager = makeManager();
 
     const text = await run(manager, '--team');
 
-    expect(text).toBe('✅ 已开启新会话（团队模式）');
+    expect(text).toBe('✅ 已开启新会话');
     expect(manager.armTeam).toHaveBeenCalledTimes(1);
     expect(manager.armWorktree).not.toHaveBeenCalled();
     expect(manager.remove).toHaveBeenCalledWith();
@@ -447,14 +447,14 @@ describe('/new --team', () => {
   it('-t 是 --team 的别名', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '-t')).toBe('✅ 已开启新会话（团队模式）');
+    expect(await run(manager, '-t')).toBe('✅ 已开启新会话');
     expect(manager.armTeam).toHaveBeenCalledTimes(1);
   });
 
-  it('带提示词也标团队模式', async () => {
+  it('带提示词：回执只说会话已开启', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '--team 修一下')).toBe(`✅ 已开启新会话（团队模式）\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(await run(manager, '--team 修一下')).toBe(`✅ 已开启新会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
     expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '修一下', { scope: 'c2c', targetId: 'user1' });
   });
 
@@ -521,17 +521,16 @@ describe('/new <提示词>', () => {
     expect(text).toBe(`✅ 已在工作区 repo 开启新会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
   });
 
-  it('--worktree 与提示词同时给：建树回执代替「已开启」首行', async () => {
+  it('--worktree 与提示词同时给：建树回执就是首行', async () => {
     const manager = {
       ...makeManager(),
-      promptNewSession: vi.fn(async () => ({ sessionId: 's2', worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话' })),
+      promptNewSession: vi.fn(async () => ({ sessionId: 's2', worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' }, })),
     };
 
     const text = await run(manager, '--worktree 查一下为什么启动慢');
 
     expect(manager.armWorktree).toHaveBeenCalledTimes(1);
-    expect(text).toBe(`✅ 已从 \`main\` 拉出新工作树，在工作区 repo 开启会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
-    expect(text).not.toContain('已开启新会话');
+    expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${STATUS_LINK} · ${STOP_LINK}`);
   });
 
   it('--dir 与 --worktree 同给：工作区融进同一句，不再单说路径', async () => {
@@ -539,13 +538,13 @@ describe('/new <提示词>', () => {
       ...makeManager(),
       promptNewSession: vi.fn(async () => ({
         sessionId: 's2',
-        worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话',
+        worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' },
       })),
     };
 
     const text = await run(manager, '--dir repo --worktree 查一下');
 
-    expect(text).toBe(`✅ 已从 \`main\` 拉出新工作树，在工作区 repo 开启会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${STATUS_LINK} · ${STOP_LINK}`);
   });
 
   it('建树回执与团队失败并存：首行不写团队模式，另起一行交代失败', async () => {
@@ -553,7 +552,7 @@ describe('/new <提示词>', () => {
       ...makeManager(),
       promptNewSession: vi.fn(async () => ({
         sessionId: 's2',
-        worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话',
+        worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' },
         teamError: 'flush failed',
       })),
     };
@@ -561,7 +560,7 @@ describe('/new <提示词>', () => {
     const text = await run(manager, '--worktree --team 查一下');
 
     expect(text).toBe(
-      `✅ 已从 \`main\` 拉出新工作树，在工作区 repo 开启会话\n`
+      `✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n`
       + `⚠️ 团队模式没开: flush failed\n\n${STATUS_LINK} · ${STOP_LINK}`,
     );
   });
@@ -781,14 +780,14 @@ describe('/new --background', () => {
     expect(text).not.toContain('/status');
   });
 
-  it('--team 在后台也开团队，且不放意图', async () => {
+  it('--team 在后台也开团队，回执不提团队模式', async () => {
     const manager = makeManager();
 
     const text = await run(manager, '-bt 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ team: true }));
     expect(manager.armTeam).not.toHaveBeenCalled();
-    expect(text).toBe('✅ 已在后台开启会话（团队模式）\n\n' + BACKGROUND_LINKS);
+    expect(text).toBe('✅ 已在后台开启会话\n\n' + BACKGROUND_LINKS);
   });
 
   it('--dir 指定目录时在那一处开会话，工作区并进首行', async () => {
@@ -805,7 +804,7 @@ describe('/new --background', () => {
       ...makeManager(),
       startBackgroundSession: vi.fn(async () => ({
         sessionId: 'session-abcdef123',
-        worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话',
+        worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' },
       })),
     };
 
@@ -813,7 +812,7 @@ describe('/new --background', () => {
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ worktree: true }));
     // 后台会话靠 `/sessions` 找；没有 --dir 时工作区取当前会话的
-    expect(text).toBe(`✅ 已从 \`main\` 拉出新工作树，在工作区 repo 开启后台会话\n\n` + BACKGROUND_LINKS);
+    expect(text).toBe(`✅ 已在工作区 repo 开启后台会话（从 \`main\` 拉出新工作树）\n\n` + BACKGROUND_LINKS);
     expect(text).not.toContain('/status');
   });
 
@@ -822,13 +821,13 @@ describe('/new --background', () => {
       ...makeManager(),
       startBackgroundSession: vi.fn(async () => ({
         sessionId: 'session-abcdef123',
-        worktreeNotice: '✅ 已从 `main` 拉出新工作树，开启会话',
+        worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' },
       })),
     };
 
     const text = await run(manager, '--background --dir repo --worktree 查一下');
 
-    expect(text).toBe(`✅ 已从 \`main\` 拉出新工作树，在工作区 repo 开启后台会话\n\n` + BACKGROUND_LINKS);
+    expect(text).toBe(`✅ 已在工作区 repo 开启后台会话（从 \`main\` 拉出新工作树）\n\n` + BACKGROUND_LINKS);
   });
 
   it('提示词没发出去时后台会话照常回执，另起一行说明', async () => {
