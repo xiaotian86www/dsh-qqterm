@@ -98,6 +98,17 @@ describe('host adapter', () => {
     expect((await failing.listSessions())[0]).toMatchObject({ updatedAt: 100, blank: false });
   });
 
+  it('listSessions：sessionController 在 apply 之后才注册时也用上活跃时间（使用点现查）', async () => {
+    const services: Record<string, unknown> = {
+      sessionQuery: { listSessions: async () => [{ header: { id: 'a', cwd: '/w', createdAt: 100 }, live: false }] },
+    };
+    const adapter = createHostAdapter(makeCtx(services));
+
+    services.sessionController = { list: async () => ({ items: [{ sessionId: 'a', updatedAt: 900 }] }) };
+
+    expect((await adapter.listSessions())[0]).toMatchObject({ updatedAt: 900 });
+  });
+
   it('listSessions：sessionController 未注入（属性访问即抛）时同样回退', async () => {
     const ctx = makeCtx({
       sessionQuery: { listSessions: async () => [{ header: { id: 'a', cwd: '/w', createdAt: 100 }, live: false }] },

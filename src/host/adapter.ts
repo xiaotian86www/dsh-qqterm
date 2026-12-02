@@ -548,7 +548,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
   };
   const persistence = host.sessionPersistence;
   const query = host.sessionQuery;
-  const controller = optionalSessionController(ctx);
   const titleService = host.sessionTitle;
   /**
    * 每次现读，不在构造期定死：组合包注册服务与插件 apply 是并发的。
@@ -796,7 +795,9 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
       try {
         const [records, meta] = await Promise.all([
           query.listSessions(),
-          sessionListMeta(controller, logger),
+          // 使用点现查（与 registryNow 同理）：组合包注册服务与插件 apply 并发，
+          // 构造期取值会把「此刻没有」固化成「永远没有」，列表就永远按创建时间排
+          sessionListMeta(optionalSessionController(ctx), logger),
         ]);
         return records
           .map((record) => hostSessionFrom(record))
