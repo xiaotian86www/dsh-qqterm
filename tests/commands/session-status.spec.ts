@@ -208,7 +208,7 @@ describe('/status（有会话）', () => {
 
   it('空闲但后台任务还在跑时显示等待任务，不再写「空闲」', async () => {
     const text = await run(makeManager({ agentStatus: 'idle', liveJobs: 2 }));
-    expect(text).toContain('**状态**: ⏳ 等待后台任务结束（2 个）');
+    expect(text).toContain('**状态**: ⏳ 等待 2 个后台任务结束');
     expect(text).not.toContain('**状态**: 空闲');
     expect(text).not.toContain('**后台任务**:');
     expect(text).toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
