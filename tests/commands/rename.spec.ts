@@ -77,21 +77,21 @@ describe('/rename（不带参数）', () => {
     expect(manager.renameCurrentSession).not.toHaveBeenCalled();
   });
 
-  it('当前没有会话时只说明状态', async () => {
+  it('新会话还没有标题时只说明状态', async () => {
     const manager = makeManager({
       currentSessionId: vi.fn(() => undefined),
       hasCurrentSession: vi.fn(() => false),
     });
 
     const text = await run(manager);
-    expect(text).toBe('⚠️ 当前没有会话');
+    expect(text).toBe('⚠️ 新会话还没有标题');
     expect(manager.renameCurrentSession).not.toHaveBeenCalled();
   });
 
-  it('指针还在但会话没打开时同样只说明状态', async () => {
+  it('指针还在但没有记录时按新会话说明状态', async () => {
     const manager = makeManager({ hasCurrentSession: vi.fn(() => false) });
 
-    expect(await run(manager)).toContain('当前没有会话');
+    expect(await run(manager)).toBe('⚠️ 新会话还没有标题');
   });
 
   it('只有空白字符时按不带参数处理（不会把空标题写进日志）', async () => {
@@ -118,12 +118,23 @@ describe('/rename <新标题>', () => {
     expect(manager.renameCurrentSession).toHaveBeenCalledWith('修登录 2');
   });
 
-  it('当前没有会话时只说明状态', async () => {
+  it('新会话还不能改名时只说明状态', async () => {
     const manager = makeManager({
+      currentSessionId: vi.fn(() => undefined),
+      hasCurrentSession: vi.fn(() => false),
       renameCurrentSession: vi.fn(() => ({ ok: false as const, reason: 'no-session' as const })),
     });
 
-    expect(await run(manager, '新名字')).toBe('⚠️ 当前没有会话');
+    expect(await run(manager, '新名字')).toBe('⚠️ 新会话还不能改名');
+  });
+
+  it('带标题时指针还在但没有记录也按新会话说明', async () => {
+    const manager = makeManager({
+      hasCurrentSession: vi.fn(() => false),
+      renameCurrentSession: vi.fn(() => ({ ok: false as const, reason: 'no-session' as const })),
+    });
+
+    expect(await run(manager, '新名字')).toBe('⚠️ 新会话还不能改名');
   });
 
   it('标题为空时明确拒绝', async () => {

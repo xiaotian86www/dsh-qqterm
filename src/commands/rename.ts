@@ -3,7 +3,7 @@
  *
  * 标题走宿主的 `sessionTitle.rename`：作为显式用户修订写进 `session/title`
  * 事件，并固定该标题，后续不再被自动标题覆盖。宿主的标题服务只接受存活的
- * session，所以当前会话还没打开时只如实拒绝，不在改名里偷偷拉起会话。
+ * session，所以当前没有可改名的会话时只如实拒绝，不在改名里偷偷拉起会话。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
@@ -23,8 +23,9 @@ function displayTitle(raw: string | undefined): string {
   return chars.length > TITLE_MAX ? `${chars.slice(0, TITLE_MAX).join('')}…` : cleaned;
 }
 
-/** 当前没有可改名的会话时的统一提示 */
-const NO_SESSION = '⚠️ 当前没有会话';
+/** 当前没有可改名的会话时的提示 */
+const NEW_SESSION_TITLE = '⚠️ 新会话还没有标题';
+const NEW_SESSION_RENAME = '⚠️ 新会话还不能改名';
 
 export function renameCommand({ manager }: CommandDeps): SlashCommand {
   return {
@@ -44,7 +45,9 @@ export function renameCommand({ manager }: CommandDeps): SlashCommand {
 
       // 不带参数 = 看一下现在叫什么，顺带给出下一步
       if (raw === '') {
-        if (!manager.hasCurrentSession() || currentId === undefined) return NO_SESSION;
+        if (!manager.hasCurrentSession() || currentId === undefined) {
+          return NEW_SESSION_TITLE;
+        }
         const title = displayTitle(manager.sessionTitle(currentId));
         return `🗂 当前会话名: 「${title}」\n改名用 /rename <新标题>`;
       }
@@ -54,7 +57,7 @@ export function renameCommand({ manager }: CommandDeps): SlashCommand {
 
       switch (outcome.reason) {
         case 'no-session':
-          return NO_SESSION;
+          return NEW_SESSION_RENAME;
         case 'invalid':
           return '⚠️ 新标题不能为空';
         case 'not-live':

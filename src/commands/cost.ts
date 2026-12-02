@@ -10,6 +10,9 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { getScopePeer, num, sendMarkdownChunked } from '../shared/index.ts';
 
+/** 新会话与零调用是同一件事：都还没有模型调用 */
+const NO_USAGE = '⚠️ 本会话还没有模型调用';
+
 export function costCommand({ manager, config }: CommandDeps): SlashCommand {
   return {
     name: 'cost',
@@ -18,16 +21,12 @@ export function costCommand({ manager, config }: CommandDeps): SlashCommand {
     handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);
 
-      if (!manager.getSessionRecord(scope, peerId)) {
-        return '⚠️ 当前没有会话';
-      }
+      if (!manager.getSessionRecord(scope, peerId)) return NO_USAGE;
 
       const stats = manager.getTokenUsage(scope, peerId);
       const total = stats.input + stats.output;
 
-      if (total === 0) {
-        return '⚠️ 本会话还没有模型调用';
-      }
+      if (total === 0) return NO_USAGE;
 
       const lines: string[] = ['### 💰 Token 消耗', ''];
       lines.push('**累计**');
