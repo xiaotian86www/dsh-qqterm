@@ -152,12 +152,12 @@ describe('/stop <id>', () => {
       .toBe('⚠️ 没有进行中的生成或后台任务 · #04de1556');
   });
 
-  it('找不到目标时给原因与下一步，不停止任何会话', async () => {
+  it('找不到目标时只回答原因，不停止任何会话', async () => {
     const { value } = record('running', { sessionId: OTHER });
     const manager = makeManager({ acquired: [value] });
 
     expect(await run(manager, 'deadbeef'))
-      .toBe('⚠️ 没有匹配的会话: deadbeef · 用 /sessions 查看会话');
+      .toBe('⚠️ 没有匹配的会话: deadbeef');
     expect(manager.stopSessionActivity).not.toHaveBeenCalled();
   });
 
@@ -165,7 +165,7 @@ describe('/stop <id>', () => {
     const manager = makeManager({ acquired: [] });
 
     expect(await run(manager, 'now'))
-      .toBe('⚠️ id 至少 4 位，列表里的 8 位短 id 直接可用 · 用 /sessions 查看会话');
+      .toBe('⚠️ id 至少 4 位，列表里的 8 位短 id 直接可用');
     expect(manager.listAcquiredSessions).toHaveBeenCalledWith();
   });
 });

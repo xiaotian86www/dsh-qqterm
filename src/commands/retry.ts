@@ -13,6 +13,9 @@ import {
 } from '../transport/session-source.ts';
 import { sendMarkdownChunked } from '../shared/send-helper.ts';
 
+/** 新会话没有上一条可重发 */
+const NO_PROMPT = '⚠️ 没有可重发的消息';
+
 export function retryCommand({ manager, config }: CommandDeps): SlashCommand {
   return {
     name: 'retry',
@@ -38,10 +41,7 @@ export function retryCommand({ manager, config }: CommandDeps): SlashCommand {
         await sendMarkdownChunked(cmdCtx, text, config.textChunkLimit);
         return { kind: 'noop' as const };
       }
-      if (outcome.reason === 'no-session') return '⚠️ 当前没有会话';
-      if (outcome.reason === 'no-prompt') {
-        return '⚠️ 没有可重发的消息';
-      }
+      if (outcome.reason === 'no-session' || outcome.reason === 'no-prompt') return NO_PROMPT;
       return `❌ 重发失败: ${outcome.message ?? '未知原因'}`;
     },
   };

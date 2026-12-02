@@ -61,6 +61,7 @@ function makeManager(over: {
 } = {}) {
   return {
     getSessionRecord: vi.fn(() => over.current),
+    currentSessionId: vi.fn(() => over.current?.sessionId),
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
     steerQueued: vi.fn(async () => over.steer ?? { ok: true as const }),
     isCurrentSession: vi.fn((id: string) => over.current?.sessionId === id),
@@ -142,10 +143,18 @@ describe('/steer 当前会话', () => {
     expect(manager.steerQueued).not.toHaveBeenCalled();
   });
 
-  it('当前会话不存在时给恢复入口', async () => {
+  it('新会话没有排队消息时只回答没有消息', async () => {
     const manager = makeManager();
 
-    expect(await run(manager)).toBe('⚠️ 当前没有会话 · 用 /sessions 恢复');
+    expect(await run(manager)).toBe('⚠️ 新会话没有排队消息');
+    expect(manager.steerQueued).not.toHaveBeenCalled();
+  });
+
+  it('指针还在但没有记录时按新会话回复', async () => {
+    const manager = makeManager();
+    (manager.currentSessionId as ReturnType<typeof vi.fn>).mockReturnValue(CURRENT);
+
+    expect(await run(manager)).toBe('⚠️ 新会话没有排队消息');
     expect(manager.steerQueued).not.toHaveBeenCalled();
   });
 
@@ -193,11 +202,11 @@ describe('/steer 指定会话与消息', () => {
     expect(manager.steerQueued).not.toHaveBeenCalled();
   });
 
-  it('找不到目标时给原因与下一步', async () => {
+  it('找不到目标时只回答原因', async () => {
     const manager = makeManager({ acquired: [record(OTHER)] });
 
     expect(await run(manager, 'deadbeef'))
-      .toBe('⚠️ 没有匹配的会话: deadbeef · 用 /sessions 查看会话');
+      .toBe('⚠️ 没有匹配的会话: deadbeef');
     expect(manager.steerQueued).not.toHaveBeenCalled();
   });
 });
