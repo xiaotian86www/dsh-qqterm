@@ -20,7 +20,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `/unqueue`: cancel one queued prompt without aborting the current turn or changing the current session; with no arguments it targets the current session's most recent queued message, `<session>` names an acquired session, and `<session> <message-id>` picks one exact message. The queued receipt now offers both "插话" (steer) and "取消" (cancel) links; a message already steered into the next step cannot be cancelled.
 
-- `⏳` state: when a session is idle but still owns running background jobs, `/status` shows "⏳ Waiting for background jobs (N)" on the state line, and `/sessions` reuses the same mark at the start of the row; a generating session still shows `⚡` first.
+- `⏳` state: when a session is idle but still owns running background jobs, `/status` shows "⏳ Waiting for N background jobs to finish" on the state line, and `/sessions` reuses the same mark at the start of the row; a generating session still shows `⚡` first.
 
 - `/stop` also stops background jobs: `/stop`, `/stop <id>`, and `/stop all` now close the matching sessions' background jobs in addition to aborting generation, and the receipt counts what the host actually accepted; with no `jobs` service only generation stops.
 
