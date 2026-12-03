@@ -330,6 +330,17 @@ describe('/status（有会话）', () => {
     expect(text.trimEnd().endsWith('/>')).toBe(true);
   });
 
+  it('空闲时底部同样给状态入口，点一下重看同一张卡', async () => {
+    const text = await run(makeManager());
+    expect(text).toContain('<qqbot-cmd-input text="/status #9d2c4410" show="状态"/>');
+    expect(text).not.toContain('/stop');
+  });
+
+  it('生成中状态入口在停止入口之前', async () => {
+    const text = await run(makeManager({ agentStatus: 'running' }));
+    expect(text.indexOf('show="状态"')).toBeLessThan(text.indexOf('show="停止"'));
+  });
+
   it('空闲与没有会话时不给 /stop 入口', async () => {
     expect(await run(makeManager({ agentStatus: 'idle' }))).not.toContain('/stop');
     expect(await run(makeManager({ active: false }))).not.toContain('/stop');
@@ -368,18 +379,20 @@ function makeOtherManager(): SessionManager {
 }
 
 describe('/status <会话 id>', () => {
-  it('按短 id 看另一个会话，尾部给回复、切换与停止', async () => {
+  it('按短 id 看另一个会话，尾部给回复、状态、切换与停止', async () => {
     const text = await run(makeOtherManager(), config, '#11112222');
     expect(text).toContain('**会话**: 「后台会话」 · `#11112222`');
     expect(text).toContain('**状态**: ⚡ 生成中');
     expect(text).toContain('<qqbot-cmd-input text="/to #11112222 -- " show="回复"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/status #11112222" show="状态"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions resume #11112222" show="切换"/>');
     expect(text).toContain('<qqbot-cmd-input text="/stop #11112222" show="停止"/>');
     expect(text).not.toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
   });
 
-  it('目标是当前会话时仍只给 /stop，不重复回复与切换', async () => {
+  it('目标是当前会话时只给状态与 /stop，不重复回复与切换', async () => {
     const text = await run(makeManager({ agentStatus: 'running' }), config, '#9d2c4410');
+    expect(text).toContain('<qqbot-cmd-input text="/status #9d2c4410" show="状态"/>');
     expect(text).toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
     expect(text).not.toContain('show="回复"');
     expect(text).not.toContain('show="切换"');
@@ -425,6 +438,12 @@ describe('/status（没有会话）', () => {
 
   it('没有会话时不展示上下文', async () => {
     expect(await run(makeManager({ active: false }))).not.toContain('**上下文**:');
+  });
+
+  it('没有会话时底部给无参 /status 入口', async () => {
+    const text = await run(makeManager({ active: false }));
+    expect(text).toContain('<qqbot-cmd-input text="/status" show="状态"/>');
+    expect(text).not.toContain('/stop');
   });
 
   it('宿主读不出权限时保留该字段写 —，不整行消失', async () => {
