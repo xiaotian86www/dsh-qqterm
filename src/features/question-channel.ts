@@ -524,6 +524,21 @@ export class QuestionChannel {
     }
   }
 
+  /**
+   * 回放当前这题（\/pull）：只重发投递，不动状态机。
+   *
+   * 定时器、已收集的答案、交回宿主的路径都保持原样；渲染与「按钮 → 纯文本」
+   * 降级走与首题完全相同的路径，所以回放出去的就是同一道题。
+   */
+  async replayPending(sessionId: string, replyTarget: ReplyTarget): Promise<'sent' | 'absent'> {
+    const entry = this.pending.get(sessionId);
+    if (!entry) return 'absent';
+    const question = entry.request.questions[entry.index];
+    if (question === undefined) return 'absent';
+    await this.sendQuestion({ ...entry.record, replyTarget }, question);
+    return 'sent';
+  }
+
   private onTimeout(sessionId: string): void {
     const entry = this.pending.get(sessionId);
     if (!entry) return;

@@ -1,0 +1,214 @@
+/**
+ * /pull 命令：目标解析、四类结果与「冷会话先接回」的调用约定。
+ *
+ * manager 用替身；日志判定由 tests/session/pull.spec.ts 覆盖，出站回放由
+ * transport 的测试覆盖，这里只看命令层有没有把该做的事交出去。
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
+import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../src/session/index.ts';
+import type { Logger } from '../../src/types.ts';
+import { pullCommand } from '../../src/commands/pull.ts';
+import type { PullSnapshot } from '../../src/session/pull.ts';
+import type { OutboundHandlers } from '../../src/transport/outbound.ts';
+
+const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
+const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+
+const TARGET = 'session-3f2a9b1c-1111-1111-1111-111111111111';
+const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
+
+function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
+  return {
+    id: TARGET,
+    title: '目标会话',
+    createdAt: 1,
+    updatedAt: 1,
+    current: false,
+    live: true,
+    held: false,
+    running: false,
+    liveJobs: 0,
+    isSeeded: false,
+    archived: false,
+    ...over,
+  };
+}
+
+function groups(sessions: WorkspaceSession[] = [entry()]): WorkspaceGroup[] {
+  return [{ id: 'ws', title: 'repo', path: '/repo', missing: false, sessions }];
+}
+
+function record(): SessionRecord {
+  return { sessionId: TARGET, replyTarget: { scope: 'c2c', targetId: 'user1' } } as unknown as SessionRecord;
+}
+
+function snapshot(over: Partial<PullSnapshot> = {}): PullSnapshot {
+  return { events: [], live: true, questions: [], ...over };
+}
+
+function makeManager(over: {
+  current?: string;
+  groups?: WorkspaceGroup[];
+  snapshot?: PullSnapshot;
+  record?: SessionRecord;
+  open?: { ok: boolean; reason?: string; message?: string };
+  approval?: { replayPending: () => Promise<'sent' | 'absent'> };
+  question?: { replayPending: () => Promise<'sent' | 'absent'> };
+} = {}) {
+  const manager = {
+    currentSessionId: vi.fn(() => over.current),
+    listWorkspaceGroups: vi.fn(async () => over.groups ?? groups()),
+    pullSnapshot: vi.fn(async () => over.snapshot),
+    findBySessionId: vi.fn(() => over.record),
+    switchSession: vi.fn(async () => over.open ?? { ok: true }),
+    approvalChannel: over.approval,
+    questionChannel: over.question,
+  };
+  return manager as unknown as SessionManager & typeof manager;
+}
+
+function makeCtx(raw: string): SlashCommandHandlerContext {
+  return {
+    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
+    command: { raw },
+  } as unknown as SlashCommandHandlerContext;
+}
+
+async function run(manager: SessionManager, raw: string, replay?: { replayDelivery: () => Promise<void> }) {
+  const command = pullCommand({ manager, config, logger, replay: replay as unknown as OutboundHandlers });
+  return command.handler(makeCtx(raw));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('/pull', () => {
+  it('没有当前会话也没给目标时提示', async () => {
+    const manager = makeManager();
+
+    expect(await run(manager, '')).toBe('⚠️ 当前没有会话 · 用法: /help pull');
+    expect(manager.pullSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('只收一个会话', async () => {
+    const manager = makeManager();
+
+    expect(await run(manager, '#3f2a9b1c #9d2c4410')).toBe('⚠️ 只能指定一个会话 · 用法: /help pull');
+  });
+
+  it('短到不可能是 id 的目标回没有匹配', async () => {
+    const manager = makeManager();
+
+    expect(await run(manager, '#abc')).toBe('❌ 没有匹配的会话: #abc');
+    expect(manager.pullSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('不指定会话时拉当前会话', async () => {
+    const manager = makeManager({ current: CURRENT, snapshot: snapshot() });
+
+    expect(await run(manager, '')).toBe('🗂 没有消息');
+    expect(manager.pullSnapshot).toHaveBeenCalledWith(CURRENT);
+  });
+
+  it('读不到日志时如实回绝', async () => {
+    const manager = makeManager({ current: CURRENT, snapshot: undefined });
+
+    expect(await run(manager, '')).toBe('❌ 读不到会话日志');
+  });
+
+  it('指定会话走列表寻址，命中完整 id', async () => {
+    const manager = makeManager({ snapshot: snapshot({ live: true, events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'hi' }] } } }] }) });
+    const replay = { replayDelivery: vi.fn(async () => {}) };
+
+    await run(manager, '3f2a9b1c', replay);
+
+    expect(manager.pullSnapshot).toHaveBeenCalledWith(TARGET);
+  });
+
+  it('消息连同交付文件交给同一条出站链', async () => {
+    const manager = makeManager({
+      current: CURRENT,
+      record: record(),
+      snapshot: snapshot({
+        events: [
+          { seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正文' }] } } },
+          { seq: 2, type: 'deliverables/presented', data: { files: [{ path: '/repo/a.txt' }] } },
+        ],
+      }),
+    });
+    const replayDelivery = vi.fn(async () => {});
+
+    const result = await run(manager, '', { replayDelivery });
+
+    expect(replayDelivery).toHaveBeenCalledWith(record(), {
+      content: [{ type: 'text', text: '正文' }],
+      files: [{ path: '/repo/a.txt' }],
+    });
+    expect(result).toEqual({ kind: 'noop' });
+  });
+
+  it('待审批回放审批；通道没有这条记录时说明不在本进程', async () => {
+    const asked = snapshot({ events: [{ seq: 1, type: 'turn/start', data: { turn: 1 } }, { seq: 2, type: 'approval/asked', data: { id: 'ap1' } }] });
+    const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, approval: { replayPending: async () => 'absent' } });
+    expect(await run(absent, '')).toBe('❌ 这条审批不在本进程，无法回放');
+
+    const sent = makeManager({ current: CURRENT, record: record(), snapshot: asked, approval: { replayPending: async () => 'sent' } });
+    expect(await run(sent, '')).toEqual({ kind: 'noop' });
+  });
+
+  it('待回答回放问题；通道没有这条记录时说明不在本进程', async () => {
+    const asked = snapshot({
+      events: [{ seq: 1, type: 'turn/start', data: { turn: 1 } }],
+      questions: [{ callId: 'q1', questions: [{}] }],
+    });
+    const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, question: { replayPending: async () => 'absent' } });
+    expect(await run(absent, '')).toBe('❌ 这个问题不在本进程，无法回放');
+
+    const sent = makeManager({ current: CURRENT, record: record(), snapshot: asked, question: { replayPending: async () => 'sent' } });
+    expect(await run(sent, '')).toEqual({ kind: 'noop' });
+  });
+
+  it('没有出站通道时不假装回放成功', async () => {
+    const manager = makeManager({
+      current: CURRENT,
+      record: record(),
+      snapshot: snapshot({ events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正文' }] } } }] }),
+    });
+
+    expect(await run(manager, '')).toBe('❌ 回放失败：出站通道不可用');
+  });
+
+  it('冷会话先接回已获取集合，不切指针', async () => {
+    const manager = makeManager({
+      current: CURRENT,
+      snapshot: snapshot({ events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正文' }] } } }] }),
+      open: { ok: true },
+    });
+    manager.findBySessionId = vi.fn().mockReturnValueOnce(undefined).mockReturnValue(record());
+    const replayDelivery = vi.fn(async () => {});
+
+    const result = await run(manager, TARGET, { replayDelivery });
+
+    expect(manager.switchSession).toHaveBeenCalledWith(
+      'c2c', 'user1', TARGET, 'user1', { scope: 'c2c', targetId: 'user1' }, { openOnly: true },
+    );
+    expect(replayDelivery).toHaveBeenCalled();
+    expect(result).toEqual({ kind: 'noop' });
+  });
+
+  it('接不回来时按原因回绝，不回放', async () => {
+    const base = {
+      current: CURRENT,
+      snapshot: snapshot({ events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正文' }] } } }] }),
+    };
+    const replayDelivery = vi.fn(async () => {});
+
+    expect(await run(makeManager({ ...base, open: { ok: false, reason: 'locked' } }), TARGET, { replayDelivery })).toBe('❌ 回放失败：会话被占用');
+    expect(await run(makeManager({ ...base, open: { ok: false, reason: 'archived' } }), TARGET, { replayDelivery })).toBe('❌ 会话已归档');
+    expect(await run(makeManager({ ...base, open: { ok: false, reason: 'not-found' } }), TARGET, { replayDelivery })).toBe('❌ 回放失败：会话不存在');
+    expect(replayDelivery).not.toHaveBeenCalled();
+  });
+});
