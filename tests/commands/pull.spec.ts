@@ -56,9 +56,11 @@ function makeManager(over: {
   open?: { ok: boolean; reason?: string; message?: string };
   approval?: { replayPending: () => Promise<'sent' | 'absent'> };
   question?: { replayPending: () => Promise<'sent' | 'absent'> };
+  title?: string;
 } = {}) {
   const manager = {
     currentSessionId: vi.fn(() => over.current),
+    sessionTitle: vi.fn(() => over.title),
     listWorkspaceGroups: vi.fn(async () => over.groups ?? groups()),
     pullSnapshot: vi.fn(async () => over.snapshot),
     findBySessionId: vi.fn(() => over.record),
@@ -106,11 +108,24 @@ describe('/pull', () => {
     expect(manager.pullSnapshot).not.toHaveBeenCalled();
   });
 
-  it('不指定会话时拉当前会话', async () => {
+  it('不指定会话时拉当前会话；没有消息时带标题与短 id', async () => {
+    const manager = makeManager({ current: CURRENT, snapshot: snapshot(), title: '当前会话' });
+
+    expect(await run(manager, '')).toBe('⚠️ 没有消息 · 「当前会话」 · `#9d2c4410`');
+    expect(manager.pullSnapshot).toHaveBeenCalledWith(CURRENT);
+  });
+
+  it('指定会话没有消息时用列表里的标题与短 id', async () => {
+    const manager = makeManager({ snapshot: snapshot() });
+
+    expect(await run(manager, '3f2a9b1c')).toBe('⚠️ 没有消息 · 「目标会话」 · `#3f2a9b1c`');
+    expect(manager.pullSnapshot).toHaveBeenCalledWith(TARGET);
+  });
+
+  it('取不到标题时用兜底名，不只剩一个 id', async () => {
     const manager = makeManager({ current: CURRENT, snapshot: snapshot() });
 
-    expect(await run(manager, '')).toBe('🗂 没有消息');
-    expect(manager.pullSnapshot).toHaveBeenCalledWith(CURRENT);
+    expect(await run(manager, '')).toBe('⚠️ 没有消息 · 「未命名会话」 · `#9d2c4410`');
   });
 
   it('读不到日志时如实回绝', async () => {

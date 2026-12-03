@@ -20,6 +20,7 @@ import type { CommandSpec } from './args.ts';
 import { getScopePeer } from '../shared/index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { pickPullUnit } from '../session/pull.ts';
+import { sessionTargetLabel, UNNAMED_SESSION_TITLE } from '../transport/session-source.ts';
 import { resolveSessionTarget } from './sessions.ts';
 import type { ReplyTarget } from '../types.ts';
 import type { SessionRecord, SwitchSessionOutcome, WorkspaceGroup, WorkspaceSession } from '../session/index.ts';
@@ -41,7 +42,7 @@ const NO_CURRENT = '⚠️ 当前没有会话 · 用法: /help pull';
 const ONLY_ONE = '⚠️ 只能指定一个会话 · 用法: /help pull';
 const NOT_FOUND = '❌ 没有匹配的会话';
 const UNREADABLE = '❌ 读不到会话日志';
-const EMPTY = '🗂 没有消息';
+const EMPTY = '⚠️ 没有消息';
 const STALE_APPROVAL = '❌ 这条审批不在本进程，无法回放';
 const STALE_QUESTION = '❌ 这个问题不在本进程，无法回放';
 const NO_REPLAY = '❌ 回放失败：出站通道不可用';
@@ -103,6 +104,8 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
       if (words.length > 1) return ONLY_ONE;
 
       let sessionId: string;
+      // 冷会话的标题只在列表里拿得到（读日志前还没有记录），先留着给空回执用
+      let titleHint: string | undefined;
       const targetArg = words[0];
       if (targetArg === undefined) {
         const current = manager.currentSessionId();
@@ -124,6 +127,7 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
           sessionId = candidate;
         } else {
           sessionId = target.id;
+          titleHint = target.title;
         }
       }
 
@@ -137,7 +141,10 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
       if (snapshot === undefined) return UNREADABLE;
 
       const unit = pickPullUnit(snapshot);
-      if (unit === undefined) return EMPTY;
+      if (unit === undefined) {
+        const title = manager.sessionTitle(sessionId) || titleHint || UNNAMED_SESSION_TITLE;
+        return `${EMPTY} · ${sessionTargetLabel(sessionId, title)}`;
+      }
 
       // 冷会话先接回已获取集合：回放要一条能拿到 replyTarget 的记录，也顺带
       // 让之后的输出继续回到 QQ。接不回来只报原因。
