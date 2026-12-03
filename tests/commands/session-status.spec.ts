@@ -219,13 +219,13 @@ describe('/status（有会话）', () => {
     expect(text).toContain('**状态**: ⏳ 等待 2 个后台任务结束');
     expect(text).not.toContain('**状态**: 空闲');
     expect(text).not.toContain('**后台任务**:');
-    expect(text).toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
   });
 
   it('生成中与后台任务同时在跑时生成优先，仍给任务数', async () => {
     const text = await run(makeManager({ agentStatus: 'running', liveJobs: 1 }));
     expect(text).toContain('**状态**: ⚡ 生成中（后台任务 1 个正在运行）');
-    expect(text).toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
     expect(text).not.toContain('**后台任务**:');
   });
 
@@ -326,7 +326,7 @@ describe('/status（有会话）', () => {
 
   it('生成中给可点击的 /stop 入口', async () => {
     const text = await run(makeManager({ agentStatus: 'running' }));
-    expect(text).toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
     expect(text.trimEnd().endsWith('/>')).toBe(true);
   });
 
@@ -393,7 +393,7 @@ describe('/status <会话 id>', () => {
   it('目标是当前会话时只给状态与 /stop，不重复回复与切换', async () => {
     const text = await run(makeManager({ agentStatus: 'running' }), config, '#9d2c4410');
     expect(text).toContain('<qqbot-cmd-input text="/status #9d2c4410" show="状态"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
     expect(text).not.toContain('show="回复"');
     expect(text).not.toContain('show="切换"');
   });

@@ -11,7 +11,6 @@ import { WorktreeError, type SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import type { CommandDeps } from '../../src/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../src/commands/session.ts';
-import { commandLink } from '../../src/shared/inline.ts';
 import { sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../src/transport/session-source.ts';
 import type { SessionConfirmRequest } from '../../src/features/session-confirm.ts';
 import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
@@ -24,9 +23,10 @@ const config = ConfigSchema({
   access: { owner: 'user1' },
 } as QQTermConfig);
 
-// 回执底部的入口按场景拼：前台给状态（生成中加停止），后台给切换（生成中加停止）
-const STATUS_LINK = commandLink('/status', '状态');
-const STOP_LINK = commandLink('/stop', '停止');
+// 回执底部的入口按场景拼：前台给状态（生成中加停止），后台给切换（生成中加停止）；
+// 前台入口带新会话短 id，旧回执点开仍作用于那个会话。
+const foregroundLinks = (sessionId: string, generating = true): string =>
+  generating ? `${sessionStatusLink(sessionId)} · ${sessionStopLink(sessionId)}` : sessionStatusLink(sessionId);
 const BACKGROUND_LINKS = `${sessionResumeLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
 
 function makeManager() {
@@ -433,7 +433,7 @@ describe('/new --team', () => {
   it('带提示词：回执只说会话已开启', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '--team 修一下')).toBe(`✅ 已开启新会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(await run(manager, '--team 修一下')).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
     expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '修一下', { scope: 'c2c', targetId: 'user1' });
   });
 
@@ -445,7 +445,7 @@ describe('/new --team', () => {
 
     const text = await run(manager, '--team 修一下');
 
-    expect(text).toBe(`✅ 已开启新会话\n⚠️ 团队模式没开: flush failed\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(text).toBe(`✅ 已开启新会话\n⚠️ 团队模式没开: flush failed\n\n${foregroundLinks('s1')}`);
   });
 
   it('没有 agentTeams 服务：按未知参数处理，不动会话', async () => {
@@ -475,7 +475,7 @@ describe('/new <提示词>', () => {
   it('立刻开会话并把提示词发出去，先清指针再发', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '修复登录页闪退')).toBe(`✅ 已开启新会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(await run(manager, '修复登录页闪退')).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
     expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '修复登录页闪退', { scope: 'c2c', targetId: 'user1' });
     const removeAt = manager.remove.mock.invocationCallOrder[0] ?? 0;
     const promptAt = manager.promptNewSession.mock.invocationCallOrder[0] ?? 0;
@@ -485,7 +485,7 @@ describe('/new <提示词>', () => {
   it('--worktree 写在提示词后面也生效', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '看下这个参数 -w')).toBe(`✅ 已开启新会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(await run(manager, '看下这个参数 -w')).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
     expect(manager.armWorktree).toHaveBeenCalledTimes(1);
     expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '看下这个参数', { scope: 'c2c', targetId: 'user1' });
   });
@@ -497,7 +497,7 @@ describe('/new <提示词>', () => {
 
     expect(manager.changeChatWorkspace).toHaveBeenCalledWith('c2c', 'user1', 'repo');
     expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '修一下', { scope: 'c2c', targetId: 'user1' });
-    expect(text).toBe(`✅ 已在工作区 repo 开启新会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(text).toBe(`✅ 已在工作区 repo 开启新会话\n\n${foregroundLinks('s1')}`);
   });
 
   it('--worktree 与提示词同时给：建树回执就是首行', async () => {
@@ -509,7 +509,7 @@ describe('/new <提示词>', () => {
     const text = await run(manager, '--worktree 查一下为什么启动慢');
 
     expect(manager.armWorktree).toHaveBeenCalledTimes(1);
-    expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${foregroundLinks('s2')}`);
   });
 
   it('--dir 与 --worktree 同给：工作区融进同一句，不再单说路径', async () => {
@@ -523,7 +523,7 @@ describe('/new <提示词>', () => {
 
     const text = await run(manager, '--dir repo --worktree 查一下');
 
-    expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${foregroundLinks('s2')}`);
   });
 
   it('建树回执与团队失败并存：首行不写团队模式，另起一行交代失败', async () => {
@@ -540,7 +540,7 @@ describe('/new <提示词>', () => {
 
     expect(text).toBe(
       `✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n`
-      + `⚠️ 团队模式没开: flush failed\n\n${STATUS_LINK} · ${STOP_LINK}`,
+      + `⚠️ 团队模式没开: flush failed\n\n${foregroundLinks('s2')}`,
     );
   });
 
@@ -550,7 +550,7 @@ describe('/new <提示词>', () => {
       promptNewSession: vi.fn(async () => ({ sessionId: 's1', promptError: 'boom' })),
     };
 
-    expect(await run(manager, '修一下')).toBe(`✅ 已开启新会话\n⚠️ 提示词没能发出: boom\n\n${STATUS_LINK}`);
+    expect(await run(manager, '修一下')).toBe(`✅ 已开启新会话\n⚠️ 提示词没能发出: boom\n\n${foregroundLinks('s1', false)}`);
   });
 
   it('--prompt 按未知参数回绝，不动会话', async () => {
@@ -882,7 +882,7 @@ describe('/new 带引用', () => {
       '[Quoted message begins]\n被引用的原文\n[Quoted message ends]\n[Current message]\n修一下',
       { scope: 'c2c', targetId: 'user1' },
     );
-    expect(text).toBe(`✅ 已开启新会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(text).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
   });
 
   it('只有引用没有提示词时，照样立刻开会话，首条只有引用', async () => {
@@ -901,7 +901,7 @@ describe('/new 带引用', () => {
     expect(manager.remove).toHaveBeenCalledTimes(1);
     expect(manager.remove.mock.invocationCallOrder[0])
       .toBeLessThan(manager.promptNewSession.mock.invocationCallOrder[0]);
-    expect(text).toBe(`✅ 已开启新会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(text).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
   });
 
   it('引用取不到时什么都不动', async () => {
@@ -944,7 +944,7 @@ describe('/new 带引用', () => {
     expect(manager.promptNewSession).toHaveBeenCalledWith(
       'c2c', 'user1', 'user1', '修一下', { scope: 'c2c', targetId: 'user1' },
     );
-    expect(text).toBe(`✅ 已开启新会话\n\n${STATUS_LINK} · ${STOP_LINK}`);
+    expect(text).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
   });
 
   it('用法页说明引用会跟着走', () => {
