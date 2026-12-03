@@ -86,7 +86,7 @@ describe('OutboundRouter: 多会话标记', () => {
   const sourceOf = (id: string, title = '未命名会话'): string => `> \`#${id}\` · ${title}`;
   const footerOf = (id: string): string =>
     `<qqbot-cmd-input text="/to #${id} -- " show="回复"/>`
-    + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="恢复"/>`;
+    + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="切换"/>`;
 
   it('非当前会话：来源头 + 正文 + 动作链接行', async () => {
     const { outbound, bot } = setup({ current: false });
@@ -661,7 +661,7 @@ describe('OutboundRouter 投递失败', () => {
     for (let i = 0; i < 200; i++) {
       expect(joined.split(`段落 ${i} 内容`).length - 1).toBe(1);
     }
-    expect(joined.split('show="恢复"').length - 1).toBe(1);
+    expect(joined.split('show="切换"').length - 1).toBe(1);
   });
 
   it('单行超长正文按字符重切：装饰只加一次，正文不丢', async () => {

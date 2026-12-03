@@ -47,7 +47,7 @@ function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
 
 type ManagerStub = Partial<Record<
   'listWorkspaceSessions' | 'listHeldSessions' | 'listWorkspaceGroups'
-  | 'currentSessionId' | 'switchSession' | 'renameSession' | 'archiveSession' | 'unarchiveSession' | 'directoryForAgent'
+  | 'currentSessionId' | 'switchSession' | 'renameSession' | 'renameSessionWithOpen' | 'archiveSession' | 'unarchiveSession' | 'directoryForAgent'
   | 'workspaceRegistryAvailable',
   unknown
 >>;
@@ -73,6 +73,7 @@ function makeManager(over: ManagerStub = {}) {
     currentSessionId: vi.fn(() => undefined),
     switchSession: vi.fn(async () => ({ ok: true })),
     renameSession: vi.fn(() => ({ ok: true, title: '改好的名字' })),
+    renameSessionWithOpen: vi.fn(async () => ({ ok: true, title: '改好的名字' })),
     archiveSession: vi.fn(async () => ({ ok: true })),
     unarchiveSession: vi.fn(async () => ({ ok: true })),
     directoryForAgent: vi.fn(() => undefined),
@@ -252,7 +253,7 @@ describe('/sessions 持有视图', () => {
     expect(lineOf('#cccc1111')).not.toContain('show="回复"');
     expect(lineOf('#cccc1111')).toContain('text="/stop #cccc1111" show="停止"');
     expect(lineOf('#cccc1111')).toContain('text="/sessions archive #cccc1111"');
-    // 还没打开的会话也照给：列表不区分打开与否，点了由 /to 提示先恢复
+    // 还没打开的会话也照给：列表不区分打开与否，点了由 /to 先把它接回来
     expect(lineOf('#eeee3333')).toContain('text="/to #eeee3333 -- " show="回复"');
     expect(lineOf('#eeee3333')).toContain('text="/sessions archive #eeee3333"');
     // 空闲会话没有可停的东西，不给停止入口
@@ -784,7 +785,8 @@ describe('/sessions all', () => {
     });
     const text = await run(manager, 'all');
     expect(text).toContain('**收工的项目**');
-    expect(text).toContain('1 个会话全部已归档');
+    // 只列工作区，不再报「N 个会话全部已归档」
+    expect(text).not.toContain('全部已归档');
     expect(text).toContain('/sessions archived');
     // 已归档的行不进列表，也就不该出现任何快捷链接
     expect(text).not.toContain('#fff99999');
@@ -833,7 +835,7 @@ describe('/sessions resume', () => {
       'user1',
       expect.objectContaining({ scope: 'c2c', targetId: 'user1' }),
     );
-    expect(text).toContain('已恢复会话');
+    expect(text).toContain('已切换到会话');
   });
 
   it('按短 id 恢复并带上回复目标', async () => {
@@ -847,7 +849,7 @@ describe('/sessions resume', () => {
       'user1',
       expect.objectContaining({ scope: 'c2c', targetId: 'user1' }),
     );
-    expect(text).toContain('已恢复会话');
+    expect(text).toContain('已切换到会话');
     expect(text).toContain('`#11111111`');
     expect(text).not.toContain('`session-`');
     // 只回一行：告诉切到了哪个会话，不追加历史/工作区说明
@@ -861,7 +863,7 @@ describe('/sessions resume', () => {
       switchSession: vi.fn(async () => ({ ok: true, unarchived: true })),
     });
     const text = await run(manager, `resume ${entry().id}`);
-    expect(text).toBe('✅ 已恢复会话「修复登录 bug」 · `#11111111`（已取消归档）');
+    expect(text).toBe('✅ 已切换到会话「修复登录 bug」 · `#11111111`（已取消归档）');
   });
 
   it('已是当前会话时直接提示', async () => {
@@ -872,7 +874,7 @@ describe('/sessions resume', () => {
     expect(manager.switchSession).not.toHaveBeenCalled();
   });
 
-  it('会话不存在 / 被别的端占用 / 恢复失败各有明确文案', async () => {
+  it('会话不存在 / 被别的端占用 / 切换失败各有明确文案', async () => {
     const missing = makeManager({ switchSession: vi.fn(async () => ({ ok: false, reason: 'not-found' })) });
     expect(await run(missing, 'resume #11111111')).toContain('这个会话已不存在');
 
@@ -895,14 +897,21 @@ describe('/sessions resume', () => {
 });
 
 describe('/sessions rename', () => {
-  it('按短 id 改已持有会话，标题原样交给 manager', async () => {
+  it('按短 id 改已持有会话，标题与接回参数整份交给 manager', async () => {
     const manager = makeManager({
       listHeldSessions: vi.fn(async () => [entry({ id: 'session-held01', held: true })]),
     });
 
     const text = await run(manager, 'rename #held01 -- 新的 会话名');
 
-    expect(manager.renameSession).toHaveBeenCalledWith('session-held01', '新的 会话名');
+    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith(
+      'session-held01',
+      '新的 会话名',
+      'c2c',
+      'user1',
+      'user1',
+      { scope: 'c2c', targetId: 'user1' },
+    );
     expect(text).toBe('✅ 会话名已改为「改好的名字」 · `#held01`');
   });
 
@@ -912,7 +921,7 @@ describe('/sessions rename', () => {
     });
 
     expect(await run(manager, 'rename #held01 新的 会话名')).toBe('⚠️ 标题只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help sessions');
-    expect(manager.renameSession).not.toHaveBeenCalled();
+    expect(manager.renameSessionWithOpen).not.toHaveBeenCalled();
   });
 
   it('标题带空格时加引号也照收，引号不进标题', async () => {
@@ -922,16 +931,23 @@ describe('/sessions rename', () => {
 
     await run(manager, 'rename #held01 "新的 会话名"');
 
-    expect(manager.renameSession).toHaveBeenCalledWith('session-held01', '新的 会话名');
+    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith(
+      'session-held01',
+      '新的 会话名',
+      'c2c',
+      'user1',
+      'user1',
+      { scope: 'c2c', targetId: 'user1' },
+    );
   });
 
   it('认不出的参数回绝，不当目标也不当标题', async () => {
     const manager = makeManager();
     expect(await run(manager, 'rename #held01 --title 新名字')).toBe('⚠️ 未知参数: --title · 用法: /help sessions');
-    expect(manager.renameSession).not.toHaveBeenCalled();
+    expect(manager.renameSessionWithOpen).not.toHaveBeenCalled();
   });
 
-  it('id 可以从全量清单解析（目标还没打开时提示先恢复）', async () => {
+  it('id 可以从全量清单解析：冷会话先接回来再改名', async () => {
     const id = 'session-cold1234';
     const manager = makeManager({
       listHeldSessions: vi.fn(async () => []),
@@ -942,14 +958,20 @@ describe('/sessions rename', () => {
         missing: false,
         sessions: [entry({ id })],
       }]),
-      renameSession: vi.fn(() => ({ ok: false, reason: 'no-session' })),
+      renameSessionWithOpen: vi.fn(async () => ({ ok: true, title: '新名字' })),
     });
 
     const text = await run(manager, `rename ${id} 新名字`);
 
-    expect(manager.renameSession).toHaveBeenCalledWith(id, '新名字');
-    expect(text).toContain('这个会话还没打开');
-    expect(text).toContain(`/sessions resume #cold1234`);
+    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith(
+      id,
+      '新名字',
+      'c2c',
+      'user1',
+      'user1',
+      { scope: 'c2c', targetId: 'user1' },
+    );
+    expect(text).toBe('✅ 会话名已改为「新名字」 · `#cold1234`');
   });
 
   it('缺目标 / 缺新标题各给一行用法', async () => {
@@ -962,7 +984,7 @@ describe('/sessions rename', () => {
     const missingTitle = await run(manager, 'rename #11111111');
     expect(missingTitle).toContain('缺少新标题');
     expect(missingTitle.split('\n')).toHaveLength(1);
-    expect(manager.renameSession).not.toHaveBeenCalled();
+    expect(manager.renameSessionWithOpen).not.toHaveBeenCalled();
   });
 
   it('目标解析失败时给返回列表的链接', async () => {
@@ -972,15 +994,26 @@ describe('/sessions rename', () => {
     expect(text).toContain('查看会话');
   });
 
-  it('标题为空 / 已关闭 / 其它失败各有文案', async () => {
-    const invalid = makeManager({ renameSession: vi.fn(() => ({ ok: false, reason: 'invalid' })) });
+  it('标题为空 / 已关闭 / 已归档 / 被占用 / 已删除 / 其它失败各有文案', async () => {
+    const invalid = makeManager({ renameSessionWithOpen: vi.fn(async () => ({ ok: false, reason: 'invalid' })) });
     expect(await run(invalid, 'rename #11111111 x')).toBe('⚠️ 新标题不能为空');
 
-    const closed = makeManager({ renameSession: vi.fn(() => ({ ok: false, reason: 'not-live' })) });
-    expect(await run(closed, 'rename #11111111 x')).toContain('这个会话已关闭');
+    const closed = makeManager({ renameSessionWithOpen: vi.fn(async () => ({ ok: false, reason: 'not-live' })) });
+    expect(await run(closed, 'rename #11111111 x')).toBe('❌ 改名失败: 会话已关闭');
+
+    const archived = makeManager({ renameSessionWithOpen: vi.fn(async () => ({ ok: false, reason: 'archived' })) });
+    const archivedText = await run(archived, 'rename #11111111 x');
+    expect(archivedText).toContain('这个会话已归档');
+    expect(archivedText).toContain('/sessions unarchive #11111111');
+
+    const locked = makeManager({ renameSessionWithOpen: vi.fn(async () => ({ ok: false, reason: 'locked' })) });
+    expect(await run(locked, 'rename #11111111 x')).toBe('⚠️ 这个会话正在别的客户端运行，先在那里关闭再改名');
+
+    const absent = makeManager({ renameSessionWithOpen: vi.fn(async () => ({ ok: false, reason: 'not-found' })) });
+    expect(await run(absent, 'rename #11111111 x')).toContain('这个会话已不存在');
 
     const failed = makeManager({
-      renameSession: vi.fn(() => ({ ok: false, reason: 'failed', message: 'EIO' })),
+      renameSessionWithOpen: vi.fn(async () => ({ ok: false, reason: 'failed', message: 'EIO' })),
     });
     expect(await run(failed, 'rename #11111111 x')).toBe('❌ 改名失败: EIO');
   });

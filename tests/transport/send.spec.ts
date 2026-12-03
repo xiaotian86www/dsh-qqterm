@@ -108,7 +108,7 @@ describe('session：会话输出', () => {
     expect(calls.length).toBeGreaterThan(1);
     expect(calls.every(call => call.body.length <= 400)).toBe(true);
     expect(calls[0]?.body.startsWith('> `#abcd1234`')).toBe(true);
-    expect(calls[calls.length - 1]?.body).toContain('show="恢复"');
+    expect(calls[calls.length - 1]?.body).toContain('show="切换"');
     for (const call of calls) {
       expect(call.body.replace(/<qqbot-cmd-input[^>]*\/>/g, '').trim()).not.toBe('');
     }

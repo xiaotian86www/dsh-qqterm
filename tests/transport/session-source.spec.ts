@@ -56,9 +56,9 @@ describe('来源行与尾部动作', () => {
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>');
   });
 
-  it('恢复链接切回该会话，标签同样写全动作', () => {
+  it('切换链接切回该会话，标签同样写全动作', () => {
     expect(sessionResumeLink('session-04de1556-8c54-4b78-93e1-5714e079fca6'))
-      .toBe('<qqbot-cmd-input text="/sessions resume #04de1556" show="恢复"/>');
+      .toBe('<qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>');
   });
 
   it('停止链接执行 /stop #短id，不带尾随空格', () => {
@@ -81,23 +81,23 @@ describe('来源行与尾部动作', () => {
       .toBe('<qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });
 
-  it('没有归档能力时尾部行只有回复 + 恢复', () => {
+  it('没有归档能力时尾部行只有回复 + 切换', () => {
     expect(sessionLinkRow('session-04de1556'))
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="恢复"/>');
+        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>');
   });
 
   it('有归档能力时尾部行多一个归档链接，排在最后', () => {
     expect(sessionLinkRow('session-04de1556', true))
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="恢复"/>'
+        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });
 
   it('会话正在生成时尾部行多一个停止链接，排在归档前', () => {
     expect(sessionLinkRow('session-04de1556', true, true))
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="恢复"/>'
+        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop #04de1556" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });
@@ -110,7 +110,7 @@ describe('来源行与尾部动作', () => {
     expect(decorateSessionMessage('hello', 'session-04de1556', '修登录', true))
       .toBe('> `#04de1556` · 修登录\n\nhello\n\n'
         + '<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="恢复"/>'
+        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });
 
@@ -118,7 +118,7 @@ describe('来源行与尾部动作', () => {
     expect(decorateSessionMessage('hello', 'session-04de1556', '修登录', true, true))
       .toBe('> `#04de1556` · 修登录\n\nhello\n\n'
         + '<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="恢复"/>'
+        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop #04de1556" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });

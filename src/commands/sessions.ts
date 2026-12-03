@@ -77,7 +77,7 @@ function usageFor(archivable: boolean): string {
     '`/sessions [页码]` 工作中会话',
     '`/sessions all [页码]` 全部会话',
     ...(archivable ? ['`/sessions archived [页码]` 已归档会话'] : []),
-    '`/sessions resume <id>` 恢复会话',
+    '`/sessions resume <id>` 切换到指定会话',
     '`/sessions rename <id> <新标题>` 重命名会话',
     ...(archivable
       ? [
@@ -352,13 +352,13 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
  *
  * - `回复`：把 `/to #短id -- ` 填进输入框，给这个会话发消息。当前会话本来就在跟它
  *   说话，不给；其余一律给——列表不区分会话是否已打开，不给入口等于把「冷会话」
- *   这个概念漏到界面上（会话还没打开时 `/to` 会请先恢复）。
+ *   这个概念漏到界面上（会话还没打开时 `/to` 会先把它接回来）。
  * - `停止`：`/stop #短id`，给正在生成或名下有后台任务的会话；真正空闲时没有可停的东西。
  * - `归档`：`/sessions archive #短id`，从列表与 Web 侧栏收走（日志保留，可取消归档）。
  *   部署没有 `workspaceRegistry` 时这条命令按未知子命令处理，所以也不给入口。
  *
  * 只有工作中的会话才走到这里：两个列表都滤掉已归档的行（它们在 `/sessions archived`
- * 里各有「取消归档」入口）。与行首的恢复按钮同处一行，用 ` · ` 分隔。
+ * 里各有「取消归档」入口）。与行首的整行切换入口同处一行，用 ` · ` 分隔。
  */
 function quickLinks(entry: WorkspaceSession, archivable: boolean): string {
   const links: string[] = [];
@@ -545,15 +545,15 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
             );
             if (outcome.ok) {
               const unarchived = outcome.unarchived ? '（已取消归档）' : '';
-              return `✅ 已恢复会话「${shortTitle(target.entry)}」 · \`${displayId(target.entry.id)}\`${unarchived}`;
+              return `✅ 已切换到会话「${shortTitle(target.entry)}」 · \`${displayId(target.entry.id)}\`${unarchived}`;
             }
             switch (outcome.reason) {
               case 'not-found':
                 return `⚠️ 这个会话已不存在（可能被删除） · ${commandLink('/sessions', '查看会话')}`;
               case 'locked':
-                return '⚠️ 这个会话正在别的客户端运行，先在那里关闭再恢复';
+                return '⚠️ 这个会话正在别的客户端运行，先在那里关闭再切换';
               default:
-                return `⚠️ 恢复失败: ${outcome.message ?? '未知错误'} · ${commandLink('/sessions', '查看会话')}`;
+                return `⚠️ 切换失败: ${outcome.message ?? '未知错误'} · ${commandLink('/sessions', '查看会话')}`;
             }
           }
 
@@ -581,17 +581,30 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
               return `⚠️ ${target.error} · ${commandLink('/sessions', '查看会话')}`;
             }
 
-            const outcome = manager.renameSession(target.entry.id, title);
+            const outcome = await manager.renameSessionWithOpen(
+              target.entry.id,
+              title,
+              scope,
+              peerId,
+              cmdCtx.message.senderId ?? peerId,
+              { scope, targetId: peerId },
+            );
             if (outcome.ok) {
               return `✅ 会话名已改为「${clip(cleanInline(outcome.title), TITLE_MAX)}」 · \`${displayId(target.entry.id)}\``;
             }
             switch (outcome.reason) {
               case 'no-session':
-                return `⚠️ 这个会话还没打开 · ${commandLink(`/sessions resume ${displayId(target.entry.id)}`, '先恢复')}`;
+                return `⚠️ 这个会话没能接上 · ${commandLink('/sessions', '查看会话')}`;
               case 'invalid':
                 return '⚠️ 新标题不能为空';
               case 'not-live':
-                return `⚠️ 这个会话已关闭 · ${commandLink(`/sessions resume ${displayId(target.entry.id)}`, '先恢复')}`;
+                return '❌ 改名失败: 会话已关闭';
+              case 'archived':
+                return `⚠️ 这个会话已归档 · ${commandLink(`/sessions unarchive ${displayId(target.entry.id)}`, '取消归档')}`;
+              case 'locked':
+                return '⚠️ 这个会话正在别的客户端运行，先在那里关闭再改名';
+              case 'not-found':
+                return `⚠️ 这个会话已不存在（可能被删除） · ${commandLink('/sessions', '查看会话')}`;
               default:
                 return `❌ 改名失败: ${outcome.message ?? '未知错误'}`;
             }
@@ -929,7 +942,8 @@ function groupRows(
  * 等后台任务的标 ⏳，但不标当前项（当前只在 `/sessions` 里标）。
  *
  * 一页 10 条会话，跨工作区连续；翻页后仍会重复当前页首条所属工作区的
- * 标题。会话全部归档的工作区放在最后一页，避免每页重复。
+ * 标题。会话全部归档的工作区放在最后一页，避免每页重复；这些工作区只给
+ * 标题（路径仍可点开新会话），不报已归档数量。
  *
  * 组标题来自 registry 的工作区名；没有 registry 时只有目录路径。
  *
@@ -973,6 +987,7 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
     lines.push(renderLine(entry, renderRow(entry, { showHeld: true }), quickLinks(entry, archivable)));
   }
 
+  // 全部归档的工作区只留标题：数量对挑会话没有意义，工作区本身仍是新会话入口
   const allArchived = visible.filter(
     (group) => !group.sessions.some((entry) => !entry.archived),
   );
@@ -981,7 +996,6 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
     allArchived.forEach((group, index) => {
       if (index > 0) lines.push('');
       lines.push(...workspaceHeader(group.title, group.path, group.missing, true), '');
-      lines.push(`${group.sessions.length} 个会话全部已归档`);
     });
   }
 

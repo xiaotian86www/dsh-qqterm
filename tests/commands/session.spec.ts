@@ -24,7 +24,7 @@ const config = ConfigSchema({
   access: { owner: 'user1' },
 } as QQTermConfig);
 
-// 回执底部的入口按场景拼：前台给状态（生成中加停止），后台给恢复（生成中加停止）
+// 回执底部的入口按场景拼：前台给状态（生成中加停止），后台给切换（生成中加停止）
 const STATUS_LINK = commandLink('/status', '状态');
 const STOP_LINK = commandLink('/stop', '停止');
 const BACKGROUND_LINKS = `${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
