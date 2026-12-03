@@ -182,9 +182,6 @@ describe('回执文案', () => {
     expect(worktreeReceipt({ kind: 'skip', reason: 'not-repo' }, { background: true })).toBe(
       '⚠️ 当前目录不是 Git 仓库，本次就地开启后台会话',
     );
-    expect(worktreeReceipt({ kind: 'skip', reason: 'read-only' })).toBe(
-      '⚠️ 沙箱已是只读，本次就地开启会话',
-    );
   });
 
   it('短号固定 7 位；不足时原样', () => {

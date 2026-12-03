@@ -241,16 +241,14 @@ export function createReloader(ctx: Context, logger: Logger, options?: ReloaderO
 }
 
 /**
- * 结果文案：一行结论，必要时再补一行下一步。
+ * 结果文案：一行结论；失败时只加原因，不给下一步建议。
  *
  * 三种结论分别对应「换掉了谁」「什么都没换」「判不出来」，别把它们合成一句话：
  * 用户要靠这个区分「命令跑了但白跑」和「真的有新代码生效」。
  */
 function resultText(state: ReloadState): string | undefined {
   if (state.phase === 'failed') {
-    return state.error === undefined
-      ? '❌ 重载失败，重启 dsh 恢复'
-      : `❌ 重载失败: ${state.error}\n重启 dsh 恢复。`;
+    return state.error === undefined ? '❌ 重载失败' : `❌ 重载失败: ${state.error}`;
   }
   if (state.phase !== 'done') return undefined;
   const applied = describeApplied(state.replaced);

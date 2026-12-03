@@ -327,7 +327,8 @@ describe('announce', () => {
 
     const text = bot.sendMarkdown.mock.calls[0]?.[1] as string;
     expect(text).toContain('❌');
-    expect(text).toContain('重启 dsh 恢复');
+    expect(text).toContain('重载失败');
+    expect(text).not.toContain('重启');
   });
 
   it('没有 notify 时不发送', async () => {

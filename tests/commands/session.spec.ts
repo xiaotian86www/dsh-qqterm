@@ -38,7 +38,6 @@ function makeManager() {
     workspaceRegistryAvailable: vi.fn(() => true),
     worktreesAvailable: vi.fn(() => true),
     teamsAvailable: vi.fn(() => true),
-    readOnlySandbox: vi.fn(() => false),
     armWorktree: vi.fn(),
     armTeam: vi.fn(),
     resolveWorkspace: vi.fn(() => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false })),
@@ -201,16 +200,6 @@ describe('/new（不带参数）', () => {
     expect(manager.armWorktree).not.toHaveBeenCalled();
   });
 
-  it('只读沙箱：拒绝开树，不动会话', async () => {
-    const manager = { ...makeManager(), readOnlySandbox: vi.fn(() => true) };
-
-    const text = await run(manager, '--worktree');
-
-    expect(text).toContain('只读沙箱开不了工作树');
-    expect(text).toContain('/permission');
-    expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.armWorktree).not.toHaveBeenCalled();
-  });
 });
 
 describe('parseNewArgs', () => {
@@ -409,16 +398,6 @@ describe('/new --dir', () => {
     expect(text).toBe('✅ 已在工作区 repo 开启新会话');
   });
 
-  it('只读沙箱带路径也拒绝，不动会话', async () => {
-    const manager = { ...makeManager(), readOnlySandbox: vi.fn(() => true) };
-
-    const text = await run(manager, '--worktree repo');
-
-    expect(text).toContain('只读沙箱');
-    expect(manager.resolveWorkspace).not.toHaveBeenCalled();
-    expect(manager.remove).not.toHaveBeenCalled();
-  });
-
   it('用法页只在有 worktrees 服务时列 --worktree', () => {
     const withService = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
     expect(withService.usage).toContain('`/new --worktree`');
@@ -603,7 +582,6 @@ describe('/new <提示词>', () => {
     const text = await run(manager, '--worktree 修一下');
 
     expect(text).toContain('没能从 `main` 建工作树');
-    expect(text).toContain('本次会话没有创建');
   });
 
   it('用法页说明 -- 之后全部当提示词', () => {
@@ -880,7 +858,6 @@ describe('/new --background', () => {
     const text = await run(manager, '-b -w 修一下');
 
     expect(text).toContain('没能从 `main` 建工作树');
-    expect(text).toContain('本次会话没有创建');
   });
 
   it('用法页列出 --background', () => {

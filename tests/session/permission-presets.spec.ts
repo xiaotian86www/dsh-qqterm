@@ -265,13 +265,29 @@ describe('切换权限', () => {
 
   it('有活跃会话：直接写该会话，不新建', async () => {
     const { service, set } = fakePermissions();
-    const manager = createManager(service);
+    const settings = { update: vi.fn(async () => {}) };
+    const manager = createManager(service, undefined, undefined, settings);
     const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
 
     const outcome = await manager.setPermissionPreset('c2c', PEER, 'auto');
 
     expect(outcome).toEqual({ ok: true, preset: 'auto' });
     expect(set).toHaveBeenCalledWith(record.agent.session, 'auto');
+    // auto 是会话级选项：写不进部署默认，也不该试着写
+    expect(settings.update).not.toHaveBeenCalled();
+  });
+
+  it('有活跃会话切能当默认的预设：同时改写部署默认', async () => {
+    const { service, set } = fakePermissions();
+    const settings = { update: vi.fn(async () => {}) };
+    const manager = createManager(service, undefined, undefined, settings);
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    const outcome = await manager.setPermissionPreset('c2c', PEER, 'read-only');
+
+    expect(outcome).toEqual({ ok: true, preset: 'read-only' });
+    expect(set).toHaveBeenCalledWith(record.agent.session, 'read-only');
+    expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'read-only' });
   });
 
   it('无活跃会话：写部署默认预设，不为了切换拉起会话', async () => {
