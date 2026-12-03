@@ -12,7 +12,7 @@ import type { Logger } from '../../src/types.ts';
 import type { CommandDeps } from '../../src/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../src/commands/session.ts';
 import { commandLink } from '../../src/shared/inline.ts';
-import { sessionResumeLink, sessionStopLink } from '../../src/transport/session-source.ts';
+import { sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../src/transport/session-source.ts';
 import type { SessionConfirmRequest } from '../../src/features/session-confirm.ts';
 import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
 
@@ -27,7 +27,7 @@ const config = ConfigSchema({
 // 回执底部的入口按场景拼：前台给状态（生成中加停止），后台给切换（生成中加停止）
 const STATUS_LINK = commandLink('/status', '状态');
 const STOP_LINK = commandLink('/stop', '停止');
-const BACKGROUND_LINKS = `${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
+const BACKGROUND_LINKS = `${sessionResumeLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
 
 function makeManager() {
   return {
@@ -754,8 +754,8 @@ describe('/new --background', () => {
     expect(manager.promptNewSession).not.toHaveBeenCalled();
     expect(text.split('\n')[0]).toBe('✅ 已在后台开启会话');
     expect(text).toBe('✅ 已在后台开启会话\n\n' + BACKGROUND_LINKS);
-    // 后台会话不切走当前指针，/status 看的是当前会话，不给
-    expect(text).not.toContain('/status');
+    // 后台会话不切走当前指针，但 /status #短id 能直接看它
+    expect(text).toContain(sessionStatusLink('session-abcdef123'));
   });
 
   it('--team 在后台也开团队，回执不提团队模式', async () => {
@@ -791,7 +791,7 @@ describe('/new --background', () => {
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ worktree: true }));
     // 后台会话靠 `/sessions` 找；没有 --dir 时工作区取当前会话的
     expect(text).toBe(`✅ 已在工作区 repo 开启后台会话（从 \`main\` 拉出新工作树）\n\n` + BACKGROUND_LINKS);
-    expect(text).not.toContain('/status');
+    expect(text).toContain(sessionStatusLink('session-abcdef123'));
   });
 
   it('--dir 与 --worktree 在后台也把工作区融进同一句', async () => {
@@ -818,7 +818,7 @@ describe('/new --background', () => {
     };
 
     expect(await run(manager, '-b 修一下')).toBe(
-      `✅ 已在后台开启会话\n⚠️ 提示词没能发出: boom\n\n${sessionResumeLink('session-abcdef123')}`,
+      `✅ 已在后台开启会话\n⚠️ 提示词没能发出: boom\n\n${sessionResumeLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')}`,
     );
   });
 

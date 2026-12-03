@@ -74,6 +74,8 @@ function makeManager(options: StubOptions = {}) {
       preset: active ? 'default' : undefined,
     })),
     getSessionRecord: vi.fn(() => record),
+    listAcquiredSessions: vi.fn(() => (active ? [record] : [])),
+    isCurrentSession: vi.fn(() => active),
     getContextUsage: vi.fn(() => options.context ?? {}),
     getTurnProgress: vi.fn(() => options.progress),
     liveJobCount: vi.fn(() => options.liveJobs ?? 0),
@@ -94,10 +96,10 @@ function makeManager(options: StubOptions = {}) {
   } as unknown as SessionManager;
 }
 
-function makeCtx(): SlashCommandHandlerContext {
+function makeCtx(raw = ''): SlashCommandHandlerContext {
   return {
     message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw: '' },
+    command: { raw },
   } as unknown as SlashCommandHandlerContext;
 }
 
@@ -105,10 +107,11 @@ function makeCtx(): SlashCommandHandlerContext {
 async function run(
   manager: SessionManager,
   cfg: QQTermConfig = config,
+  raw = '',
 ): Promise<string> {
   state.sent.length = 0;
   const command = sessionStatusCommand({ manager, config: cfg, logger });
-  const result = await command.handler(makeCtx());
+  const result = await command.handler(makeCtx(raw));
   expect(result).toEqual({ kind: 'noop' });
   return state.sent.at(-1) ?? '';
 }
@@ -122,6 +125,11 @@ describe('/status 命令声明', () => {
     const command = sessionStatusCommand({ manager: makeManager(), config, logger });
     expect(command.name).toBe('status');
     expect(command.scope).toBe('all');
+  });
+
+  it('用法页说明可以带会话 id', () => {
+    const command = sessionStatusCommand({ manager: makeManager(), config, logger });
+    expect(command.usage).toContain('/status <id>');
   });
 });
 
@@ -327,6 +335,66 @@ describe('/status（有会话）', () => {
     expect(await run(makeManager({ active: false }))).not.toContain('/stop');
     // 没有会话时即使替身报有后台任务，也不越权给停止入口
     expect(await run(makeManager({ active: false, liveJobs: 2 }))).not.toContain('/stop');
+  });
+});
+
+const OTHER_ID = 'session-11112222-3333-4444-5555-666666666666';
+
+/** 再造一个正在生成的后台会话，同时保留当前会话 */
+function makeOtherManager(): SessionManager {
+  const manager = makeManager({ title: '修登录' });
+  const original = manager.getSessionRecord as unknown as ReturnType<typeof vi.fn>;
+  const base = original.getMockImplementation()!;
+  const otherRecord = {
+    sessionId: OTHER_ID,
+    agent: {
+      status: 'running',
+      session: { snapshotEvents: () => [{ type: 'session/title', data: { title: '后台会话' } }] },
+    },
+  };
+  (manager.listAcquiredSessions as unknown as ReturnType<typeof vi.fn>).mockReturnValue([
+    { sessionId: SESSION_ID },
+    { sessionId: OTHER_ID },
+  ]);
+  original.mockImplementation((scope: unknown, peer: unknown, id?: string) => {
+    if (id === OTHER_ID) return otherRecord;
+    if (id === undefined) return base(scope, peer);
+    return undefined;
+  });
+  (manager.isCurrentSession as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+    (id: string) => id === SESSION_ID,
+  );
+  return manager;
+}
+
+describe('/status <会话 id>', () => {
+  it('按短 id 看另一个会话，尾部给回复、切换与停止', async () => {
+    const text = await run(makeOtherManager(), config, '#11112222');
+    expect(text).toContain('**会话**: 「后台会话」 · `#11112222`');
+    expect(text).toContain('**状态**: ⚡ 生成中');
+    expect(text).toContain('<qqbot-cmd-input text="/to #11112222 -- " show="回复"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions resume #11112222" show="切换"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/stop #11112222" show="停止"/>');
+    expect(text).not.toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
+  });
+
+  it('目标是当前会话时仍只给 /stop，不重复回复与切换', async () => {
+    const text = await run(makeManager({ agentStatus: 'running' }), config, '#9d2c4410');
+    expect(text).toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
+    expect(text).not.toContain('show="回复"');
+    expect(text).not.toContain('show="切换"');
+  });
+
+  it('找不到目标时回警告，不展示当前会话', async () => {
+    const text = await run(makeManager(), config, '#deadbeef');
+    expect(text).toContain('⚠️');
+    expect(text).toContain('没有匹配的会话');
+    expect(text).not.toContain('### 📊 会话状态');
+  });
+
+  it('多给一个目标按参数错误回绝', async () => {
+    expect(await run(makeManager(), config, '#9d2c4410 #deadbeef'))
+      .toBe('⚠️ 只能看一个会话 · 用法: /help status');
   });
 });
 

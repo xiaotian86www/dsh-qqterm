@@ -22,13 +22,17 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `⏳` state: when a session is idle but still owns running background jobs, `/status` shows "⏳ Waiting for N background jobs to finish" on the state line, and `/sessions` reuses the same mark at the start of the row; a generating session still shows `⚡` first.
 
+- `/status` now takes an optional session: `/status <id>` inspects any acquired session without moving the current pointer; the state line, workspace, worktree, model, preset, permission, context, and footer links all read that session, and no argument still means the current session.
+
+- Status shortcut links: rows marked `⚡` / `⏳` in `/sessions`, the footer of messages from other sessions, `/to` receipts, and `/new --background` receipts now offer "状态" (status), which fills in `/status #short-id`.
+
 - `/stop` also stops background jobs: `/stop`, `/stop <id>`, and `/stop all` now close the matching sessions' background jobs in addition to aborting generation, and the receipt counts what the host actually accepted; with no `jobs` service only generation stops.
 
 ### Changed
 
 - The stop link at the bottom of `/status` now always reads "停止" (stop): a generating session and one with background jobs no longer get different labels.
-- `/to` receipts for a successful send or answer now end with that session's "回复" (reply), "切换" (switch), and "停止" (stop) links; when the target is the current session, only "停止" is shown.
-- `/new` receipts now offer the relevant next-step links at the bottom: a foreground prompt or reference adds "状态" (status), plus "停止" (stop) once the prompt was actually sent; `--background` adds that session's "切换" (switch), plus "停止" (stop) once the prompt was actually sent; a bare `/new` without a prompt adds no links.
+- `/to` receipts for a successful send or answer now end with that session's "回复" (reply), "状态" (status), "切换" (switch), and "停止" (stop) links; when the target is the current session, only "停止" is shown.
+- `/new` receipts now offer the relevant next-step links at the bottom: a foreground prompt or reference adds "状态" (status), plus "停止" (stop) once the prompt was actually sent; `--background` adds that session's "状态" (status) and "切换" (switch), plus "停止" (stop) once the prompt was actually sent; a bare `/new` without a prompt adds no links.
 - Session shortcut links now say "切换" (switch): the footer of messages from other sessions, question prompts, and `/new --background` receipts change from "恢复" (resume) to "切换", and `/sessions resume` receipts, failure text, and usage follow the same wording; startup recovery still says "重试恢复" (retry recovery).
 - `/sessions rename` and `/rename` no longer require an open session: a cold session is first opened through the same path as `/to` and then renamed, which only adds it to the acquired set and leaves the current pointer alone; if it cannot be opened, the command says so. An archived target gets an "取消归档" (unarchive) link, and a session owned by another client is reported without being taken over.
 - The QQ command panel now follows the same grouped catalog: groups in catalog order, registration order inside a group, and unclassified commands last without a group name; the settings page's manual over-limit truncation also uses this order instead of plain registration order.
