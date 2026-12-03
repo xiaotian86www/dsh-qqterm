@@ -711,6 +711,95 @@ describe('/sessions all', () => {
     expect(text).not.toContain('3d 前');
   });
 
+  it('工作区按组内最近一条人类消息倒序，不跟随侧栏顺序', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [
+        {
+          id: 'ws-old',
+          title: '旧项目',
+          path: '/old',
+          missing: false,
+          sessions: [entry({
+            id: 'session-aaa11111',
+            title: '旧会话',
+            workspace: '旧项目',
+            updatedAt: Date.now() - 120_000,
+          })],
+        },
+        {
+          id: 'ws-new',
+          title: '新项目',
+          path: '/new',
+          missing: false,
+          sessions: [entry({
+            id: 'session-bbb22222',
+            title: '新会话',
+            workspace: '新项目',
+            updatedAt: Date.now() - 30_000,
+          })],
+        },
+      ]),
+    });
+
+    const text = await run(manager, 'all');
+
+    // 侧栏把旧项目排在前面，列表仍按活跃顺序
+    expect(text.indexOf('**新项目**')).toBeGreaterThan(-1);
+    expect(text.indexOf('**新项目**')).toBeLessThan(text.indexOf('**旧项目**'));
+  });
+
+  it('同一时间按会话 id 升序，整组已归档的工作区沉底', async () => {
+    const sameTime = Date.now() - 60_000;
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [
+        {
+          id: 'ws-done',
+          title: '收工的项目',
+          path: '/done',
+          missing: false,
+          sessions: [entry({
+            id: 'session-fff99999',
+            title: '归档的会话',
+            workspace: '收工的项目',
+            archived: true,
+            updatedAt: Date.now(),
+          })],
+        },
+        {
+          id: 'ws-b',
+          title: '项目乙',
+          path: '/b',
+          missing: false,
+          sessions: [entry({
+            id: 'session-bbb22222',
+            title: '乙会话',
+            workspace: '项目乙',
+            updatedAt: sameTime,
+          })],
+        },
+        {
+          id: 'ws-a',
+          title: '项目甲',
+          path: '/a',
+          missing: false,
+          sessions: [entry({
+            id: 'session-aaa11111',
+            title: '甲会话',
+            workspace: '项目甲',
+            updatedAt: sameTime,
+          })],
+        },
+      ]),
+    });
+
+    const text = await run(manager, 'all');
+
+    expect(text.indexOf('**项目甲**')).toBeLessThan(text.indexOf('**项目乙**'));
+    // 归档行不参与活跃排序，整组只在末尾留标题（已归档数量不再展示）
+    expect(text.indexOf('**项目乙**')).toBeLessThan(text.indexOf('**收工的项目**'));
+    expect(text).not.toContain('全部已归档');
+  });
+
   it('超过一页时按会话分页，页首仍重复所属工作区', async () => {
     const many = Array.from({ length: 13 }, (_, i) => entry({
       id: `session-${String(i).padStart(8, '0')}`,
