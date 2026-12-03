@@ -26,6 +26,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - Status shortcut links: rows marked `⚡` / `⏳` in `/sessions`, the footer of messages from other sessions, `/to` receipts, and `/new --background` receipts now offer "状态" (status), which fills in `/status #short-id`.
 
+- `/status` also ends with a "状态" (status) link: checking status often happens several times in a row, so one tap opens the same card again (pinned to the viewed session when an id was given); a generating session or one with background jobs gets "停止" (stop) on the same line.
+
 - `/stop` also stops background jobs: `/stop`, `/stop <id>`, and `/stop all` now close the matching sessions' background jobs in addition to aborting generation, and the receipt counts what the host actually accepted; with no `jobs` service only generation stops.
 
 ### Changed
