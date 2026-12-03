@@ -1502,35 +1502,52 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
 describe('会话改名', () => {
   const TARGET = 'session-rename-target';
 
-  it('renameCurrentSession 把标题交给宿主 sessionTitle.rename', async () => {
-    const rename = vi.fn(() => ({ title: '修登录' }));
-    const ctx = createCtx({ sessionTitle: { rename } });
-    const { manager } = createManager(ctx);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    expect(manager.hasCurrentSession()).toBe(true);
+  it('renameSessionWithOpen 冷会话先接回来再改名，不切当前指针', async () => {
+    const rename = vi.fn(() => ({ title: '背景会话' }));
+    const ctx = createCtx({ sessions: [{ id: TARGET, cwd: WORKSPACE() }], sessionTitle: { rename } });
+    const { manager, registry } = createManager(ctx);
 
-    expect(manager.renameCurrentSession(' 修登录 ')).toEqual({ ok: true, title: '修登录' });
-    expect(rename).toHaveBeenCalledWith(record.agent.session, '修登录');
-  });
+    const outcome = await manager.renameSessionWithOpen(TARGET, ' 背景会话 ', 'c2c', PEER, PEER, REPLY);
 
-  it('没有当前会话时返回 no-session，不碰宿主', async () => {
-    const rename = vi.fn(() => ({ title: 'x' }));
-    const ctx = createCtx({ sessionTitle: { rename } });
-    const { manager } = createManager(ctx);
-
-    expect(manager.renameCurrentSession('新名字')).toEqual({ ok: false, reason: 'no-session' });
+    expect(outcome).toEqual({ ok: true, title: '背景会话' });
+    expect(registry.resume).toHaveBeenCalledWith(expect.objectContaining({ resumeSessionId: TARGET }));
+    expect(rename).toHaveBeenCalledWith(expect.objectContaining({ id: TARGET }), '背景会话');
+    expect(manager.currentSessionId()).toBeUndefined();
     expect(manager.hasCurrentSession()).toBe(false);
-    expect(rename).not.toHaveBeenCalled();
   });
 
-  it('空白标题直接 invalid，不写日志', async () => {
+  it('空白标题不接回，直接 invalid', async () => {
     const rename = vi.fn(() => ({ title: 'x' }));
-    const ctx = createCtx({ sessionTitle: { rename } });
-    const { manager } = createManager(ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const ctx = createCtx({ sessions: [{ id: TARGET, cwd: WORKSPACE() }], sessionTitle: { rename } });
+    const { manager, registry } = createManager(ctx);
 
-    expect(manager.renameCurrentSession('   ')).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(await manager.renameSessionWithOpen(TARGET, '   ', 'c2c', PEER, PEER, REPLY))
+      .toMatchObject({ ok: false, reason: 'invalid' });
+    expect(registry.resume).not.toHaveBeenCalled();
     expect(rename).not.toHaveBeenCalled();
+    expect(manager.currentSessionId()).toBeUndefined();
+  });
+
+  it('已归档的会话原样交回 archived，不替人取消归档', async () => {
+    const rename = vi.fn(() => ({ title: 'x' }));
+    const ctx = createCtx({ sessions: [{ id: TARGET, cwd: WORKSPACE() }], archived: [TARGET], sessionTitle: { rename } });
+    const { manager, registry } = createManager(ctx);
+
+    expect(await manager.renameSessionWithOpen(TARGET, '新名字', 'c2c', PEER, PEER, REPLY)).toEqual({ ok: false, reason: 'archived' });
+    expect(registry.resume).not.toHaveBeenCalled();
+    expect(rename).not.toHaveBeenCalled();
+    expect(manager.currentSessionId()).toBeUndefined();
+  });
+
+  it('被别的客户端占着时交回 locked，不写标题', async () => {
+    const rename = vi.fn(() => ({ title: 'x' }));
+    const ctx = createCtx({ sessions: [{ id: TARGET, cwd: WORKSPACE() }], sessionTitle: { rename } });
+    const { manager, registry } = createManager(ctx);
+    registry.resume.mockRejectedValueOnce(new Error('ownership taken by web'));
+
+    expect(await manager.renameSessionWithOpen(TARGET, '新名字', 'c2c', PEER, PEER, REPLY)).toEqual({ ok: false, reason: 'locked' });
+    expect(rename).not.toHaveBeenCalled();
+    expect(manager.currentSessionId()).toBeUndefined();
   });
 
   it('renameSession 按 id 改已获取会话；不在集合里时 no-session', async () => {

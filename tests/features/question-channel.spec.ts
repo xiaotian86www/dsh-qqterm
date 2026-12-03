@@ -123,7 +123,7 @@ describe('formatQuestion', () => {
     expect(text.startsWith('> `#04de1556` · 修登录\n\n**❓ 需要你的回答**\n\n')).toBe(true);
     expect(text).not.toContain('[#');
     expect(text).toContain('show="回答"');
-    expect(text).toContain('show="恢复"');
+    expect(text).toContain('show="切换"');
     expect(text).toContain('\n\n<qqbot-cmd-input');
     expect(text).not.toContain('> <qqbot-cmd-input');
   });
