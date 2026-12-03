@@ -154,10 +154,10 @@ describe('权限预设目录', () => {
     ]);
   });
 
-  it('没有会话时只列能当部署默认的预设（auto 不出现）', () => {
+  it('没有会话时也列全宿主的 names（auto 留着，切它只记意图）', () => {
     const { service } = fakePermissions();
     const manager = createManager(service);
-    expect(manager.listPermissionPresets().map((entry) => entry.id)).toEqual(['read-only', 'workspace-write']);
+    expect(manager.listPermissionPresets().map((entry) => entry.id)).toEqual(['read-only', 'workspace-write', 'auto']);
   });
 
   it('宿主没有 optionOf 时只给 id', async () => {
@@ -246,7 +246,8 @@ describe('切换权限', () => {
 
     const outcome = await manager.setPermissionPreset('c2c', PEER, 'auto');
 
-    expect(outcome).toEqual({ ok: true, preset: 'auto', unchanged: true });
+    // 回执要能说清「只作用于会话」，所以 unchanged 也带 sessionOnly
+    expect(outcome).toEqual({ ok: true, preset: 'auto', unchanged: true, sessionOnly: true });
     expect(set).not.toHaveBeenCalled();
   });
 
@@ -271,7 +272,7 @@ describe('切换权限', () => {
 
     const outcome = await manager.setPermissionPreset('c2c', PEER, 'auto');
 
-    expect(outcome).toEqual({ ok: true, preset: 'auto' });
+    expect(outcome).toEqual({ ok: true, preset: 'auto', sessionOnly: true });
     expect(set).toHaveBeenCalledWith(record.agent.session, 'auto');
     // auto 是会话级选项：写不进部署默认，也不该试着写
     expect(settings.update).not.toHaveBeenCalled();
@@ -305,15 +306,54 @@ describe('切换权限', () => {
     expect(registry.create).not.toHaveBeenCalled();
   });
 
-  it('无活跃会话不能把 auto 写成部署默认（按未知预设拒绝）', async () => {
+  it('无活跃会话切 auto：只记意图，不写部署默认', async () => {
     const { service, set } = fakePermissions();
     const settings = { update: vi.fn(async () => {}) };
     const manager = createManager(service, undefined, undefined, settings);
 
     const outcome = await manager.setPermissionPreset('c2c', PEER, 'auto');
 
-    expect(outcome).toEqual({ ok: false, reason: 'unknown-preset' });
+    expect(outcome).toEqual({ ok: true, preset: 'auto', sessionOnly: true });
     expect(settings.update).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalled();
+    expect(manager.getSessionRecord('c2c', PEER)).toBeUndefined();
+    // 列表与 /status 读到的「当前」就是这个意图
+    expect(manager.getPermissionPreset('c2c', PEER)).toBe('auto');
+  });
+
+  it('记下 auto 后新建的会话用上它（赶在首条消息之前）', async () => {
+    const { service, set } = fakePermissions();
+    const manager = createManager(service);
+    await manager.setPermissionPreset('c2c', PEER, 'auto');
+
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    expect(set).toHaveBeenCalledWith(record.agent.session, 'auto');
+  });
+
+  it('auto 意图只用一次：清指针后新会话回到宿主默认', async () => {
+    const { service, set } = fakePermissions();
+    const manager = createManager(service);
+    await manager.setPermissionPreset('c2c', PEER, 'auto');
+    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    await manager.resetCurrentSession();
+    set.mockClear();
+    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('记下 auto 后又选了别的预设：意图作废，不改新会话', async () => {
+    const { service, set } = fakePermissions();
+    const settings = { update: vi.fn(async () => {}) };
+    const manager = createManager(service, undefined, undefined, settings);
+    await manager.setPermissionPreset('c2c', PEER, 'auto');
+
+    await manager.setPermissionPreset('c2c', PEER, 'read-only');
+    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'read-only' });
     expect(set).not.toHaveBeenCalled();
   });
 

@@ -249,6 +249,14 @@ export class SessionManager {
    * `agentTeams.setEnabled` 落进会话日志。内存态，重启即丢；切走、清空都清。
    */
   private pendingTeam = false;
+  /**
+   * `/permission auto` 的意图：下一个新建会话用自动审查。
+   *
+   * auto 写不进部署默认（宿主只认配置表里的键），所以没有会话时先记成意图，建会话
+   * 那一刻再落到会话上。与 `pendingTeam` 同一条生命周期：内存态，重启即丢；
+   * 切走、清空都清。
+   */
+  private pendingAutoPermission = false;
   private readonly modelResolver: ModelResolver;
   private readonly ctx: Context;
   private readonly host: HostAdapter;
@@ -438,6 +446,21 @@ export class SessionManager {
   /** `/status` 用：下一条消息会不会开团队模式（会话还没建时的唯一来源） */
   pendingTeamEnabled(): boolean {
     return this.pendingTeam;
+  }
+
+  /**
+   * 把 `/permission auto` 的意图落到刚建好的会话上。
+   *
+   * auto 是会话级预设，宿主只让它在会话里生效；赶在首条消息之前设置。失败只记日志：
+   * 会话已经建好，按宿主的默认权限跑，不因为预设没切上而丢会话。
+   */
+  private applyAutoPermission(agent: DshAgent, key: string): void {
+    try {
+      this.getPermissionPresetsService().set(agent.session, 'auto');
+      this.logger.info(`auto permission applied: key=${key}`);
+    } catch (err) {
+      this.logger.warn(`auto permission apply failed: key=${key} ${errorText(err)}`);
+    }
   }
 
   /**
@@ -837,16 +860,15 @@ export class SessionManager {
   }
 
   /**
-   * 可切换的权限预设。
+   * 可切换的权限预设：宿主的 names（配置表顺序 + 在线的 auto）。
    *
-   * 有会话时是宿主的 names（配置表 + 在线的 auto，只作用于这个会话）；没有会话时
-   * 只列能当部署默认的配置预设（宿主 catalog 的 defaultOptions）——auto 写不进
-   * 部署默认，列出来也切不了。
+   * 不按有没有会话裁剪：auto 虽然写不进部署默认，但没有会话时可以记成「下一个会话
+   * 用它」的意图，所以列表面在任何时候都是完整的，菜单与列表不会各说一套。
    */
   listPermissionPresets(): PermissionPresetEntry[] {
     const presets = this.getPermissionPresetsService();
     try {
-      const names = this.currentRecord() ? this.permissionNames(presets) : this.deploymentDefaultNames(presets);
+      const names = this.permissionNames(presets);
       return names.map((name) => {
         const option = presets.optionOf?.(name);
         return { id: name, name: option?.name, description: option?.description };
@@ -891,6 +913,10 @@ export class SessionManager {
       } catch (err) {
         this.logger.debug(`permission state unavailable: key=${record.sessionKey} ${errorText(err)}`);
       }
+    } else if (this.pendingAutoPermission && this.permissionNames(presets).includes('auto')) {
+      // 没有会话但已经按过 `/permission auto`：下一条消息建的会话就是 auto，
+      // 展示这个意图比展示部署默认更接近「当前」
+      return 'auto';
     }
 
     try {
@@ -935,7 +961,8 @@ export class SessionManager {
    * 页同一个入口）；不为「切换」拉起一个空会话。
    *
    * 例外只有 `auto`：它是会话级的实验预设，写不进部署默认（宿主 defaultSettings
-   * 只认配置表里的键），这时只改会话。
+   * 只认配置表里的键），所以只改会话；没有会话时记成 `pendingAutoPermission`，
+   * 由下一条消息建出来的会话用上，不动部署默认。
    */
   async setPermissionPreset(
     scope: ChatScope,
@@ -951,12 +978,24 @@ export class SessionManager {
     // 可重入：目标就是当前生效的预设（有会话看会话，没有会话看部署默认）时直接返回
     if (this.getPermissionPreset(scope, peerId) === preset) {
       this.logger.debug(`permission switch skipped (already current): key=${key} preset=${preset}`);
-      return { ok: true, preset, unchanged: true };
+      return {
+        ok: true,
+        preset,
+        unchanged: true,
+        ...(preset === 'auto' ? { sessionOnly: true } : {}),
+      };
     }
 
     if (!record) {
-      // 没有会话时只能选能当部署默认的预设：auto 是会话级选项，写成部署默认会让
-      // 宿主 defaultSettings 抛 `unknown default preset`，读默认值与新建会话都会失败
+      // auto 写不进部署默认（宿主 defaultSettings 只认配置表里的键）：记成「下一个会话
+      // 用它」的意图，不动默认值，建会话时再落到会话上
+      if (preset === 'auto') {
+        this.pendingAutoPermission = true;
+        this.logger.info(`pending auto permission armed: key=${key}`);
+        return { ok: true, preset, sessionOnly: true };
+      }
+
+      // 没有会话时只能选能当部署默认的预设
       if (!this.isDeploymentDefault(presets, preset)) return { ok: false, reason: 'unknown-preset' };
 
       try {
@@ -967,6 +1006,8 @@ export class SessionManager {
         return { ok: false, reason: 'failed', message };
       }
 
+      // 换成能当默认的预设后，之前按下的 auto 意图就不算数了：写成功才清，失败保留
+      this.pendingAutoPermission = false;
       this.logger.info(`default permission preset set: key=${key} preset=${preset}`);
       return { ok: true, preset };
     }
@@ -994,7 +1035,7 @@ export class SessionManager {
     }
 
     this.logger.info(`permission switched: key=${key} preset=${preset}`);
-    return { ok: true, preset };
+    return { ok: true, preset, ...(preset === 'auto' ? { sessionOnly: true } : {}) };
   }
 
   async listAvailableModels(): Promise<ModelEntry[]> {
@@ -1533,6 +1574,7 @@ export class SessionManager {
     this.persistSessionId(key, sessionId);
     this.pendingWorktree = false;
     this.pendingTeam = false;
+    this.pendingAutoPermission = false;
   }
 
   /**
@@ -1547,6 +1589,7 @@ export class SessionManager {
     if (this.modelResolver.getSessionId(key) !== undefined) this.modelResolver.clearSessionId(key);
     this.pendingWorktree = false;
     this.pendingTeam = false;
+    this.pendingAutoPermission = false;
   }
 
   /** getOrCreate 的实际打开流程（已通过 singleflight 保证同 key 串行） */
@@ -1634,6 +1677,12 @@ export class SessionManager {
         worktreeSkipped = created.worktreeSkipped;
         // 团队模式要赶在首条消息之前落进会话日志；失败只带回原因，不回滚会话
         if (this.pendingTeam) teamError = await this.enableTeam(agent, key);
+        // 无会话时按下的 auto 同样赶在首条消息之前落到这个会话上；只用一次，
+        // 不管这条消息是不是后台另开的会话，指针动不动都不重复落
+        if (this.pendingAutoPermission) {
+          this.pendingAutoPermission = false;
+          this.applyAutoPermission(agent, key);
+        }
         this.logger.info(`created new session: key=${key} sessionId=${sessionId} preset=${agentPreset ?? 'none'} cwd=${directory}`);
       }
     }
