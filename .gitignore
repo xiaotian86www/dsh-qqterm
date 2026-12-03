@@ -12,3 +12,7 @@ lib/**/*.d.ts
 lib/**/*.map
 .tmp/
 .pnpm-store/
+
+# 宿主的会话工作树根与本地包缓存，都是运行期产物
+.agents/
+.npm-cache/
