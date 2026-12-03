@@ -508,10 +508,12 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
           case 'workspaces': {
             const groups = await loadGroups();
             if (typeof groups === 'string') return groups;
+            // 先按活跃顺序排好工作区再切页：补标题与渲染必须落在同一批行上
+            const ordered = orderGroupsByRecency(groups);
             // 只为当前页的行读标题：分组列表不知道会翻到哪一页，不能一次全读
-            const rows = pageSlice(groupRows(groups), page).shown;
+            const rows = pageSlice(groupRows(ordered), page).shown;
             await manager.fillSessionTitles(rows.map((row) => row.entry));
-            return renderGroups(groups, page, archivable);
+            return renderGroups(ordered, page, archivable);
           }
 
           case 'archived': {
@@ -936,6 +938,29 @@ function groupRows(
 }
 
 /**
+ * `全部会话` 的工作区顺序：与 `/sessions` 同一口径。
+ *
+ * 先把可展示的行按最近人类消息时间倒序（同一时间按会话 id 升序），再按组内
+ * 第一行出现的位置排组——组顺序就是组内最新会话的活跃顺序，不跟随侧栏顺序。
+ * 没有可展示行的工作区（整组已归档、空工作区）沉底并保持传入顺序，它们只在
+ * 最后一页给一句提示。
+ */
+function orderGroupsByRecency(groups: readonly WorkspaceGroup[]): WorkspaceGroup[] {
+  const rows = groupRows(groups).sort(
+    (left, right) => (right.entry.updatedAt - left.entry.updatedAt)
+      || (left.entry.id < right.entry.id ? -1 : 1),
+  );
+  const ranked = new Set<string>();
+  const ordered: WorkspaceGroup[] = [];
+  for (const { group } of rows) {
+    if (ranked.has(group.id)) continue;
+    ranked.add(group.id);
+    ordered.push(group);
+  }
+  return [...ordered, ...groups.filter((group) => !ranked.has(group.id))];
+}
+
+/**
  * 渲染全部会话的分组列表（`/sessions all`，按会话分页）。
  *
  * 每行只给 8 位短 id，不编号；持有会话加 `📌` 标记，生成中的行首标 ⚡、
@@ -947,7 +972,7 @@ function groupRows(
  *
  * 组标题来自 registry 的工作区名；没有 registry 时只有目录路径。
  *
- * @param groups 工作区分组（无 registry 时按会话目录聚合）
+ * @param groups 工作区分组，已按展示顺序排好（见 `orderGroupsByRecency`）
  * @param page 页码（1 起）
  * @param archivable 部署里有没有 registry（决定页脚是否给归档入口）
  */

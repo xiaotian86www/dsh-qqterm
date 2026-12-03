@@ -43,6 +43,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - `/status` reports "New session" when no session exists and no longer shows the "**Next message**" line: when a session is created is an implementation detail for saving backend cost, not something the UI should promise; a pending team intent shows as "New session · team mode" on the same line.
 - The queued receipt's first line now reads `✅ 正在排队` instead of `✅ 已排队`: the message waits in the queue for the current turn to end, so the ongoing form replaces the completed one.
 - The `/new` receipt is slimmer again: a worktree session now names the workspace it landed in first, with the branch it was pulled from in parentheses at the end of the sentence; the tree's branch name and directory are no longer listed, and background sessions no longer show a short id (use `/status` to locate the tree and `/sessions` to find the background session). Team mode is no longer part of the receipt; it gets a line of its own only when it failed to turn on. The in-place notice (read-only sandbox, non-Git directory) follows the same shape.
+- `/sessions all` now orders workspaces the same way as `/sessions`: by the newest human message in each workspace, descending, with ties by session id ascending, instead of following the sidebar order; workspaces whose sessions are all archived still come last.
 
 ### Fixed
 
