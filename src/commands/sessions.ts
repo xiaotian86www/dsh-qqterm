@@ -929,7 +929,8 @@ function groupRows(
  * 等后台任务的标 ⏳，但不标当前项（当前只在 `/sessions` 里标）。
  *
  * 一页 10 条会话，跨工作区连续；翻页后仍会重复当前页首条所属工作区的
- * 标题。会话全部归档的工作区放在最后一页，避免每页重复。
+ * 标题。会话全部归档的工作区放在最后一页，避免每页重复；这些工作区只给
+ * 标题（路径仍可点开新会话），不报已归档数量。
  *
  * 组标题来自 registry 的工作区名；没有 registry 时只有目录路径。
  *
@@ -973,6 +974,7 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
     lines.push(renderLine(entry, renderRow(entry, { showHeld: true }), quickLinks(entry, archivable)));
   }
 
+  // 全部归档的工作区只留标题：数量对挑会话没有意义，工作区本身仍是新会话入口
   const allArchived = visible.filter(
     (group) => !group.sessions.some((entry) => !entry.archived),
   );
@@ -981,7 +983,6 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
     allArchived.forEach((group, index) => {
       if (index > 0) lines.push('');
       lines.push(...workspaceHeader(group.title, group.path, group.missing, true), '');
-      lines.push(`${group.sessions.length} 个会话全部已归档`);
     });
   }
 

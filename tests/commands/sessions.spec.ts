@@ -784,7 +784,8 @@ describe('/sessions all', () => {
     });
     const text = await run(manager, 'all');
     expect(text).toContain('**收工的项目**');
-    expect(text).toContain('1 个会话全部已归档');
+    // 只列工作区，不再报「N 个会话全部已归档」
+    expect(text).not.toContain('全部已归档');
     expect(text).toContain('/sessions archived');
     // 已归档的行不进列表，也就不该出现任何快捷链接
     expect(text).not.toContain('#fff99999');
