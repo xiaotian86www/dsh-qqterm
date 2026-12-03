@@ -26,6 +26,13 @@ const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi
 const TARGET = 'session-3f2a9b1c-1111-1111-1111-111111111111';
 const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
 
+/** 非当前会话回执底部的三个入口（顺序与 sessionLinkRow 一致） */
+const TARGET_LINKS = [
+  '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/>',
+  '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/>',
+  '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
+].join(' · ');
+
 function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
   return {
     id: TARGET,
@@ -144,7 +151,12 @@ describe('/to', () => {
 
     const text = await run(manager, '#3f2a9b1c -- 继续修登录');
 
-    expect(text).toBe('✅ 已发送到「目标会话」 · `#3f2a9b1c`');
+    expect(text).toBe(
+      '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
+        + TARGET_LINKS,
+    );
+    // 带链接的回执必须走 markdown：命令的纯文本回复不渲染标签
+    expect(state.sent).toHaveLength(1);
     expect(manager.sendTo).toHaveBeenCalledWith(
       'c2c',
       'user1',
@@ -220,6 +232,18 @@ describe('/to', () => {
     expect(state.sent.at(-1)).toBe(text);
   });
 
+  it('目标是当前会话时只给停止入口', async () => {
+    const manager = makeManager({ current: true });
+
+    const text = await run(manager, '#3f2a9b1c -- 继续修登录');
+
+    expect(text).toBe(
+      '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
+        + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
+    );
+    expect(state.sent).toHaveLength(1);
+  });
+
   it('目标正在生成且核心设为插话：回执说已插话，不给入口', async () => {
     const manager = makeManager({
       current: true,
@@ -245,7 +269,12 @@ describe('/to', () => {
 
   it('目标在等答案时回「已回答」，不冒充新 prompt', async () => {
     const manager = makeManager({ sendTo: { ok: true, kind: 'answered', sessionId: TARGET } });
-    expect(await run(manager, `#3f2a9b1c -- 2`)).toBe('✅ 已回答「目标会话」 · `#3f2a9b1c`');
+    const text = await run(manager, `#3f2a9b1c -- 2`);
+    expect(text).toBe(
+      '✅ 已回答「目标会话」 · `#3f2a9b1c`\n\n'
+        + TARGET_LINKS,
+    );
+    expect(state.sent).toHaveLength(1);
   });
 
   it('空文本 + 有待答问题时进入回答模式', async () => {
@@ -281,7 +310,10 @@ describe('/to', () => {
       } as unknown as SessionRecord,
     });
     const text = await run(manager, `${TARGET} -- hi`);
-    expect(text).toBe('✅ 已发送到「日志标题」 · `#3f2a9b1c`');
+    expect(text).toBe(
+      '✅ 已发送到「日志标题」 · `#3f2a9b1c`\n\n'
+        + TARGET_LINKS,
+    );
   });
 
   it('空文本且没有待答问题时提示用法', async () => {
@@ -326,7 +358,10 @@ describe('/to', () => {
       '[Quoted message begins]\n上次的报错栈\n[Quoted message ends]\n[Current message]\n继续修登录',
       { scope: 'c2c', targetId: 'user1' },
     );
-    expect(text).toBe('✅ 已发送到「目标会话」 · `#3f2a9b1c`');
+    expect(text).toBe(
+      '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
+        + TARGET_LINKS,
+    );
   });
 
   it('只有引用没有正文时，整条消息就是引用块', async () => {

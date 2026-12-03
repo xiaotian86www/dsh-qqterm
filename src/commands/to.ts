@@ -17,6 +17,8 @@ import type { CommandArgs, CommandSpec } from './args.ts';
 import { getScopePeer, shortSessionId } from '../shared/index.ts';
 import {
   queuedPromptReceipt,
+  sessionLinkRow,
+  sessionStopLink,
   sessionTargetLabel,
   sessionTitleOf,
   steeredPromptReceipt,
@@ -169,12 +171,8 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
       if (outcome.ok) {
         let receipt: string;
         switch (outcome.kind) {
-          case 'answered':
-            receipt = `✅ 已回答${label}`;
-            break;
           case 'answer-mode':
-            receipt = `💡 请发送回答: ${label}`;
-            break;
+            return `💡 请发送回答: ${label}`;
           case 'queued':
           case 'steered': {
             // 排队 / 插话回执带可点的插话入口，命令的纯文本回复不渲染，走 markdown
@@ -191,11 +189,21 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
             await sendMarkdownChunked(cmdCtx, body, config.textChunkLimit);
             return { kind: 'noop' as const };
           }
+          case 'answered':
+            receipt = `✅ 已回答${label}`;
+            break;
           default:
             receipt = `✅ 已发送到${label}`;
             break;
         }
-        return receipt;
+        // 消息已经交给目标会话：下一步无非是再发一条、切过去看，或停下来。
+        // 目标是当前会话时，前两个都在原地打转，只留停止。命令返回字符串按纯文本
+        // 发送、标签不渲染，所以带链接的回执必须走 markdown。
+        const links = manager.isCurrentSession(sessionId)
+          ? sessionStopLink(sessionId)
+          : sessionLinkRow(sessionId, false, true);
+        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
+        return { kind: 'noop' as const };
       }
 
       switch (outcome.reason) {
