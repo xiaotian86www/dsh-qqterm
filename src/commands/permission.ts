@@ -3,7 +3,8 @@
  *
  * 与宿主的 `/permission` 同语义：切换立即生效。有当前会话时写进这个会话，并同时
  * 改写部署默认预设（同 `/model`、`/reasoning`），`/new` 之后的新会话沿用这次选择；
- * 没有会话时只写部署默认。例外是 `auto`：会话级实验预设，只改会话。
+ * 没有会话时只写部署默认。例外是 `auto`：会话级实验预设，只改会话——还没有会话
+ * 时先记成意图，会话建立那一刻再落到会话上；回执只说它管一个会话、不改默认。
  *
  * 这是唯一能把沙箱关掉的指令（`auto` / `danger-full-access` 都不启用沙箱），
  * 因此和其他管理命令一样只允许唯一绑定用户执行（见 auth.ts 的 ownerOnlyAuth）。
@@ -90,12 +91,17 @@ export function permissionCommand({ manager, config, logger }: CommandDeps): Sla
       }
 
       const label = presetLabel(target, entries.find((entry) => entry.id === target));
+      // auto 只作用于一个会话：回执要说清楚它管到哪儿，别让人当成新的默认值
+      const sessionOnlyHint = outcome.sessionOnly ? '> 💡 仅对当前会话有效，不改默认权限预设' : undefined;
       if (outcome.unchanged) {
-        return `✅ 已是当前权限预设: ${label}`;
+        const lines = [`✅ 已是当前权限预设: ${label}`];
+        if (sessionOnlyHint) lines.push(sessionOnlyHint);
+        return lines.join('\n');
       }
       const lines = [`✅ 权限已切换: ${label}`];
       const warning = PRESET_WARNINGS[target];
       if (warning) lines.push(warning);
+      if (sessionOnlyHint) lines.push(sessionOnlyHint);
       return lines.join('\n');
     },
   };

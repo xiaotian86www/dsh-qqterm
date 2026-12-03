@@ -262,6 +262,8 @@ export interface PermissionSwitchOutcome {
   preset?: string;
   /** true = 目标就是当前预设，未写会话 */
   unchanged?: boolean;
+  /** true = 会话级预设（auto）：只作用于一个会话，不改部署默认 */
+  sessionOnly?: boolean;
   message?: string;
 }
 
