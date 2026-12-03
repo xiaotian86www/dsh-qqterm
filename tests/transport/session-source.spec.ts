@@ -9,6 +9,7 @@ import {
   sessionResumeLink,
   sessionSourceHeader,
   sessionSteerLink,
+  sessionStatusLink,
   sessionStopLink,
   sessionTargetLabel,
   sessionTitleOf,
@@ -81,6 +82,11 @@ describe('来源行与尾部动作', () => {
       .toBe('<qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });
 
+  it('状态链接执行 /status #短id，标签写状态', () => {
+    expect(sessionStatusLink('session-04de1556-8c54-4b78-93e1-5714e079fca6'))
+      .toBe('<qqbot-cmd-input text="/status #04de1556" show="状态"/>');
+  });
+
   it('没有归档能力时尾部行只有回复 + 切换', () => {
     expect(sessionLinkRow('session-04de1556'))
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
@@ -110,6 +116,7 @@ describe('来源行与尾部动作', () => {
     expect(decorateSessionMessage('hello', 'session-04de1556', '修登录', true))
       .toBe('> `#04de1556` · 修登录\n\nhello\n\n'
         + '<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
+        + ' · <qqbot-cmd-input text="/status #04de1556" show="状态"/>'
         + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });
@@ -118,6 +125,7 @@ describe('来源行与尾部动作', () => {
     expect(decorateSessionMessage('hello', 'session-04de1556', '修登录', true, true))
       .toBe('> `#04de1556` · 修登录\n\nhello\n\n'
         + '<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
+        + ' · <qqbot-cmd-input text="/status #04de1556" show="状态"/>'
         + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop #04de1556" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');

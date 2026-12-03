@@ -71,6 +71,11 @@ export function sessionResumeLink(sessionId: string, label = '切换'): string {
   return commandLink(`/sessions resume #${shortSessionId(sessionId)}`, label);
 }
 
+/** 状态链接：按短 id 查看这个会话的进度、模型与上下文（/status <id>） */
+export function sessionStatusLink(sessionId: string, label = '状态'): string {
+  return commandLink(`/status #${shortSessionId(sessionId)}`, label);
+}
+
 /**
  * 归档链接：把这个会话移出列表与 Web 侧栏（日志保留，`/sessions unarchive` 找回）。
  *
@@ -149,9 +154,16 @@ export function unqueuedPromptReceipt(
     : `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}`;
 }
 
-/** 尾部链接行（正文下方独占一行）：回复 + 切换 [+ 停止] [+ 归档] */
-export function sessionLinkRow(sessionId: string, archivable = false, stoppable = false): string {
-  const links = [sessionReplyLink(sessionId), sessionResumeLink(sessionId)];
+/** 尾部链接行（正文下方独占一行）：回复 + 状态 + 切换 [+ 停止] [+ 归档] */
+export function sessionLinkRow(
+  sessionId: string,
+  archivable = false,
+  stoppable = false,
+  inspectable = false,
+): string {
+  const links = [sessionReplyLink(sessionId)];
+  if (inspectable) links.push(sessionStatusLink(sessionId));
+  links.push(sessionResumeLink(sessionId));
   if (stoppable) links.push(sessionStopLink(sessionId));
   if (archivable) links.push(sessionArchiveLink(sessionId));
   return links.join(' · ');
@@ -227,6 +239,7 @@ export function decorateSessionMessage(
 ): string {
   const body = text.trim();
   if (body === '') return '';
-  return `${sessionSourceHeader(sessionId, title)}\n\n${body}\n\n${sessionLinkRow(sessionId, archivable, stoppable)}`;
+  // 非当前会话的正文都带状态入口：收到后台会话的输出后，可顺手看它的进度与上下文
+  return `${sessionSourceHeader(sessionId, title)}\n\n${body}\n\n${sessionLinkRow(sessionId, archivable, stoppable, true)}`;
 }
 

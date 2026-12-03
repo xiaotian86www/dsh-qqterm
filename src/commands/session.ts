@@ -22,7 +22,7 @@ import { buildPromptBody } from '../transport/prompt-body.ts';
 import { takeQuote } from './quote.ts';
 import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
-import { sessionResumeLink, sessionStopLink } from '../transport/session-source.ts';
+import { sessionResumeLink, sessionStatusLink, sessionStopLink } from '../transport/session-source.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 /**
@@ -104,10 +104,11 @@ function foregroundNewLinks(generating: boolean): string {
   ].join(' · ');
 }
 
-/** 后台回执：会话不切走当前指针，只给切换或单独停止它；/status 看的是当前会话，不给 */
+/** 后台回执：会话不切走当前指针，给切换、状态，生成中再加单独停止 */
 function backgroundNewLinks(sessionId: string, generating: boolean): string {
   return [
     sessionResumeLink(sessionId),
+    sessionStatusLink(sessionId),
     ...(generating ? [sessionStopLink(sessionId)] : []),
   ].join(' · ');
 }

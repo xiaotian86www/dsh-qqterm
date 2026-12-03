@@ -86,6 +86,7 @@ describe('OutboundRouter: 多会话标记', () => {
   const sourceOf = (id: string, title = '未命名会话'): string => `> \`#${id}\` · ${title}`;
   const footerOf = (id: string): string =>
     `<qqbot-cmd-input text="/to #${id} -- " show="回复"/>`
+    + ` · <qqbot-cmd-input text="/status #${id}" show="状态"/>`
     + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="切换"/>`;
 
   it('非当前会话：来源头 + 正文 + 动作链接行', async () => {
@@ -681,7 +682,8 @@ describe('OutboundRouter 投递失败', () => {
 
     expect(accepted.length).toBeGreaterThan(1);
     for (const text of accepted) expect(text.length).toBeLessThanOrEqual(1200);
-    expect(accepted.join('').split('a').length - 1).toBe(9000);
+    // 只数正文里的 a：尾部状态链接的 `/status` 也含 a，不能算进正文
+    expect(accepted.join('').split('<qqbot-cmd-input')[0].split('a').length - 1).toBe(9000);
     expect(accepted.join('\n').split('> `#sess-qq` · 未命名会话').length - 1).toBe(1);
   });
 

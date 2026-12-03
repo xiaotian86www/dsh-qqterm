@@ -41,7 +41,7 @@ import { ArgError, parseArgs, quoteArg } from './args.ts';
 import type { CommandArgs } from './args.ts';
 import { getScopePeer, formatRelativeTime, sendMarkdownChunked, shortSessionId } from '../shared/index.ts';
 import { cleanInline, clip, commandLink, commandLinkRaw } from '../shared/inline.ts';
-import { sessionReplyLink } from '../transport/session-source.ts';
+import { sessionReplyLink, sessionStatusLink } from '../transport/session-source.ts';
 import type { ArchiveSessionOutcome, WorkspaceGroup, WorkspaceSession } from '../session/index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { pageCount, pageLinks, pageOutOfRange, pageSlice } from '../shared/paging.ts';
@@ -365,6 +365,8 @@ function quickLinks(entry: WorkspaceSession, archivable: boolean): string {
   if (!entry.current) {
     links.push(sessionReplyLink(entry.id));
   }
+  // 活跃行给状态入口：当前会话也能用无参 /status，但行里有链接更好认
+  if (entry.running || entry.liveJobs > 0) links.push(sessionStatusLink(entry.id));
   if (entry.running || entry.liveJobs > 0) links.push(commandLink(`/stop ${displayId(entry.id)}`, '停止'));
   if (archivable) links.push(commandLink(`/sessions archive ${displayId(entry.id)}`, '归档'));
   return links.join(' · ');
