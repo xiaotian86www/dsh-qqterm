@@ -318,6 +318,35 @@ describe('/sessions 列表', () => {
     expect(text.indexOf('**repo**')).toBeLessThan(text.indexOf('**docs**'));
   });
 
+  it('未分组下没有可展示的会话时不摆这一组，归档页仍列出', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [
+        {
+          id: 'ws-1',
+          title: 'repo',
+          path: '/repo',
+          missing: false,
+          sessions: [entry({ id: 'session-live1111', title: '还开着' })],
+        },
+        {
+          id: 'ungrouped',
+          title: '未分组',
+          path: '',
+          missing: false,
+          sessions: [entry({ id: 'session-gone1111', title: '旧会话', archived: true })],
+        },
+      ]),
+    });
+
+    const text = await run(manager, '');
+    expect(text).not.toContain('**未分组**');
+    expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 1 个会话）')).toBe(true);
+
+    const archivedText = await run(manager, 'archived');
+    expect(archivedText).toContain('**未分组**');
+    expect(archivedText).toContain('旧会话');
+  });
+
   it('工作区目录不存在时组标题补一行警示', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [{

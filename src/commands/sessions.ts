@@ -732,7 +732,12 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
     ].join('\n');
   }
 
-  const rows = groupRows(visible);
+  // 未分组没有工作区路径，也不是新会话入口：会话全归档后标题下就空了，
+  // 这一组不再摆出来（归档页仍按同一份分组列出它们）
+  const displayable = visible.filter(
+    (group) => group.path !== '' || group.sessions.some((entry) => !entry.archived),
+  );
+  const rows = groupRows(displayable);
   const total = rows.length;
   const pages = pageCount(total);
   if (page < 1 || page > pages) {
@@ -748,7 +753,7 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
     : [];
 
   const lines: string[] = [
-    `### 🗂 全部会话（${visible.length} 个工作区 · ${total} 个会话）`,
+    `### 🗂 全部会话（${displayable.length} 个工作区 · ${total} 个会话）`,
     '',
     ...fields,
     ...(fields.length > 0 ? [''] : []),
@@ -765,7 +770,7 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
   }
 
   // 全部归档的工作区只留标题：数量对挑会话没有意义，工作区本身仍是新会话入口
-  const allArchived = visible.filter(
+  const allArchived = displayable.filter(
     (group) => !group.sessions.some((entry) => !entry.archived),
   );
   if (page === pages && allArchived.length > 0) {
