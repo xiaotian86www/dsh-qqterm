@@ -10,8 +10,8 @@
  *     `/sessions resume` / `/to` 实际拿到 agent 的那些），所有已获取会话的
  *     输出、提问、审批都会回到 QQ；
  *   - `currentByKey: Map<chatKey, sessionId>`：每个聊天当前接的是哪个会话。
- * 已获取集合不落盘，但 prefs 里另存一份会话名册（`held`）：重启后 `/sessions`
- * 把名册里的会话当冷行列出来，current 仍从指针恢复。
+ * 已获取集合与列表无关：`/sessions` 直接读宿主侧全部会话，不另存名册；
+ * 重启后只按指针恢复 current。
  *
  * sessionKey → sessionId 的映射存于 prefs（`model-prefs.json`），新会话 id 由
  * `mintSessionId()` 铸造（`session-` + UUID，与宿主一致）。没有映射即视为全新会话：
@@ -108,16 +108,6 @@ const PERMISSION_SETTINGS_NS = 'permission';
 /** 会话页「生成中发送」设置的命名空间与字段（宿主 ui-conversation） */
 const BUSY_ENTER_SETTINGS_NS = 'ui-conversation';
 const BUSY_ENTER_FIELD = 'busyEnter';
-
-/** 会话列表最多为多少条会话读取标题（每条都要读一遍日志，是列表的耗时大头） */
-const TITLE_FETCH_LIMIT = 10;
-
-/**
- * `/sessions` 持有列表一次最多读多少条标题。
- *
- * 只对会展示的行读：读日志是列表的耗时大头，全部读会让命令卡住。
- */
-const TITLE_FETCH_LIMIT_HELD = 40;
 
 /** 复刻宿主 latestCompletedPrefixBoundary：最后一个 turn/end 起到下一 turn 开始前的边界 */
 export function latestCompletedPrefixBoundary(events: readonly unknown[]): number | undefined {
@@ -1712,7 +1702,6 @@ export class SessionManager {
     if (teamError !== undefined) record.teamError = teamError;
 
     this.records.set(sessionId, record);
-    this.rememberHeld(sessionId);
     this.setCurrent(key, sessionId);
 
     // 工作区跟着会话走：落点取会话的工作区（header.cwd），不是它的运行目录（树路径）
@@ -2053,7 +2042,7 @@ export class SessionManager {
    * `/clear all` `/reset all`：停掉所有已获取会话，再清空指针。
    *
    * 不分 running / idle：全部 cancel、清 pending、有 handle 的 dispose，
-   * 清空已获取集合后回到“没有会话”。工作区不变。
+   * 回到“没有会话”。工作区不变。
    *
    * @returns 被停掉的会话数
    */
@@ -2066,9 +2055,6 @@ export class SessionManager {
     for (const record of records) {
       await this.dropRecord(record, { cancel: true, dispose: true });
     }
-    // 名册里可能还有重启前的冷会话：/clear all 之后列表也得是真的空
-    this.modelResolver.setHeldSessionIds(key, []);
-
     this.logger.info(`all sessions reset: key=${key} (stopped=${records.length})`);
     return records.length;
   }
@@ -2330,7 +2316,6 @@ export class SessionManager {
       ...(composed.agentPreset ? { agentPreset: composed.agentPreset } : {}),
     };
     this.records.set(sessionId, record);
-    this.rememberHeld(sessionId);
 
     // 挂到工作区以便侧栏可见；指针与聊天工作区都不动，切过去才成为当前会话
     const attachCwd = this.headerCwd(created.agent) ?? directory;
@@ -2408,186 +2393,7 @@ export class SessionManager {
 
   // ── 会话管理（列表 / 恢复 / 归档 / 取消归档，/sessions 命令用） ──
 
-  /**
-   * 列出「当前工作区」里的会话（与 Web 侧栏同一来源）。
-   *
-   * 范围跟着这个聊天的会话走：切换会话后范围随之变成目标会话所在的目录，
-   * 而不是插件配置里写死的目录。归档的会话也返回（带 `archived` 标记），
-   * 由命令层决定默认隐藏、单独用 `/sessions archived` 查看。
-   *
-   * @param scope 当前 chat 作用域（用于标记 current 并定位工作区）
-   * @param peerId 当前 chat 的 peer id
-   * @throws 宿主列举失败时抛出，由命令层给出明确提示
-   */
-  async listWorkspaceSessions(_scope: ChatScope, _peerId: string): Promise<WorkspaceSession[]> {
-    const key = this.sessionKey();
-    // 落点本身就是工作区目录；旧数据里的树路径在写入时已归一，这里不再算
-    const workspace = this.chatDirectory();
-    const currentId = this.currentSessionId(key);
-    const archived = this.host.archivedSessionIds();
 
-    const visible = (await this.host.listSessions())
-      .filter((session) => session.origin !== 'subagent')
-      .filter((session) => session.cwd !== undefined && samePath(this.workspaceDirOf(session.cwd), workspace))
-      .sort((a, b) => (b.updatedAt - a.updatedAt) || (a.id < b.id ? -1 : 1));
-
-    // 这里只列当前工作区，但条目也要带工作区字段：归档候选 / 归档页按它分组，
-    // 缺了就会全部落进「未分组」。
-    const workspaceInfo = this.host.workspaceList().find((item) => samePath(item.path, workspace));
-    const workspaceTitle = workspaceInfo?.title ?? basename(workspace);
-    const workspaceMissing = workspaceInfo !== undefined
-      ? !isDirectory(workspaceInfo.path)
-      : !isDirectory(workspace);
-    const workspaceFields = workspace === ''
-      ? {}
-      : {
-        ...(workspaceTitle !== '' ? { workspace: workspaceTitle } : {}),
-        workspacePath: workspace,
-        workspaceMissing,
-      };
-
-    // 标题要逐个读日志，只取「会展示出来的那些」：默认列表只显示未归档的前 10 条，
-    // 给已归档的会话读标题纯属浪费（归档页走的是分组列举）
-    const shown = visible.filter((session) => !archived.has(session.id)).slice(0, TITLE_FETCH_LIMIT);
-    const titles = await this.host.sessionTitles(shown.map((s) => s.id));
-
-    return visible.map((session) => {
-      const record = this.records.get(session.id);
-      return {
-        id: session.id,
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt,
-        current: session.id === currentId,
-        live: session.live,
-        held: record !== undefined,
-        running: record?.agent.status === 'running',
-        liveJobs: record === undefined ? 0 : this.host.liveJobCount(session.id),
-        isSeeded: session.isSeeded,
-        archived: archived.has(session.id),
-        ...(titles.has(session.id) ? { title: titles.get(session.id) } : {}),
-        ...workspaceFields,
-      };
-    });
-  }
-
-  /**
-   * 列出 QQ 已获取的会话（跨工作区，`/sessions` 默认视图）。
-   *
-   * 顺序是「最近人类消息时间倒序 → 同时间按 id 升序」，与 `/sessions all`、
-   * Web 侧栏同一口径；活记录与冷行混排，时间未知（0）的沉底。宿主列表暂时
-   * 没有返回的持有会话也保留（目录取 agent 的，时间留空），避免刚切过去就
-   * 从列表消失。冷行是重启前获取过、这次还没打开的会话：标题 / 时间 / 目录都
-   * 取宿主快照，状态按空闲列出。标题读取失败不影响列表本身，取不到就显示
-   * 「未命名会话」。
-   *
-   * @param scope 当前 chat 作用域（用于标记 current）
-   * @param peerId 当前 chat 的 peer id
-   */
-  async listHeldSessions(_scope: ChatScope, _peerId: string): Promise<WorkspaceSession[]> {
-    const key = this.sessionKey();
-    const currentId = this.currentSessionId(key);
-    const archived = this.host.archivedSessionIds();
-    // 行顺序在最后统一按 updatedAt 排；这里只决定冷行过滤与取标题的先后
-    const ordered = [...this.records.values()]
-      .filter((record) => !archived.has(record.sessionId));
-
-    // 重启后已获取集合是空的：名册里剩下的会话当冷行列出，用户能看到、能 resume。
-    // 盘上已经明确不存在的摘掉；读不出来就留着——一次读失败不能当「会话没了」。
-    const roster = this.modelResolver.getHeldSessionIds(key);
-    const known = new Set(ordered.map((record) => record.sessionId));
-    const coldIds = roster.filter((id) => !known.has(id));
-    const gone = new Set<string>();
-    await Promise.all(coldIds.map(async (id) => {
-      try {
-        if ((await this.host.sessionExists(id)) === false) gone.add(id);
-      } catch {
-        // 宿主临时读不到：保留这一行，下次列表再问
-      }
-    }));
-    const cold = coldIds.filter((id) => !gone.has(id) && !archived.has(id));
-    if (cold.length !== coldIds.length) {
-      this.modelResolver.setHeldSessionIds(key, [...known, ...cold]);
-    }
-    if (ordered.length === 0 && cold.length === 0) return [];
-
-    const hostSessions = await this.host.listSessions().catch(() => []);
-    const byId = new Map(hostSessions.map((session) => [session.id, session]));
-
-    // 标题读取有上限：只取会展示的持有会话与冷行
-    const titleIds = [...ordered.map((record) => record.sessionId), ...cold]
-      .slice(0, TITLE_FETCH_LIMIT_HELD);
-    const titles = await this.host
-      .sessionTitles(titleIds)
-      .catch(() => new Map<string, string>());
-    const workspaces = this.host.workspaceList();
-
-    const rows: WorkspaceSession[] = ordered.map((record) => {
-      const info = byId.get(record.sessionId);
-      const directory = info?.cwd ?? this.host.sessionDirectory(record.agent.session);
-      const workspace = directory === undefined
-        ? undefined
-        : workspaces.find((item) => samePath(item.path, directory));
-      const workspacePath = workspace?.path ?? directory;
-      // 没有 registry 时只有路径：不拿目录名冒充工作区名，分组标题只显示路径
-      const workspaceTitle = workspace?.title
-        ?? (this.host.supportsWorkspaceRegistry() && directory !== undefined ? basename(directory) : undefined);
-      return {
-        id: record.sessionId,
-        ...(titles.has(record.sessionId) ? { title: titles.get(record.sessionId) } : {}),
-        // 宿主列表暂时没返回这条：时间未知按 0 处理（沉底、不显示时间），
-        // 不拿本地加入时间顶替——那不是会话的活动时间
-        createdAt: info?.createdAt ?? 0,
-        updatedAt: info?.updatedAt ?? info?.createdAt ?? 0,
-        current: record.sessionId === currentId,
-        live: true,
-        held: true,
-        running: record.agent.status === 'running',
-        liveJobs: this.host.liveJobCount(record.sessionId),
-        isSeeded: info?.isSeeded ?? false,
-        archived: false,
-        ...(workspaceTitle !== undefined ? { workspace: workspaceTitle } : {}),
-        ...(workspacePath !== undefined
-          ? { workspacePath, workspaceMissing: !isDirectory(workspacePath) }
-          : {}),
-      };
-    });
-
-    // 冷行：held / live / running 全 false，状态层按空闲展示，标题与时间取宿主快照
-    for (const id of cold) {
-      const info = byId.get(id);
-      const directory = info?.cwd;
-      const workspace = directory === undefined
-        ? undefined
-        : workspaces.find((item) => samePath(item.path, directory));
-      const workspacePath = workspace?.path ?? directory;
-      const workspaceTitle = workspace?.title
-        ?? (this.host.supportsWorkspaceRegistry() && directory !== undefined ? basename(directory) : undefined);
-      rows.push({
-        id,
-        ...(titles.has(id) ? { title: titles.get(id) } : {}),
-        createdAt: info?.createdAt ?? 0,
-        updatedAt: info?.updatedAt ?? info?.createdAt ?? 0,
-        current: id === currentId,
-        live: false,
-        held: false,
-        running: false,
-        liveJobs: 0,
-        isSeeded: info?.isSeeded ?? false,
-        archived: false,
-        ...(workspaceTitle !== undefined ? { workspace: workspaceTitle } : {}),
-        ...(workspacePath !== undefined
-          ? { workspacePath, workspaceMissing: !isDirectory(workspacePath) }
-          : {}),
-      });
-    }
-
-    // 与 `/sessions all`、Web 侧栏一致：最近人类消息时间倒序，同时间按 id 升序。
-    // 当前项不置顶——列表按活跃度说话，当前行只靠 ✅ 标记；活记录与冷行混排，
-    // 时间未知（0）的沉底
-    return rows.sort((left, right) =>
-      (right.updatedAt - left.updatedAt)
-      || (left.id < right.id ? -1 : 1));
-  }
 
   /**
    * 这个聊天当前的工作目录（`/get`、`/ls` 的相对路径基准）。
@@ -2724,7 +2530,7 @@ export class SessionManager {
   }
 
   /**
-   * 按宿主的 workspace 分组列出全部会话（`/sessions all`）。
+   * 按宿主的 workspace 分组列出全部会话（`/sessions`）。
    *
    * 与 Web 侧栏同一口径：分组只认 registry 的 `sessionIds` 记账，记账之外
    * （哪怕 cwd 正好落在某个工作区）一律进「未分组」；可见性只保留 live 或
@@ -2757,7 +2563,6 @@ export class SessionManager {
         updatedAt: session.updatedAt,
         current: session.id === currentId,
         live: session.live,
-        held: record !== undefined,
         running: record?.agent.status === 'running',
         liveJobs: record === undefined ? 0 : this.host.liveJobCount(session.id),
         isSeeded: session.isSeeded,
@@ -3014,7 +2819,6 @@ export class SessionManager {
       ...(agentPreset ? { agentPreset } : {}),
     };
     this.records.set(sessionId, record);
-    this.rememberHeld(sessionId);
     if (!openOnly) {
       this.setCurrent(key, sessionId);
       this.setChatDir(this.headerCwd(agent) ?? directory);
@@ -3057,8 +2861,6 @@ export class SessionManager {
       return outcome;
     }
 
-    // 没有活记录（重启后只在名册里的冷会话）：归档成功即从名册摘掉
-    if (!record) this.modelResolver.forgetHeldSession(this.sessionKey(), sessionId);
 
     // 3) 清掉指向归档会话的映射，下一条消息落到全新会话
     let remapped = 0;
@@ -3090,11 +2892,6 @@ export class SessionManager {
     return outcome;
   }
 
-  /** 记下这次获取（重启后列表靠名册；写盘失败只影响列表，不打断消息路径） */
-  private rememberHeld(sessionId: string): void {
-    this.modelResolver.rememberHeldSession(this.sessionKey(), sessionId);
-  }
-
   /**
    * 摘掉一条已获取记录。
    *
@@ -3106,7 +2903,6 @@ export class SessionManager {
     options: { cancel?: boolean; dispose?: boolean } = {},
   ): Promise<void> {
     if (this.records.get(record.sessionId) === record) this.records.delete(record.sessionId);
-    this.modelResolver.forgetHeldSession(record.sessionKey, record.sessionId);
     if (options.cancel) record.agent.cancel({ kind: 'user' });
     this.cancelPendingFor(record.sessionId);
     if (options.dispose && record.handle) {

@@ -32,6 +32,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- `/sessions` is now a single all-sessions list grouped by the host's accounting, 10 per page; the current session is marked with `✅` in its row, and when that row is on another page the title is followed by `**当前**: #short-id`. The held-sessions view, the `/sessions all` alias, the archive picker, and the trailing `📌` marker are gone; `/sessions archive` now requires a target. A legacy `held` key in `model-prefs.json` is ignored and dropped on the next write.
+
 - The stop link at the bottom of `/status` now always reads "停止" (stop): a generating session and one with background jobs no longer get different labels.
 - `/to` receipts for a successful send or answer now end with that session's "回复" (reply), "状态" (status), "切换" (switch), and "停止" (stop) links; when the target is the current session, only "停止" is shown.
 - `/new` receipts now offer the relevant next-step links at the bottom: a foreground prompt or reference adds "状态" (status), plus "停止" (stop) once the prompt was actually sent; `--background` adds that session's "状态" (status) and "切换" (switch), plus "停止" (stop) once the prompt was actually sent; a bare `/new` without a prompt adds no links.
@@ -49,7 +51,6 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - `/status` reports "New session" when no session exists and no longer shows the "**Next message**" line: when a session is created is an implementation detail for saving backend cost, not something the UI should promise; a pending team intent shows as "New session · team mode" on the same line.
 - The queued receipt's first line now reads `✅ 正在排队` instead of `✅ 已排队`: the message waits in the queue for the current turn to end, so the ongoing form replaces the completed one.
 - The `/new` receipt is slimmer again: a worktree session now names the workspace it landed in first, with the branch it was pulled from in parentheses at the end of the sentence; the tree's branch name and directory are no longer listed, and background sessions no longer show a short id (use `/status` to locate the tree and `/sessions` to find the background session). Team mode is no longer part of the receipt; it gets a line of its own only when it failed to turn on. The in-place notice (read-only sandbox, non-Git directory) follows the same shape.
-- `/sessions all` now orders workspaces the same way as `/sessions`: by the newest human message in each workspace, descending, with ties by session id ascending, instead of following the sidebar order; workspaces whose sessions are all archived still come last.
 
 ### Fixed
 

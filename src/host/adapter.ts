@@ -450,7 +450,7 @@ interface SessionTitleLike {
  *
  * 保留软读而不是删掉：base 里没有等价数据（会话 header 只有 createdAt，该投影
  * 由 controller 自己注册），自己逐会话读事件日志取 `user/message` 的 `time`
- * 在 `/sessions all` 上等于每次命令扫全量日志。缺服务时只丢排序与 blank，
+ * 在 `/sessions` 上等于每次命令扫全量日志。缺服务时只丢排序与 blank，
  * 列表本身照常返回。
  */
 interface SessionControllerLike {

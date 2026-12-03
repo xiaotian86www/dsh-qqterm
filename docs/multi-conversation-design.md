@@ -152,7 +152,7 @@ class SessionManager {
 
 实现细节：
 
-- 目标解析用 `/sessions all` 的全量清单（支持 8 位短 id / 完整 id / 唯一前缀）；列表里没有但 `agents.get` 命中的 live 会话，允许直接写完整 id。
+- 目标解析用 `/sessions` 的全量清单（支持 8 位短 id / 完整 id / 唯一前缀）；列表里没有但 `agents.get` 命中的 live 会话，允许直接写完整 id。
 - 已归档目标拒绝，给 `/sessions unarchive` 入口；冷目标拒绝，给 `/sessions resume` 入口。例外：目标就是 current 时走普通消息同一条打开路径（重启后尚未打开也能直接 `/to`）。
 - 命令本身不改 current，也不跟随目标工作区变化。
 

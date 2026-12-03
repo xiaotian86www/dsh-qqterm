@@ -27,11 +27,11 @@ In that layer exactly one thing qualifies as a feature: **multi-session manageme
 
 dsh can run many sessions at once; QQ has one chat window. This layer is the only feature dsh-qqterm owns, and the focus of the project: the host provides sessions, but not "which one is current", "how to switch inside a chat", or "how a background run comes back".
 
-### One current session, a roster
+### One current session, one session list
 
 - Across the bot there is exactly one current session: ordinary messages continue it, and its key is fixed at `qqterm:${appId}:chat`.
 - Sessions touched by `/sessions resume`, `/to`, or a background message join the acquired set, and their output, questions, and approvals all return to QQ.
-- The roster keeps the latest 20 sessions (`model-prefs.json`); after a restart the list still shows cold sessions, and `/sessions resume` is what actually opens one.
+- After a restart the list still shows cold sessions that have a workspace; `/sessions resume` is what actually opens one.
 - Switching away does not release: changing which session is current leaves the old one running, and the next resume continues its full history. Sessions are never reclaimed for idleness.
 
 ### Addressing: 8-character short ids
@@ -91,17 +91,15 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 
 | Form | Effect |
 |---|---|
-| `/sessions` | List sessions held by QQ, grouped by workspace, 10 per page |
-| `/sessions all` | List every session, including other projects |
+| `/sessions` | List all sessions (including other projects), grouped by workspace, 10 per page |
 | `/sessions <page>` | Page through |
 | `/sessions resume <id>` | Open a session (an archived one is unarchived first); failure never creates one |
 | `/sessions rename <id> <title>` | Rename an opened session; resume a cold one first; quote a title with spaces, or put it after `--` |
-| `/sessions archive` | List sessions that can be archived; `<page>` pages through |
 | `/sessions archive <id>[,<id>…]` | Archive one or more (at most 10); targets are one word, or everything after `--` |
 | `/sessions archived` | List archived sessions |
 | `/sessions unarchive <id>[,<id>…]` | Unarchive; targets follow the same rule as archive |
 
-- Only a generating session carries `⚡` at the start of its row (the default list and `/sessions all` alike); idle rows have no state word, and the trailing `✅` (current) / `📌` (held) are markers that may share a row with `⚡`.
+- Only a generating session carries `⚡` at the start of its row; idle rows have no state word, and the trailing `✅` (current) is a marker that may share a row with `⚡`.
 - Sorting is by most recent human message, descending, with ties by id ascending; the current session is not pinned and is marked only by `✅`.
 - The paging footer is `Previous · Page 1/2 · Next`, omitting whichever side is missing.
 - Available only in C2C private chat and when the sender equals `access.owner`.
@@ -317,7 +315,7 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 | `/clear` (alias `/reset`) | Stop the current session; the next message opens a new one in the original workspace; `/clear all` stops every acquired session; a 5-minute confirmation card comes first |
 | `/compact` | Compact session history (summaries replace older records); the reply includes the host command's result |
 | `/goal` | Set or view the current session's long-term goal; `/goal <goal>` sets it, `edit` / `pause` / `resume` / `clear` manage it |
-| `/sessions` (alias `/session`) | Session management: by default lists sessions held by QQ (including cold sessions not yet opened after a restart), `all` shows everything, `archived` shows archived sessions; addressing, quick actions, and archive semantics live in "Multi-session management" |
+| `/sessions` (alias `/session`) | Session management: lists all sessions (including cold sessions not yet opened after a restart), grouped by workspace, 10 per page; `archived` shows archived sessions; addressing, quick actions, and archive semantics live in "Multi-session management" |
 | `/rename` | Rename the current session; `/sessions rename <id> <title>` renames an opened session (quote a title with spaces, or put it after `--`) |
 | `/to` | Send a message to a given session (`/to <id> <text>` passes the body as one argument, quoted when it contains spaces; `/to <id> -- <text>` also works and sends everything after `--` verbatim; multiple unquoted words or a body starting with `-` are rejected as bad arguments, and a bare target means an empty body; reply links already carry `--`, so you only add the body); submits an answer when that session is waiting for one; a not-yet-open session is resumed first; replying to a message places its quote ahead of the body (except while the target awaits an answer) |
 | `/ls` | List subdirectories and files in the current directory (where the dsh process was started); click a directory to enter, a file to send; paths may be absolute or start with `~` |
@@ -395,7 +393,7 @@ src/
 │   ├── deliverables.ts          # present deliverables
 │   └── file-links.ts            # Local file link rewriting
 ├── session/                     # Sessions
-│   ├── session-manager.ts       # Current session, acquired set, roster
+│   ├── session-manager.ts       # Current session, acquired set
 │   ├── worktree.ts              # Worktree creation and recovery
 │   └── session-id.ts            # Session ids and short ids
 ├── model/                       # Model / reasoning effort / preset
@@ -436,7 +434,7 @@ Resolution order: acquired record → in-process live agent → persisted restor
 |---|---|
 | `agentPresets` | `/preset` is not registered; new sessions use the host's default combination |
 | `webServer` | The in-app binding page is not registered; QR goes through the terminal / browser only |
-| `workspaceRegistry` | `/sessions` still groups by directory, but headers show only paths and there is no `📌` / archive entry; archive subcommands are unknown; `/new --dir` accepts absolute paths only |
+| `workspaceRegistry` | `/sessions` still groups by directory, but headers show only paths and there is no archive entry; archive subcommands are unknown; `/new --dir` accepts absolute paths only |
 | `worktrees` | `/new --worktree` is treated as an unknown argument; the session is created in place |
 | `sessionController` | `/sessions` sorting degrades to creation time |
 | `jobs` | `/sessions` shows no `⏳`; `/status` shows only idle / generating; `/stop` stops generation only |
