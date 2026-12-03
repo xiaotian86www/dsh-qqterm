@@ -371,8 +371,8 @@ export class SessionManager {
    * 选择由宿主记录在会话日志的 `model/selection` 事件里（Web 端切模型走同一条），
    * 插件不再另存一份；没有活跃会话时显示核心默认值。
    */
-  getEffectiveModel(scope: ChatScope, peerId: string): ModelRoute {
-    const record = this.getSessionRecord(scope, peerId);
+  getEffectiveModel(scope: ChatScope, peerId: string, sessionId?: string): ModelRoute {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
     return record ? this.routeOf(record) : this.modelResolver.resolveDefault();
   }
 
@@ -394,8 +394,8 @@ export class SessionManager {
   /**
    * 当前会话的 preset（已开始的会话取它锁定的值，未开始的取部署默认值）
    */
-  getEffectivePreset(scope: ChatScope, peerId: string): string | undefined {
-    const record = this.getSessionRecord(scope, peerId);
+  getEffectivePreset(scope: ChatScope, peerId: string, sessionId?: string): string | undefined {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
     return record ? record.agentPreset : this.defaultPresetId();
   }
 
@@ -597,10 +597,10 @@ export class SessionManager {
    * 部署默认选择 → 模型默认值。这里不维护第二份偏好。
    * 宿主拿不到元数据时 options 为 undefined：命令层据此显示「不支持」。
    */
-  async getEffortView(scope: ChatScope, peerId: string): Promise<EffortView> {
-    const record = this.getSessionRecord(scope, peerId);
+  async getEffortView(scope: ChatScope, peerId: string, sessionId?: string): Promise<EffortView> {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
     const selection = this.hostSelection(record?.agent);
-    const route = this.getEffectiveModel(scope, peerId)
+    const route = this.getEffectiveModel(scope, peerId, sessionId)
       ?? selection
       ?? this.modelResolver.resolveDefault();
     const reasoning = await this.modelResolver.reasoningInfo(route);
@@ -903,10 +903,10 @@ export class SessionManager {
    * 时退回宿主默认预设——下一条消息创建出来的会话就是按这个默认值走的，展示
    * 默认值比什么都不显示更接近「当前」。
    */
-  getPermissionPreset(_scope: ChatScope, _peerId: string): string | undefined {
+  getPermissionPreset(_scope: ChatScope, _peerId: string, sessionId?: string): string | undefined {
     const presets = this.getPermissionPresetsService();
 
-    const record = this.currentRecord();
+    const record = sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
     if (record) {
       try {
         return presets.current(record.agent.session);
@@ -1048,8 +1048,8 @@ export class SessionManager {
 
   // ── 会话状态 / 统计 ──
 
-  getSessionRecord(_scope: ChatScope, _peerId: string): SessionRecord | undefined {
-    return this.currentRecord();
+  getSessionRecord(_scope: ChatScope, _peerId: string, sessionId?: string): SessionRecord | undefined {
+    return sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
   }
 
   /**
@@ -1207,9 +1207,9 @@ export class SessionManager {
     return sessionId === undefined ? undefined : this.findBySessionId(sessionId);
   }
 
-  getStatus(scope: ChatScope, peerId: string): SessionStatus {
-    const record = this.getSessionRecord(scope, peerId);
-    const route = this.getEffectiveModel(scope, peerId);
+  getStatus(scope: ChatScope, peerId: string, sessionId?: string): SessionStatus {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
+    const route = this.getEffectiveModel(scope, peerId, sessionId);
 
     return {
       active: !!record,
@@ -1227,13 +1227,13 @@ export class SessionManager {
    * 宿主 jobs 注册表是唯一事实源：任务是否结束只有进程内知道。没有会话或没有
    * jobs 服务时按 0，`/status` 状态行不补后缀、不解释。
    */
-  liveJobCount(scope: ChatScope, peerId: string): number {
-    const record = this.getSessionRecord(scope, peerId);
+  liveJobCount(scope: ChatScope, peerId: string, sessionId?: string): number {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
     return record === undefined ? 0 : this.host.liveJobCount(record.sessionId);
   }
 
-  getTokenUsage(scope: ChatScope, peerId: string): TokenUsageStats {
-    const record = this.getSessionRecord(scope, peerId);
+  getTokenUsage(scope: ChatScope, peerId: string, sessionId?: string): TokenUsageStats {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
     const stats: TokenUsageStats = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     if (!record) return stats;
 
@@ -1262,8 +1262,8 @@ export class SessionManager {
    *   - window ← request/context.data.contextWindow（模型窗口，由宿主写入）
    * 都取「最后一次」，因为会话是单调增长的。
    */
-  getContextUsage(scope: ChatScope, peerId: string): SessionContextUsage {
-    const record = this.getSessionRecord(scope, peerId);
+  getContextUsage(scope: ChatScope, peerId: string, sessionId?: string): SessionContextUsage {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
     const usage: SessionContextUsage = {};
     if (!record) return usage;
 
@@ -1300,8 +1300,8 @@ export class SessionManager {
    * 只读事件流，不持有状态、不挂监听：/status 每次现算，不为进度增加生命周期。
    * 找不到未结束的 turn 时返回 undefined（刚结束，或日志被压缩过）。
    */
-  getTurnProgress(scope: ChatScope, peerId: string): SessionTurnProgress | undefined {
-    const record = this.getSessionRecord(scope, peerId);
+  getTurnProgress(scope: ChatScope, peerId: string, sessionId?: string): SessionTurnProgress | undefined {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
     if (!record) return undefined;
 
     const events = this.host.sessionEvents(record.agent.session) as readonly SessionEventLike[];
@@ -1879,8 +1879,8 @@ export class SessionManager {
   }
 
   /** 当前会话所在的工作树（/status 用）；没有投影返回 undefined */
-  worktreeOf(scope: ChatScope, peerId: string): WorktreeInfo | undefined {
-    const record = this.getSessionRecord(scope, peerId);
+  worktreeOf(scope: ChatScope, peerId: string, sessionId?: string): WorktreeInfo | undefined {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
     if (record === undefined) return undefined;
     const creations = this.worktreeCreations(record.agent);
     if (creations.length === 0) return undefined;
@@ -1900,8 +1900,8 @@ export class SessionManager {
    *
    * 从未选过模式时（投影里 enabled 为空）按「关」算：与宿主 `isEnabled` 同一口径。
    */
-  teamEnabled(scope: ChatScope, peerId: string): boolean | undefined {
-    const record = this.getSessionRecord(scope, peerId);
+  teamEnabled(scope: ChatScope, peerId: string, sessionId?: string): boolean | undefined {
+    const record = this.getSessionRecord(scope, peerId, sessionId);
     if (record === undefined) return undefined;
     try {
       const state = this.sessionProjections.stateOf(record.agent.session, 'agentTeam') as
@@ -2608,8 +2608,9 @@ export class SessionManager {
   async chatWorkspaceInfo(
     _scope: ChatScope,
     _peerId: string,
+    sessionId?: string,
   ): Promise<{ title: string; path: string; missing: boolean; branch?: string } | undefined> {
-    const record = this.currentRecord();
+    const record = sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
     const directory =
       record === undefined
         ? this.chatDirectory()

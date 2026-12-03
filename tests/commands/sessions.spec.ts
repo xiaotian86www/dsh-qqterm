@@ -209,7 +209,7 @@ describe('/sessions 持有视图', () => {
     expect(text).not.toContain('修复登录 bug');
   });
 
-  it('行尾给回复、停止与归档入口：当前会话不重复给回复，没打开的会话同样给', async () => {
+  it('行尾给回复、状态、停止与归档入口：当前会话不重复给回复，没打开的会话同样给', async () => {
     const manager = makeManager({
       listHeldSessions: vi.fn(async () => [
         entry({
@@ -243,14 +243,16 @@ describe('/sessions 持有视图', () => {
     const text = await run(manager, '');
     const lineOf = (id: string): string => text.split('\n').find((line) => line.includes(id)) ?? '';
 
-    // 已获取的后台会话：回复 + 停止 + 归档，与恢复按钮同一行
+    // 已获取的后台会话：回复 + 状态 + 停止 + 归档，与恢复按钮同一行
     expect(lineOf('#dddd2222')).toContain(
       '<qqbot-cmd-input text="/to #dddd2222 -- " show="回复"/>'
+        + ' · <qqbot-cmd-input text="/status #dddd2222" show="状态"/>'
         + ' · <qqbot-cmd-input text="/stop #dddd2222" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #dddd2222" show="归档"/>',
     );
     // 当前会话本来就在跟它说话，不给回复；正在生成时仍有停止
     expect(lineOf('#cccc1111')).not.toContain('show="回复"');
+    expect(lineOf('#cccc1111')).toContain('text="/status #cccc1111" show="状态"');
     expect(lineOf('#cccc1111')).toContain('text="/stop #cccc1111" show="停止"');
     expect(lineOf('#cccc1111')).toContain('text="/sessions archive #cccc1111"');
     // 还没打开的会话也照给：列表不区分打开与否，点了由 /to 先把它接回来
@@ -258,6 +260,8 @@ describe('/sessions 持有视图', () => {
     expect(lineOf('#eeee3333')).toContain('text="/sessions archive #eeee3333"');
     // 空闲会话没有可停的东西，不给停止入口
     expect(lineOf('#eeee3333')).not.toContain('show="停止"');
+    // 空闲会话没有可看的状态变化，不给状态入口
+    expect(lineOf('#eeee3333')).not.toContain('show="状态"');
   });
 
   it('空闲但名下有后台任务的会话标 ⏳，并给停止入口', async () => {
@@ -640,6 +644,7 @@ describe('/sessions all', () => {
     expect(lineOf('#held')).toContain('show="⚡ #held · ');
     expect(lineOf('#held')).toContain(
       '<qqbot-cmd-input text="/to #held -- " show="回复"/>'
+        + ' · <qqbot-cmd-input text="/status #held" show="状态"/>'
         + ' · <qqbot-cmd-input text="/stop #held" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #held" show="归档"/>',
     );
@@ -647,6 +652,7 @@ describe('/sessions all', () => {
     expect(lineOf('#cold')).toContain('text="/to #cold -- " show="回复"');
     expect(lineOf('#cold')).toContain('text="/sessions archive #cold" show="归档"');
     expect(lineOf('#cold')).not.toContain('show="停止"');
+    expect(lineOf('#cold')).not.toContain('show="状态"');
     expect(lineOf('#cold')).not.toContain('⚡');
   });
 

@@ -29,6 +29,7 @@ const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
 /** 非当前会话回执底部的三个入口（顺序与 sessionLinkRow 一致） */
 const TARGET_LINKS = [
   '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/>',
+  '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/>',
   '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/>',
   '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
 ].join(' · ');

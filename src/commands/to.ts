@@ -201,7 +201,7 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
         // 发送、标签不渲染，所以带链接的回执必须走 markdown。
         const links = manager.isCurrentSession(sessionId)
           ? sessionStopLink(sessionId)
-          : sessionLinkRow(sessionId, false, true);
+          : sessionLinkRow(sessionId, false, true, true);
         await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
         return { kind: 'noop' as const };
       }
