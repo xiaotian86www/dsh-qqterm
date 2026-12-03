@@ -8,7 +8,7 @@ import type { UserQuestion } from './question-channel.ts';
 import { sessionReplyLink, sessionResumeLink, sessionSourceHeader } from '../transport/session-source.ts';
 import { BUTTONS_PER_ROW, callbackButton } from './button-utils.ts';
 
-/** 渲染上下文：非当前会话加来源行（id + 标题），无按钮时给回答 / 恢复链接 */
+/** 渲染上下文：非当前会话加来源行（id + 标题），无按钮时给回答 / 切换链接 */
 export interface QuestionRenderContext {
   sessionId?: string;
   isCurrent?: boolean;
@@ -83,11 +83,11 @@ export function formatQuestion(
     lines.push(`${i + 1}. ${o.label}${o.description ? ` · ${o.description}` : ''}`);
   });
 
-  // 底部引导：需要说明时用引用块（>）与正文区分；可点的「回答 / 恢复」入口
+  // 底部引导：需要说明时用引用块（>）与正文区分；可点的「回答 / 切换」入口
   // 另起一行平铺，不放进引用。卡片里已经有选项按钮，行内链接只补兜底入口，
   // 不再套消息那套尾部链接行（那是给正文回复用的）。
   if (nonCurrent && context.sessionId !== undefined) {
-    // 多选没有选项按钮，先说明编号格式，再给「回答 / 恢复」入口
+    // 多选没有选项按钮，先说明编号格式，再给「回答 / 切换」入口
     if (multi) {
       lines.push('', '> 💡 多个编号用逗号分隔（如 1,3）');
       lines.push(

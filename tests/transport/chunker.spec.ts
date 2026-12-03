@@ -12,7 +12,7 @@ describe('splitForLimit', () => {
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks[0]!.startsWith('> `#04de1556` · 修登录')).toBe(true);
     const last = chunks[chunks.length - 1]!;
-    expect(last).toContain('show="恢复"');
+    expect(last).toContain('show="切换"');
     for (const chunk of chunks.slice(1, -1)) {
       expect(chunk).not.toContain('#04de1556');
     }
@@ -43,7 +43,7 @@ describe('splitForLimit', () => {
       expect(chunk.replace(/<qqbot-cmd-input[^>]*\/>/g, '').trim()).not.toBe('');
     }
     expect(chunks[chunks.length - 1]!.startsWith('<qqbot-cmd-input')).toBe(false);
-    expect(chunks[chunks.length - 1]!).toContain('show="恢复"');
+    expect(chunks[chunks.length - 1]!).toContain('show="切换"');
   });
 
   it('末片只有标签、上一片余量够时，直接并进上一片', () => {
@@ -52,7 +52,7 @@ describe('splitForLimit', () => {
 
     expect(chunks.length).toBe(3);
     expect(chunks[2]!.startsWith('a')).toBe(true);
-    expect(chunks[2]).toContain('show="恢复"');
+    expect(chunks[2]).toContain('show="切换"');
     for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(400);
   });
 

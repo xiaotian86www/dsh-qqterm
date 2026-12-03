@@ -506,13 +506,16 @@ export type SendToOutcome =
  * - no-session：当前聊天没有已获取的会话（或目标不在已获取集合里）；
  * - invalid：标题规范化后为空；
  * - not-live：会话已关闭，写不了日志；
+ * - archived：目标已归档（自动接回路径不替人取消归档）；
+ * - locked：目标被别的客户端占着写句柄（自动接回路径不强抢）；
+ * - not-found：盘上已经没有这个会话（自动接回路径给出）；
  * - failed：宿主读写失败。
  */
 export type RenameSessionOutcome =
   | { ok: true; title: string }
   | {
     ok: false;
-    reason: 'no-session' | 'invalid' | 'not-live' | 'failed';
+    reason: 'no-session' | 'invalid' | 'not-live' | 'archived' | 'locked' | 'not-found' | 'failed';
     message?: string;
   };
 

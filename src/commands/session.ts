@@ -107,7 +107,7 @@ function foregroundNewLinks(generating: boolean): string {
   ].join(' · ');
 }
 
-/** 后台回执：会话不切走当前指针，只给恢复或单独停止它；/status 看的是当前会话，不给 */
+/** 后台回执：会话不切走当前指针，只给切换或单独停止它；/status 看的是当前会话，不给 */
 function backgroundNewLinks(sessionId: string, generating: boolean): string {
   return [
     sessionResumeLink(sessionId),

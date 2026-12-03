@@ -144,7 +144,7 @@ describe('QQ 消息全链路', () => {
     expect([...joined].filter(char => char === 'B')).toHaveLength(1000);
   });
 
-  it('非当前会话的回复带来源头与「回复 / 恢复」链接', async () => {
+  it('非当前会话的回复带来源头与「回复 / 切换」链接', async () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '你好');
 

@@ -3,10 +3,13 @@
  *
  * 标题走宿主的 `sessionTitle.rename`：作为显式用户修订写进 `session/title`
  * 事件，并固定该标题，后续不再被自动标题覆盖。宿主的标题服务只接受存活的
- * session，所以当前没有可改名的会话时只如实拒绝，不在改名里偷偷拉起会话。
+ * session，所以冷会话先按 `/to` 同一条路接回来（只加入已获取集合、不切指针），
+ * 接不回来才如实拒绝。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
+import { getScopePeer, shortSessionId } from '../shared/index.ts';
+import { commandLink } from '../shared/inline.ts';
 
 /** 回复里展示标题的上限（宿主标题上限 80 字节，这里只防一行过长） */
 const TITLE_MAX = 40;
@@ -38,7 +41,7 @@ export function renameCommand({ manager }: CommandDeps): SlashCommand {
       '`/rename <标题>` 重命名当前会话',
       '改别的会话用 `/sessions rename <id> <标题>`',
     ].join('\n'),
-    handler: (cmdCtx) => {
+    handler: async (cmdCtx) => {
       // 整行都是标题：带空格的标题不用引号也对，写了引号就去掉
       const raw = parseRest(cmdCtx.command?.raw ?? '');
       const currentId = manager.currentSessionId();
@@ -52,16 +55,32 @@ export function renameCommand({ manager }: CommandDeps): SlashCommand {
         return `🗂 当前会话名: 「${title}」\n改名用 /rename <新标题>`;
       }
 
-      const outcome = manager.renameCurrentSession(raw);
+      if (currentId === undefined) return NEW_SESSION_RENAME;
+
+      const { scope, peerId } = getScopePeer(cmdCtx);
+      const outcome = await manager.renameSessionWithOpen(
+        currentId,
+        raw,
+        scope,
+        peerId,
+        cmdCtx.message.senderId ?? peerId,
+        { scope, targetId: peerId },
+      );
       if (outcome.ok) return `✅ 会话名已改为「${displayTitle(outcome.title)}」`;
 
       switch (outcome.reason) {
         case 'no-session':
-          return NEW_SESSION_RENAME;
+          return `⚠️ 这个会话没能接上 · ${commandLink('/sessions', '查看会话')}`;
         case 'invalid':
           return '⚠️ 新标题不能为空';
         case 'not-live':
-          return '⚠️ 会话已关闭';
+          return '❌ 改名失败: 会话已关闭';
+        case 'archived':
+          return `⚠️ 这个会话已归档 · ${commandLink(`/sessions unarchive #${shortSessionId(currentId)}`, '取消归档')}`;
+        case 'locked':
+          return '⚠️ 这个会话正在别的客户端运行，先在那里关闭再改名';
+        case 'not-found':
+          return `⚠️ 这个会话已不存在（可能被删除） · ${commandLink('/sessions', '查看会话')}`;
         default:
           return `❌ 改名失败: ${outcome.message ?? '未知错误'}`;
       }
