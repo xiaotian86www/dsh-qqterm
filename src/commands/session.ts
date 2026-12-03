@@ -21,7 +21,6 @@ import {
 import { buildPromptBody } from '../transport/prompt-body.ts';
 import { takeQuote } from './quote.ts';
 import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
-import { commandLink } from '../shared/inline.ts';
 import { sessionResumeLink, sessionStatusLink, sessionStopLink } from '../transport/session-source.ts';
 import { errorMessage } from '../shared/utils.ts';
 
@@ -96,11 +95,16 @@ function withPromptFailure(head: string, promptError: string | undefined): strin
  * handler 返回字符串时 SDK 按纯文本发出，`<qqbot-cmd-input>` 会原样露出来。
  */
 
-/** 前台回执：新会话已经接上，给状态；提示词确实发出、正在生成时再加停止 */
-function foregroundNewLinks(generating: boolean): string {
+/**
+ * 前台回执：新会话已经接上，给状态；提示词确实发出、正在生成时再加停止。
+ *
+ * 两个入口都带这个新会话的短 id：回执说的就是它，之后指针换到别的会话，点开旧回执
+ * 仍然作用于这里，不会变成看 / 停当前那个。
+ */
+function foregroundNewLinks(sessionId: string, generating: boolean): string {
   return [
-    commandLink('/status', '状态'),
-    ...(generating ? [commandLink('/stop', '停止')] : []),
+    sessionStatusLink(sessionId),
+    ...(generating ? [sessionStopLink(sessionId)] : []),
   ].join(' · ');
 }
 
@@ -364,7 +368,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
               ...(workspaceLabel === undefined ? {} : { workspace: workspaceLabel }),
             });
         const receipt = withPromptFailure(withTeamFailure(head, started.teamError), started.promptError);
-        const links = foregroundNewLinks(started.promptError === undefined);
+        const links = foregroundNewLinks(started.sessionId, started.promptError === undefined);
         await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
         return { kind: 'noop' as const };
       }

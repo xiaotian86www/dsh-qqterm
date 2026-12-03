@@ -16,6 +16,7 @@ import { commandLink } from '../shared/inline.ts';
 import {
   sessionLinkRow,
   sessionStatusLink,
+  sessionStopLink,
   sessionTargetLabel,
   sessionTitleOf,
 } from '../transport/session-source.ts';
@@ -176,16 +177,18 @@ async function renderStatus(
     if (contextLine) lines.push(`**上下文**: ${contextLine}`);
   }
 
-  // 底部动作行：「状态」入口始终在——看状态往往连着看好几次，点一下就能重看同一张卡；
-  // 链接带会话 id，之后指针换了也仍回到这个会话。生成中 / 等后台任务再补一个可点击的
-  // 停止入口（QQ 不能编辑消息，停止要能直接点到），一律写「停止」：/stop 停的就是这个
-  // 会话的前后台，不按当前在跑什么改说法。
+  // 底部动作行：「状态」入口始终在——看状态往往连着看好几次，点一下就能重看同一张卡。
+  // 两个链接都带会话 id：这张卡是哪个会话的现场，点开就还回到那个会话，之后指针换了
+  // 也不受影响。生成中 / 等后台任务再补可点击的停止入口（QQ 不能编辑消息，停止要能
+  // 直接点到），写「停止」：/stop 停的就是这个会话的前后台，不按当前在跑什么改说法。
   if (sessionId === undefined || manager.isCurrentSession(sessionId)) {
     const statusLink = displaySessionId === undefined
       ? commandLink('/status', '状态')
       : sessionStatusLink(displaySessionId);
     const links = [statusLink];
-    if (activity !== 'idle') links.push(commandLink('/stop', '停止'));
+    if (activity !== 'idle' && displaySessionId !== undefined) {
+      links.push(sessionStopLink(displaySessionId));
+    }
     lines.push('', links.join(' · '));
   } else {
     // 看的是别的会话：给回它、重看状态、切过去与停它的入口；空闲会话只留前三个
