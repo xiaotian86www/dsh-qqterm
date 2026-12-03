@@ -33,6 +33,7 @@ import {
   type ToolResultEvent,
   type TurnEndEvent,
   type DeliverablesPresentedEvent,
+  type MessageContentBlock,
   type PresentedFileRef,
   type RawSessionEvent,
   type RetryEvent,
@@ -53,6 +54,14 @@ export interface OutboundHandlers {
   clearPending(): void;
   /** 该会话（缺省为任意会话）是否还有消息在等 */
   hasPendingDelivery(sessionId?: string): boolean;
+  /** 回放一条已经产生过的投递（\/pull）：与首次发送走同一条链 */
+  replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void>;
+}
+
+/** 一条可回放的投递：内容块（文本/图片）+ 当轮交付文件 */
+export interface ReplayDelivery {
+  content: readonly MessageContentBlock[];
+  files: readonly PresentedFileRef[];
 }
 
 /** dsh Session 简化类型 */
@@ -165,6 +174,26 @@ class OutboundRouter {
       segment.kind === 'text' ? splitMarkdownImages(segment.text, cwd) : [segment],
     );
     this.queueSegments(record.sessionId, record, segments);
+  }
+
+  /**
+   * 回放一条已经产生过的投递（\/pull）。
+   *
+   * 与首次发送共用同一条链：内容块切分、正文里的本地图片、链接改写、署名、
+   * 分片与失败入队都走 onMessage；交付文件等正文发完再投，顺序与轮末一致。
+   * 返回的 Promise 只表示已经排进本会话发送链。
+   */
+  async replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void> {
+    if (delivery.content.length > 0) {
+      this.onMessage(record, { type: 'assistant/message', content: [...delivery.content] });
+    }
+    if (delivery.files.length === 0 || this.deliverer === undefined) return;
+    const deliverer = this.deliverer;
+    const pending = this.pendingText.get(record.sessionId) ?? Promise.resolve();
+    await this.enqueue(record.sessionId, async () => {
+      await pending;
+      await deliverer.deliver(record, [...delivery.files]);
+    });
   }
 
   /** 按顺序把片段排进发送链：文本段各发一条，图片组交给图片转发器 */
@@ -416,5 +445,6 @@ export function createOutboundHandler(
     flushPending: () => router.flushPending(),
     clearPending: () => router.clearPending(),
     hasPendingDelivery: (sessionId) => router.hasPendingDelivery(sessionId),
+    replayDelivery: (record, delivery) => router.replayDelivery(record, delivery),
   };
 }

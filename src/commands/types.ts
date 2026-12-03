@@ -9,6 +9,7 @@ import type { QQTermConfig } from '../config.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
+import type { OutboundHandlers } from '../transport/outbound.ts';
 
 export interface CommandDeps {
   manager: SessionManager;
@@ -20,6 +21,8 @@ export interface CommandDeps {
   reloader?: Reloader;
   /** 插件安装能力：宿主没有 pluginManager 时缺省，单测可注入假实现 */
   installer?: PluginInstaller;
+  /** 出站重发入口（\/pull 用）：网关注入真实出站链，单测可缺省 */
+  replay?: Pick<OutboundHandlers, 'replayDelivery'>;
 }
 
 /** 斜杠命令（SDK 类型 + 插件登记字段，统一从本模块转出，命令文件不用直接依赖宿主包） */

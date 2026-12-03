@@ -9,6 +9,7 @@ import { goalCommand } from './goal.ts';
 import { sessionsCommand } from './sessions.ts';
 import { renameCommand } from './rename.ts';
 import { toCommand } from './to.ts';
+import { pullCommand } from './pull.ts';
 import { lsCommand } from './ls.ts';
 import { getCommand } from './get.ts';
 import { runCommand } from './run.ts';
@@ -35,6 +36,7 @@ export function buildCommandList(deps: CommandDeps): SlashCommand[] {
     sessionsCommand(deps),
     renameCommand(deps),
     toCommand(deps),
+    pullCommand(deps),
     lsCommand(deps),
     getCommand(deps),
     runCommand(deps),

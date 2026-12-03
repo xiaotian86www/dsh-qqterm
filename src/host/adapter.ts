@@ -14,9 +14,36 @@ export interface AdapterLogger {
   debug?(msg: string): void;
 }
 
+/** 会话日志的一条事件（/pull 只读这几个字段） */
+export interface HostSessionEvent {
+  seq: number;
+  type: string;
+  data?: unknown;
+}
+
+/** 宿主问答题投影里仍在等的一项 */
+export interface HostPendingQuestion {
+  callId: string;
+  questions: readonly unknown[];
+}
+
 export interface HostAdapter {
   /** 会话事件读取（宿主 snapshotEvents） */
   sessionEvents(session: { snapshotEvents: () => readonly unknown[] }): readonly unknown[];
+  /**
+   * 读一条会话的完整日志（克隆、经回放校验；不 attach、不 resume、不争写所有权）。
+   *
+   * 会话不存在、服务缺失或回放校验失败都返回 undefined：调用方只把它当
+   * 「这次读不到」，不据此重建会话。
+   */
+  sessionLog(sessionId: string): Promise<readonly HostSessionEvent[] | undefined>;
+  /**
+   * 宿主问答题投影里仍在等的问题（只读一次切面，不缓存）。
+   *
+   * 只对 live 会话有意义：冷会话的请求早已随进程消失。缺投影服务或读取
+   * 失败返回 undefined，由调用方按「没有待答」处理。
+   */
+  pendingQuestions(sessionId: string): Promise<readonly HostPendingQuestion[] | undefined>;
   /** 会话 header 读取（取 agentPreset 等）；会话不存在、服务缺失或读取失败返回 undefined */
   sessionHeader(sessionId: string): Promise<SessionHeaderLike | undefined>;
   /**
@@ -392,10 +419,21 @@ interface SessionPersistenceLike {
   stat(id: string): Promise<{ header?: SessionHeaderLike } | undefined>;
 }
 
-/** ctx.sessionQuery 的最小契约（只要列表与批量标题） */
+/** ctx.sessionQuery 的最小契约（列表、批量标题、完整日志、一次性只读） */
 interface SessionQueryLike {
   listSessions(signal?: AbortSignal): Promise<readonly unknown[]>;
   readTitleSnapshots(ids: readonly string[]): Promise<readonly unknown[]>;
+  /** 完整日志：克隆 + 回放校验，不使会话变 live */
+  readSession?(sessionId: string): Promise<{ events?: readonly unknown[] } | undefined>;
+  /** 准备会话（冷会话也不 attach）后同步取一次值；getter 不得 retain Session */
+  inspectSession?<T>(sessionId: string, read: (session: unknown) => T): Promise<T>;
+}
+
+/** ctx.sessionProjections 的最小契约（只读问答题投影） */
+interface SessionProjectionsLike {
+  snapshot(session: unknown, keys?: readonly string[]): {
+    values?: Record<string, unknown>;
+  } | undefined;
 }
 
 /** ctx.sessionTitle 的最小写契约（只要 rename；读标题走 sessionQuery） */
@@ -624,6 +662,47 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
 
     async sessionExists(sessionId) {
       return (await persistence.stat(sessionId)) !== undefined;
+    },
+
+    async sessionLog(sessionId) {
+      if (typeof query.readSession !== 'function') return undefined;
+      try {
+        const snapshot = await query.readSession(sessionId);
+        const events = snapshot?.events;
+        if (!Array.isArray(events)) return undefined;
+        return events.flatMap((event): HostSessionEvent[] => {
+          if (event === null || typeof event !== 'object') return [];
+          const record = event as { seq?: unknown; type?: unknown; data?: unknown };
+          if (typeof record.seq !== 'number' || typeof record.type !== 'string') return [];
+          return [{ seq: record.seq, type: record.type, data: record.data }];
+        });
+      } catch (err) {
+        logger?.warn?.(`host adapter: sessionQuery.readSession 失败: ${errorMessage(err)}`);
+        return undefined;
+      }
+    },
+
+    async pendingQuestions(sessionId) {
+      const projections = optionalService<SessionProjectionsLike>(ctx, 'sessionProjections');
+      if (projections === undefined || typeof query.inspectSession !== 'function') return undefined;
+      try {
+        return await query.inspectSession<HostPendingQuestion[]>(sessionId, (session) => {
+          const snapshot = projections.snapshot(session, ['userQuestions']);
+          const view = snapshot?.values?.userQuestions as { active?: unknown } | undefined;
+          if (!Array.isArray(view?.active)) return [];
+          const waiting: HostPendingQuestion[] = [];
+          for (const item of view.active) {
+            if (item === null || typeof item !== 'object') continue;
+            const entry = item as { callId?: unknown; questions?: unknown };
+            if (typeof entry.callId !== 'string' || !Array.isArray(entry.questions)) continue;
+            waiting.push({ callId: entry.callId, questions: entry.questions });
+          }
+          return waiting;
+        });
+      } catch (err) {
+        logger?.warn?.(`host adapter: sessionProjections.snapshot 失败: ${errorMessage(err)}`);
+        return undefined;
+      }
     },
 
     async attachSessionToWorkspace(sessionId, cwd) {

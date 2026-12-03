@@ -304,6 +304,25 @@ export class ApprovalChannel {
     });
   }
 
+  /**
+   * 回放当前这条审批（\/pull）：只再发一次卡片，挂起状态与 nonce 都不变。
+   *
+   * 沿用原来那张卡的 nonce，旧消息上的按钮与新卡上的按钮都还能点；不给纯文本
+   * 兜底，理由与首次发出时相同（没按钮的审批卡无法作答）。
+   */
+  async replayPending(sessionId: string, replyTarget: ReplyTarget): Promise<'sent' | 'absent'> {
+    const entry = this.pending.get(sessionId);
+    if (!entry) return 'absent';
+    const isCurrent = this.manager.isCurrentSession?.(sessionId) ?? true;
+    const title = this.manager.sessionTitle?.(sessionId);
+    await this.sender.card(
+      replyTarget,
+      buildApprovalText(entry.request, commandOf(entry.request), { sessionId, isCurrent, title }),
+      buildApprovalKeyboard(entry.nonce, sessionId),
+    );
+    return 'sent';
+  }
+
   /** 交回宿主 answerer；链上没有 answerer 时按「未决策」结束（fail-closed） */
   private async delegateToHost(delegate: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome> {
     try {

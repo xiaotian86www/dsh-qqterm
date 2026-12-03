@@ -143,31 +143,6 @@ export async function bootstrapGateway(
   // 插件安装能力：pluginManager 由宿主提供（web / desktop / CLI profile 都有）
   const installer = createPluginInstaller(ctx, logger, { notify: sender.text });
 
-  // ── 中间件链 ──
-  const commands = setupMiddlewares({
-    bot,
-    config,
-    manager,
-    logger,
-    replyStore,
-    reloader,
-    installer,
-    // 插件只做 C2C：SDK 的 ReplyTarget 里 group 分支不会走到这里
-    sendText: (target, body) => sender.text(target as ReplyTarget, body),
-  });
-  options.onCommandsReady?.(commands);
-
-  // ── 入站：经过中间件链后的消息交给 dsh agent ──
-  bot.on('message', async (mCtx: MiddlewareContext) => {
-    const msg = mCtx.message;
-    if (config.debug) {
-      logger.debug(`← message (post-middleware): ${JSON.stringify(msg, null, 2).slice(0, 500)}`);
-    }
-    // 能收到消息就说明通道通了：先把上次没发出去的补发掉，再处理这一条
-    void outbound.flushPending();
-    await handleInbound(mCtx, manager, logger, sender.text);
-  });
-
   // ── 出站：dsh session/event → QQ 消息 ──
   // tools 服务（工具结果结构化展示）
   const toolsRegistry = (ctx as unknown as { tools?: ToolsRegistryLike }).tools;
@@ -187,6 +162,7 @@ export async function bootstrapGateway(
   // 非当前会话的来源头 + 尾部链接行由 sender.decorate 统一加，这里不再重复
   const deliverablesDeliverer = new DeliverablesDeliverer(sender, mediaSender, config, logger);
 
+  // 先于中间件链创建：`/pull` 的重发要复用这条链，命令表构造时需要
   const outbound = createOutboundHandler(
     manager,
     sender,
@@ -196,6 +172,33 @@ export async function bootstrapGateway(
     deliverablesDeliverer,
     outboundImages,
   );
+
+  // ── 中间件链 ──
+  const commands = setupMiddlewares({
+    bot,
+    config,
+    manager,
+    logger,
+    replyStore,
+    reloader,
+    installer,
+    replay: outbound,
+    // 插件只做 C2C：SDK 的 ReplyTarget 里 group 分支不会走到这里
+    sendText: (target, body) => sender.text(target as ReplyTarget, body),
+  });
+  options.onCommandsReady?.(commands);
+
+  // ── 入站：经过中间件链后的消息交给 dsh agent ──
+  bot.on('message', async (mCtx: MiddlewareContext) => {
+    const msg = mCtx.message;
+    if (config.debug) {
+      logger.debug(`← message (post-middleware): ${JSON.stringify(msg, null, 2).slice(0, 500)}`);
+    }
+    // 能收到消息就说明通道通了：先把上次没发出去的补发掉，再处理这一条
+    void outbound.flushPending();
+    await handleInbound(mCtx, manager, logger, sender.text);
+  });
+
   // session/event 按 agent 作用域派发；带 global 才能收到所有已获取会话的事件，
   // 不只当前会话（多会话输出都要回 QQ）。运行期 `cd`（working-directory/change）
   // 只动会话的运行目录，不改聊天工作区，这里不拦。

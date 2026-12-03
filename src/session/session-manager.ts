@@ -93,6 +93,7 @@ import type {
   StopActivityOutcome,
   StopAllActivityOutcome,
 } from './types.ts';
+import type { PullSnapshot } from './pull.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 /** 没有活跃会话时，部署默认选择用的串行化键 */
@@ -1993,6 +1994,21 @@ export class SessionManager {
   /** 某个 sessionId 是否还有 live agent（`/to` 的目标校验用） */
   hasLiveSession(sessionId: string): boolean {
     return this.agents.get(sessionId) !== undefined;
+  }
+
+  /**
+   * `/pull` 的事实快照：会话日志 + 还在等的问题。
+   *
+   * 全部现读宿主（`sessionQuery.readSession` / 问答题投影），插件不留缓存：
+   * 同一个会话连拉两次、或先看 Web 再拉，结果只取决于宿主此刻的状态。
+   * 日志读不到（不存在 / 回放校验失败）返回 undefined，由命令如实回绝。
+   */
+  async pullSnapshot(sessionId: string): Promise<PullSnapshot | undefined> {
+    const events = await this.host.sessionLog(sessionId);
+    if (events === undefined) return undefined;
+    const live = this.hasLiveSession(sessionId);
+    const questions = live ? (await this.host.pendingQuestions(sessionId)) ?? [] : [];
+    return { events, live, questions };
   }
 
   /**

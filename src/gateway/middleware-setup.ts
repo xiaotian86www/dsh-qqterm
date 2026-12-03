@@ -24,7 +24,7 @@ import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
 import { buildCommandList } from '../commands/index.ts';
 import { visibleCommands } from '../commands/availability.ts';
-import type { SlashCommand } from '../commands/types.ts';
+import type { CommandDeps, SlashCommand } from '../commands/types.ts';
 import { attachmentProcessor } from '../middleware/attachment.ts';
 import { questionAnswer } from '../middleware/question-answer.ts';
 import { replyRecorder } from '../middleware/reply-recorder.ts';
@@ -48,10 +48,12 @@ export interface MiddlewareSetupOptions {
   installer?: PluginInstaller;
   /** 发兜底文本用的函数（bootstrap 注入 sender.text） */
   sendText?: UnknownCommandSend;
+  /** 出站重发入口（/pull 用，bootstrap 注入出站链） */
+  replay?: CommandDeps['replay'];
 }
 
 export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[] {
-  const { bot, config, manager, logger, replyStore, reloader, installer, sendText } = options;
+  const { bot, config, manager, logger, replyStore, reloader, installer, sendText, replay } = options;
   // 1. 错误兜底（最外层洋葱皮）
   bot.use(errorHandler());
 
@@ -105,7 +107,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[
   // 6. 斜杠命令（在 concurrencyGuard 之前，命令匹配后不排队直接响应）
   // 命令 handler 执行前把换行占位符还原（见 middleware/multiline-command.ts）
   const commandList = restoreMultilineCommands(
-    buildCommandList({ manager, config, logger, bot, reloader, installer }),
+    buildCommandList({ manager, config, logger, bot, reloader, installer, replay }),
   );
   const commandNames = collectCommandNames(commandList);
   // 守卫白名单现取可见命令：命令表是注册期快照，能力晚到/卸载都要立刻反映。

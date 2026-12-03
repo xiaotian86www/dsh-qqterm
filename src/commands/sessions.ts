@@ -348,23 +348,26 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
 }
 
 /**
- * 会话行尾的快捷操作：不改当前指针的三个动作，只给工作中的会话。
+ * 会话行尾的快捷操作：不改当前指针的四个动作，只给工作中的会话。
  *
  * - `回复`：把 `/to #短id -- ` 填进输入框，给这个会话发消息。当前会话本来就在跟它
  *   说话，不给；其余一律给——列表不区分会话是否已打开，不给入口等于把「冷会话」
  *   这个概念漏到界面上（会话还没打开时 `/to` 会先把它接回来）。
+ * - `回放`：`/pull #短id`，把这个会话最近一条到达 QQ 的内容再收回一遍；
+ *   当前会话也给，不必先切过去。
  * - `停止`：`/stop #短id`，给正在生成或名下有后台任务的会话；真正空闲时没有可停的东西。
  * - `归档`：`/sessions archive #短id`，从列表与 Web 侧栏收走（日志保留，可取消归档）。
  *   部署没有 `workspaceRegistry` 时这条命令按未知子命令处理，所以也不给入口。
  *
  * 只有工作中的会话才走到这里：两个列表都滤掉已归档的行（它们在 `/sessions archived`
- * 里各有「取消归档」入口）。与行首的整行切换入口同处一行，用 ` · ` 分隔。
+ * 里各有「取消归档」入口，已归档的也拉不出来）。与行首的整行切换入口同处一行，用 ` · ` 分隔。
  */
 function quickLinks(entry: WorkspaceSession, archivable: boolean): string {
   const links: string[] = [];
   if (!entry.current) {
     links.push(sessionReplyLink(entry.id));
   }
+  links.push(commandLink(`/pull ${displayId(entry.id)}`, '回放'));
   // 活跃行给状态入口：当前会话也能用无参 /status，但行里有链接更好认
   if (entry.running || entry.liveJobs > 0) links.push(sessionStatusLink(entry.id));
   if (entry.running || entry.liveJobs > 0) links.push(commandLink(`/stop ${displayId(entry.id)}`, '停止'));
