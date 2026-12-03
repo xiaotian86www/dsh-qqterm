@@ -1437,8 +1437,6 @@ function materializeTree(tree: WorktreeTree): WorktreeTree {
 interface WorktreeOptions {
   create?: (...args: unknown[]) => Promise<WorktreeTree>;
   restore?: (request: WorktreeTree) => Promise<{ path: string; branchRecreated: boolean }>;
-  /** 部署默认沙箱模式（默认 workspace-write） */
-  mode?: string;
   /** sessionProjections 替身：只处理 worktree 投影 */
   projection?: (key: string) => unknown;
   /** chatDir 的 HEAD（默认 main @ 6b1f02c…）；null = 读不到（非仓库 / 超时） */
@@ -1485,7 +1483,6 @@ function worktreeCtx(options: WorktreeOptions = {}) {
       stateOf: (_session: unknown, key: string) => options.projection?.(key),
     },
     worktrees: { create, restore },
-    sandboxPolicy: { resolve: () => ({ mode: options.mode ?? 'workspace-write' }) },
   };
   const ctx = {
     ...services,
@@ -1605,20 +1602,31 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(manager.chatDirectory()).toBe(repo);
   });
 
-  it('部署默认只读：不尝试建树，就地开会话并说明原因', async () => {
+  it('会话只读：建树被拒，会话不创建，只报原因', async () => {
     const repo = makeRepo();
-    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
-    const { ctx, create } = worktreeCtx({ mode: 'read-only' });
+    const { registry, handles } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const { ctx } = worktreeCtx({
+      create: async () => {
+        throw new Error("EPERM: operation not permitted, mkdir '.agents/worktrees/dsh-x'");
+      },
+    });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace('c2c', PEER, repo);
     manager.armWorktree();
 
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const failed = await manager.getOrCreate('c2c', PEER, PEER, REPLY)
+      .then(() => undefined, (err: unknown) => err);
 
-    expect(create).not.toHaveBeenCalled();
+    expect(failed).toBeInstanceOf(WorktreeError);
+    expect((failed as WorktreeError).kind).toBe('create');
+    expect((failed as WorktreeError).message).toContain('EPERM');
+    // 只报原因：不替用户挑权限预设，也不给提权建议
+    expect((failed as WorktreeError).message).not.toContain('/permission');
+    expect(handles).toHaveLength(1);
+    expect(handles[0]!.dispose).toHaveBeenCalledTimes(1);
+    expect(manager.size).toBe(0);
+    expect(persistedId()).toBeUndefined();
     expect(manager.chatDirectory()).toBe(repo);
-    expect(record.worktreeReceipt).toEqual({ kind: 'skip', reason: 'read-only' });
-    expect(manager.hasWorktree(record.sessionId)).toBe(false);
   });
 
   it('没有 worktrees 服务：就地开会话，不留工作树痕迹', async () => {

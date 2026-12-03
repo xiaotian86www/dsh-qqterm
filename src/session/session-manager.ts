@@ -460,11 +460,6 @@ export class SessionManager {
     }
   }
 
-  /** 默认策略只读：建不了树，`/new --worktree` 提前拒绝 */
-  readOnlySandbox(): boolean {
-    return this.host.sandboxMode() === 'read-only';
-  }
-
   /**
    * 列出所有可用 preset（/preset 命令用）
    */
@@ -934,9 +929,13 @@ export class SessionManager {
   /**
    * 切换权限预设（沙箱模式 + 审批策略立即生效）。
    *
-   * 有会话时只动这一次会话，`/new` 之后的新会话回到 profile 默认预设。没有活跃
-   * 会话时改写部署默认预设（`settings.update('permission', { defaultPreset })`，
-   * 与设置页同一个入口），之后新建的会话用它；不为「切换」拉起一个空会话。
+   * 有会话时写进这个会话，并同时改写部署默认预设（同 `/model`、`/reasoning`）：
+   * `/new` 之后的新会话沿用这次选择，而不是回到 profile 里旧的默认值。没有活跃
+   * 会话时只写部署默认（`settings.update('permission', { defaultPreset })`，与设置
+   * 页同一个入口）；不为「切换」拉起一个空会话。
+   *
+   * 例外只有 `auto`：它是会话级的实验预设，写不进部署默认（宿主 defaultSettings
+   * 只认配置表里的键），这时只改会话。
    */
   async setPermissionPreset(
     scope: ChatScope,
@@ -979,6 +978,19 @@ export class SessionManager {
       const message = errorText(err);
       this.logger.warn(`permission switch failed: key=${key} preset=${preset} err=${message}`);
       return { ok: false, reason: 'failed', message };
+    }
+
+    // 会话立刻生效后同步部署默认：写默认失败只记日志，不回滚已经切过去的会话
+    if (this.isDeploymentDefault(presets, preset)) {
+      try {
+        void this.getSettingsService()
+          .update(PERMISSION_SETTINGS_NS, { defaultPreset: preset })
+          .catch((err: unknown) => {
+            this.logger.warn(`default permission sync failed: key=${key} preset=${preset} ${errorText(err)}`);
+          });
+      } catch (err) {
+        this.logger.warn(`default permission sync failed: key=${key} preset=${preset} ${errorText(err)}`);
+      }
     }
 
     this.logger.info(`permission switched: key=${key} preset=${preset}`);
@@ -1567,7 +1579,7 @@ export class SessionManager {
     let handle: DshAgentHandle | undefined;
     let agentPreset: string | undefined;
     let worktree: SpawnedWorktree | undefined;
-    let worktreeSkipped: 'not-repo' | 'read-only' | undefined;
+    let worktreeSkipped: 'not-repo' | undefined;
     let teamError: string | undefined;
 
     const live = this.agents.get(sessionId);
@@ -1668,18 +1680,16 @@ export class SessionManager {
     return record;
   }
 
-
   /**
    * 新会话要不要开在工作树里：要就返回建树的基点（主仓库根）。
    *
-   * 只有 `/new --worktree` 显式要求才建。三处不建：部署没有 worktrees 服务、
-   * 默认策略只读、当前目录不是主仓库——后两种由调用方就地开会话并说明原因，
-   * 服务缺失不提（部署差异）。
+   * 只有 `/new --worktree` 显式要求才建。两处不建：部署没有 worktrees 服务、当前
+   * 目录不是主仓库——后一种由调用方就地开会话并说明原因，服务缺失不提（部署差异）。
+   * 会话只读不在预检里拦：照常交给宿主的 create，被拒就整个会话不建、只回报原因。
    */
   private worktreeBase(directory: string, wanted: boolean): string | undefined {
     if (!wanted) return undefined;
     if (this.host.worktrees() === undefined) return undefined;
-    if (this.host.sandboxMode() === 'read-only') return undefined;
     return mainRepositoryRoot(directory);
   }
 
@@ -1705,7 +1715,7 @@ export class SessionManager {
     handle: DshAgentHandle;
     directory: string;
     worktree?: SpawnedWorktree;
-    worktreeSkipped?: 'not-repo' | 'read-only';
+    worktreeSkipped?: 'not-repo';
   }> {
     const base = this.worktreeBase(directory, wanted);
     // 基点按 chatDir 的 HEAD 算：宿主默认取 repository root 的 HEAD，在树里再开会话
@@ -1729,8 +1739,7 @@ export class SessionManager {
       // 明确要求过却没开成：意图用完即弃，并把原因带回回执
       if (!wanted) return { agent: created.agent, handle: created, directory };
       if (worktrees === undefined) return { agent: created.agent, handle: created, directory };
-      const reason = this.host.sandboxMode() === 'read-only' ? 'read-only' as const : 'not-repo' as const;
-      return { agent: created.agent, handle: created, directory, worktreeSkipped: reason };
+      return { agent: created.agent, handle: created, directory, worktreeSkipped: 'not-repo' };
     }
 
     try {
@@ -1782,7 +1791,11 @@ export class SessionManager {
     if (creation === undefined || existsSync(creation.path)) return directory;
     if (!samePath(directory, creation.path)) return directory;
     try {
-      const restored = await worktrees.restore(agent, creation, AbortSignal.timeout(WORKTREE_TIMEOUT_MS));
+      const restored = await worktrees.restore(
+        agent,
+        creation,
+        AbortSignal.timeout(WORKTREE_TIMEOUT_MS),
+      );
       this.logger.info(`restored worktree: path=${restored.path} branchRecreated=${restored.branchRecreated}`);
       return restored.path;
     } catch (err) {

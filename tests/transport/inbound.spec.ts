@@ -193,7 +193,7 @@ describe('handleInbound：工作树', () => {
     );
 
     expect(sent(ctx).at(-1)?.[1]).toBe(
-      '❌ 没能建工作树: fatal: cannot lock ref\n本次会话没有创建，重发一次可重试，或再发一条 /new 就地开始。',
+      '❌ 没能建工作树: fatal: cannot lock ref',
     );
   });
 
@@ -208,7 +208,7 @@ describe('handleInbound：工作树', () => {
     );
 
     expect(sent(ctx).at(-1)?.[1]).toBe(
-      '❌ 没能从 `main` 建工作树: fatal: bad revision\n本次会话没有创建，重发一次可重试，或再发一条 /new 就地开始。',
+      '❌ 没能从 `main` 建工作树: fatal: bad revision',
     );
   });
 
@@ -223,11 +223,11 @@ describe('handleInbound：工作树', () => {
     );
 
     expect(sent(ctx).at(-1)?.[1]).toBe(
-      '❌ 没能读到当前分支的提交\n本次会话没有创建，重发一次可重试，或再发一条 /new 就地开始。',
+      '❌ 没能读到当前分支的提交',
     );
   });
 
-  it('工作树重建失败：给下一步，不谎称会话没了', async () => {
+  it('工作树重建失败：只说原因，不谎称会话没了', async () => {
     const ctx = makeCtx('hi');
     await handleInbound(
       ctx,
@@ -237,7 +237,7 @@ describe('handleInbound：工作树', () => {
     );
 
     expect(sent(ctx).at(-1)?.[1]).toBe(
-      '❌ 工作树重建失败: fatal: path exists · 用 /new 重新开会话',
+      '❌ 工作树重建失败: fatal: path exists',
     );
   });
 

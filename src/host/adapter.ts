@@ -141,13 +141,6 @@ export interface HostAdapter {
    */
   headOf(directory: string): Promise<RepoHead | undefined>;
   /**
-   * 部署默认的沙箱模式。
-   *
-   * 新会话还没有 `sandbox/mode` 事件，不带 session 解析得到的就是它的初始策略；
-   * 服务缺失或解析失败返回 undefined。
-   */
-  sandboxMode(): string | undefined;
-  /**
    * 部署里是否有可用的排队消息改写入口（sessionController.updateQueue）。
    *
    * 只有 web 组合包挂载该服务；缺失时 /steer、/unqueue 按未知指令处理，
@@ -320,11 +313,6 @@ interface JobsRegistryLike {
     readonly status?: string;
   }>;
   kill(id: string, caller?: string, reason?: string): 'requested' | 'already-finished';
-}
-
-/** sandboxPolicy 服务最小契约：只读当前沙箱模式（`/status` 与只读判定用，不在这里发起执行） */
-interface SandboxPolicyLike {
-  resolve(): { mode?: string } | undefined;
 }
 
 /** subprocess 服务最小契约（只跑只读命令：解析可执行文件 + 收集 stdout） */
@@ -738,17 +726,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
         return undefined;
       } finally {
         clearTimeout(timer);
-      }
-    },
-
-    sandboxMode() {
-      const policy = optionalService<SandboxPolicyLike>(ctx, 'sandboxPolicy');
-      if (policy === undefined) return undefined;
-      try {
-        return policy.resolve()?.mode;
-      } catch (err) {
-        logger?.debug?.(`host adapter: sandboxPolicy.resolve 失败: ${errorMessage(err)}`);
-        return undefined;
       }
     },
 

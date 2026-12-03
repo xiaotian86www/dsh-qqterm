@@ -54,9 +54,6 @@ async function confirmOrRun(
   return offered ? { kind: 'noop' as const } : '⚠️ 确认卡片没能发出';
 }
 
-/** 只读沙箱下开不了工作树：建树前唯一要先解决的约束 */
-const READ_ONLY_WORKTREE = '⚠️ 只读沙箱开不了工作树 · 用 /permission 换成「工作区内修改」再试';
-
 /** `--dir` 后面没跟工作区 */
 const DIR_MISSING = '⚠️ --dir 后要跟工作区 · 用法: /help new';
 
@@ -248,8 +245,6 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           return '⚠️ `/new --dir` 仅限绑定用户可用；直接 `/new` 不受限制。';
         }
       }
-
-      if (worktree && manager.readOnlySandbox()) return READ_ONLY_WORKTREE;
 
       // 带引用的命令：先确认引用取得到，再动会话（取不到就什么都不改）
       const taken = await takeQuote(cmdCtx, config.media, logger);

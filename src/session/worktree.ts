@@ -63,7 +63,7 @@ export function worktreeFailureText(err: unknown): string {
 }
 
 /** 明确要求开树却没能开成的原因（会话照常就地开了，不是失败） */
-export type WorktreeSkipReason = 'not-repo' | 'read-only';
+export type WorktreeSkipReason = 'not-repo';
 
 /**
  * 建树事实：回执从它拼句，命令层与入站路径共用。
@@ -102,9 +102,7 @@ export function worktreeReceipt(
   const background = options.background === true;
   if (facts.kind === 'skip') {
     const mode = background ? '后台会话' : '会话';
-    return facts.reason === 'not-repo'
-      ? `⚠️ 当前目录不是 Git 仓库，本次就地开启${mode}`
-      : `⚠️ 沙箱已是只读，本次就地开启${mode}`;
+    return `⚠️ 当前目录不是 Git 仓库，本次就地开启${mode}`;
   }
   const head = sessionOpenedHead(options.workspace, background);
   if (facts.parent === undefined) {
@@ -116,18 +114,18 @@ export function worktreeReceipt(
 /**
  * 建树失败给用户看的收尾文案（入站消息与 `/new <提示词>` 共用）。
  *
- * `create` / `base` 意味着会话根本没有建起来，给「重发」与「就地开」两条路；
- * `restore` 只丢了目录，会话还在，指回 `/new`。
+ * 只给原因、不追加下一步建议：`create` / `base` 意味着会话根本没有建起来，
+ * `restore` 只丢了目录，会话还在。
  */
 export function worktreeErrorText(err: WorktreeError): string {
   if (err.kind === 'create') {
     const head = err.base === undefined ? '❌ 没能建工作树' : `❌ 没能从 \`${err.base}\` 建工作树`;
-    return `${head}: ${err.message}\n本次会话没有创建，重发一次可重试，或再发一条 /new 就地开始。`;
+    return `${head}: ${err.message}`;
   }
   if (err.kind === 'base') {
-    return '❌ 没能读到当前分支的提交\n本次会话没有创建，重发一次可重试，或再发一条 /new 就地开始。';
+    return '❌ 没能读到当前分支的提交';
   }
-  return `❌ 工作树重建失败: ${err.message} · 用 /new 重新开会话`;
+  return `❌ 工作树重建失败: ${err.message}`;
 }
 
 /** 提交短号：回执与 /status 同一口径 */
