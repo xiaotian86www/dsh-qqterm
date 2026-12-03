@@ -51,7 +51,7 @@ export function modelCommand({ manager, config, logger }: CommandDeps): SlashCom
         if (models.length > 0) {
           lines.push('', '**可用模型**');
 
-          // 参考 /sessions all：按 provider 分组，组标题承担 provider，行内只留短名
+          // 参考 /sessions：按 provider 分组，组标题承担 provider，行内只留短名
           const grouped = new Map<string, typeof models>();
           for (const m of models) {
             const bucket = grouped.get(m.provider);

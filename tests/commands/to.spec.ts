@@ -42,7 +42,6 @@ function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
     updatedAt: 1,
     current: false,
     live: true,
-    held: false,
     running: false,
     liveJobs: 0,
     isSeeded: false,

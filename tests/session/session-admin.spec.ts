@@ -245,136 +245,23 @@ afterEach(async () => {
   rmSync(env.home, { recursive: true, force: true });
 });
 
-describe('listWorkspaceSessions', () => {
-  it('只列本工作区、非 subagent 的会话，按创建时间倒序并标记 current', async () => {
-    const current = 'session-current';
-    new PrefsStore().setSessionId(KEY, current);
-    const ctx = createCtx({
-      withQuery: true,
-      sessions: [
-        { id: 'session-old', cwd: WORKSPACE(), createdAt: 100 },
-        { id: current, cwd: WORKSPACE(), createdAt: 300 },
-        { id: 'session-other', cwd: join(env.home, 'other'), createdAt: 500 },
-        { id: 'session-child', cwd: WORKSPACE(), createdAt: 400, origin: 'subagent', parentSession: 'session-old' },
-      ],
-    });
-
-    const { manager } = createManager(ctx);
-    const entries = await manager.listWorkspaceSessions('c2c', PEER);
-
-    expect(entries.map((entry) => entry.id)).toEqual([current, 'session-old']);
-    expect(entries[0]?.current).toBe(true);
-    expect(entries[1]?.current).toBe(false);
-    expect(entries[0]?.title).toContain('标题-');
-  });
-
-  it('按最近人类消息时间倒序（与 Web 侧栏同一份 updatedAt）', async () => {
-    const ctx = createCtx({
-      withQuery: true,
-      sessions: [
-        { id: 'session-new', cwd: WORKSPACE(), createdAt: 500 },
-        { id: 'session-old', cwd: WORKSPACE(), createdAt: 100 },
-      ],
-      recency: { 'session-old': 900, 'session-new': 300 },
-    });
-    const { manager } = createManager(ctx);
-
-    const entries = await manager.listWorkspaceSessions('c2c', PEER);
-
-    expect(entries.map((entry) => entry.id)).toEqual(['session-old', 'session-new']);
-  });
-
-  it('条目带工作区字段：归档候选按它分组，缺了会全落进「未分组」', async () => {
-    const ctx = createCtx({
-      withQuery: true,
-      sessions: [{ id: 'session-a', cwd: WORKSPACE(), createdAt: 1 }],
-      workspaces: [{ id: 'ws-1', path: WORKSPACE(), title: 'repo' }],
-    });
-    const { manager } = createManager(ctx);
-
-    const entries = await manager.listWorkspaceSessions('c2c', PEER);
-
-    const slashed = (value: string): string => value.replace(/\\/g, '/').toLowerCase();
-    expect(entries[0]?.workspace).toBe('repo');
-    expect(slashed(entries[0]?.workspacePath ?? '')).toBe(slashed(WORKSPACE()));
-    expect(entries[0]?.workspaceMissing).toBe(false);
-  });
-
-  it('Windows 路径大小写差异不影响过滤', async () => {
-    const ctx = createCtx({
-      sessions: [{ id: 'session-a', cwd: WORKSPACE().toUpperCase(), createdAt: 1 }],
-    });
-    const { manager } = createManager(ctx);
-    const entries = await withPlatform('win32', () => manager.listWorkspaceSessions('c2c', PEER));
-    expect(entries.map((entry) => entry.id)).toEqual(['session-a']);
-  });
-
-  it('非 Windows 平台路径大小写不同视为不同目录', async () => {
-    const ctx = createCtx({
-      sessions: [{ id: 'session-a', cwd: WORKSPACE().toUpperCase(), createdAt: 1 }],
-    });
-    const { manager } = createManager(ctx);
-    const entries = await withPlatform('linux', () => manager.listWorkspaceSessions('c2c', PEER));
-    expect(entries).toEqual([]);
-  });
-
-  it('归档的会话仍然列出，但带 archived 标记（过滤交给展示层）', async () => {
-    const ctx = createCtx({
-      sessions: [
-        { id: 'session-open', cwd: WORKSPACE(), createdAt: 2 },
-        { id: 'session-archived', cwd: WORKSPACE(), createdAt: 1 },
-      ],
-      archived: ['session-archived'],
-    });
-    const { manager } = createManager(ctx);
-
-    const entries = await manager.listWorkspaceSessions('c2c', PEER);
-
-    expect(entries.map((entry) => [entry.id, entry.archived])).toEqual([
-      ['session-open', false],
-      ['session-archived', true],
-    ]);
-  });
-
-  it('获取过的会话带 held / running 标记，未获取的为 false', async () => {
-    const held = 'session-held';
-    const ctx = createCtx({
-      withQuery: true,
-      sessions: [
-        { id: held, cwd: WORKSPACE(), createdAt: 2 },
-        { id: 'session-cold', cwd: WORKSPACE(), createdAt: 1 },
-      ],
-    });
-    const { manager } = createManager(ctx);
-
-    await manager.switchSession('c2c', PEER, held, PEER, REPLY);
-    const runningRecord = manager.findBySessionId(held);
-    runningRecord!.agent.status = 'running';
-
-    const entries = await manager.listWorkspaceSessions('c2c', PEER);
-    expect(entries.map((entry) => [entry.id, entry.held, entry.running])).toEqual([
-      [held, true, true],
-      ['session-cold', false, false],
-    ]);
-  });
-});
-
 describe('listWorkspaceGroups', () => {
-  it('持有会话在分组视图里带 held 标记', async () => {
-    const held = 'session-held';
+  it('已获取会话在分组视图里带 running / workspace 标记', async () => {
+    const id = 'session-active';
     const ctx = createCtx({
       withQuery: true,
-      sessions: [{ id: held, cwd: WORKSPACE(), createdAt: 1 }],
-      workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [held] }],
+      sessions: [{ id, cwd: WORKSPACE(), createdAt: 1 }],
+      workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [id] }],
     });
     const { manager } = createManager(ctx);
-    await manager.switchSession('c2c', PEER, held, PEER, REPLY);
-    manager.findBySessionId(held)!.agent.status = 'running';
+    await manager.switchSession('c2c', PEER, id, PEER, REPLY);
+    manager.findBySessionId(id)!.agent.status = 'running';
 
     const groups = await manager.listWorkspaceGroups('c2c', PEER);
-    const entry = groups.flatMap((group) => group.sessions).find((session) => session.id === held);
+    const entry = groups.flatMap((group) => group.sessions).find((session) => session.id === id);
 
-    expect(entry).toMatchObject({ held: true, running: true, workspace: 'repo' });
+    expect(entry).toMatchObject({ running: true, workspace: 'repo' });
+    expect(entry).not.toHaveProperty('held');
   });
 
   it('组内按最近人类消息时间倒序，同时间按 id 升序（Web 侧栏的次序）', async () => {
@@ -524,192 +411,6 @@ describe('resolveWorkspace', () => {
       expect(hit.path).toBe(WORKSPACE());
       expect(hit.title).toBe(basename(WORKSPACE()));
     }
-  });
-});
-
-describe('listHeldSessions', () => {
-  it('跨工作区列出持有会话并带标题 / 工作区', async () => {
-    const current = 'session-current';
-    const other = join(env.home, 'other-ws');
-    mkdirSync(other, { recursive: true });
-    const ctx = createCtx({
-      withQuery: true,
-      sessions: [
-        { id: current, cwd: WORKSPACE(), createdAt: 2 },
-        { id: 'session-other', cwd: other, createdAt: 1 },
-      ],
-      workspaces: [
-        { id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [current] },
-        { id: 'w2', path: other, title: 'docs', sessionIds: ['session-other'] },
-      ],
-    });
-    const { manager } = createManager(ctx);
-
-    await manager.switchSession('c2c', PEER, 'session-other', PEER, REPLY);
-    await manager.switchSession('c2c', PEER, current, PEER, REPLY);
-    // 获取即进名册（最近获取在前）：重启后靠它把这两条当冷行列出来
-    expect(new PrefsStore().getHeld(KEY)).toEqual([current, 'session-other']);
-
-    const entries = await manager.listHeldSessions('c2c', PEER);
-    expect(entries.map((entry) => [
-      entry.id,
-      entry.current,
-      entry.held,
-      entry.workspace,
-      entry.workspacePath,
-      entry.workspaceMissing,
-    ])).toEqual([
-      [current, true, true, 'repo', WORKSPACE(), false],
-      ['session-other', false, true, 'docs', other, false],
-    ]);
-    expect(entries[0]?.title).toContain('标题-');
-  });
-
-  it('按最近人类消息时间倒序，当前项不置顶', async () => {
-    const current = 'session-current';
-    const ctx = createCtx({
-      withQuery: true,
-      sessions: [
-        { id: current, cwd: WORKSPACE(), createdAt: 1 },
-        { id: 'session-older', cwd: WORKSPACE(), createdAt: 2 },
-        { id: 'session-newer', cwd: WORKSPACE(), createdAt: 3 },
-      ],
-      // 获取顺序与活跃时间相反：先拿 older，再拿 newer，最后切成 current
-      recency: { [current]: 50, 'session-older': 900, 'session-newer': 700 },
-    });
-    const { manager } = createManager(ctx);
-
-    await manager.switchSession('c2c', PEER, 'session-older', PEER, REPLY);
-    await manager.switchSession('c2c', PEER, 'session-newer', PEER, REPLY);
-    await manager.switchSession('c2c', PEER, current, PEER, REPLY);
-
-    const entries = await manager.listHeldSessions('c2c', PEER);
-    expect(entries.map((entry) => entry.id)).toEqual(['session-older', 'session-newer', current]);
-  });
-
-  it('冷行按 updatedAt 参与排序，不再一律排在活记录之后', async () => {
-    const ctx = createCtx({
-      withQuery: true,
-      sessions: [
-        { id: 'session-current', cwd: WORKSPACE(), createdAt: 1 },
-        { id: 'session-cold', cwd: WORKSPACE(), createdAt: 2 },
-        { id: 'session-live', cwd: WORKSPACE(), createdAt: 3 },
-      ],
-      recency: { 'session-current': 1000, 'session-cold': 900, 'session-live': 100 },
-    });
-    // 上次运行获取过、这次还没打开的会话只留在名册里
-    new PrefsStore().setHeld(KEY, ['session-cold']);
-    const { manager } = createManager(ctx);
-
-    await manager.switchSession('c2c', PEER, 'session-live', PEER, REPLY);
-    await manager.switchSession('c2c', PEER, 'session-current', PEER, REPLY);
-
-    const entries = await manager.listHeldSessions('c2c', PEER);
-    expect(entries.map((entry) => [entry.id, entry.held])).toEqual([
-      ['session-current', true],
-      ['session-cold', false],
-      ['session-live', true],
-    ]);
-  });
-
-  it('工作区目录已不存在时标记 missing，并用目录名兜底标题', async () => {
-    const gone = join(env.home, 'gone-ws');
-    const ctx = createCtx({
-      withQuery: true,
-      sessions: [{ id: 'session-gone', cwd: gone, createdAt: 1 }],
-    });
-    const { manager } = createManager(ctx);
-
-    await manager.switchSession('c2c', PEER, 'session-gone', PEER, REPLY);
-    const entries = await manager.listHeldSessions('c2c', PEER);
-
-    expect(entries[0]).toMatchObject({
-      id: 'session-gone',
-      workspace: 'gone-ws',
-      workspacePath: gone,
-      workspaceMissing: true,
-    });
-  });
-
-  it('宿主列表暂时没有返回的持有会话也保留，时间留空', async () => {
-    const ctx = createCtx({ sessions: [] });
-    const { manager } = createManager(ctx);
-
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    const entries = await manager.listHeldSessions('c2c', PEER);
-
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({
-      id: record.sessionId,
-      current: true,
-      held: true,
-      live: true,
-      createdAt: 0,
-      updatedAt: 0,
-    });
-  });
-
-  it('没有 workspaceRegistry 时只给路径，不给工作区名', async () => {
-    const ctx = createCtx({
-      withQuery: true,
-      withRegistry: false,
-      sessions: [{ id: 'session-a', cwd: WORKSPACE(), createdAt: 1 }],
-    });
-    const { manager } = createManager(ctx);
-
-    await manager.switchSession('c2c', PEER, 'session-a', PEER, REPLY);
-    const [held] = await manager.listHeldSessions('c2c', PEER);
-
-    expect(held?.workspace).toBeUndefined();
-    expect(held?.workspacePath).toBe(WORKSPACE());
-  });
-
-  it('重启后名册里的会话作为冷行列出来，不带运行状态', async () => {
-    const ctx = createCtx({
-      withQuery: true,
-      sessions: [{ id: 'session-old', cwd: WORKSPACE(), createdAt: 7 }],
-    });
-    new PrefsStore().setHeld(KEY, ['session-old']);
-    const { manager } = createManager(ctx);
-
-    const [cold] = await manager.listHeldSessions('c2c', PEER);
-    expect(cold).toMatchObject({
-      id: 'session-old',
-      title: '标题--old',
-      createdAt: 7,
-      current: false,
-      live: false,
-      held: false,
-      running: false,
-    });
-  });
-
-  it('名册里已经不存在的会话剔除并写回名册', async () => {
-    const ctx = createCtx({ sessions: [{ id: 'session-kept', cwd: WORKSPACE() }] });
-    new PrefsStore().setHeld(KEY, ['session-gone', 'session-kept']);
-    const { manager } = createManager(ctx);
-
-    const entries = await manager.listHeldSessions('c2c', PEER);
-    expect(entries.map((item) => item.id)).toEqual(['session-kept']);
-    expect(new PrefsStore().getHeld(KEY)).toEqual(['session-kept']);
-  });
-
-  it('名册里的会话按时间排，当前项只标 current', async () => {
-    const ctx = createCtx({
-      sessions: [
-        { id: 'session-a', cwd: WORKSPACE(), createdAt: 1 },
-        { id: 'session-b', cwd: WORKSPACE(), createdAt: 2 },
-      ],
-    });
-    new PrefsStore().setHeld(KEY, ['session-a', 'session-b']);
-    new PrefsStore().setSessionId(KEY, 'session-b');
-    const { manager } = createManager(ctx);
-
-    const entries = await manager.listHeldSessions('c2c', PEER);
-    expect(entries.map((item) => [item.id, item.current])).toEqual([
-      ['session-b', true],
-      ['session-a', false],
-    ]);
   });
 });
 
@@ -878,18 +579,18 @@ describe('archiveSession', () => {
     expect(persistedId()).toBe(id);
   });
 
-  it('归档只在名册里的冷会话后从名册摘掉', async () => {
+  it('归档冷会话只改宿主的归档状态，清单里仍带 archived 标记', async () => {
     const id = 'session-cold';
     const ctx = createCtx({ sessions: [{ id, cwd: WORKSPACE() }] });
-    new PrefsStore().setHeld(KEY, [id]);
     const { manager } = createManager(ctx);
 
     const outcome = await manager.archiveSession(id);
 
     expect(outcome.ok).toBe(true);
     expect(archivedIds.has(id)).toBe(true);
-    expect(new PrefsStore().getHeld(KEY)).toEqual([]);
-    expect(await manager.listHeldSessions('c2c', PEER)).toEqual([]);
+    const groups = await manager.listWorkspaceGroups('c2c', PEER);
+    const entry = groups.flatMap((group) => group.sessions).find((session) => session.id === id);
+    expect(entry).toMatchObject({ id, archived: true });
   });
 
 });
@@ -907,7 +608,7 @@ describe('工作区跟随会话', () => {
     expect((await manager.currentWorkspaceInfo('c2c', PEER))?.path).toBe(defaultWs);
   });
 
-  it('切换到别的工作区的会话后，目录与 /sessions 范围一起跟着切', async () => {
+  it('切换到别的工作区的会话后，工作目录跟着切', async () => {
     const other = join(env.home, 'other-ws');
     mkdirSync(other, { recursive: true });
     const ctx = createCtx({
@@ -924,15 +625,15 @@ describe('工作区跟随会话', () => {
     const { manager } = createManager(ctx, registry);
 
     await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    expect(await manager.listWorkspaceSessions('c2c', PEER)).toHaveLength(1);
 
     const outcome = await manager.switchSession('c2c', PEER, 'session-b', PEER, REPLY);
 
     expect(outcome.ok).toBe(true);
     // 工作目录跟着目标会话走
     expect((await manager.currentWorkspaceInfo('c2c', PEER))?.path).toBe(other);
-    const entries = await manager.listWorkspaceSessions('c2c', PEER);
-    expect(entries.map((entry) => entry.id)).toEqual(['session-b']);
+    // 全部会话视图不做工作区过滤，两个工作区都列
+    const groups = await manager.listWorkspaceGroups('c2c', PEER);
+    expect(groups.flatMap((group) => group.sessions.map((session) => session.id))).toContain('session-b');
   });
 
   it('/new 之后仍然留在同一个工作区', async () => {

@@ -2,12 +2,10 @@
  * 会话管理命令：/sessions（别名 /session）
  *
  * 子命令：
- *   /sessions                     列出 QQ 已持有的会话（跨工作区，生成中行首 ⚡，当前项 ✅）
- *   /sessions <页码>              持有列表的下一页（超过一页时才用）
- *   /sessions all                 按工作区分组列出全部会话（标 📌 与行首 ⚡，不标当前）
+ *   /sessions                     按工作区分组列出全部会话（行尾 ✅ 标当前，生成中行首 ⚡）
+ *   /sessions <页码>              列表的下一页（超过一页时才用）
  *   /sessions archived [页码]     列出已归档的会话（每条都可点击取消归档）
  *   /sessions resume <id>         把当前聊天切到指定会话，接上历史继续
- *   /sessions archive [页码]       列出可归档的会话，每条都可点击归档
  *   /sessions archive <目标[,目标…]>   归档会话（从列表与 Web 侧栏隐藏，日志保留）
  *   /sessions unarchive <目标[,目标…]> 取消归档，让它重新可用
  *
@@ -74,14 +72,12 @@ function usageFor(archivable: boolean): string {
   return [
     '### 📖 /sessions 用法',
     '',
-    '`/sessions [页码]` 工作中会话',
-    '`/sessions all [页码]` 全部会话',
+    '`/sessions [页码]` 全部会话',
     ...(archivable ? ['`/sessions archived [页码]` 已归档会话'] : []),
     '`/sessions resume <id>` 切换到指定会话',
     '`/sessions rename <id> <新标题>` 重命名会话',
     ...(archivable
       ? [
-          '`/sessions archive [页码]` 列出待归档会话',
           '`/sessions archive <id>[,…]` 归档会话',
           '`/sessions unarchive <id>[,…]` 取消归档',
         ]
@@ -314,9 +310,7 @@ export function sessionMark(activity: SessionActivity): string {
 
 /** 一行会话的展示文本：`⚡ #9d2c4410 · 标题 · 3d 前 ✅`（空闲行没有标记，等任务用 ⏳） */
 interface RowOptions {
-  /** 给持有会话加 `📌` 标记（工作区 / 全部 / 归档候选） */
-  showHeld?: boolean;
-  /** 展示当前项 `✅`（只在持有列表里开） */
+  /** 展示当前项 `✅`（当前行在本页时开） */
   showCurrent?: boolean;
 }
 
@@ -326,8 +320,6 @@ function renderRow(entry: WorkspaceSession, options: RowOptions = {}): string {
   body.push(shortTitle(entry));
   const time = formatRelativeTime(entry.updatedAt);
   if (time !== '—') body.push(time);
-  // 持有标记固定放行尾
-  if (options.showHeld && entry.held) body.push('📌');
   // 当前项标记放行尾，与 /model、/preset 的按钮标签一致
   const tail = options.showCurrent && entry.current ? ' ✅' : '';
   // 状态图标放行首、标记放行尾：生成中 / 等后台任务的行分别以 ⚡ / ⏳ 开头
@@ -348,7 +340,7 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
 }
 
 /**
- * 会话行尾的快捷操作：不改当前指针的四个动作，只给工作中的会话。
+ * 会话行尾的快捷操作：不改当前指针的几个动作，按行给。
  *
  * - `回复`：把 `/to #短id -- ` 填进输入框，给这个会话发消息。当前会话本来就在跟它
  *   说话，不给；其余一律给——列表不区分会话是否已打开，不给入口等于把「冷会话」
@@ -359,7 +351,7 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
  * - `归档`：`/sessions archive #短id`，从列表与 Web 侧栏收走（日志保留，可取消归档）。
  *   部署没有 `workspaceRegistry` 时这条命令按未知子命令处理，所以也不给入口。
  *
- * 只有工作中的会话才走到这里：两个列表都滤掉已归档的行（它们在 `/sessions archived`
+ * 只有未归档、当页可见的会话才走到这里：列表滤掉了已归档的行（它们在 `/sessions archived`
  * 里各有「取消归档」入口，已归档的也拉不出来）。与行首的整行切换入口同处一行，用 ` · ` 分隔。
  */
 function quickLinks(entry: WorkspaceSession, archivable: boolean): string {
@@ -373,21 +365,6 @@ function quickLinks(entry: WorkspaceSession, archivable: boolean): string {
   if (entry.running || entry.liveJobs > 0) links.push(commandLink(`/stop ${displayId(entry.id)}`, '停止'));
   if (archivable) links.push(commandLink(`/sessions archive ${displayId(entry.id)}`, '归档'));
   return links.join(' · ');
-}
-
-/**
- * 持有列表底部：归档 / 全部视图；当前指针不在列表里时补一个恢复入口，
- * 免得当前会话被同名会话顶掉后只剩一句提示、没有动作。
- */
-function heldFooter(recoverId?: string, archivable = true): string {
-  const parts = [
-    ...(archivable ? [commandLink('/sessions archive', '归档')] : []),
-    commandLink('/sessions all', '全部会话'),
-  ];
-  if (recoverId !== undefined) {
-    parts.push(commandLink(`/sessions resume ${displayId(recoverId)}`, '恢复当前'));
-  }
-  return parts.join(' · ');
 }
 
 export function sessionsCommand({ manager, config, logger }: CommandDeps): SlashCommand {
@@ -424,39 +401,26 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
       // 没有 workspaceRegistry 的部署：列表照常按目录分组，只是没有工作区名与归档
       const archivable = manager.workspaceRegistryAvailable();
 
-      // `/sessions 2` = 持有列表第二页；`all 2` / `archived 2` 同理
+      // `/sessions 2` = 全部会话第二页；`archived 2` / `list 2` 同理
       let page = 1;
       if (/^\d+$/.test(sub)) {
         page = Number(sub);
         sub = '';
       } else if (
-        (sub === 'archived' || sub === 'all' || sub === 'groups'
-          || sub === 'workspaces' || sub === 'list')
+        (sub === 'archived' || sub === 'list')
         && rest[0] !== undefined && /^\d+$/.test(rest[0])
       ) {
         page = Number(rest[0]);
         rest.shift();
       }
 
-      const loadHeld = async (): Promise<WorkspaceSession[] | string> => {
-        try {
-          const entries = await manager.listHeldSessions(scope, peerId);
-          // 按工作区分组后排序：列表顺序固定，翻页不跳组
-          return groupHeldOrder(entries);
-        } catch (err) {
-          const message = errorMessage(err);
-          logger?.warn(`/sessions 列举工作中会话失败: ${message}`);
-          return `⚠️ 读取工作中会话失败: ${message}`;
-        }
-      };
-
       const loadGroups = async (): Promise<WorkspaceGroup[] | string> => {
         try {
           return await manager.listWorkspaceGroups(scope, peerId);
         } catch (err) {
           const message = errorMessage(err);
-          logger?.warn(`/sessions all 列举工作区失败: ${message}`);
-          return `⚠️ 读取工作区失败: ${message}`;
+          logger?.warn(`/sessions 列举工作区失败: ${message}`);
+          return `⚠️ 读取会话失败: ${message}`;
         }
       };
 
@@ -475,18 +439,12 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
       };
 
       /**
-       * 解析单个目标：先查持有集合，再查全量清单（含别的项目与已归档）。
+       * 解析单个目标：查全量清单（含别的项目与已归档）。
        * 返回字符串表示已经是要直接回给用户的错误。
        */
       const resolveOne = async (arg: string): Promise<SessionTargetResult | string> => {
-        const held = await loadHeld();
-        if (typeof held !== 'string') {
-          const fromHeld = resolveSessionTarget(held, arg);
-          if (fromHeld.ok) return fromHeld;
-        }
-
         const groups = await loadGroups();
-        if (typeof groups === 'string') return typeof held === 'string' ? held : groups;
+        if (typeof groups === 'string') return groups;
         return resolveSessionTarget(flattenGroups(groups), arg);
       };
 
@@ -499,27 +457,19 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
         switch (sub) {
           case '':
           case 'list': {
-            const loaded = await loadHeld();
-            if (typeof loaded === 'string') return loaded;
-            return renderHeldList(loaded, manager.currentSessionId(), page, archivable);
-          }
-
-          case 'workspace':
-          case 'ws':
-            return `⚠️ \`/sessions workspace\` 已移除 · 用 ${commandLink('/sessions all', '全部会话')} 找会话`;
-
-          case 'all':
-          case 'groups':
-          case 'workspaces': {
             const groups = await loadGroups();
             if (typeof groups === 'string') return groups;
             // 先按活跃顺序排好工作区再切页：补标题与渲染必须落在同一批行上
             const ordered = orderGroupsByRecency(groups);
-            // 只为当前页的行读标题：分组列表不知道会翻到哪一页，不能一次全读
+            // 只为当前页的行读标题：列表不知道会翻到哪一页，不能一次全读
             const rows = pageSlice(groupRows(ordered), page).shown;
             await manager.fillSessionTitles(rows.map((row) => row.entry));
             return renderGroups(ordered, page, archivable);
           }
+
+          case 'workspace':
+          case 'ws':
+            return `⚠️ \`/sessions workspace\` 已移除 · 用 ${commandLink('/sessions', '全部会话')} 找会话`;
 
           case 'archived': {
             const groups = await loadGroups();
@@ -619,51 +569,15 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
 
           case 'archive':
           case 'a': {
-            // 只给页码 = 翻候选页：没有序号后，1–3 位数字只可能是页码
-            let pickerPage = 1;
-            let listing = rest.length === 0 && parsed.rest === undefined;
-            if (parsed.rest === undefined && rest.length === 1 && /^\d{1,3}$/.test(rest[0]!)) {
-              pickerPage = Number(rest[0]!);
-              listing = true;
-            }
-            // 不带目标 = 页脚「归档」链接的落地页：列所有工作区的候选，与
-            // `/sessions all` 同源；宿主列表暂时没返回的持有会话也补进来
-            if (listing) {
-              const groups = await loadGroups();
-              if (typeof groups === 'string') return groups;
-              const loadedHeld = await loadHeld();
-              if (typeof loadedHeld === 'string') return loadedHeld;
-              const fromGroups = flattenGroups(groups);
-              const known = new Set(fromGroups.map((entry) => entry.id));
-              // 组顺序沿用工作区顺序，工作区由候选视图的组标题交代
-              const candidates = [
-                ...fromGroups,
-                ...loadedHeld.filter((entry) => !known.has(entry.id)),
-              ].filter((entry) => !entry.archived);
-              if (candidates.length === 0) {
-                return groups.length === 0
-                  ? '🗂 还没有任何会话'
-                  : `⚠️ 没有未归档的会话 · ${commandLink('/sessions archived', '查看已归档')}`;
-              }
-              await manager.fillSessionTitles(pageSlice(candidates, pickerPage).shown);
-              return renderArchivePicker(candidates, pickerPage);
-            }
-
             const rawTargets = targetTextOf(rest, parsed.rest);
             if (rawTargets === undefined) return TARGET_FORMAT;
             const targets = parseTargetsOrError(rawTargets);
             if ('message' in targets) return targets.message;
 
-            // 目标需要跨工作区全量清单（可能来自 /sessions all），
-            // 再补上宿主列表暂时没返回的持有会话
+            // 目标需要跨工作区全量清单（可能来自别的项目）
             const groups = await loadGroups();
             if (typeof groups === 'string') return groups;
-            let all = flattenGroups(groups);
-            const loadedHeld = await loadHeld();
-            if (typeof loadedHeld !== 'string') {
-              const heldIds = new Set(loadedHeld.map((entry) => entry.id));
-              all = [...loadedHeld, ...all.filter((entry) => !heldIds.has(entry.id))];
-            }
+            const all = flattenGroups(groups);
 
             const batch = resolveTargets(all, targets.tokens);
             // 跳过项与结果行都写会话名，按命中目标补标题
@@ -701,11 +615,11 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
             const all = flattenGroups(groups);
             const archived = all.filter((entry) => entry.archived);
             if (archived.length === 0) {
-              return `⚠️ 没有已归档的会话 · ${commandLink('/sessions archive', '归档会话')}`;
+              return `⚠️ 没有已归档的会话 · ${commandLink('/sessions', '全部会话')}`;
             }
 
             if (rest.length === 0 && parsed.rest === undefined) {
-              return `⚠️ 缺少目标 · ${commandLink('/sessions archived', '查看已归档')}`;
+              return `⚠️ 缺少目标 · ${commandLink('/sessions archived', '已归档')}`;
             }
 
             const rawTargets = targetTextOf(rest, parsed.rest);
@@ -725,7 +639,7 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
                 batch.errors,
                 skipped,
                 '没有可恢复的已归档会话',
-                commandLink('/sessions archived', '查看已归档'),
+                commandLink('/sessions archived', '已归档'),
               );
             }
 
@@ -752,181 +666,7 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
 }
 
 /**
- * 持有列表里的一个工作区分组。
- *
- * 分组只改变展示位置，不改变行的顺序与解析方式——目标永远按短 id 走。
- */
-interface HeldGroup {
-  title: string;
-  path: string;
-  missing: boolean;
-  rows: WorkspaceSession[];
-}
-
-/** 分组键：优先路径（同名工作区不合并），没有路径才退回标题 */
-function workspaceKey(entry: WorkspaceSession): string {
-  const path = (entry.workspacePath ?? '').trim().toLowerCase();
-  if (path !== '') return `path:${path}`;
-  const title = (entry.workspace ?? '').trim();
-  return title === '' ? 'ungrouped' : `title:${title.toLowerCase()}`;
-}
-
-/**
- * 按工作区把一段持有会话聚成组，保持组第一次出现的顺序。
- *
- * 组内行沿用传入顺序，分页切的是这份扁平顺序。
- */
-function groupHeldEntries(
-  entries: readonly WorkspaceSession[],
-): HeldGroup[] {
-  const groups: HeldGroup[] = [];
-  const byKey = new Map<string, HeldGroup>();
-  for (const entry of entries) {
-    const key = workspaceKey(entry);
-    let group = byKey.get(key);
-    if (group === undefined) {
-      const title = cleanInline(entry.workspace ?? '');
-      // 路径要原样进可点击命令，只去换行。cleanInline 会删掉 `_` 等字符，
-      // 用净化后的路径开新会话就落到别的目录了。
-      const path = (entry.workspacePath ?? '').replace(/[\r\n]+/g, ' ').trim();
-      group = {
-        // 没有工作区名（没有 registry）时保持空串，组标题只显示路径
-        title: title === '' && path === '' ? '未分组' : title,
-        path,
-        missing: entry.workspaceMissing === true,
-        rows: [],
-      };
-      byKey.set(key, group);
-      groups.push(group);
-    } else if (entry.workspaceMissing === true) {
-      group.missing = true;
-    }
-    group.rows.push(entry);
-  }
-  return groups;
-}
-
-/**
- * 持有列表的展示顺序：按工作区分组，组内保持传入顺序（最近人类消息时间倒序）。
- */
-function groupHeldOrder(entries: readonly WorkspaceSession[]): WorkspaceSession[] {
-  return groupHeldEntries(entries).flatMap((group) => group.rows);
-}
-
-/**
- * 渲染持有列表（`/sessions`，可分页）。
- *
- * 这里才是「QQ 正在使用哪些会话」：按工作区分组（组标题与 `/sessions all`
- * 同一套写法），组内用行首 ⚡ 标生成中、⏳ 标等后台任务，行尾 ✅ 标当前项；目标一律用 8 位短 id。
- *
- * @param entries 已持有会话（已按工作区分组，组内按最近人类消息时间倒序）
- * @param currentId 当前指针；不在持有列表里时单独补一行
- * @param page 页码（1 起）
- * @param archivable 部署里有没有 registry（决定页脚是否给归档入口）
- */
-function renderHeldList(
-  entries: readonly WorkspaceSession[],
-  currentId: string | undefined,
-  page: number,
-  archivable = true,
-): string {
-  const total = entries.length;
-  const pages = pageCount(total);
-  if (page < 1 || page > pages) {
-    return pageOutOfRange(page, pages, (next) => `/sessions ${next}`);
-  }
-
-  const shown = pageSlice(entries, page).shown;
-  const workspaceCount = groupHeldEntries(entries).length;
-  const currentEntry = entries.find((entry) => entry.current);
-  const currentLineId = currentId !== undefined && !shown.some((entry) => entry.current)
-    ? currentId
-    : undefined;
-  // 只有当前指针不在持有集合里才需要「恢复」；只是翻到别的页不用
-  const missingCurrentId = currentLineId !== undefined && currentEntry === undefined
-    ? currentLineId
-    : undefined;
-  const fields: string[] = [];
-  // 当前项不在这一页时单独补一行：翻到第 2 页也能看到当前是哪个。
-  // 指针指向的会话不在名单里（例如刚 /new 过或名册被清）就只给 id，不编状态；
-  // 生成中 / 等后台任务的写法与会话行一致，标记紧跟在字段名后面。
-  if (currentLineId !== undefined) {
-    const mark = currentEntry === undefined
-      ? ''
-      : sessionMark(sessionActivity(currentEntry.running, currentEntry.liveJobs));
-    fields.push(`**当前**: ${mark}${displayId(currentLineId)}`);
-  }
-
-  const lines: string[] = [
-    `### 🗂 工作中会话（${workspaceCount} 个工作区 · ${total} 个会话）`,
-    '',
-    ...fields,
-    ...(fields.length > 0 ? [''] : []),
-  ];
-
-  if (total === 0) {
-    lines.push('还没有工作中会话');
-    lines.push('', heldFooter(missingCurrentId, archivable));
-    return lines.join('\n');
-  }
-
-  groupHeldEntries(shown).forEach((group, groupIndex) => {
-    if (groupIndex > 0) lines.push('');
-    lines.push(...workspaceHeader(group.title, group.path, group.missing, true), '');
-    for (const row of group.rows) {
-      lines.push(renderLine(row, renderRow(row, { showCurrent: true }), quickLinks(row, archivable)));
-    }
-  });
-
-  const nav = pageLinks(page, pages, (next) => `/sessions ${next}`);
-  if (nav.length > 0) lines.push('', nav.join(' · '));
-  lines.push('', heldFooter(missingCurrentId, archivable));
-  return lines.join('\n');
-}
-
-/**
- * 渲染「选择要归档的会话」（`/sessions archive` 不带目标时的落地页）。
- *
- * 页脚里的「归档」只能填进不带目标的命令，所以这里再给一层可点击候选：
- * 点一条就把 `/sessions archive <id>` 填进输入框。候选覆盖所有工作区（与
- * `/sessions all` 同源），按工作区分组，组标题与 `/sessions`、`/sessions all`
- * 同一写法；最多 10 条，不编号。
- *
- * 超过一页时用页码翻页（`/sessions archive 2`），下一页仍是同一份候选清单。
- */
-function renderArchivePicker(
-  entries: readonly WorkspaceSession[],
-  page = 1,
-): string {
-  const total = entries.length;
-  const pages = pageCount(total);
-  if (page < 1 || page > pages) {
-    return pageOutOfRange(page, pages, (next) => `/sessions archive ${next}`);
-  }
-
-  const shown = pageSlice(entries, page).shown;
-  const workspaceCount = groupHeldEntries(entries).length;
-  const lines: string[] = [
-    `### 🗄 归档候选（${workspaceCount} 个工作区 · ${total} 个会话）`,
-    '',
-  ];
-  groupHeldEntries(shown).forEach((group, groupIndex) => {
-    if (groupIndex > 0) lines.push('');
-    // 候选页只管挑会话，组标题不挂「新会话」入口，避免和本页动作抢点击
-    lines.push(...workspaceHeader(group.title, group.path, group.missing), '');
-    for (const row of group.rows) {
-      const label = renderRow(row, { showHeld: true });
-      lines.push(commandLink(`/sessions archive ${displayId(row.id)}`, label));
-    }
-  });
-  const nav = pageLinks(page, pages, (next) => `/sessions archive ${next}`);
-  if (nav.length > 0) lines.push('', nav.join(' · '));
-  lines.push('', commandLink('/sessions', '工作中会话'));
-  return lines.join('\n');
-}
-
-/**
- * `/sessions all` 的行序列：跳过已归档的会话，跨工作区连续编号。
+ * `/sessions` 的行序列：滤掉已归档的会话，跨工作区连续排列。
  *
  * 渲染与补标题共用这一份顺序；组标题只在行跨组时重复。
  */
@@ -966,10 +706,11 @@ function orderGroupsByRecency(groups: readonly WorkspaceGroup[]): WorkspaceGroup
 }
 
 /**
- * 渲染全部会话的分组列表（`/sessions all`，按会话分页）。
+ * 渲染全部会话的分组列表（`/sessions`，按会话分页）。
  *
- * 每行只给 8 位短 id，不编号；持有会话加 `📌` 标记，生成中的行首标 ⚡、
- * 等后台任务的标 ⏳，但不标当前项（当前只在 `/sessions` 里标）。
+ * 每行只给 8 位短 id，不编号；生成中的行首标 ⚡、等后台任务的标 ⏳，当前项
+ * 在本页时行尾标 ✅。当前项在别的页时，标题下单独写一行 `**当前**:`，
+ * 翻页后也知道当前是哪个；清单里没有当前行就什么都不写。
  *
  * 一页 10 条会话，跨工作区连续；翻页后仍会重复当前页首条所属工作区的
  * 标题。会话全部归档的工作区放在最后一页，避免每页重复；这些工作区只给
@@ -979,7 +720,7 @@ function orderGroupsByRecency(groups: readonly WorkspaceGroup[]): WorkspaceGroup
  *
  * @param groups 工作区分组，已按展示顺序排好（见 `orderGroupsByRecency`）
  * @param page 页码（1 起）
- * @param archivable 部署里有没有 registry（决定页脚是否给归档入口）
+ * @param archivable 部署里有没有 registry（决定页脚是否给已归档入口）
  */
 function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = true): string {
   const visible = groups.filter((group) => group.sessions.length > 0);
@@ -988,23 +729,29 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
       '### 🗂 全部会话（0 个工作区 · 0 个会话）',
       '',
       '还没有任何会话',
-      '',
-      commandLink('/sessions', '工作中会话'),
     ].join('\n');
   }
 
   const rows = groupRows(visible);
-
   const total = rows.length;
   const pages = pageCount(total);
   if (page < 1 || page > pages) {
-    return pageOutOfRange(page, pages, (next) => `/sessions all ${next}`);
+    return pageOutOfRange(page, pages, (next) => `/sessions ${next}`);
   }
 
   const shown = pageSlice(rows, page).shown;
+  // 当前项只从可展示的行里找：指针指向的会话已不在清单里就不显示，不编死 id
+  const current = rows.find(({ entry }) => entry.current)?.entry;
+  const onPage = new Set(shown.map(({ entry }) => entry.id));
+  const fields = current !== undefined && !onPage.has(current.id)
+    ? [`**当前**: ${sessionMark(sessionActivity(current.running, current.liveJobs))}${displayId(current.id)}`]
+    : [];
+
   const lines: string[] = [
     `### 🗂 全部会话（${visible.length} 个工作区 · ${total} 个会话）`,
     '',
+    ...fields,
+    ...(fields.length > 0 ? [''] : []),
   ];
 
   let lastGroupId: string | undefined;
@@ -1014,7 +761,7 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
       lines.push(...workspaceHeader(group.title, group.path, group.missing, true), '');
       lastGroupId = group.id;
     }
-    lines.push(renderLine(entry, renderRow(entry, { showHeld: true }), quickLinks(entry, archivable)));
+    lines.push(renderLine(entry, renderRow(entry, { showCurrent: true }), quickLinks(entry, archivable)));
   }
 
   // 全部归档的工作区只留标题：数量对挑会话没有意义，工作区本身仍是新会话入口
@@ -1033,12 +780,11 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
     (sum, group) => sum + group.sessions.filter((entry) => entry.archived).length,
     0,
   );
-  const nav = pageLinks(page, pages, (next) => `/sessions all ${next}`);
+  const nav = pageLinks(page, pages, (next) => `/sessions ${next}`);
   if (nav.length > 0) lines.push('', nav.join(' · '));
-
-  const footer = [commandLink('/sessions', '工作中会话')];
-  if (archivable && archivedTotal > 0) footer.push(commandLink('/sessions archived', '查看已归档'));
-  lines.push('', footer.join(' · '));
+  if (archivable && archivedTotal > 0) {
+    lines.push('', commandLink('/sessions archived', '已归档'));
+  }
   return lines.join('\n').trimEnd();
 }
 
@@ -1065,7 +811,7 @@ function archivedRows(
 /**
  * 渲染已归档列表（可分页）。
  *
- * 与 `/sessions all`、`/sessions archive` 同一套分组：组标题写工作区名与路径，
+ * 与 `/sessions` 同一套分组：组标题写工作区名与路径，
  * 行里只留短 id、标题与时间，不再重复工作区。每条都是取消归档的按钮。
  */
 function renderArchived(
@@ -1079,7 +825,7 @@ function renderArchived(
       '',
       '没有已归档的会话',
       '',
-      commandLink('/sessions archive', '归档会话'),
+      commandLink('/sessions', '全部会话'),
     ].join('\n');
   }
 
@@ -1107,7 +853,7 @@ function renderArchived(
 
   const nav = pageLinks(page, pages, (next) => `/sessions archived ${next}`);
   if (nav.length > 0) lines.push('', nav.join(' · '));
-  lines.push('', commandLink('/sessions', '工作中会话'));
+  lines.push('', commandLink('/sessions', '全部会话'));
   return lines.join('\n');
 }
 
@@ -1179,8 +925,8 @@ function renderArchiveResults(
   // 全部失败时回到操作前的列表；有成功项才去目标列表
   const allFailed = okCount === 0;
   const footer = verb === 'archive'
-    ? (allFailed ? commandLink('/sessions', '工作中会话') : commandLink('/sessions archived', '查看已归档'))
-    : (allFailed ? commandLink('/sessions archived', '查看已归档') : commandLink('/sessions', '工作中会话'));
+    ? (allFailed ? commandLink('/sessions', '全部会话') : commandLink('/sessions archived', '已归档'))
+    : (allFailed ? commandLink('/sessions archived', '已归档') : commandLink('/sessions', '全部会话'));
   lines.push('', footer);
   return lines.join('\n');
 }
@@ -1202,7 +948,7 @@ function renderArchive(entry: WorkspaceSession, outcome: ArchiveSessionOutcome):
 /** 渲染单条取消归档结果 */
 function renderUnarchive(entry: WorkspaceSession, outcome: ArchiveSessionOutcome): string {
   if (!outcome.ok) {
-    return `⚠️ ${archiveFailureText(entry, outcome, 'unarchive')} · ${commandLink('/sessions archived', '查看已归档')}`;
+    return `⚠️ ${archiveFailureText(entry, outcome, 'unarchive')} · ${commandLink('/sessions archived', '已归档')}`;
   }
 
   return [

@@ -399,9 +399,7 @@ export interface WorkspaceSession {
   current: boolean;
   /** 是否正被进程内 agent 占用 */
   live: boolean;
-  /** 是否已由 QQ 获取（运行期 records；决定输出/提问/审批是否回 QQ） */
-  held: boolean;
-  /** 已获取且 agent 正在生成（只在 held 时有意义） */
+  /** 已获取且 agent 正在生成 */
   running: boolean;
   /**
    * 已获取会话名下仍在跑（running / stopping）的后台任务数。
@@ -414,12 +412,8 @@ export interface WorkspaceSession {
   isSeeded: boolean;
   /** 是否在宿主的归档集里（归档 = 从列表/侧栏隐藏，日志仍在，可取消归档） */
   archived: boolean;
-  /** 所属工作区标题（分组列举时填充；归档页用来区分同名会话） */
+  /** 所属工作区标题（归档页用来区分同名会话） */
   workspace?: string;
-  /** 所属工作区路径（默认持有列表按工作区分组用；未分组时为空） */
-  workspacePath?: string;
-  /** 所属工作区目录是否已不存在（分组标题行补 ⚠️ 用） */
-  workspaceMissing?: boolean;
 }
 
 /** 停止一个会话的生成与后台任务的结果（/stop） */
@@ -576,7 +570,7 @@ export type ChangeWorkspaceOutcome =
   | { ok: false; reason: 'not-found'; arg: string }
   | { ok: false; reason: 'unavailable'; arg: string };
 
-/** 一个工作区分组（/sessions all 用） */
+/** 一个工作区分组（/sessions 用） */
 export interface WorkspaceGroup {
   /** 工作区 id；「未分组」固定为 `ungrouped` */
   id: string;
