@@ -6,32 +6,23 @@
  *
  *   profile   目标 profile，默认 dev
  *   --pull    先快进到 origin/main（要求当前在 main、工作树干净）
- *   --test    打包前跑 pnpm test
+ *   --test    打包前跑构建 + 测试（scripts/check.mjs）
  *
  * 应用变更：QQ 里发 /plugins reload 按磁盘身份换模块；没有 HMR 时重启宿主，
  * 客户端改动另需刷新页面。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { createRunner, root } from './lib/run.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const { log, fail, run, capture } = createRunner('deploy');
 
 function usage() {
   console.log('用法：node scripts/deploy.mjs [profile] [--pull] [--test]');
   console.log('  profile   目标 profile，默认 dev');
   console.log('  --pull    先快进到 origin/main（要求当前在 main、工作树干净）');
-  console.log('  --test    打包前跑 pnpm test');
-}
-
-function fail(message) {
-  console.error(`[deploy] ${message}`);
-  process.exit(1);
-}
-
-function log(message) {
-  console.log(`[deploy] ${message}`);
+  console.log('  --test    打包前跑构建 + 测试（scripts/check.mjs）');
 }
 
 const options = { profile: null, pull: false, test: false };
@@ -52,27 +43,6 @@ for (const arg of process.argv.slice(2)) {
   }
 }
 options.profile ??= 'dev';
-
-function quote(value) {
-  return /^[\w@%+=:,./\\-]+$/.test(value) ? value : `"${value}"`;
-}
-
-function run(command, args) {
-  const line = [command, ...args].map(quote).join(' ');
-  log(line);
-  const result = spawnSync(line, { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
-  if (result.status !== 0) fail(`失败：${line}`);
-}
-
-function capture(command, args) {
-  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8' });
-  if (result.error) fail(`${command} 无法执行：${result.error.message}`);
-  if (result.status !== 0) {
-    const detail = (result.stderr || result.stdout || '').trim();
-    fail(`${command} ${args.join(' ')} 失败${detail ? `：\n${detail}` : ''}`);
-  }
-  return (result.stdout ?? '').trim();
-}
 
 if (options.pull) {
   const branch = capture('git', ['rev-parse', '--abbrev-ref', 'HEAD']);
@@ -97,8 +67,11 @@ if (options.pull) {
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 log(`发布 ${pkg.name}@${pkg.version} → ${options.profile}`);
 
-run('pnpm', ['build']);
-if (options.test) run('pnpm', ['test']);
+if (options.test) {
+  run('node', ['scripts/check.mjs']);
+} else {
+  run('pnpm', ['build']);
+}
 
 const packDir = join(root, '.pack');
 mkdirSync(packDir, { recursive: true });
