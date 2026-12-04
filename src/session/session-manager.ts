@@ -1080,7 +1080,7 @@ export class SessionManager {
   }
 
   /**
-   * 给指定会话改标题（`/sessions rename`、`/rename` 的目标段）。
+   * 给指定会话改标题（`/sessions rename` 的目标段）。
    *
    * 目标必须在已获取集合里，或至少有一个 live agent；冷会话交给
    * `renameSessionWithOpen` 先接回来，不在这里静默 resume。
@@ -1095,7 +1095,7 @@ export class SessionManager {
   }
 
   /**
-   * 给指定会话改标题；冷会话先接回来再改（`/sessions rename`、`/rename`）。
+   * 给指定会话改标题；冷会话先接回来再改（`/sessions rename`）。
    *
    * 接回只把人请进已获取集合、不改当前指针——改名不是切换会话。已归档的
    * 不替人取消归档，原样交回 `archived`；写句柄在别的客户端手里时也不强抢。

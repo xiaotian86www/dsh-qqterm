@@ -127,7 +127,7 @@ function createCtx(options: {
   /** registry 里的工作区（`/new --dir <工作区>` 按标题匹配、`/sessions all` 分组用） */
   workspaces?: Array<{ id: string; path: string; title: string; sessionIds?: string[] }>;
   resume?: (sessionId: string) => Promise<DshAgentHandle>;
-  /** 模拟宿主 sessionTitle 服务（/rename 用） */
+  /** 模拟宿主 sessionTitle 服务（/sessions rename 用） */
   sessionTitle?: { rename: (session: unknown, title: string) => { title: string } };
   /** 模拟宿主 sessionController.list 的 updatedAt（会话 id → 最近人类消息时间） */
   recency?: Record<string, number>;
