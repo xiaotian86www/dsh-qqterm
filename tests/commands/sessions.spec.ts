@@ -1007,7 +1007,12 @@ describe('/sessions unarchive', () => {
 
     expect(manager.unarchiveSession).toHaveBeenCalledWith('session-22222222');
     expect(text).toContain('已取消归档');
-    expect(text).toContain('\n\n<qqbot-cmd-input text="/sessions resume #22222222" show="继续会话"/>');
+    // 底部是统一的一行快捷入口：先回消息、再看最近内容，最后接回去（冷会话没有「状态」可看）
+    expect(text).toContain(
+      '\n\n<qqbot-cmd-input text="/to #22222222 -- " show="回复"/> · '
+      + '<qqbot-cmd-input text="/pull #22222222" show="回放"/> · '
+      + '<qqbot-cmd-input text="/sessions resume #22222222" show="继续会话"/>',
+    );
   });
 
   it('序号已移除，纯短数字直接拒绝', async () => {
