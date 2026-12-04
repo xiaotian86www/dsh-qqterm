@@ -61,6 +61,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Fixed
 
+- The settings page's command groups now include `/pull`: the replay command no longer lands in the unclassified card.
+
 - The QQ channel now retries startup with exponential backoff when startup fails or the gateway does not come up, instead of staying silent until the host restarts: this fixes `/plugins reload` leaving `/status` undeliverable after a token hiccup, handshake failure, or stuck gateway. Retries stop when the plugin unloads or reloads.
 
 - The `/sessions` workspace group header link now reads `/new --dir <path> -- `: everything after `--` is the prompt verbatim, so tapping it only needs the prompt text; prompts with spaces or a leading `-` need no extra quoting or separator.

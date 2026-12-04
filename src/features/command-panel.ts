@@ -37,7 +37,7 @@ export type PanelScope = (typeof PANEL_SCOPES)[number];
  * 排在所有分组之后，不会从面板消失。
  */
 export const PANEL_GROUPS: ReadonlyArray<{ label: string; names: readonly string[] }> = [
-  { label: '会话', names: ['new', 'clear', 'compact', 'goal', 'sessions', 'to', 'status'] },
+  { label: '会话', names: ['new', 'clear', 'compact', 'goal', 'sessions', 'to', 'pull', 'status'] },
   { label: '生成控制', names: ['stop', 'steer', 'unqueue', 'retry'] },
   { label: '模型与权限', names: ['model', 'reasoning', 'cost', 'preset', 'permission'] },
   { label: '文件与执行', names: ['ls', 'get', 'run'] },

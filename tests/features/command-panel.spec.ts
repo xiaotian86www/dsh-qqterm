@@ -182,6 +182,11 @@ describe('PANEL_GROUPS / listPanelCommands（分组）', () => {
     expect(wire[1]).toEqual({ name: 'custom-one', description: '自定义' });
   });
 
+  it('回放命令归入会话组', () => {
+    const wire = listPanelCommands([cmd('pull', '回放会话最近一条内容')]);
+    expect(wire).toEqual([{ name: 'pull', description: '回放会话最近一条内容', group: '会话' }]);
+  });
+
   it('一条命令只归一个组', () => {
     const seen = new Set<string>();
     for (const group of PANEL_GROUPS) {
