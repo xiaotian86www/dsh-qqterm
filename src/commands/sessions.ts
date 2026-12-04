@@ -956,13 +956,12 @@ function renderUnarchive(entry: WorkspaceSession, outcome: ArchiveSessionOutcome
     return `⚠️ ${archiveFailureText(entry, outcome, 'unarchive')} · ${commandLink('/sessions archived', '已归档')}`;
   }
 
-  // 取消归档只把 id 从宿主的归档集里拿掉，会话本身还没有接回来：能直接用的入口
-  // 只有 /to、/pull 与 /sessions resume，尾部按其它回执的顺序给这三个。状态入口
-  // 不给——/status 只认已获取的会话，冷会话点开只会回一句「没有这个会话」。
+  // 取消归档后，这个会话和其它会话没有区别：尾部按统一顺序给回复、回放、切换。
+  // 状态入口不给——此状态下点开状态只会回一句「没有这个会话」。
   const links = [
     sessionReplyLink(entry.id),
     commandLink(`/pull ${displayId(entry.id)}`, '回放'),
-    sessionResumeLink(entry.id, '继续会话'),
+    sessionResumeLink(entry.id),
   ];
   return [
     `♻️ 已取消归档「${shortTitle(entry)}」 · \`${displayId(entry.id)}\``,
