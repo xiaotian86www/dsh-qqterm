@@ -459,6 +459,9 @@ pnpm build
 # 跑测试
 pnpm test
 
+# 本地门禁：构建 + 测试
+pnpm check
+
 # 类型检查 watch（客户端改动要手动 build）
 pnpm dev
 ```
@@ -469,6 +472,7 @@ pnpm dev
 | `pnpm build:client` | 只重建客户端 |
 | `pnpm dev` | 类型检查 watch |
 | `pnpm test` | 跑测试（vitest） |
+| `pnpm check` | 本地门禁：构建 + 测试，加 `--client` 再跑客户端类型检查 |
 | `pnpm typecheck:client` | 客户端类型检查 |
 | `pnpm dev:reload` | 打本地 tgz 快照并装进开发 profile |
 | `pnpm deploy:web` | 拉取 main、构建、测试，打 tgz 快照并装进 web profile |

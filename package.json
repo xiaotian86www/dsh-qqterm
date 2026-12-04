@@ -24,6 +24,7 @@
     "prepublishOnly": "npm run build",
     "lint": "eslint src/",
     "test": "vitest run",
+    "check": "node scripts/check.mjs",
     "dev:reload": "node scripts/deploy.mjs dev",
     "deploy:web": "node scripts/deploy.mjs web --pull --test",
     "typecheck:client": "tsc -p tsconfig.client.json",
