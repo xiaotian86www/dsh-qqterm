@@ -39,7 +39,7 @@ import { ArgError, parseArgs, quoteArg } from './args.ts';
 import type { CommandArgs } from './args.ts';
 import { getScopePeer, formatRelativeTime, sendMarkdownChunked, shortSessionId } from '../shared/index.ts';
 import { cleanInline, clip, commandLink, commandLinkRaw } from '../shared/inline.ts';
-import { sessionReplyLink, sessionStatusLink } from '../transport/session-source.ts';
+import { sessionReplyLink, sessionResumeLink, sessionStatusLink } from '../transport/session-source.ts';
 import type { ArchiveSessionOutcome, WorkspaceGroup, WorkspaceSession } from '../session/index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { pageCount, pageLinks, pageOutOfRange, pageSlice } from '../shared/paging.ts';
@@ -956,10 +956,17 @@ function renderUnarchive(entry: WorkspaceSession, outcome: ArchiveSessionOutcome
     return `⚠️ ${archiveFailureText(entry, outcome, 'unarchive')} · ${commandLink('/sessions archived', '已归档')}`;
   }
 
+  // 取消归档后，这个会话和其它会话没有区别：尾部按统一顺序给回复、回放、切换。
+  // 状态入口不给——此状态下点开状态只会回一句「没有这个会话」。
+  const links = [
+    sessionReplyLink(entry.id),
+    commandLink(`/pull ${displayId(entry.id)}`, '回放'),
+    sessionResumeLink(entry.id),
+  ];
   return [
     `♻️ 已取消归档「${shortTitle(entry)}」 · \`${displayId(entry.id)}\``,
     '',
-    commandLink(`/sessions resume ${displayId(entry.id)}`, '继续会话'),
+    links.join(' · '),
   ].join('\n');
 }
 
