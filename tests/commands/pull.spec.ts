@@ -164,6 +164,40 @@ describe('/pull', () => {
     expect(result).toEqual({ kind: 'noop' });
   });
 
+  it('--count 按时间顺序回放最近多条消息', async () => {
+    const manager = makeManager({
+      current: CURRENT,
+      record: record(),
+      snapshot: snapshot({
+        events: [
+          { seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '第一条' }] } } },
+          { seq: 2, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '第二条' }] } } },
+          { seq: 3, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '第三条' }] } } },
+        ],
+      }),
+    });
+    const replayDelivery = vi.fn(async (..._args: unknown[]) => {});
+
+    const result = await run(manager, '-n 2', { replayDelivery });
+
+    expect(replayDelivery.mock.calls.map((call) => (call[1] as { content: unknown[] }).content)).toEqual([
+      [{ type: 'text', text: '第二条' }],
+      [{ type: 'text', text: '第三条' }],
+    ]);
+    expect(result).toEqual({ kind: 'noop' });
+  });
+
+  it('条数写错时回用法，不读日志也不回放', async () => {
+    const manager = makeManager({ current: CURRENT, record: record() });
+
+    expect(await run(manager, '--count 0')).toBe('⚠️ 回放条数要在 1–20 之间 · 用法: /help pull');
+    expect(await run(manager, '--count 21')).toBe('⚠️ 回放条数要在 1–20 之间 · 用法: /help pull');
+    expect(await run(manager, '-n abc')).toBe('⚠️ 回放条数要在 1–20 之间 · 用法: /help pull');
+    expect(await run(manager, '--count')).toBe('⚠️ --count 后要跟条数 · 用法: /help pull');
+    expect(await run(manager, '--last 2')).toBe('⚠️ 未知参数: --last · 用法: /help pull');
+    expect(manager.pullSnapshot).not.toHaveBeenCalled();
+  });
+
   it('待审批回放审批；通道没有这条记录时说明不在本进程', async () => {
     const asked = snapshot({ events: [{ seq: 1, type: 'turn/start', data: { turn: 1 } }, { seq: 2, type: 'approval/asked', data: { id: 'ap1' } }] });
     const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, approval: { replayPending: async () => 'absent' } });
