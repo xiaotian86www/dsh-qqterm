@@ -152,10 +152,11 @@ describe('formatQuestion', () => {
 });
 
 describe('buildKeyboard', () => {
-  it('lays out two options in a single row of two buttons', () => {
+  it('lays out each option on its own row', () => {
     const kb = buildKeyboard(q2(), 'sess-qq');
-    expect(kb?.content.rows).toHaveLength(1);
-    expect(kb?.content.rows[0]?.buttons).toHaveLength(2);
+    expect(kb?.content.rows).toHaveLength(2);
+    expect(kb?.content.rows[0]?.buttons).toHaveLength(1);
+    expect(kb?.content.rows[1]?.buttons).toHaveLength(1);
     const btn = kb?.content.rows[0]?.buttons[0];
     expect(btn?.action.type).toBe(1);
     expect(btn?.action.permission.type).toBe(2);
@@ -168,13 +169,12 @@ describe('buildKeyboard', () => {
     expect(JSON.parse(btn!.action.data)).toEqual({ t: 'question', s: 'sess-qq', q: 'q', i: 0 });
   });
 
-  it('wraps options across multiple rows', () => {
+  it('puts every option on its own row', () => {
     const opts = [{ label: 'A' }, { label: 'B' }, { label: 'C' }, { label: 'D' }, { label: 'E' }];
     const kb = buildKeyboard({ id: 'q', question: 't', options: opts }, 'sess-qq');
-    expect(kb?.content.rows).toHaveLength(3); // 2+2+1
-    expect(kb?.content.rows[0]?.buttons).toHaveLength(2);
-    expect(kb?.content.rows[2]?.buttons).toHaveLength(1);
-    expect(JSON.parse(kb!.content.rows[2]!.buttons[0]!.action.data)).toEqual({ t: 'question', s: 'sess-qq', q: 'q', i: 4 });
+    expect(kb?.content.rows).toHaveLength(5);
+    expect(kb?.content.rows.every((row) => row.buttons.length === 1)).toBe(true);
+    expect(JSON.parse(kb!.content.rows[4]!.buttons[0]!.action.data)).toEqual({ t: 'question', s: 'sess-qq', q: 'q', i: 4 });
   });
 
   it('returns undefined for multi-select or no-options', () => {
@@ -184,8 +184,8 @@ describe('buildKeyboard', () => {
 
   it('非当前会话也只在键盘里放选项，不另加动作行', () => {
     const kb = buildKeyboard(q2(), 'session-04de1556');
-    expect(kb?.content.rows).toHaveLength(1);
-    expect(kb?.content.rows[0]?.buttons.every((b) => b.action.type === 1)).toBe(true);
+    expect(kb?.content.rows).toHaveLength(2);
+    expect(kb?.content.rows.every((row) => row.buttons.every((b) => b.action.type === 1))).toBe(true);
   });
 });
 
@@ -442,7 +442,7 @@ describe('QuestionChannel: 多会话 routing', () => {
     await sleep(20);
 
     const kb = sent[0]?.opts?.keyboard as { content: { rows: Array<{ buttons: Array<{ action: { data: string } }> }> } };
-    const data = JSON.parse(kb.content.rows[0]!.buttons[1]!.action.data) as { s?: string; q: string; i: number };
+    const data = JSON.parse(kb.content.rows[1]!.buttons[0]!.action.data) as { s?: string; q: string; i: number };
     expect(data).toMatchObject({ s: 'sess-a', q: 'q', i: 1 });
 
     const event = {
