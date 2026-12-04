@@ -22,7 +22,6 @@ const COMMANDS = [
   'goal',
   'sessions',
   'session',
-  'rename',
   'to',
   'ls',
   'model',

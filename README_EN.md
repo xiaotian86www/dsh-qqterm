@@ -30,7 +30,7 @@ dsh can run many sessions at once; QQ has one chat window. This layer is the onl
 ### One current session, one session list
 
 - Across the bot there is exactly one current session: ordinary messages continue it, and its key is fixed at `qqterm:${appId}:chat`.
-- Sessions touched by `/sessions resume`, `/to`, or a background message join the acquired set, and their output, questions, and approvals all return to QQ.
+- Sessions touched by `/sessions resume`, `/to`, `/sessions rename`, or a background message join the acquired set, and their output, questions, and approvals all return to QQ.
 - After a restart the list still shows cold sessions that have a workspace; `/sessions resume` is what actually opens one.
 - Switching away does not release: changing which session is current leaves the old one running, and the next resume continues its full history. Sessions are never reclaimed for idleness.
 
@@ -229,7 +229,7 @@ Deliverables are declared by the agent via `present` and sent together at the en
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `panel.enabled` | boolean | `true` | Whether to show the command panel; turning it off removes the panel created by this plugin |
-| `panel.commands` | string[] | common commands | Command names (without `/`) shown in the command panel; defaults to `new`, `sessions`, `status`, `model`, `reasoning`, `compact`, `clear`, `stop`, `to`, `goal`, `rename`, `ls`, `get`, `run`, `cost`, `preset`, `permission`, `retry`, `plugins`, and `help` (all 20 slots); an explicit empty array shows none |
+| `panel.commands` | string[] | common commands | Command names (without `/`) shown in the command panel; defaults to `new`, `sessions`, `status`, `model`, `reasoning`, `compact`, `clear`, `stop`, `to`, `goal`, `ls`, `get`, `run`, `cost`, `preset`, `permission`, `retry`, `plugins`, and `help` (19 by default); an explicit empty array shows none |
 
 Every connection (including resumes) syncs once as a whole-table overwrite with the remark fixed to `qqterm:commands`; unchanged content skips the write. The "Command panel" settings section has a master switch; when it is on, commands are grouped into Session / Generation control / Model and permission / Files and execution / Plugins and help (anything unclassified comes last without a group name). Each group is one card with its name above it, and each row holds the command name, a one-line description, and a switch. The cards are equivalent to `panel.commands`: only checked commands are shown; new configurations start with the common commands above checked, and clearing every switch shows none. When the panel is turned off or the list is empty, the panel created by this plugin is deleted (panels owned by others are left alone) so stale content does not linger; the settings page allows at most 20 checked commands (the "N/20" count sits on the right of the section title) and disables the unchecked switches once the limit is reached; if the config is edited by hand beyond 20, syncing still cuts in panel-catalog order (groups first, registration order inside a group), and the QQ command panel uses the same order.
 
@@ -316,7 +316,6 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 | `/compact` | Compact session history (summaries replace older records); the reply includes the host command's result |
 | `/goal` | Set or view the current session's long-term goal; `/goal <goal>` sets it, `edit` / `pause` / `resume` / `clear` manage it |
 | `/sessions` (alias `/session`) | Session management: lists all sessions (including cold sessions not yet opened after a restart), grouped by workspace, 10 per page; `archived` shows archived sessions; addressing, quick actions, and archive semantics live in "Multi-session management" |
-| `/rename` | Rename the current session; `/sessions rename <id> <title>` renames an opened session (quote a title with spaces, or put it after `--`) |
 | `/to` | Send a message to a given session (`/to <id> <text>` passes the body as one argument, quoted when it contains spaces; `/to <id> -- <text>` also works and sends everything after `--` verbatim; multiple unquoted words or a body starting with `-` are rejected as bad arguments, and a bare target means an empty body; reply links already carry `--`, so you only add the body); submits an answer when that session is waiting for one; a not-yet-open session is resumed first; replying to a message places its quote ahead of the body (except while the target awaits an answer) |
 | `/ls` | List subdirectories and files in the current directory (where the dsh process was started); click a directory to enter, a file to send; paths may be absolute or start with `~` |
 | `/get` | Send a file to the current chat (images / videos / voice by type); any path, relative ones resolved against the same base |

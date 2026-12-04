@@ -7,7 +7,6 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import { newCommand, resetCommand, compactCommand } from './session.ts';
 import { goalCommand } from './goal.ts';
 import { sessionsCommand } from './sessions.ts';
-import { renameCommand } from './rename.ts';
 import { toCommand } from './to.ts';
 import { pullCommand } from './pull.ts';
 import { lsCommand } from './ls.ts';
@@ -34,7 +33,6 @@ export function buildCommandList(deps: CommandDeps): SlashCommand[] {
     compactCommand(deps),
     goalCommand(deps),
     sessionsCommand(deps),
-    renameCommand(deps),
     toCommand(deps),
     pullCommand(deps),
     lsCommand(deps),

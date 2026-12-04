@@ -28,11 +28,11 @@ export interface SendFileConfig {
 /**
  * 指令面板默认展示的常用命令（主名，不含斜杠）。
  *
- * 面板最多 20 项，这里正好填满；steer / unqueue 属于进阶操作，留给用户按需勾选。
+ * 面板最多 20 项；steer / unqueue 属于进阶操作，留给用户按需勾选。
  */
 export const DEFAULT_PANEL_COMMANDS = [
   'new', 'sessions', 'status', 'model', 'reasoning', 'compact', 'clear', 'stop', 'to',
-  'goal', 'rename', 'ls', 'get', 'run', 'cost', 'preset', 'permission', 'retry', 'plugins', 'help',
+  'goal', 'ls', 'get', 'run', 'cost', 'preset', 'permission', 'retry', 'plugins', 'help',
 ] as const;
 
 /** 指令面板配置 */
