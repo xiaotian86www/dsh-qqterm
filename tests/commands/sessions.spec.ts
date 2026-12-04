@@ -51,8 +51,8 @@ function groupsOf(...sessions: WorkspaceSession[]): WorkspaceGroup[] {
 
 type ManagerStub = Partial<Record<
   'listWorkspaceGroups'
-  | 'fillSessionTitles' | 'switchSession' | 'renameSessionWithOpen' | 'archiveSession'
-  | 'unarchiveSession' | 'workspaceRegistryAvailable' | 'hasWorktree',
+  | 'fillSessionTitles' | 'fillSessionWorktrees' | 'switchSession' | 'renameSessionWithOpen'
+  | 'archiveSession' | 'unarchiveSession' | 'workspaceRegistryAvailable' | 'hasWorktree',
   unknown
 >>;
 
@@ -61,6 +61,7 @@ function makeManager(over: ManagerStub = {}) {
     // 默认一个 repo 工作区里只有一条会话；用例直接注入 listWorkspaceGroups
     listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ workspace: 'repo' }))),
     fillSessionTitles: vi.fn(async () => {}),
+    fillSessionWorktrees: vi.fn(async () => {}),
     switchSession: vi.fn(async () => ({ ok: true })),
     renameSessionWithOpen: vi.fn(async () => ({ ok: true, title: '改好的名字' })),
     archiveSession: vi.fn(async () => ({ ok: true })),
@@ -176,6 +177,43 @@ describe('/sessions 列表', () => {
     expect(text).not.toContain('持有');
     // 没有归档会话就不给归档页入口
     expect(text).not.toContain('/sessions archived');
+  });
+
+  it('带工作树的会话在短 id 后标 🌳，其余行不标', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => groupsOf(
+        entry({ id: 'session-aaaa1111', title: '有树的', worktree: true }),
+        entry({ id: 'session-bbbb2222', title: '明说没树', worktree: false }),
+        entry({ id: 'session-cccc3333', title: '还没查' }),
+      )),
+    });
+
+    const text = await run(manager, '');
+    const lineOf = (id: string): string => text.split('\n').find((line) => line.includes(id)) ?? '';
+
+    expect(lineOf('#aaaa1111')).toContain('show="#aaaa1111 🌳 · 有树的 · ');
+    expect(lineOf('#bbbb2222')).toContain('show="#bbbb2222 · 明说没树 · ');
+    expect(lineOf('#cccc3333')).toContain('show="#cccc3333 · 还没查 · ');
+    expect(lineOf('#bbbb2222')).not.toContain('🌳');
+    expect(lineOf('#cccc3333')).not.toContain('🌳');
+  });
+
+  it('只为当页要展示的行补工作树标记', async () => {
+    const sessions = Array.from({ length: 12 }, (_, index) => entry({
+      id: `session-${String(index).padStart(8, '0')}`,
+      title: `会话 ${index}`,
+    }));
+    const fillSessionWorktrees = vi.fn(async (_entries: readonly WorkspaceSession[]) => {});
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => groupsOf(...sessions)),
+      fillSessionWorktrees,
+    });
+
+    await run(manager, '');
+
+    expect(fillSessionWorktrees).toHaveBeenCalledTimes(1);
+    const passed = fillSessionWorktrees.mock.calls[0]?.[0] ?? [];
+    expect(passed).toHaveLength(10);
   });
 
   it('当前行在本页时只在行尾标 ✅，不再给回复入口', async () => {

@@ -279,6 +279,50 @@ describe('workspaceRegistry 可选', () => {
   });
 });
 
+describe('会话有没有工作树（sessionWorktree）', () => {
+  const session = { id: 's1' };
+
+  it('投影里有建树记录 → true，读的是 worktree 这一个投影', async () => {
+    const snapshot = vi.fn(() => ({ values: { worktree: { created: [{ worktree: { path: '/tmp/t', branch: 'b' } }] } } }));
+    const inspectSession = vi.fn(async (_id: string, read: (value: { id: string }) => unknown) => read(session));
+    const adapter = createHostAdapter(makeCtx({
+      sessionProjections: { snapshot },
+      sessionQuery: { inspectSession },
+    }));
+
+    expect(await adapter.sessionWorktree('s1')).toBe(true);
+    expect(inspectSession).toHaveBeenCalledWith('s1', expect.any(Function));
+    expect(snapshot).toHaveBeenCalledWith(session, ['worktree']);
+  });
+
+  it('投影里没有建树记录 → false', async () => {
+    const adapter = createHostAdapter(makeCtx({
+      sessionProjections: { snapshot: () => ({ values: { worktree: { created: [] } } }) },
+      sessionQuery: { inspectSession: async (_id: string, read: (value: { id: string }) => unknown) => read(session) },
+    }));
+
+    expect(await adapter.sessionWorktree('s1')).toBe(false);
+  });
+
+  it('缺服务、缺 inspectSession 或读失败都回 undefined（不抛）', async () => {
+    const read = async (_id: string, fn: (value: { id: string }) => unknown) => fn(session);
+    const noProjections = createHostAdapter(makeCtx({ sessionQuery: { inspectSession: read } }));
+    expect(await noProjections.sessionWorktree('s1')).toBeUndefined();
+
+    const noInspect = createHostAdapter(makeCtx({
+      sessionProjections: { snapshot: () => ({ values: { worktree: { created: [{}] } } }) },
+      sessionQuery: {},
+    }));
+    expect(await noInspect.sessionWorktree('s1')).toBeUndefined();
+
+    const failing = createHostAdapter(makeCtx({
+      sessionProjections: { snapshot: () => ({ values: { worktree: { created: [{}] } } }) },
+      sessionQuery: { inspectSession: async () => { throw new Error('EIO'); } },
+    }));
+    expect(await failing.sessionWorktree('s1')).toBeUndefined();
+  });
+});
+
 describe('排队消息改成插话（sessionController.updateQueue）', () => {
   it('没有 sessionController / updateQueue 时不可用', () => {
     expect(createHostAdapter(makeCtx()).supportsQueueMutation()).toBe(false);

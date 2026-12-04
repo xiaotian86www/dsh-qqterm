@@ -131,6 +131,8 @@ function createCtx(options: {
   sessionTitle?: { rename: (session: unknown, title: string) => { title: string } };
   /** 模拟宿主 sessionController.list 的 updatedAt（会话 id → 最近人类消息时间） */
   recency?: Record<string, number>;
+  /** 模拟宿主 worktree 投影：会话 id → created[]（/sessions 列表的工作树标记用） */
+  worktrees?: Record<string, readonly unknown[]>;
 }): Context {
   const sessions = options.sessions ?? [];
   const byId = new Map(sessions.map((session) => [session.id, session]));
@@ -146,6 +148,8 @@ function createCtx(options: {
         status: 'fulfilled' as const,
         value: { session: { id }, title: { title: `标题-${id.slice(-4)}` } },
       })),
+      // 冷会话也能就地读投影，不 attach
+      inspectSession: async <T,>(id: string, read: (session: { id: string }) => T): Promise<T> => read({ id }),
     }
     : undefined;
 
@@ -186,9 +190,23 @@ function createCtx(options: {
       })),
     }),
   };
+  const worktreeState = (session: unknown): { created: readonly unknown[] } | undefined => {
+    const id = (session as { id?: string } | undefined)?.id;
+    const created = id === undefined ? undefined : options.worktrees?.[id];
+    return created === undefined ? undefined : { created };
+  };
+  const projections = {
+    stateOf: (session: unknown, key: string) => (key === 'worktree' ? worktreeState(session) : undefined),
+    snapshot: (session: unknown, keys?: readonly string[]) => {
+      if (keys !== undefined && !keys.includes('worktree')) return { values: {} };
+      const state = worktreeState(session);
+      return { values: state === undefined ? {} : { worktree: state } };
+    },
+  };
 
   return {
     ...hostServices(),
+    sessionProjections: projections,
     sessionPersistence: persistence,
     sessionQuery: query ?? {
       listSessions: async () => sessions.map((session) => ({ header: session, live: session.live === true })),
@@ -208,6 +226,7 @@ function createCtx(options: {
       if (name === 'workingDirectory') return options.workingDirectory;
       if (name === 'sessionTitle') return options.sessionTitle;
       if (name === 'sessionController') return sessionController;
+      if (name === 'sessionProjections') return projections;
       return undefined;
     },
     on: vi.fn(),
@@ -394,6 +413,63 @@ describe('listWorkspaceGroups', () => {
 
     const posixGroups = await withPlatform('linux', () => manager.listWorkspaceGroups('c2c', PEER));
     expect(posixGroups.map((group) => group.path)).toEqual([upper, lower]);
+  });
+});
+
+describe('fillSessionWorktrees', () => {
+  it('已获取会话读进程内投影，冷会话问宿主（不 attach）', async () => {
+    const liveId = 'session-live-tree';
+    const coldId = 'session-cold-tree';
+    const ctx = createCtx({
+      withQuery: true,
+      sessions: [
+        { id: liveId, cwd: WORKSPACE(), createdAt: 2 },
+        { id: coldId, cwd: WORKSPACE(), createdAt: 1 },
+      ],
+      workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [liveId, coldId] }],
+      worktrees: {
+        [liveId]: [{ worktree: { path: join(env.home, 'tree-a'), branch: 'qq/a' } }],
+        [coldId]: [{ worktree: { path: join(env.home, 'tree-b'), branch: 'qq/b' } }],
+      },
+    });
+    const { manager } = createManager(ctx);
+    await manager.switchSession('c2c', PEER, liveId, PEER, REPLY);
+
+    const entries = (await manager.listWorkspaceGroups('c2c', PEER))
+      .flatMap((group) => group.sessions);
+    await manager.fillSessionWorktrees(entries);
+
+    expect(entries.find((entry) => entry.id === liveId)?.worktree).toBe(true);
+    expect(entries.find((entry) => entry.id === coldId)?.worktree).toBe(true);
+    // 冷会话只读，不因列表而接回来
+    expect(manager.findBySessionId(coldId)).toBeUndefined();
+  });
+
+  it('没有建树记录标 false，读不到就保持 undefined', async () => {
+    const plainId = 'session-plain';
+    const readable = createCtx({
+      withQuery: true,
+      sessions: [{ id: plainId, cwd: WORKSPACE(), createdAt: 1 }],
+      workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [plainId] }],
+      worktrees: { [plainId]: [] },
+    });
+    const readableManager = createManager(readable).manager;
+    const plainEntries = (await readableManager.listWorkspaceGroups('c2c', PEER))
+      .flatMap((group) => group.sessions);
+    await readableManager.fillSessionWorktrees(plainEntries);
+    expect(plainEntries[0]?.worktree).toBe(false);
+
+    // 宿主没给 inspectSession：查不到就保持 undefined，渲染层按没有处理
+    const unreadable = createCtx({
+      withQuery: false,
+      sessions: [{ id: plainId, cwd: WORKSPACE(), createdAt: 1 }],
+      workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [plainId] }],
+    });
+    const unreadableManager = createManager(unreadable).manager;
+    const unknownEntries = (await unreadableManager.listWorkspaceGroups('c2c', PEER))
+      .flatMap((group) => group.sessions);
+    await unreadableManager.fillSessionWorktrees(unknownEntries);
+    expect(unknownEntries[0]?.worktree).toBeUndefined();
   });
 });
 

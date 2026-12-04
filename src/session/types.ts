@@ -412,6 +412,13 @@ export interface WorkspaceSession {
   isSeeded: boolean;
   /** 是否在宿主的归档集里（归档 = 从列表/侧栏隐藏，日志仍在，可取消归档） */
   archived: boolean;
+  /**
+   * 是否建过工作树（宿主 worktree 投影非空）。
+   *
+   * `undefined` = 还没查：列表只给要展示的那几条补这一位，冷会话要读一次日志；
+   * 渲染层只认 `true` 标图标，不把「没查」说成「没有」。
+   */
+  worktree?: boolean;
   /** 所属工作区标题（归档页用来区分同名会话） */
   workspace?: string;
 }
