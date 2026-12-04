@@ -7,11 +7,11 @@
  */
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 
-/** QQ 按钮 label 有长度限制，超长截断（正文保留完整文本；多列布局下阈值更短） */
+/** QQ 按钮 label 有长度限制，超长截断（正文保留完整文本；按钮越窄能显示的字越少） */
 export const BUTTON_LABEL_MAX = 10;
 
-/** 单选按钮每行个数（多列布局，减少选项多时的刷屏） */
-export const BUTTONS_PER_ROW = 2;
+/** 单选按钮每行个数：独占一行，长选项才有足够宽度把文字显示出来 */
+export const BUTTONS_PER_ROW = 1;
 
 /** 截断按钮 label，超长补省略号 */
 export function buttonLabel(text: string | undefined): string {
