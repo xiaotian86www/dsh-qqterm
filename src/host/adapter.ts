@@ -77,6 +77,14 @@ export interface HostAdapter {
    */
   sessionTitles(ids: readonly string[]): Promise<Map<string, string>>;
   /**
+   * 会话有没有建过工作树（日志里 worktree 投影的 created 非空）。
+   *
+   * 经 `sessionQuery.inspectSession` 读取，冷会话也能答且不 attach。投影服务或
+   * inspectSession 缺失、会话不存在、读取失败都返回 undefined——调用方只当
+   * 「这次查不到」，不据此改会话状态。
+   */
+  sessionWorktree(sessionId: string): Promise<boolean | undefined>;
+  /**
    * 修改一个**仍然存活**的会话的标题（`sessionTitle.rename`）。
    *
    * 宿主把用户标题作为显式修订写进 `session/title` 事件，并固定它：之后自动
@@ -701,6 +709,21 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
         });
       } catch (err) {
         logger?.warn?.(`host adapter: sessionProjections.snapshot 失败: ${errorMessage(err)}`);
+        return undefined;
+      }
+    },
+
+    async sessionWorktree(sessionId) {
+      const projections = optionalService<SessionProjectionsLike>(ctx, 'sessionProjections');
+      if (projections === undefined || typeof query.inspectSession !== 'function') return undefined;
+      try {
+        return await query.inspectSession<boolean>(sessionId, (session) => {
+          const snapshot = projections.snapshot(session, ['worktree']);
+          const created = (snapshot?.values?.worktree as { created?: unknown } | undefined)?.created;
+          return Array.isArray(created) && created.length > 0;
+        });
+      } catch (err) {
+        logger?.warn?.(`host adapter: sessionProjections.worktree 失败: ${errorMessage(err)}`);
         return undefined;
       }
     },

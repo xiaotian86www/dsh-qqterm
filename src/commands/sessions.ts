@@ -2,7 +2,8 @@
  * 会话管理命令：/sessions（别名 /session）
  *
  * 子命令：
- *   /sessions                     按工作区分组列出全部会话（行尾 ✅ 标当前，生成中行首 ⚡）
+ *   /sessions                     按工作区分组列出全部会话（行尾 ✅ 标当前，生成中行首 ⚡，
+ *                                 带工作树的会话在短 id 后标 🌳）
  *   /sessions <页码>              列表的下一页（超过一页时才用）
  *   /sessions archived [页码]     列出已归档的会话（每条都可点击取消归档）
  *   /sessions resume <id>         把当前聊天切到指定会话，接上历史继续
@@ -287,6 +288,9 @@ export const RUNNING_MARK = '⚡';
 /** 等后台任务结束的行首标记；与 ⚡ 互斥，生成优先 */
 export const WAITING_MARK = '⏳';
 
+/** 带工作树的会话标记：跟在短 id 后，不占行首（行首留给 ⚡ / ⏳） */
+export const WORKTREE_MARK = '🌳';
+
 /** 会话展示状态：生成中 > 等后台任务 > 空闲 */
 export type SessionActivity = 'running' | 'waiting' | 'idle';
 
@@ -316,7 +320,8 @@ interface RowOptions {
 
 function renderRow(entry: WorkspaceSession, options: RowOptions = {}): string {
   const body: string[] = [];
-  body.push(displayId(entry.id));
+  const id = displayId(entry.id);
+  body.push(entry.worktree === true ? `${id} ${WORKTREE_MARK}` : id);
   body.push(shortTitle(entry));
   const time = formatRelativeTime(entry.updatedAt);
   if (time !== '—') body.push(time);
@@ -464,6 +469,8 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
             // 只为当前页的行读标题：列表不知道会翻到哪一页，不能一次全读
             const rows = pageSlice(groupRows(ordered), page).shown;
             await manager.fillSessionTitles(rows.map((row) => row.entry));
+            // 工作树同样只为当页的行读：冷会话要扫一次日志，翻页后再补下一页
+            await manager.fillSessionWorktrees(rows.map((row) => row.entry));
             return renderGroups(ordered, page, archivable);
           }
 
