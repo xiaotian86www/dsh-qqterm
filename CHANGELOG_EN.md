@@ -8,6 +8,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Added
 
+- `/pull --count <count>` (`-n`): replay several of the most recent items at once (1–20). A pending approval or question counts as the newest item, with the remaining slots filled by recent assistant messages; items are sent oldest first, and deliverable files declared in the same turn are sent only once.
+
 - Choose which commands appear in the command panel: the "Command panel" settings section gains a master switch (`panel.enabled`) and lists currently visible commands with one switch each, stored in `panel.commands`; new configurations default to 20 common commands (`new`, `sessions`, `status`, `model`, `reasoning`, `compact`, `clear`, `stop`, `to`, `goal`, `rename`, `ls`, `get`, `run`, `cost`, `preset`, `permission`, `retry`, `plugins`, `help`), and an explicit empty list shows none. The separate auto-sync switch is gone: every connection syncs once. Turning the panel off or leaving the list empty deletes the panel created by this plugin so stale content does not linger; the panel still holds 20 items max: the settings page allows at most 20 checked commands and disables unchecked switches once the limit is reached.
 
   - The settings page now groups command switches into cards: Session / Generation control / Model and permission / Files and execution / Plugins and help (anything unclassified comes last without a group name). The section title shows "N/20" on its right, and the command name and a one-line description share a row.

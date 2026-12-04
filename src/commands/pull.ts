@@ -1,25 +1,26 @@
 /**
- * `/pull [<会话>]` — 回放指定会话最近一次真正到达过 QQ 的内容。
+ * `/pull [<会话>] [--count <条数>]` — 回放指定会话最近到达过 QQ 的内容。
  *
  * 多会话同时干活时，QQ 上会堆出好几条来源不同的消息；想再看一眼某个会话
  * 刚才发了什么，不用往上翻记录，也不必切过去。事实全从宿主现读：会话日志由
  * `sessionQuery.readSession` 给出（克隆、经回放校验），待答问题来自宿主的
  * 问答题投影——插件不留缓存，所以 Web 端看到什么，这里就拉到什么。
  *
- * 回放的是「最近一样还在等的东西」：本轮尚未结束时的审批 → 回答 → 最近一条
- * assistant 消息（文本与图片）以及它所在轮次声明的交付文件。回放与首次发送走
- * 同一条出站链（分片、署名、链接改写、失败入队都一致），看起来没有区别。
+ * 回放的是「最近还在等的东西」：本轮尚未结束时的审批 / 回答算最新一条，剩下的
+ * 名额由最近几条 assistant 消息（文本与图片，连同所在轮次声明的交付文件）补齐；
+ * `--count` 指定条数，最终按时间从早到晚发出。回放与首次发送走同一条出站链
+ * （分片、署名、链接改写、失败入队都一致），看起来没有区别。
  *
  * 冷会话先按 `/to` 同一条路接回已获取集合（不切指针，也不新建会话）；接不回来
  * 就如实回绝。
  */
 import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { ArgError, parseArgs } from './args.ts';
+import { ArgError, optionValue, parseArgs } from './args.ts';
 import type { CommandSpec } from './args.ts';
 import { getScopePeer } from '../shared/index.ts';
 import { errorMessage } from '../shared/utils.ts';
-import { pickPullUnit } from '../session/pull.ts';
+import { pickPullUnits } from '../session/pull.ts';
 import { sessionTargetLabel, UNNAMED_SESSION_TITLE } from '../transport/session-source.ts';
 import { resolveSessionTarget } from './sessions.ts';
 import type { ReplyTarget } from '../types.ts';
@@ -30,13 +31,33 @@ const USAGE = [
   '',
   '`/pull` 回放当前会话最近一条消息',
   '`/pull <会话>` 回放指定会话：id 用 /sessions 里的 8 位短 id',
-  '会话在等审批或回答时，回放的就是那条审批 / 问题',
-  '已经发过的图片与交付文件一起回放，文件在正文之后',
+  '`/pull --count <条数>` 回放最近多条消息（1–20，`-n` 同义）',
+  '会话在等审批或回答时，这条审批 / 问题算最新一条，排在回放末尾',
+  '已经发过的图片与交付文件一起回放，文件在正文之后；多条按时间从早到晚发',
   '回放别的会话不会切换当前会话',
 ].join('\n');
 
-/** 只收一个位置参数（省略即当前会话） */
-const PULL_SPEC: CommandSpec = { command: 'pull' };
+/** 一次最多回放多少条：再多也翻不完，平台还会限流 */
+const MAX_COUNT = 20;
+const COUNT_MISSING = '⚠️ --count 后要跟条数 · 用法: /help pull';
+const COUNT_RANGE = '⚠️ 回放条数要在 1–20 之间 · 用法: /help pull';
+
+/** 只收一个位置参数（省略即当前会话）；`--count`（`-n`）指定条数 */
+const PULL_SPEC: CommandSpec = {
+  command: 'pull',
+  options: [{
+    name: 'count',
+    alias: 'n',
+    kind: 'value',
+    missing: COUNT_MISSING,
+    // 范围校验放在解析层：写错直接回整句提示，命令里不再重复判
+    convert: (raw) => {
+      const count = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+      if (!Number.isInteger(count) || count < 1 || count > MAX_COUNT) throw new ArgError(COUNT_RANGE);
+      return count;
+    },
+  }],
+};
 
 const NO_CURRENT = '⚠️ 当前没有会话 · 用法: /help pull';
 const ONLY_ONE = '⚠️ 只能指定一个会话 · 用法: /help pull';
@@ -95,8 +116,11 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
       const replyTarget = replyTargetOf(cmdCtx, peerId);
 
       let words: string[];
+      let count: number;
       try {
-        words = parseArgs(cmdCtx.command?.raw ?? '', PULL_SPEC).words;
+        const parsed = parseArgs(cmdCtx.command?.raw ?? '', PULL_SPEC);
+        words = parsed.words;
+        count = optionValue<number>(parsed, 'count') ?? 1;
       } catch (err) {
         if (err instanceof ArgError) return err.message;
         throw err;
@@ -140,8 +164,8 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
       }
       if (snapshot === undefined) return UNREADABLE;
 
-      const unit = pickPullUnit(snapshot);
-      if (unit === undefined) {
+      const units = pickPullUnits(snapshot, count);
+      if (units.length === 0) {
         const title = manager.sessionTitle(sessionId) || titleHint || UNNAMED_SESSION_TITLE;
         return `${EMPTY} · ${sessionTargetLabel(sessionId, title)}`;
       }
@@ -170,27 +194,30 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
       }
 
       try {
-        switch (unit.kind) {
-          case 'approval': {
-            const channel = manager.approvalChannel;
-            if (channel === undefined) return STALE_APPROVAL;
-            if ((await channel.replayPending(sessionId, record.replyTarget)) === 'absent') {
-              return STALE_APPROVAL;
+        // 按时间顺序逐条交给同一条出站链；await 保证上一条排进发送链后再放下一条
+        for (const unit of units) {
+          switch (unit.kind) {
+            case 'approval': {
+              const channel = manager.approvalChannel;
+              if (channel === undefined) return STALE_APPROVAL;
+              if ((await channel.replayPending(sessionId, record.replyTarget)) === 'absent') {
+                return STALE_APPROVAL;
+              }
+              break;
             }
-            break;
-          }
-          case 'question': {
-            const channel = manager.questionChannel;
-            if (channel === undefined) return STALE_QUESTION;
-            if ((await channel.replayPending(sessionId, record.replyTarget)) === 'absent') {
-              return STALE_QUESTION;
+            case 'question': {
+              const channel = manager.questionChannel;
+              if (channel === undefined) return STALE_QUESTION;
+              if ((await channel.replayPending(sessionId, record.replyTarget)) === 'absent') {
+                return STALE_QUESTION;
+              }
+              break;
             }
-            break;
-          }
-          case 'message': {
-            if (replay === undefined) return NO_REPLAY;
-            await replay.replayDelivery(record, { content: unit.content, files: unit.files });
-            break;
+            case 'message': {
+              if (replay === undefined) return NO_REPLAY;
+              await replay.replayDelivery(record, { content: unit.content, files: unit.files });
+              break;
+            }
           }
         }
       } catch (err) {
