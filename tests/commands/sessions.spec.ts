@@ -378,6 +378,73 @@ describe('/sessions 列表', () => {
     expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 1 个会话）')).toBe(true);
   });
 
+  it('会话全部归档的工作区不在全部会话里留空标题', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [
+        {
+          id: 'ws-repo',
+          title: 'repo',
+          path: '/repo',
+          missing: false,
+          sessions: [entry({ workspace: 'repo' })],
+        },
+        {
+          id: 'ws-old',
+          title: '旧项目',
+          path: '/old',
+          missing: false,
+          sessions: [entry({
+            id: 'session-cccc3333-1111-2222-3333-444444444444',
+            title: '归档的活',
+            workspace: '旧项目',
+            archived: true,
+          })],
+        },
+      ]),
+    });
+
+    const text = await run(manager, '');
+
+    expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 1 个会话）')).toBe(true);
+    expect(text).not.toContain('**旧项目**');
+    expect(text).not.toContain('/old');
+    expect(text.endsWith('<qqbot-cmd-input text="/sessions archived" show="已归档"/>')).toBe(true);
+  });
+
+  it('全部会话都归档时不摆任何工作区，只留空态与已归档入口', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [
+        {
+          id: 'ws-repo',
+          title: 'repo',
+          path: '/repo',
+          missing: false,
+          sessions: [entry({ workspace: 'repo', archived: true })],
+        },
+        {
+          id: 'ws-docs',
+          title: 'docs',
+          path: '/docs',
+          missing: false,
+          sessions: [entry({
+            id: 'session-dddd4444-1111-2222-3333-444444444444',
+            title: '文档',
+            workspace: 'docs',
+            archived: true,
+          })],
+        },
+      ]),
+    });
+
+    const text = await run(manager, '');
+
+    expect(text.startsWith('### 🗂 全部会话（0 个工作区 · 0 个会话）')).toBe(true);
+    expect(text).toContain('会话都已归档');
+    expect(text).not.toContain('**repo**');
+    expect(text).not.toContain('**docs**');
+    expect(text.endsWith('<qqbot-cmd-input text="/sessions archived" show="已归档"/>')).toBe(true);
+  });
+
   it('未分组下没有可展示的会话时不摆这一组，归档页仍列出', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [

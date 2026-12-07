@@ -702,8 +702,8 @@ function groupRows(
  *
  * 先把可展示的行按最近人类消息时间倒序（同一时间按会话 id 升序），再按组内
  * 第一行出现的位置排组——组顺序就是组内最新会话的活跃顺序，不跟随侧栏顺序。
- * 没有可展示行的工作区（整组已归档、空工作区）沉底并保持传入顺序，它们只在
- * 最后一页给一句提示。
+ * 没有可展示行的工作区（整组已归档、空工作区）沉底并保持传入顺序；渲染时
+ * 只按有未归档会话的组出标题，这些组不会占位。
  */
 function orderGroupsByRecency(groups: readonly WorkspaceGroup[]): WorkspaceGroup[] {
   const rows = groupRows(groups).sort(
@@ -768,8 +768,9 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
  * 翻页后也知道当前是哪个；清单里没有当前行就什么都不写。
  *
  * 一页 10 条会话，跨工作区连续；翻页后仍会重复当前页首条所属工作区的
- * 标题。会话全部归档的工作区放在最后一页，避免每页重复；这些工作区只给
- * 标题（路径仍可点开新会话），不报已归档数量。
+ * 标题。没有未归档会话的工作区（空工作区、整组已归档）不占位、也不进
+ * 工作区计数：挑会话只看还开着的；全部工作区走 `/sessions workspaces`，
+ * 已归档的会话走 `/sessions archived`。
  *
  * 组标题来自 registry 的工作区名；没有 registry 时只有目录路径。
  *
@@ -778,22 +779,27 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
  * @param archivable 部署里有没有 registry（决定页脚是否给已归档入口）
  */
 function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = true): string {
-  const visible = groups.filter((group) => group.sessions.length > 0);
-  if (visible.length === 0) {
-    return [
-      '### 🗂 全部会话（0 个工作区 · 0 个会话）',
-      '',
-      '还没有任何会话',
-    ].join('\n');
-  }
-
-  // 未分组没有工作区路径，也不是新会话入口：会话全归档后标题下就空了，
-  // 这一组不再摆出来（归档页仍按同一份分组列出它们）
-  const displayable = visible.filter(
-    (group) => group.path !== '' || group.sessions.some((entry) => !entry.archived),
-  );
+  // 只列有未归档会话的工作区：空工作区、整组已归档的工作区都不在这里占位，
+  // 否则标题下没有一行会话（全部工作区看 workspaces，归档看 archived）
+  const displayable = groups.filter((group) => group.sessions.some((entry) => !entry.archived));
   const rows = groupRows(displayable);
   const total = rows.length;
+  const archivedTotal = groups.reduce(
+    (sum, group) => sum + group.sessions.filter((entry) => entry.archived).length,
+    0,
+  );
+  if (total === 0) {
+    const lines = ['### 🗂 全部会话（0 个工作区 · 0 个会话）', ''];
+    // 有归档会话时不能说「还没有任何会话」：有入口就把入口一起给出来
+    if (archivedTotal > 0) {
+      lines.push('会话都已归档');
+      if (archivable) lines.push('', commandLink('/sessions archived', '已归档'));
+    } else {
+      lines.push('还没有任何会话');
+    }
+    return lines.join('\n');
+  }
+
   const pages = pageCount(total);
   if (page < 1 || page > pages) {
     return pageOutOfRange(page, pages, (next) => `/sessions ${next}`);
@@ -824,22 +830,6 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
     lines.push(renderLine(entry, renderRow(entry, { showCurrent: true }), quickLinks(entry, archivable)));
   }
 
-  // 全部归档的工作区只留标题：数量对挑会话没有意义，工作区本身仍是新会话入口
-  const allArchived = displayable.filter(
-    (group) => !group.sessions.some((entry) => !entry.archived),
-  );
-  if (page === pages && allArchived.length > 0) {
-    if (shown.length > 0) lines.push('');
-    allArchived.forEach((group, index) => {
-      if (index > 0) lines.push('');
-      lines.push(...workspaceHeader(group.title, group.path, group.missing, true), '');
-    });
-  }
-
-  const archivedTotal = visible.reduce(
-    (sum, group) => sum + group.sessions.filter((entry) => entry.archived).length,
-    0,
-  );
   const nav = pageLinks(page, pages, (next) => `/sessions ${next}`);
   if (nav.length > 0) lines.push('', nav.join(' · '));
   if (archivable && archivedTotal > 0) {
