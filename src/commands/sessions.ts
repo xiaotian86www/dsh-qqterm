@@ -120,7 +120,7 @@ export function matchSessionTarget<T extends { id: string }>(
     return {
       ok: false,
       error: /^\d+$/.test(arg)
-        ? `序号已移除，用列表里的 8 位短 id（收到 ${printable}）`
+        ? `不能按序号选，用列表里的 8 位短 id（收到 ${printable}）`
         : 'id 至少 4 位，列表里的 8 位短 id 直接可用',
     };
   }

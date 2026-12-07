@@ -102,7 +102,7 @@ describe('resolveSessionTarget', () => {
     entry({ id: 'session-aaaaaaaa-3' }),
   ];
 
-  it('按短 id 取，不再支持序号', () => {
+  it('按短 id 取，数字不按序号解释', () => {
     expect(resolveSessionTarget(entries, '2').ok).toBe(false);
     const byId = resolveSessionTarget(entries, '#bbbbbbbb');
     expect(byId.ok && byId.entry.id).toBe('session-bbbbbbbb-2');
@@ -115,7 +115,7 @@ describe('resolveSessionTarget', () => {
 
     const short = resolveSessionTarget(entries, '9');
     expect(short.ok).toBe(false);
-    if (!short.ok) expect(short.error).toContain('序号已移除');
+    if (!short.ok) expect(short.error).toContain('不能按序号选');
   });
 
   it('唯一前缀命中', () => {
@@ -908,7 +908,7 @@ describe('/sessions resume', () => {
   it('目标解析失败时首行带 ⚠️，并给返回列表的链接', async () => {
     const text = await run(makeManager(), 'resume 99');
 
-    expect(text.startsWith('⚠️ 序号已移除')).toBe(true);
+    expect(text.startsWith('⚠️ 不能按序号选')).toBe(true);
     expect(text).toContain('<qqbot-cmd-input text="/sessions" show="查看会话"/>');
     expect(text.split('\n')).toHaveLength(1);
   });
@@ -1001,7 +1001,7 @@ describe('/sessions rename', () => {
   it('目标解析失败时给返回列表的链接', async () => {
     const text = await run(makeManager(), 'rename 99 新名字');
 
-    expect(text.startsWith('⚠️ 序号已移除')).toBe(true);
+    expect(text.startsWith('⚠️ 不能按序号选')).toBe(true);
     expect(text).toContain('查看会话');
   });
 
@@ -1245,7 +1245,7 @@ describe('/sessions unarchive', () => {
     );
   });
 
-  it('序号已移除，纯短数字直接拒绝', async () => {
+  it('纯短数字不按序号解释，直接拒绝', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 'session-cccc1111' }),
@@ -1254,7 +1254,7 @@ describe('/sessions unarchive', () => {
     });
     const text = await run(manager, 'unarchive 1');
     expect(manager.unarchiveSession).not.toHaveBeenCalled();
-    expect(text).toContain('序号已移除');
+    expect(text).toContain('不能按序号选');
   });
 
   it('没有归档时说明用法', async () => {
