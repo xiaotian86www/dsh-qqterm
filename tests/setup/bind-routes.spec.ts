@@ -428,7 +428,7 @@ describe('bind-routes', () => {
     expect(json(res)).toMatchObject({ ok: false, error: expect.stringContaining('凭据') });
   });
 
-  it('POST config：已删除的 cwd 字段不再接受（工作目录跟随会话）', async () => {
+  it('POST config：cwd 字段不被接受（工作目录跟随会话）', async () => {
     const { routes } = createHarness();
     const res = fakeRes();
     await invoke(

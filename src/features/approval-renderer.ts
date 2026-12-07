@@ -54,7 +54,7 @@ export function buildApprovalText(
  *
  * dsh 审批协议 outcome 是闭合集合（allowed-once/rejected/cancelled/unavailable），
  * 无 allow-always，因此只提供两个按钮。
- * nonce 与 pending 匹配，旧卡片/其它会话卡片点击不 settle（#94-3）。
+ * nonce 与 pending 匹配，旧卡片/其它会话卡片点击不 settle。
  */
 export function buildApprovalKeyboard(nonce: string, sessionId: string): InlineKeyboard {
   const allow = callbackButton({

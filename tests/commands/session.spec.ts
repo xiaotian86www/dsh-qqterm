@@ -253,7 +253,7 @@ describe('parseNewArgs', () => {
     expect(parseNewArgs('--')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
   });
 
-  it('不认识的参数与已删除的 --prompt 都回未知参数', () => {
+  it('不认识的参数都回未知参数', () => {
     expect(parseNewArgs('--prompt 修一下')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: '⚠️ 未知参数: --prompt · 用法: /help new' });
     expect(parseNewArgs('-p 修一下')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: '⚠️ 未知参数: -p · 用法: /help new' });
     expect(parseNewArgs('--nope 修一下')).toEqual({ arg: '', worktree: false, team: false, background: false, prompt: undefined, error: '⚠️ 未知参数: --nope · 用法: /help new' });

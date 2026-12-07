@@ -2,9 +2,9 @@
  * 端到端（进程内）：QQ 入站 → SessionManager → agent.followup → session/event →
  * 出站路由 → QQ 发送。
  *
- * 这条链路此前没有任何用例覆盖（单测都停在本模块边界）。这里走真实的 SessionManager、
+ * 这条链路没有单测覆盖（单测都停在本模块边界）。这里走真实的 SessionManager、
  * 出站路由、分片与非当前会话装饰，只把 QQ 网关与模型换成替身：真网关（WebSocket +
- * 被动回复凭证）与真模型调用不能自动化，见 AGENTS `5。
+ * 被动回复凭证）与真模型调用不能自动化。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';

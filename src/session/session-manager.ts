@@ -14,8 +14,8 @@
  * 重启后只按指针恢复 current。
  *
  * sessionKey → sessionId 的映射存于 prefs（`model-prefs.json`），新会话 id 由
- * `mintSessionId()` 铸造（`session-` + UUID，与宿主一致）。没有映射即视为全新会话：
- * 不复用旧版按聊天保存的会话与偏好。
+ * `mintSessionId()` 铸造（`session-` + UUID，与宿主一致）。没有映射即视为全新会话，按聊天保存的
+ * 会话与偏好不参与恢复。
  *
  * 支持 agent-presets 系统：通过 setup hook 在 create/resume 时
  * 挂载 preset（工具集、prompt sections 等），实现场景化配置。
@@ -280,11 +280,11 @@ export class SessionManager {
     this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
     this.modelResolver = new ModelResolver(ctx, config, logger);
     // 启动时优先用上次记下的工作目录；目录已不存在才退回默认值。
-    // 旧版本可能把工作树路径写进这里，读回时同样归一到主仓库根
+    // 读回时归一到主仓库根（工作树路径也按同一规则处理）
     const savedDir = this.modelResolver.getDirectory(this.sessionKey());
     if (savedDir !== undefined && isDirectory(savedDir)) {
       this.chatDir = this.workspaceDirOf(savedDir);
-      // 旧版本可能把树路径写进 prefs：顺手改掉磁盘镜像，别让它一直留着旧值
+      // 归一到主仓库根后顺手刷新磁盘镜像，避免两边不一致
       if (this.chatDir !== savedDir) this.modelResolver.setDirectory(this.sessionKey(), this.chatDir);
     }
 
@@ -947,7 +947,7 @@ export class SessionManager {
    * 切换权限预设（沙箱模式 + 审批策略立即生效）。
    *
    * 有会话时写进这个会话，并同时改写部署默认预设（同 `/model`、`/reasoning`）：
-   * `/new` 之后的新会话沿用这次选择，而不是回到 profile 里旧的默认值。没有活跃
+   * `/new` 之后的新会话沿用这次选择，而不是回到 profile 的默认值。没有活跃
    * 会话时只写部署默认（`settings.update('permission', { defaultPreset })`，与设置
    * 页同一个入口）；不为「切换」拉起一个空会话。
    *
@@ -1348,7 +1348,7 @@ export class SessionManager {
           if (callId !== undefined) {
             pending.delete(callId);
           } else {
-            // 没有 callId 的旧日志按先进先出配对
+            // 没有 callId 的日志按先进先出配对
             const oldest = pending.keys().next();
             if (!oldest.done) pending.delete(oldest.value);
           }
@@ -2364,7 +2364,7 @@ export class SessionManager {
   /**
    * 工作区的归属目录：链接工作树里的路径取主仓库根，其它原样返回。
    *
-   * 只在写落点前用一次（读回旧 prefs、`/new --dir <路径>`），以及 `/sessions` 比会话用。
+   * 只在写落点前用一次（读回已存的 prefs、`/new --dir <路径>`），以及 `/sessions` 比会话用。
    * 树是会话的运行目录，不是工作区：一旦写进落点，新会话的 header.cwd 就变成
    * 树路径，凭空长出一个以树名命名的工作区。
    */
@@ -2376,7 +2376,7 @@ export class SessionManager {
    * 覆盖聊天工作目录并落盘（启动时优先读回的记忆）。
    *
    * 内存仍是唯一读写来源；磁盘只做镜像，值没变不写。存工作区目录（下一会话的
-   * 落点），不存会话的运行目录；旧数据里的树路径由 {@link workspaceDirOf} 归一。
+   * 落点），不存会话的运行目录；树路径由 {@link workspaceDirOf} 归一。
    */
   private setChatDir(directory: string): void {
     if (this.chatDir === directory) return;

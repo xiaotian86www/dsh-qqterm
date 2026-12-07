@@ -103,7 +103,7 @@ export type SessionTargetResult = SessionIdMatch<WorkspaceSession>;
  *
  * 句柄只有一种：id。完整 id、带 `session-` 前缀的 id、列表里那 8 位短 id 都认，
  * 前面可以带 `#`。短 id 可能是纯数字（uuid 前 8 位恰好都是数字的概率约 2%），
- * 所以数字串同样按 id 前缀处理，不再有「第几个」的含义。
+ * 所以数字串同样按 id 前缀处理，没有「第几个」的含义。
  *
  * 泛型版本让 `/stop <id>` 这类「在别的清单里找目标」的命令复用同一套匹配与报错，
  * 不在命令里另写一份前缀规则。
@@ -166,7 +166,7 @@ interface TargetBatch {
  * 逐个解析目标；某个 token 解析失败只记错误，不影响其它 token。
  *
  * 所有目标都按 `all`（全量，含别的项目与已归档）解析——列表上看到哪个短 id
- * 都能直接操作，不再区分「序号只在某个视图里有效」。
+ * 都能直接操作，不管它出现在哪个视图里。
  */
 function resolveTargets(
   all: readonly WorkspaceSession[],

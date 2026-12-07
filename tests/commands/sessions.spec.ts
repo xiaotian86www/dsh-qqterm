@@ -1380,7 +1380,7 @@ describe('其它入口', () => {
     expect(text).toContain('未知子命令');
     expect(text).toContain('/help sessions');
     expect(text.split('\n').length).toBe(1);
-    // 物理删除已下线，用法里不应再出现 delete
+    // 用法里不应出现 delete
     expect(text).not.toContain('/sessions delete');
   });
 

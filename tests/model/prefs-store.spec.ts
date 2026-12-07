@@ -164,8 +164,8 @@ describe('PrefsStore 聊天工作目录', () => {
   });
 });
 
-describe('PrefsStore 旧版会话名册', () => {
-  it('旧盘上的 held 段不读，下一次写盘后消失', () => {
+describe('PrefsStore 会话名册', () => {
+  it('盘上的 held 段不读，下一次写盘后消失', () => {
     writeFileSync(path, JSON.stringify({
       held: { 'qqterm:app:chat': ['s1'] },
       sessionIds: { 'qqterm:app:chat': 's1' },

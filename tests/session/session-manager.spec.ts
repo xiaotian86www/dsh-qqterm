@@ -53,8 +53,8 @@ const corrupt = (id: string): Error => new Error(`EIO: corrupt session log for "
  * 宿主 persistence 替身。
  *
  * 签名对齐宿主 `SessionPersistence.stat`：会话不存在返回 `undefined`（不抛），
- * 存在则返回快照。替身必须跟真实契约一致——此前替身带了宿主根本没有的
- * `load()`，用例全绿但线上直接 TypeError。
+ * 存在则返回快照。替身必须跟真实契约一致，不能带宿主没有的 `load()`：
+ * 用例全绿也会在线上 TypeError。
  */
 /** inject 保证存在的宿主服务：测试底座一并提供 */
 function hostCtxServices() {
@@ -278,7 +278,7 @@ describe('getOrCreate — 对照组（主路径行为正确）', () => {
 
     const record = await createManagerWithCtx(registry, ctx).getOrCreate('c2c', PEER, PEER, REPLY);
 
-    // 此前 header 读取一直失败（调用了宿主没有的 load），preset 锁定语义实际失效
+    // header 读取必须走宿主真实接口（不能调用宿主没有的 load），否则 preset 锁定语义失效
     expect(presets.resolve).toHaveBeenCalledWith('locked-preset');
     expect(record.agentPreset).toBe('locked-preset');
   });

@@ -118,7 +118,7 @@ function createCtx(options: {
   withQuery?: boolean;
   /** 初始归档集 */
   archived?: string[];
-  /** false = 模拟旧宿主没有 workspaceRegistry */
+  /** false = 模拟宿主不提供 workspaceRegistry */
   withRegistry?: boolean;
   /** 让宿主的归档调用抛指定错误（按 name 识别） */
   archiveThrows?: 'WorkspaceUnknownSessionError' | 'WorkspaceActiveSessionError';
@@ -502,7 +502,7 @@ describe('switchSession', () => {
     const outcome = await manager.switchSession('c2c', PEER, target, PEER, REPLY);
 
     expect(outcome).toEqual({ ok: true });
-    // 设计 v8：切走不 dispose、不 cancel，旧会话仍在已获取集合里继续回 QQ
+    // 切走不 dispose、不 cancel，切走的会话仍在已获取集合里继续回 QQ
     expect(before.handle?.dispose).not.toHaveBeenCalled();
     expect(manager.findBySessionId(before.sessionId)).toBe(before);
     expect(manager.getSessionRecord('c2c', PEER)?.sessionId).toBe(target);

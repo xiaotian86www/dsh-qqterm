@@ -1,8 +1,8 @@
 /**
  * QQ 用户消息的来源标记
  *
- * 回归点：`source.kind` 曾经写成 `'qqbot'`，宿主的会话标题服务只对
- * `kind === 'user'` 的消息排期，导致所有新建 QQ 会话都显示「未命名会话」。
+ * 回归点：`source.kind` 必须是 `'user'`；宿主的会话标题服务只对
+ * `kind === 'user'` 的消息排期，写成其它值会让新建 QQ 会话显示「未命名会话」。
  */
 import { describe, expect, it } from 'vitest';
 import { createQQUserMessage } from '../../src/session/user-message.ts';
