@@ -109,7 +109,7 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
   return {
     name: 'pull',
     scope: 'c2c',
-    description: '回放会话最近一条内容',
+    description: '回放最近内容',
     usage: USAGE,
     handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);

@@ -50,7 +50,7 @@ export function lsCommand({ config, logger }: CommandDeps): SlashCommand {
     // 列目录 = 暴露文件系统结构：与 /run、/get 同一权限面
     scope: 'c2c',
     authorized: sessionAdminAuth(config, logger),
-    description: '列出子目录',
+    description: '列出目录内容',
     usage: USAGE,
     handler: async (cmdCtx) => {
       // 整行都是路径：带空格的路径不用引号也对，写了引号就去掉

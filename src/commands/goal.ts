@@ -14,7 +14,7 @@ export function goalCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'goal',
     scope: 'all',
-    description: '设定或查看长期目标',
+    description: '查看或设定长期目标',
     usage: [
       '### 📖 /goal 用法',
       '',

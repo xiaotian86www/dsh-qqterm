@@ -163,7 +163,7 @@ describe('listPanelCommands（设置页目录）', () => {
 });
 
 describe('PANEL_GROUPS / listPanelCommands（分组）', () => {
-  it('组内保持注册顺序，组间按目录顺序', () => {
+  it('组内按指令目录顺序，组间也按目录顺序', () => {
     const wire = listPanelCommands([
       cmd('help', '帮助'),
       cmd('ls', '列出子目录'),
@@ -172,7 +172,7 @@ describe('PANEL_GROUPS / listPanelCommands（分组）', () => {
       cmd('plugins', '插件'),
     ]);
 
-    expect(wire.map((w) => w.name)).toEqual(['new', 'stop', 'ls', 'help', 'plugins']);
+    expect(wire.map((w) => w.name)).toEqual(['new', 'stop', 'ls', 'plugins', 'help']);
     expect(wire.map((w) => w.group)).toEqual(['会话', '生成控制', '文件与执行', '插件与帮助', '插件与帮助']);
   });
 

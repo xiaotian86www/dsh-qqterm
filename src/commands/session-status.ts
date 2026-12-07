@@ -204,7 +204,7 @@ export function sessionStatusCommand({ manager, config, logger }: CommandDeps): 
     name: 'status',
     scope: 'all',
     description: '查看会话状态',
-    usage: '### 📖 /status 用法\n\n/status 查看当前会话状态\n/status <id> 查看指定会话状态',
+    usage: '### 📖 /status 用法\n\n`/status` 查看当前会话状态\n`/status <id>` 查看指定会话状态',
     handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);
 

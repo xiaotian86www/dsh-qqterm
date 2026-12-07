@@ -200,6 +200,16 @@ describe('buildUnknownCommandReply', () => {
     expect(reply.markdown).not.toContain('qqbot-cmd-input');
   });
 
+  it('用法页语境只指向指令清单，不解释普通文本', () => {
+    const reply = buildUnknownCommandReply(
+      { raw: 'nope', name: 'nope', prefix: '/' },
+      undefined,
+      { context: 'help' },
+    );
+    expect(reply.markdown).toBe('⚠️ 没有 `/nope` 这个指令。\n全部指令见 `/help`。');
+    expect(reply.markdown).not.toContain('如果只是普通文本');
+  });
+
   it('全角前缀额外提示用半角', () => {
     const reply = buildUnknownCommandReply({ raw: 'sesions', name: 'sesions', prefix: '／' }, 'sessions');
     expect(reply.markdown).toContain('半角');
