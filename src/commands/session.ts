@@ -21,7 +21,12 @@ import {
 import { buildPromptBody } from '../transport/prompt-body.ts';
 import { takeQuote } from './quote.ts';
 import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
-import { sessionResumeLink, sessionStatusLink, sessionStopLink } from '../transport/session-source.ts';
+import {
+  sessionReplyLink,
+  sessionResumeLink,
+  sessionStatusLink,
+  sessionStopLink,
+} from '../transport/session-source.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 /**
@@ -108,9 +113,10 @@ function foregroundNewLinks(sessionId: string, generating: boolean): string {
   ].join(' · ');
 }
 
-/** 后台回执：会话不切走当前指针，给切换、状态，生成中再加单独停止 */
+/** 后台回执：会话不切走当前指针，给回复、切换、状态，生成中再加单独停止 */
 function backgroundNewLinks(sessionId: string, generating: boolean): string {
   return [
+    sessionReplyLink(sessionId),
     sessionResumeLink(sessionId),
     sessionStatusLink(sessionId),
     ...(generating ? [sessionStopLink(sessionId)] : []),
