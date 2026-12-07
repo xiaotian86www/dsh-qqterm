@@ -59,13 +59,12 @@ function stoppedTargetReceipt(
     : `⚠️ 没有进行中的生成或后台任务 · ${id}`;
 }
 
-/** /stop — 中止当前生成并停止后台任务；`/stop <id>` 指定会话；`/stop all` 全体（隐藏） */
+/** /stop — 中止当前生成并停止后台任务；`/stop <id>` 指定会话；`/stop all` 全体 */
 export function stopCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'stop',
     scope: 'all',
     description: '中止生成与后台任务',
-    hidden: true,
     usage: [
       '### 📖 /stop 用法',
       '',

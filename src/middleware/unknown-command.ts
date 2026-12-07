@@ -90,11 +90,16 @@ export function suggestCommand(name: string, candidates: readonly string[]): str
   return bestDistance <= threshold ? best : undefined;
 }
 
+/** 拒绝文案的语境：普通消息要解释「像指令但没注册」，用法页里只指向指令清单 */
+export type UnknownCommandContext = 'message' | 'help';
+
 /** 拼装拒绝文案（带建议时给可点击指令按钮） */
 export function buildUnknownCommandReply(
   candidate: CommandCandidate,
   suggestion: string | undefined,
+  options: { context?: UnknownCommandContext } = {},
 ): UnknownCommandReply {
+  const context = options.context ?? 'message';
   const typed = `${candidate.prefix}${candidate.raw}`;
   const markdown = [`⚠️ 没有 \`${typed}\` 这个指令${candidate.prefix === '/' ? '' : '（前缀要半角 `/`）'}。`];
   const text = [`⚠️ 没有 ${typed} 这个指令${candidate.prefix === '/' ? '' : '（前缀要半角 /）'}。`];
@@ -102,6 +107,9 @@ export function buildUnknownCommandReply(
   if (suggestion !== undefined) {
     markdown.push(`你想用的是不是 ${commandLink(`/${suggestion}`, `/${suggestion}`)}？`);
     text.push(`你想用的是不是 /${suggestion}？`);
+  } else if (context === 'help') {
+    markdown.push('全部指令见 `/help`。');
+    text.push('全部指令见 /help。');
   } else {
     markdown.push('如果只是普通文本，去掉开头的 `/` 再发；全部指令见 `/help`。');
     text.push('如果只是普通文本，去掉开头的 / 再发；全部指令见 /help。');

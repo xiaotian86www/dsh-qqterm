@@ -10,6 +10,7 @@
  */
 import type { SlashCommand } from '../commands/types.ts';
 import { visibleCommands } from '../commands/availability.ts';
+import { COMMAND_GROUPS, commandGroupOf } from '../commands/catalog.ts';
 import type { Logger, OpenApiLike } from '../types.ts';
 import { PANEL_MAX_ITEMS, type PanelCommandWire } from '../shared/bind-protocol.ts';
 
@@ -31,26 +32,10 @@ export const PANEL_SCOPES = ['c2c'] as const;
 export type PanelScope = (typeof PANEL_SCOPES)[number];
 
 /**
- * 设置页的命令分组：组的先后与组内命令的先后都由这张表决定。
- *
- * 分组只是展示结构，不改变命令注册表；没收录的命令不显示组名，
- * 排在所有分组之后，不会从面板消失。
+ * 设置页与 /help 共用指令目录：分组与顺序只维护在 commands/catalog.ts。
+ * 面板侧保留自己的名字，组内顺序也按目录走，不另排一份。
  */
-export const PANEL_GROUPS: ReadonlyArray<{ label: string; names: readonly string[] }> = [
-  { label: '会话', names: ['new', 'clear', 'compact', 'goal', 'sessions', 'to', 'pull', 'status'] },
-  { label: '生成控制', names: ['stop', 'steer', 'unqueue', 'retry'] },
-  { label: '模型与权限', names: ['model', 'reasoning', 'cost', 'preset', 'permission'] },
-  { label: '文件与执行', names: ['ls', 'get', 'run'] },
-  { label: '插件与帮助', names: ['plugins', 'help'] },
-];
-
-/** 命令所属分组：查表，未收录返回 undefined（设置页不显示组名） */
-export function panelGroupOf(name: string): string | undefined {
-  for (const group of PANEL_GROUPS) {
-    if (group.names.includes(name)) return group.label;
-  }
-  return undefined;
-}
+export { COMMAND_GROUPS as PANEL_GROUPS, commandGroupOf as panelGroupOf };
 
 /** 宽字符区间：CJK、假名、全角符号、emoji */
 const WIDE_RANGES: ReadonlyArray<readonly [number, number]> = [
@@ -136,7 +121,7 @@ function shortPanelDesc(text: string): string {
 /**
  * 面板命令目录：按分组顺序列出私聊可见命令（不带斜杠）。
  *
- * 组内保持注册顺序；设置页按 group 聚合成卡片，QQ 指令面板也按这个顺序展示。
+ * 组内按指令目录顺序；设置页按 group 聚合成卡片，QQ 指令面板也按这个顺序展示。
  * 命令可用性在请求时现查。
  */
 export function listPanelCommands(commands: readonly SlashCommand[]): PanelCommandWire[] {
@@ -148,7 +133,7 @@ export function listPanelCommands(commands: readonly SlashCommand[]): PanelComma
 
     const name = Array.isArray(cmd.name) ? cmd.name[0] : cmd.name;
     if (!name) continue;
-    const group = panelGroupOf(name);
+    const group = commandGroupOf(name);
     infos.push({
       name,
       ...(cmd.description ? { description: cmd.description } : {}),
@@ -156,11 +141,12 @@ export function listPanelCommands(commands: readonly SlashCommand[]): PanelComma
     });
   }
 
-  // 按分组顺序重排：设置页与 QQ 面板共用这一份顺序，未归类的排最后
-  const labels = PANEL_GROUPS.map((group) => group.label);
+  // 按指令目录重排：组间、组内都跟 /help 索引一致，未归类的排最后
   return [
-    ...labels.flatMap((label) => infos.filter((info) => info.group === label)),
-    ...infos.filter((info) => info.group === undefined),
+    ...COMMAND_GROUPS.flatMap((group) =>
+      group.names.flatMap((name) => infos.filter((info) => info.name === name)),
+    ),
+    ...infos.filter((info) => commandGroupOf(info.name) === undefined),
   ];
 }
 
