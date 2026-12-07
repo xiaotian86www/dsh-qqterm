@@ -377,7 +377,7 @@ async function handleConfig(req: IncomingMessage, res: ServerResponse, options: 
 
   if (req.method === 'GET') {
     const current = options.currentConfig?.() ?? {};
-    // appSecret 永不回传；其余（工作目录已跟随会话，不再是配置项）原样回显
+    // appSecret 永不回传；其余（工作目录跟随会话，不是配置项）原样回显
     const { appSecret: _s, ...safe } = current;
     // panelCommands 供设置页逐条渲染「是否进入指令面板」开关
     sendJson(res, 200, { config: safe, panelCommands: options.panelCommands?.() ?? [] });

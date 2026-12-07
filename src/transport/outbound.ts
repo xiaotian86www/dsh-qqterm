@@ -309,7 +309,7 @@ class OutboundRouter {
   /**
    * 轮次失败告知：可重试错误优先挂「重发 / 放弃」卡片，其余只讲原因。
    *
-   * 宿主 raw 里是错误码 + JSON，直出对用户没有可执行信息（旧实现就是原样转）；
+   * 宿主 raw 里是错误码 + JSON，直出对用户没有可执行信息；
    * 配置类失败重发也不会变好，所以不给 `/retry` 这种「下一步」。
    */
   private async reportFailure(
@@ -406,7 +406,7 @@ function sessionViewOf(manager: SessionManager): SessionView {
  * 创建出站事件处理器
  *
  * 返回事件入口，注册到 ctx.on('session/event')。
- * sender 传 Sender（bootstrap 用）或裸 bot（单测 / 旧调用方）：裸 bot 会在内部
+ * sender 传 Sender（bootstrap 用）或裸 bot（单测 / 直接调用）：裸 bot 会在内部
  * 组装发送端口与失败队列，行为与 bootstrap 一致。
  * toolsRegistry 用于工具结果的结构化展示；deliverer 用于轮末投递 present 声明的交付文件；
  * images 用于把 assistant/message 里的 image 块与正文引用的本地图片发成 QQ 图片。
@@ -421,7 +421,7 @@ export function createOutboundHandler(
   images?: OutboundImages,
   onChannelBroken?: (reason: string) => void,
 ): OutboundHandlers {
-  // 旧调用方只给 bot：内部自建端口与队列，鉴权失败仍能通过 onChannelBroken 上报
+  // 只给 bot 时：内部自建端口与队列，鉴权失败仍能通过 onChannelBroken 上报
   const port = isSender(sender)
     ? sender
     : createSender({

@@ -22,7 +22,7 @@ describe('ConfigSchema 访问控制（唯一绑定用户）', () => {
     expect(cfg.access.owner).toBe('u1');
   });
 
-  it('旧版 c2cMode/c2cAllow 不再放行，owner 仍为空', () => {
+  it('c2cMode/c2cAllow 不放行，owner 仍为空', () => {
     const cfg = ConfigSchema({ access: { c2cMode: 'open', c2cAllow: ['u1'] } });
     expect(cfg.access.owner).toBe('');
   });

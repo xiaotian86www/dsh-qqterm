@@ -3,8 +3,7 @@
  *
  * QQ 的被动回复只认两种凭证：用户消息的 msg_id、按钮回调的 event_id。
  * 平台窗口：单聊 60 分钟、每条消息最多回 4 次。
- * 这套状态以前拆在 msgid-cache（内存）与 reply-limiter（计数）里，重启即丢；
- * 这里合并成一份，并把 msg_id 连同用量一起落盘：
+ * 状态集中在这一处，msg_id 连同用量一起落盘：
  *   - 落盘的是「还能用的被动凭证」，不是历史记录，载入时按 TTL 过滤；
  *   - event_id 只在内存里：平台没有承诺它跨重启可复用，落盘只会拿到失效 id；
  *   - 用量必须跟 id 一起落盘，否则重启后配额从 0 开始算，更容易撞平台限制。
@@ -96,7 +95,7 @@ export function defaultReplyStorePath(): string {
  * 被动回复凭证存储。
  *
  * 单例由 gateway 创建并交给 reply-bot 装饰器；所有发送都从这里拿凭证，
- * 不再各自维护缓存。
+ * 各调用点不重复维护缓存。
  */
 export class ReplyStore {
   private readonly appId: string;
@@ -160,7 +159,7 @@ export class ReplyStore {
    * 候选按收到时间倒序，事件候选只在 allowEvent 时参与。全部不可用则返回
    * 不带凭证的 target，发送层据此降级为主动推送。
    *
-   * 解析成功即记一次用量（与旧实现的 limiter.record 时机一致）。
+   * 解析成功即记一次用量，时机与发送层的记账一致。
    */
   public resolve(target: ReplyTarget, allowEvent: boolean): ResolvedReplyTarget {
     const candidate = this.pick(target, allowEvent);

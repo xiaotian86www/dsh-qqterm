@@ -132,7 +132,7 @@ describe('syncCommandMenu', () => {
     expect(putItems(calls)).toEqual(OUR_ITEMS);
   });
 
-  it('旧版本留下的按钮被整表覆盖，不残留', async () => {
+  it('已有按钮被整表覆盖，不残留', async () => {
     const legacy = Array.from({ length: 12 }, (_, i) => ({
       type: 'send_message',
       name: `m${i}`,

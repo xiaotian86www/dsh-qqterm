@@ -38,7 +38,7 @@ export interface SessionUsageLike {
 export interface SessionEventLike {
   type: string;
   seq?: number;
-  /** Unix epoch 毫秒（进度展示用；旧日志可能没有） */
+  /** Unix epoch 毫秒（进度展示用；可能缺省） */
   time?: number;
   /** 事件载荷（usage / message 等真实字段都在这里） */
   data?: {

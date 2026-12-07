@@ -36,7 +36,7 @@ function sendTextOf(ctx: MiddlewareContext): (target: ReplyTarget, body: string)
 
 /**
  * 造一条「生成中」的会话记录。
- * `whenIdle` 永远不 resolve：旧实现会在这里挂住，测试因此超时失败。
+ * `whenIdle` 永远不 resolve：实现若在这里等待，测试会超时失败。
  */
 function makeRecord(sessionId: string, status: 'idle' | 'running' = 'running'): {
   record: SessionRecord;

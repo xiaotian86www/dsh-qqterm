@@ -11,7 +11,7 @@
  * 已由宿主剔除）→ 表单编辑 → dirty diff → POST 仅提交变更键 →
  * 宿主白名单 + Schema 校验 → 最小写入 profile patch → HMR 重载生效。
  *
- * 字段策略：只开放用户必要的配置；工作目录跟随会话（不再是一项配置）；
+ * 字段策略：只开放用户必要的配置；工作目录跟随会话，不作为配置项；
  * 超时与性能调优类字段走 profile patch / 环境变量。
  */
 import { createElement, useCallback, useEffect, useState, type ChangeEvent, type FormEvent, type ReactElement, type ReactNode } from 'react';
@@ -139,7 +139,6 @@ function useConfigPanelStyles(): void {
 .qqterm-panel-switch[data-checked='true'] .qqterm-config-switch-thumb {
   background: var(--dsw-alias-label-primary-foreground, #ffffff); transform: translateX(16px);
 }
-/* 分段控件样式已移除：访问控制只保留唯一用户输入 */
 /* 底栏（官方 SettingsForm.footer 复刻） */
 .qqterm-config-footer { display: flex; align-items: center; gap: 8px; padding-top: 16px; }
 .qqterm-config-note { flex: 1; min-width: 0; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
@@ -362,7 +361,7 @@ export function ConfigPanel(props: { bindPhase?: string } = {}): ReactElement {
   const chosenNames = new Set(panel.commands ?? []);
   const isShown = (name: string): boolean => chosenNames.has(name);
   const visibleCount = commands.filter((cmd) => isShown(cmd.name)).length;
-  // 上限按当前可见命令算：暂时不可用的历史选择不占面板位置，也不该挡住用户改可见项
+  // 上限按当前可见命令算：暂时不可用的已选命令不占面板位置，也不该挡住用户改可见项
   const atLimit = visibleCount >= PANEL_MAX_ITEMS;
   const groups = groupPanelCommands(commands);
   const toggleCommand = (name: string, show: boolean): void => {
@@ -370,7 +369,7 @@ export function ConfigPanel(props: { bindPhase?: string } = {}): ReactElement {
     const next = new Set(chosenNames);
     if (show) next.add(name);
     else next.delete(name);
-    // 按面板目录顺序写，并保留暂时不可用命令此前的选择
+    // 按面板目录顺序写，并保留暂时不可用命令的已选状态
     const known = commands.map((cmd) => cmd.name).filter((n) => next.has(n));
     const unknown = [...next].filter((n) => !commands.some((cmd) => cmd.name === n));
     patch('panel', { ...panel, commands: [...known, ...unknown] });

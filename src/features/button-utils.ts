@@ -30,7 +30,7 @@ export interface QuestionButtonData {
   i: number;
 }
 
-/** 审批按钮：s=会话 id，d=决策，n=本审批的 nonce（与 pending 匹配，防旧卡片混淆 #94-3） */
+/** 审批按钮：s=会话 id，d=决策，n=本审批的 nonce（与 pending 匹配，防旧卡片混淆） */
 export interface ApprovalButtonData {
   t: 'approval';
   /** 归属会话：多会话时按它找回 pending */

@@ -101,7 +101,7 @@ describe('session：会话输出', () => {
   });
 
   it('非当前会话超长：每条都留正文，末条不会只剩链接行', async () => {
-    // 正文顶到上限时，尾部链接行曾经被单独切成一条只有 <qqbot-cmd-input> 的消息
+    // 正文顶到上限时，尾部链接行不能单独切成一条只有 <qqbot-cmd-input> 的消息
     const { sender, calls } = makeSender([], false, 400);
     await sender.session('abcd1234-xyz', TARGET, 'a'.repeat(800), 'assistant');
 

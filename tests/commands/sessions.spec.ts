@@ -102,7 +102,7 @@ describe('resolveSessionTarget', () => {
     entry({ id: 'session-aaaaaaaa-3' }),
   ];
 
-  it('按短 id 取，不再支持序号', () => {
+  it('按短 id 取，数字不按序号解释', () => {
     expect(resolveSessionTarget(entries, '2').ok).toBe(false);
     const byId = resolveSessionTarget(entries, '#bbbbbbbb');
     expect(byId.ok && byId.entry.id).toBe('session-bbbbbbbb-2');
@@ -115,7 +115,7 @@ describe('resolveSessionTarget', () => {
 
     const short = resolveSessionTarget(entries, '9');
     expect(short.ok).toBe(false);
-    if (!short.ok) expect(short.error).toContain('序号已移除');
+    if (!short.ok) expect(short.error).toContain('不能按序号选');
   });
 
   it('唯一前缀命中', () => {
@@ -376,6 +376,73 @@ describe('/sessions 列表', () => {
     expect(text).not.toContain('**空项目**');
     expect(text).not.toContain('/empty');
     expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 1 个会话）')).toBe(true);
+  });
+
+  it('会话全部归档的工作区不在全部会话里留空标题', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [
+        {
+          id: 'ws-repo',
+          title: 'repo',
+          path: '/repo',
+          missing: false,
+          sessions: [entry({ workspace: 'repo' })],
+        },
+        {
+          id: 'ws-old',
+          title: '旧项目',
+          path: '/old',
+          missing: false,
+          sessions: [entry({
+            id: 'session-cccc3333-1111-2222-3333-444444444444',
+            title: '归档的活',
+            workspace: '旧项目',
+            archived: true,
+          })],
+        },
+      ]),
+    });
+
+    const text = await run(manager, '');
+
+    expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 1 个会话）')).toBe(true);
+    expect(text).not.toContain('**旧项目**');
+    expect(text).not.toContain('/old');
+    expect(text.endsWith('<qqbot-cmd-input text="/sessions archived" show="已归档"/>')).toBe(true);
+  });
+
+  it('全部会话都归档时不摆任何工作区，只留空态与已归档入口', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [
+        {
+          id: 'ws-repo',
+          title: 'repo',
+          path: '/repo',
+          missing: false,
+          sessions: [entry({ workspace: 'repo', archived: true })],
+        },
+        {
+          id: 'ws-docs',
+          title: 'docs',
+          path: '/docs',
+          missing: false,
+          sessions: [entry({
+            id: 'session-dddd4444-1111-2222-3333-444444444444',
+            title: '文档',
+            workspace: 'docs',
+            archived: true,
+          })],
+        },
+      ]),
+    });
+
+    const text = await run(manager, '');
+
+    expect(text.startsWith('### 🗂 全部会话（0 个工作区 · 0 个会话）')).toBe(true);
+    expect(text).toContain('会话都已归档');
+    expect(text).not.toContain('**repo**');
+    expect(text).not.toContain('**docs**');
+    expect(text.endsWith('<qqbot-cmd-input text="/sessions archived" show="已归档"/>')).toBe(true);
   });
 
   it('未分组下没有可展示的会话时不摆这一组，归档页仍列出', async () => {
@@ -642,17 +709,27 @@ describe('/sessions workspaces', () => {
   });
 });
 
-describe('/sessions workspace（已移除）', () => {
-  it('给出迁移指引，不再渲染工作区列表', async () => {
-    const text = await run(makeManager(), 'workspace');
-    expect(text).toContain('已移除');
-    expect(text).toContain('<qqbot-cmd-input text="/sessions" show="全部会话"/>');
-    expect(text).not.toContain('工作区会话（');
-  });
+describe('/sessions workspace（workspaces 的别名）', () => {
+  it('workspace 与 ws 都列出全部工作区', async () => {
+    const workspaces = Array.from({ length: 11 }, (_, index) => ({
+      id: `ws-${index}`,
+      title: `项目 ${index + 1}`,
+      path: `/p${index + 1}`,
+      missing: false,
+      sessions: [],
+    }));
+    const manager = makeManager({ listWorkspaceGroups: vi.fn(async () => workspaces) });
 
-  it('别名 ws 与带页码的写法也走同一条提示', async () => {
-    expect(await run(makeManager(), 'ws')).toContain('已移除');
-    expect(await run(makeManager(), 'workspace 2')).toContain('已移除');
+    const singular = await run(manager, 'workspace');
+    expect(singular).toContain('全部工作区（11 个）');
+    expect(singular).toContain('**项目 1**');
+
+    expect(await run(manager, 'ws')).toContain('**项目 1**');
+
+    // 带页码沿用同一套分页，翻页入口仍写规范名
+    const page2 = await run(manager, 'workspace 2');
+    expect(page2).toContain('**项目 11**');
+    expect(page2).toContain('<qqbot-cmd-input text="/sessions workspaces 1" show="上一页"/> · 第 2/2 页');
   });
 });
 
@@ -831,7 +908,7 @@ describe('/sessions resume', () => {
   it('目标解析失败时首行带 ⚠️，并给返回列表的链接', async () => {
     const text = await run(makeManager(), 'resume 99');
 
-    expect(text.startsWith('⚠️ 序号已移除')).toBe(true);
+    expect(text.startsWith('⚠️ 不能按序号选')).toBe(true);
     expect(text).toContain('<qqbot-cmd-input text="/sessions" show="查看会话"/>');
     expect(text.split('\n')).toHaveLength(1);
   });
@@ -924,7 +1001,7 @@ describe('/sessions rename', () => {
   it('目标解析失败时给返回列表的链接', async () => {
     const text = await run(makeManager(), 'rename 99 新名字');
 
-    expect(text.startsWith('⚠️ 序号已移除')).toBe(true);
+    expect(text.startsWith('⚠️ 不能按序号选')).toBe(true);
     expect(text).toContain('查看会话');
   });
 
@@ -1168,7 +1245,7 @@ describe('/sessions unarchive', () => {
     );
   });
 
-  it('序号已移除，纯短数字直接拒绝', async () => {
+  it('纯短数字不按序号解释，直接拒绝', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 'session-cccc1111' }),
@@ -1177,7 +1254,7 @@ describe('/sessions unarchive', () => {
     });
     const text = await run(manager, 'unarchive 1');
     expect(manager.unarchiveSession).not.toHaveBeenCalled();
-    expect(text).toContain('序号已移除');
+    expect(text).toContain('不能按序号选');
   });
 
   it('没有归档时说明用法', async () => {
@@ -1303,7 +1380,7 @@ describe('其它入口', () => {
     expect(text).toContain('未知子命令');
     expect(text).toContain('/help sessions');
     expect(text.split('\n').length).toBe(1);
-    // 物理删除已下线，用法里不应再出现 delete
+    // 用法里不应出现 delete
     expect(text).not.toContain('/sessions delete');
   });
 

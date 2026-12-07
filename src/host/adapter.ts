@@ -58,7 +58,7 @@ export interface HostAdapter {
    * 全部 fail-soft：create/attach 失败或宿主接口演进（无 attachSession）→ warn，绝不抛出。
    * `attachSession` 幂等，创建与恢复路径都可安全调用；升级后老会话自动补挂。
    *
-   * 不传标题：工作区显示名交给宿主按目录名生成（一般规律，不再硬编码 'QQBot'）。
+   * 不传标题：工作区显示名交给宿主按目录名生成（一般规律，不写死显示名）。
    */
   attachSessionToWorkspace(sessionId: string, cwd: string): Promise<void>;
   /**

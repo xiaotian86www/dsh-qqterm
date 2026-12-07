@@ -126,7 +126,6 @@ function backgroundNewLinks(sessionId: string, generating: boolean): string {
 /**
  * `/new` 的参数：`--dir`（`-d`）指定工作区，`--worktree`（`-w`）要求下一条
  * 消息先建树，提示词是一段：有空格就用引号包起来，或写在 `--` 之后（整段原样）；
- * `--prompt` 已删除，写了按未知参数处理。
  *
  * 规则与其它命令同一份（args.ts 的 parseArgs）：空格分隔，带空格的路径用引号包起来；
  * 位置参数只收一段，多写一段按参数错误回绝，不拼回字符串。不认识的参数不猜，只回

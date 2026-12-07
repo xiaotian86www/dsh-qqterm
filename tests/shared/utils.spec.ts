@@ -2,7 +2,7 @@
  * getProfileDir 推导策略测试
  *
  * 覆盖三种 profile 布局：
- * 1. Desktop pnpm workspace 嵌套布局（标志文件探测，旧启发式会返回错误目录）
+ * 1. Desktop pnpm workspace 嵌套布局（标志文件探测优先于按 node_modules 目录名兜底）
  * 2. CLI 浅层 npm 布局（标志文件或 node_modules 启发式）
  * 3. 开发模式源码目录（无命中返回 null）
  */
@@ -131,7 +131,7 @@ describe('getProfileDir', () => {
     writeFileSync(join(profile, 'cordis.patch.yml'), '# patch\n');
     writeFileSync(join(profile, 'dependencies', 'pnpm-workspace.yaml'), 'packages:\n  - .\n');
 
-    // 旧启发式会返回 .../dsh-qqterm@1.0.0（内层 node_modules 的父目录），标志文件策略返回 profile 根
+    // 按 node_modules 目录名兜底会返回 .../dsh-qqterm@1.0.0（内层 node_modules 的父目录）；标志文件策略返回 profile 根
     expect(getProfileDir(plugin)).toBe(profile);
   });
 
