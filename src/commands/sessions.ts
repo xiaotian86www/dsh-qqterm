@@ -5,6 +5,7 @@
  *   /sessions                     按工作区分组列出全部会话（行尾 ✅ 标当前，生成中行首 ⚡，
  *                                 带工作树的会话在短 id 后标 🌳）
  *   /sessions <页码>              列表的下一页（超过一页时才用）
+ *   /sessions workspaces [页码]   列出全部工作区（含没有会话的，路径可直接开新会话）
  *   /sessions archived [页码]     列出已归档的会话（每条都可点击取消归档）
  *   /sessions resume <id>         把当前聊天切到指定会话，接上历史继续
  *   /sessions archive <目标[,目标…]>   归档会话（从列表与 Web 侧栏隐藏，日志保留）
@@ -74,6 +75,7 @@ function usageFor(archivable: boolean): string {
     '### 📖 /sessions 用法',
     '',
     '`/sessions [页码]` 全部会话',
+    '`/sessions workspaces [页码]` 全部工作区',
     ...(archivable ? ['`/sessions archived [页码]` 已归档会话'] : []),
     '`/sessions resume <id>` 切换到指定会话',
     '`/sessions rename <id> <新标题>` 重命名会话',
@@ -412,7 +414,7 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
         page = Number(sub);
         sub = '';
       } else if (
-        (sub === 'archived' || sub === 'list')
+        (sub === 'archived' || sub === 'list' || sub === 'workspaces')
         && rest[0] !== undefined && /^\d+$/.test(rest[0])
       ) {
         page = Number(rest[0]);
@@ -472,6 +474,12 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
             // 工作树同样只为当页的行读：冷会话要扫一次日志，翻页后再补下一页
             await manager.fillSessionWorktrees(rows.map((row) => row.entry));
             return renderGroups(ordered, page, archivable);
+          }
+
+          case 'workspaces': {
+            const groups = await loadGroups();
+            if (typeof groups === 'string') return groups;
+            return renderWorkspaces(groups, page);
           }
 
           case 'workspace':
@@ -710,6 +718,46 @@ function orderGroupsByRecency(groups: readonly WorkspaceGroup[]): WorkspaceGroup
     ordered.push(group);
   }
   return [...ordered, ...groups.filter((group) => !ranked.has(group.id))];
+}
+
+/**
+ * 渲染全部工作区（`/sessions workspaces`，按工作区分页）。
+ *
+ * 与 `/sessions` 不同，这里以工作区为单位：没有会话的工作区也占一行，路径仍可
+ * 点开新会话。组顺序沿用宿主返回的顺序（Web 侧栏的记账顺序）；只列工作区与
+ * 路径，不展示会话信息；未分组没有工作区路径，不算工作区。
+ *
+ * @param groups 工作区分组，保持传入顺序
+ * @param page 页码（1 起）
+ */
+function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
+  const workspaces = groups.filter((group) => group.path !== '');
+  const total = workspaces.length;
+  if (total === 0) {
+    return [
+      '### 🗂 全部工作区（0 个）',
+      '',
+      '还没有工作区',
+    ].join('\n');
+  }
+
+  const pages = pageCount(total);
+  if (page < 1 || page > pages) {
+    return pageOutOfRange(page, pages, (next) => `/sessions workspaces ${next}`);
+  }
+
+  const lines: string[] = [
+    `### 🗂 全部工作区（${total} 个）`,
+    '',
+  ];
+  for (const group of pageSlice(workspaces, page).shown) {
+    lines.push(...workspaceHeader(group.title, group.path, group.missing, true));
+  }
+
+  const nav = pageLinks(page, pages, (next) => `/sessions workspaces ${next}`);
+  if (nav.length > 0) lines.push('', nav.join(' · '));
+  lines.push('', commandLink('/sessions', '全部会话'));
+  return lines.join('\n');
 }
 
 /**
