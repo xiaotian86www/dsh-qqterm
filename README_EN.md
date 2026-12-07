@@ -103,6 +103,7 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 - Only a generating session carries `⚡` at the start of its row; idle rows have no state word, and the trailing `✅` (current) is a marker that may share a row with `⚡`.
 - Sorting is by most recent human message, descending, with ties by id ascending; the current session is not pinned and is marked only by `✅`.
 - The paging footer is `Previous · Page 1/2 · Next`, omitting whichever side is missing.
+- A view footer offers sibling entries: the session list always links to "All workspaces" (including the empty state), plus "Archived" when archived sessions exist.
 - Available only in C2C private chat and when the sender equals `access.owner`.
 
 ## Requirements
