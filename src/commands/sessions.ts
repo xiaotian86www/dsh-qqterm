@@ -770,7 +770,8 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
  * 一页 10 条会话，跨工作区连续；翻页后仍会重复当前页首条所属工作区的
  * 标题。没有未归档会话的工作区（空工作区、整组已归档）不占位、也不进
  * 工作区计数：挑会话只看还开着的；全部工作区走 `/sessions workspaces`，
- * 已归档的会话走 `/sessions archived`。
+ * 已归档的会话走 `/sessions archived`。页脚常给「全部工作区」，有归档会话
+ * 时再加「已归档」。
  *
  * 组标题来自 registry 的工作区名；没有 registry 时只有目录路径。
  *
@@ -793,10 +794,10 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
     // 有归档会话时不能说「还没有任何会话」：有入口就把入口一起给出来
     if (archivedTotal > 0) {
       lines.push('会话都已归档');
-      if (archivable) lines.push('', commandLink('/sessions archived', '已归档'));
     } else {
       lines.push('还没有任何会话');
     }
+    lines.push(...sessionsFooter(archivable, archivedTotal > 0));
     return lines.join('\n');
   }
 
@@ -832,10 +833,19 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
 
   const nav = pageLinks(page, pages, (next) => `/sessions ${next}`);
   if (nav.length > 0) lines.push('', nav.join(' · '));
-  if (archivable && archivedTotal > 0) {
-    lines.push('', commandLink('/sessions archived', '已归档'));
-  }
+  lines.push(...sessionsFooter(archivable, archivedTotal > 0));
   return lines.join('\n').trimEnd();
+}
+
+/**
+ * 全部会话的页脚：常给「全部工作区」，有归档会话时再加「已归档」。
+ *
+ * 页脚先空一行，入口用 ` · ` 连成一行。
+ */
+function sessionsFooter(archivable: boolean, hasArchived: boolean): string[] {
+  const links = [commandLink('/sessions workspaces', '全部工作区')];
+  if (archivable && hasArchived) links.push(commandLink('/sessions archived', '已归档'));
+  return ['', links.join(' · ')];
 }
 
 /**

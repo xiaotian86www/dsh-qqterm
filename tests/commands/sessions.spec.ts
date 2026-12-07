@@ -175,7 +175,8 @@ describe('/sessions 列表', () => {
     expect(text).toContain('show="#cccc3333 · 空闲的 · ');
     expect(text).not.toContain('📌');
     expect(text).not.toContain('持有');
-    // 没有归档会话就不给归档页入口
+    // 页脚常给「全部工作区」入口；没有归档会话就不给归档页入口
+    expect(text.endsWith('<qqbot-cmd-input text="/sessions workspaces" show="全部工作区"/>')).toBe(true);
     expect(text).not.toContain('/sessions archived');
   });
 
@@ -411,7 +412,7 @@ describe('/sessions 列表', () => {
     expect(text.endsWith('<qqbot-cmd-input text="/sessions archived" show="已归档"/>')).toBe(true);
   });
 
-  it('全部会话都归档时不摆任何工作区，只留空态与已归档入口', async () => {
+  it('全部会话都归档时不摆任何工作区，只留空态与页脚入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
         {
@@ -442,6 +443,7 @@ describe('/sessions 列表', () => {
     expect(text).toContain('会话都已归档');
     expect(text).not.toContain('**repo**');
     expect(text).not.toContain('**docs**');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions workspaces" show="全部工作区"/>');
     expect(text.endsWith('<qqbot-cmd-input text="/sessions archived" show="已归档"/>')).toBe(true);
   });
 
@@ -565,17 +567,18 @@ describe('/sessions 列表', () => {
     );
   });
 
-  it('没有会话时只留空态，不输出页脚', async () => {
+  it('没有会话时留空态与「全部工作区」入口', async () => {
     const manager = makeManager({ listWorkspaceGroups: vi.fn(async () => []) });
     const text = await run(manager, '');
     expect(text).toContain('### 🗂 全部会话（0 个工作区 · 0 个会话）');
     expect(text).toContain('还没有任何会话');
     expect(text).not.toContain('**repo**');
     expect(text).not.toContain('/sessions archived');
-    expect(text.split('\n')).toHaveLength(3);
+    expect(text.endsWith('<qqbot-cmd-input text="/sessions workspaces" show="全部工作区"/>')).toBe(true);
+    expect(text.split('\n')).toHaveLength(5);
   });
 
-  it('有归档会话时页脚只给「已归档」入口', async () => {
+  it('有归档会话时页脚给「全部工作区」与「已归档」入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 'session-aaaa1111', title: '还开着' }),
@@ -587,8 +590,9 @@ describe('/sessions 列表', () => {
     // 已归档的行不进列表，标题按可展示的会话计数
     expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 1 个会话）')).toBe(true);
     expect(text).not.toContain('归档了');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions workspaces" show="全部工作区"/>');
     expect(text.endsWith('<qqbot-cmd-input text="/sessions archived" show="已归档"/>')).toBe(true);
-    // 页脚只有「已归档」这一条跳转，没有无目标的归档入口
+    // 归档入口指向归档列表，没有无目标的归档动作
     expect(text).not.toContain('text="/sessions archive"');
   });
 
