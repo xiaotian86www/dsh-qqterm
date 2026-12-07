@@ -408,13 +408,14 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
       // 没有 workspaceRegistry 的部署：列表照常按目录分组，只是没有工作区名与归档
       const archivable = manager.workspaceRegistryAvailable();
 
-      // `/sessions 2` = 全部会话第二页；`archived 2` / `list 2` 同理
+      // `/sessions 2` = 全部会话第二页；`archived 2` / `list 2` / `workspaces 2` 同理
       let page = 1;
       if (/^\d+$/.test(sub)) {
         page = Number(sub);
         sub = '';
       } else if (
-        (sub === 'archived' || sub === 'list' || sub === 'workspaces')
+        (sub === 'archived' || sub === 'list' || sub === 'workspaces'
+          || sub === 'workspace' || sub === 'ws')
         && rest[0] !== undefined && /^\d+$/.test(rest[0])
       ) {
         page = Number(rest[0]);
@@ -476,15 +477,14 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
             return renderGroups(ordered, page, archivable);
           }
 
-          case 'workspaces': {
+          case 'workspaces':
+          case 'workspace':
+          case 'ws': {
             const groups = await loadGroups();
             if (typeof groups === 'string') return groups;
+            // workspace / ws 与 workspaces 同义，统一走工作区列表
             return renderWorkspaces(groups, page);
           }
-
-          case 'workspace':
-          case 'ws':
-            return `⚠️ \`/sessions workspace\` 已移除 · 用 ${commandLink('/sessions', '全部会话')} 找会话`;
 
           case 'archived': {
             const groups = await loadGroups();

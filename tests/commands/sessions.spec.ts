@@ -709,17 +709,27 @@ describe('/sessions workspaces', () => {
   });
 });
 
-describe('/sessions workspace（已移除）', () => {
-  it('给出迁移指引，不再渲染工作区列表', async () => {
-    const text = await run(makeManager(), 'workspace');
-    expect(text).toContain('已移除');
-    expect(text).toContain('<qqbot-cmd-input text="/sessions" show="全部会话"/>');
-    expect(text).not.toContain('工作区会话（');
-  });
+describe('/sessions workspace（workspaces 的别名）', () => {
+  it('workspace 与 ws 都列出全部工作区', async () => {
+    const workspaces = Array.from({ length: 11 }, (_, index) => ({
+      id: `ws-${index}`,
+      title: `项目 ${index + 1}`,
+      path: `/p${index + 1}`,
+      missing: false,
+      sessions: [],
+    }));
+    const manager = makeManager({ listWorkspaceGroups: vi.fn(async () => workspaces) });
 
-  it('别名 ws 与带页码的写法也走同一条提示', async () => {
-    expect(await run(makeManager(), 'ws')).toContain('已移除');
-    expect(await run(makeManager(), 'workspace 2')).toContain('已移除');
+    const singular = await run(manager, 'workspace');
+    expect(singular).toContain('全部工作区（11 个）');
+    expect(singular).toContain('**项目 1**');
+
+    expect(await run(manager, 'ws')).toContain('**项目 1**');
+
+    // 带页码沿用同一套分页，翻页入口仍写规范名
+    const page2 = await run(manager, 'workspace 2');
+    expect(page2).toContain('**项目 11**');
+    expect(page2).toContain('<qqbot-cmd-input text="/sessions workspaces 1" show="上一页"/> · 第 2/2 页');
   });
 });
 

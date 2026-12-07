@@ -72,6 +72,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - `/new`'s worktree receipt is merged into the command receipt: the workspace, team mode, and background short id all go on the first line, so a background session can be found by its `#id` right from the receipt.
 - `/sessions` no longer lists workspaces with nothing to show: empty workspaces, and workspaces whose sessions are all archived, no longer leave a heading with no rows, and the workspace count only includes ones with an unarchived session; browse every workspace with `/sessions workspaces`, and archived sessions remain reachable from the footer.
 
+- `/sessions workspace` and `ws` no longer answer "removed": the old spellings list every workspace exactly like `/sessions workspaces`, including page numbers.
+
 ## [0.0.2] - 2026-11-24
 
 ### Fixed
