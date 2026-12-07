@@ -356,6 +356,28 @@ describe('/sessions 列表', () => {
     expect(text.indexOf('**repo**')).toBeLessThan(text.indexOf('**docs**'));
   });
 
+  it('没有会话的工作区不展示，只列有会话的工作区', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [
+        {
+          id: 'ws-repo',
+          title: 'repo',
+          path: '/repo',
+          missing: false,
+          sessions: [entry({ workspace: 'repo' })],
+        },
+        { id: 'ws-empty', title: '空项目', path: '/empty', missing: false, sessions: [] },
+      ]),
+    });
+
+    const text = await run(manager, '');
+
+    expect(text).toContain('**repo**');
+    expect(text).not.toContain('**空项目**');
+    expect(text).not.toContain('/empty');
+    expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 1 个会话）')).toBe(true);
+  });
+
   it('未分组下没有可展示的会话时不摆这一组，归档页仍列出', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
@@ -524,6 +546,99 @@ describe('/sessions 列表', () => {
     const text = await run(manager, '');
     expect(text).toContain('读取会话失败');
     expect(text).toContain('sqlite malformed');
+  });
+});
+
+describe('/sessions workspaces', () => {
+  it('只列工作区与路径，不展示会话信息', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [
+        {
+          id: 'ws-repo',
+          title: 'repo',
+          path: '/repo',
+          missing: false,
+          sessions: [
+            entry({ workspace: 'repo' }),
+            entry({ id: 'session-22222222', workspace: 'repo' }),
+          ],
+        },
+        { id: 'ws-empty', title: '空项目', path: '/empty', missing: false, sessions: [] },
+      ]),
+    });
+
+    const text = await run(manager, 'workspaces');
+
+    expect(text.startsWith('### 🗂 全部工作区（2 个）')).toBe(true);
+    expect(text).toContain(
+      '**repo** · <qqbot-cmd-input text="/new --dir /repo -- " show="/repo"/>',
+    );
+    // 没有会话的工作区同样占一行，路径仍是新会话入口
+    expect(text).toContain(
+      '**空项目** · <qqbot-cmd-input text="/new --dir /empty -- " show="/empty"/>',
+    );
+    // 只列工作区，不出现会话数量或会话行
+    expect(text).not.toContain('个会话');
+    expect(text).not.toContain('没有会话');
+    expect(text.endsWith('<qqbot-cmd-input text="/sessions" show="全部会话"/>')).toBe(true);
+  });
+
+  it('目录不存在时补一行警示', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [{
+        id: 'ws-gone',
+        title: 'gone',
+        path: '/gone',
+        missing: true,
+        sessions: [],
+      }]),
+    });
+
+    const text = await run(manager, 'workspaces');
+
+    expect(text).toContain('**gone** · `/gone`\n⚠️ 目录不存在');
+  });
+
+  it('按工作区分页，不按会话分页', async () => {
+    const workspaces = Array.from({ length: 12 }, (_, index) => ({
+      id: `ws-${index}`,
+      title: `项目 ${index + 1}`,
+      path: `/p${index + 1}`,
+      missing: false,
+      sessions: [],
+    }));
+    const manager = makeManager({ listWorkspaceGroups: vi.fn(async () => workspaces) });
+
+    const page1 = await run(manager, 'workspaces');
+    expect(page1).toContain('全部工作区（12 个）');
+    expect(page1).toContain('**项目 1**');
+    expect(page1).not.toContain('**项目 11**');
+    expect(page1).toContain('<qqbot-cmd-input text="/sessions workspaces 2" show="下一页"/>');
+
+    const page2 = await run(manager, 'workspaces 2');
+    expect(page2).toContain('**项目 11**');
+    expect(page2).toContain('**项目 12**');
+    expect(page2).not.toContain('**项目 1** ·');
+    expect(page2).toContain(
+      '<qqbot-cmd-input text="/sessions workspaces 1" show="上一页"/> · 第 2/2 页',
+    );
+    expect(page2).not.toContain('show="下一页"');
+  });
+
+  it('没有工作区时只留空态；未分组不算工作区', async () => {
+    const empty = makeManager({ listWorkspaceGroups: vi.fn(async () => []) });
+    expect(await run(empty, 'workspaces')).toBe('### 🗂 全部工作区（0 个）\n\n还没有工作区');
+
+    const ungrouped = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [{
+        id: 'ungrouped',
+        title: '未分组',
+        path: '',
+        missing: false,
+        sessions: [entry()],
+      }]),
+    });
+    expect(await run(ungrouped, 'workspaces')).toBe('### 🗂 全部工作区（0 个）\n\n还没有工作区');
   });
 });
 
@@ -1165,6 +1280,7 @@ describe('其它入口', () => {
     const text = await run(makeManager(), 'help');
 
     expect(text.startsWith('### 📖 /sessions 用法')).toBe(true);
+    expect(text).toContain('/sessions workspaces');
     expect(text).toContain('/sessions resume');
     expect(text).toContain('/sessions archive');
     expect(text).toContain('/sessions unarchive');
@@ -1175,8 +1291,8 @@ describe('其它入口', () => {
     expect(text).toContain('未知子命令');
   });
 
-  it('all / groups / workspaces 不再是别名，按未知子命令回绝', async () => {
-    for (const raw of ['all', 'groups', 'workspaces']) {
+  it('all / groups 不再是别名，按未知子命令回绝', async () => {
+    for (const raw of ['all', 'groups']) {
       const text = await run(makeManager(), raw);
       expect(text).toBe(`⚠️ 未知子命令: ${raw} · 用法: /help sessions`);
     }

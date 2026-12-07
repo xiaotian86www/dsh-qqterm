@@ -93,6 +93,7 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 |---|---|
 | `/sessions` | List all sessions (including other projects), grouped by workspace, 10 per page |
 | `/sessions <page>` | Page through |
+| `/sessions workspaces [page]` | List every workspace (including ones with no sessions), showing only names and paths with no session details; each path opens a new session |
 | `/sessions resume <id>` | Open a session (an archived one is unarchived first); failure never creates one |
 | `/sessions rename <id> <title>` | Rename an opened session; resume a cold one first; quote a title with spaces, or put it after `--` |
 | `/sessions archive <id>[,<id>…]` | Archive one or more (at most 10); targets are one word, or everything after `--` |
@@ -315,7 +316,7 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 | `/clear` (alias `/reset`) | Stop the current session; the next message opens a new one in the original workspace; `/clear all` stops every acquired session; a 5-minute confirmation card comes first |
 | `/compact` | Compact session history (summaries replace older records); the reply includes the host command's result |
 | `/goal` | Set or view the current session's long-term goal; `/goal <goal>` sets it, `edit` / `pause` / `resume` / `clear` manage it |
-| `/sessions` (alias `/session`) | Session management: lists all sessions (including cold sessions not yet opened after a restart), grouped by workspace, 10 per page; `archived` shows archived sessions; addressing, quick actions, and archive semantics live in "Multi-session management" |
+| `/sessions` (alias `/session`) | Session management: lists all sessions (including cold sessions not yet opened after a restart), grouped by workspace, 10 per page; `archived` shows archived sessions and `workspaces` lists all workspaces (including empty ones); addressing, quick actions, and archive semantics live in "Multi-session management" |
 | `/to` | Send a message to a given session (`/to <id> <text>` passes the body as one argument, quoted when it contains spaces; `/to <id> -- <text>` also works and sends everything after `--` verbatim; multiple unquoted words or a body starting with `-` are rejected as bad arguments, and a bare target means an empty body; reply links already carry `--`, so you only add the body); submits an answer when that session is waiting for one; a not-yet-open session is resumed first; replying to a message places its quote ahead of the body (except while the target awaits an answer) |
 | `/ls` | List subdirectories and files in the current directory (where the dsh process was started); click a directory to enter, a file to send; paths may be absolute or start with `~` |
 | `/get` | Send a file to the current chat (images / videos / voice by type); any path, relative ones resolved against the same base |
