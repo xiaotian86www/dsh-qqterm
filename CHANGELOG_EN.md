@@ -46,6 +46,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- `/plugins reload` no longer interrupts sessions that are still working by default: when a session is generating or owns background jobs, it only reports why and offers a "force" link; `--force` (`-f`) skips the check and reloads immediately.
+
 - `/new --worktree` no longer opens the session in place when the directory is not a Git repository: it now ends like any other tree-creation failure — no session is created, only the reason is reported, and the `-w` intent is not left for the next message.
 
 - `/sessions` is now a single all-sessions list grouped by the host's accounting, 10 per page; the current session is marked with `✅` in its row, and when that row is on another page the title is followed by `**当前**: #short-id`. The held-sessions view, the `/sessions all` alias, the archive picker, and the trailing `📌` marker are gone; `/sessions archive` now requires a target. A legacy `held` key in `model-prefs.json` is ignored and dropped on the next write.

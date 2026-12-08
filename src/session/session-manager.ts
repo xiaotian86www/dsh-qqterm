@@ -78,6 +78,7 @@ import type {
   PermissionPresetEntry,
   PermissionSwitchOutcome,
   SessionRecord,
+  BusySession,
   SessionStatus,
   TokenUsageStats,
   SessionContextUsage,
@@ -1176,6 +1177,22 @@ export class SessionManager {
   /** 已获取会话快照（出站 / 问答 / 审批共用） */
   listAcquiredSessions(): readonly SessionRecord[] {
     return [...this.records.values()];
+  }
+
+  /**
+   * 已获取会话里还在跑的工作（重载 / 卸载前的闸门）。
+   *
+   * 重载会 dispose 整个 fiber，正在生成或有后台任务的会话会被一起打断；
+   * 只数插件自己获取过的会话，宿主任意其它会话与这条通道无关。
+   */
+  busySessions(): BusySession[] {
+    const busy: BusySession[] = [];
+    for (const record of this.records.values()) {
+      const running = record.agent.status === 'running';
+      const liveJobs = this.host.liveJobCount(record.sessionId);
+      if (running || liveJobs > 0) busy.push({ sessionId: record.sessionId, running, liveJobs });
+    }
+    return busy;
   }
 
   /**

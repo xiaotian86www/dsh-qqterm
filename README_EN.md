@@ -332,7 +332,7 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 | `/steer` | Change a queued prompt to steering (takes effect at the next step); no argument uses the latest queued message in the current session, `<id>` names an acquired session, `<id> <message-id>` picks one message |
 | `/retry` | Resend the current session's previous user message |
 | `/help` | Show all commands; `/help <command>` shows arguments and usage |
-| `/plugins` | Plugin management: list, `install` / `update`, `check`, `reload` (bound user only) |
+| `/plugins` | Plugin management: list, `install` / `update`, `check`, `reload [--force]` (bound user only) |
 
 Notes:
 
@@ -363,7 +363,7 @@ Notes:
 - Lists plugin packages in the registry; entries with a new version carry "→ New version" and an update link.
 - `install` / `update` call the host reconcile immediately: install a new version; on update pick the latest compatible one and roll back to the old version on failure; packages with build scripts pause first for a "Continue install" button.
 - `check` queries the registry for updatable plugins right away instead of waiting for the scheduled check; the receipt reports how many plugins were checked, how many can be updated, and how many lookups failed.
-- `reload` replaces changed items by the on-disk identity of loaded modules and reports no changes when the disk has not changed.
+- `reload` replaces changed items by the on-disk identity of loaded modules and reports no changes when the disk has not changed; when a session is generating or owns background jobs it does not run by default; the receipt only reports why and offers a "force" link (or send `/plugins reload --force` directly).
 - For a local tgz dev package, run `pnpm dev:reload` first to snapshot and install it into the dev profile, then send `/plugins reload`.
 - Update checks run automatically once 2 minutes after startup and every 6 hours after that; `check` is a manual trigger of the same check. Only the bound user can run the command.
 

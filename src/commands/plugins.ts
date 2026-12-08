@@ -10,8 +10,10 @@ import type { SlashCommand, CommandDeps } from './types.ts';
 import { errorText, sendMarkdownChunked } from '../shared/index.ts';
 import { renderPluginCheck, renderPluginList } from '../plugins/format.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
+import type { BusySession } from '../session/index.ts';
 import { ownerOnlyAuth } from './auth.ts';
 import { ArgError, optionValue, parseArgs } from './args.ts';
+import { commandLink } from '../shared/inline.ts';
 
 /** 用法页：没有 hmr 服务时 `reload` 整条不出现，免得用户看到一条注定回「不支持」的子命令 */
 function usageFor(reloadable: boolean): string {
@@ -24,7 +26,7 @@ function usageFor(reloadable: boolean): string {
     '`/plugins enable <包名>` 启用插件',
     '`/plugins disable <包名>` 停用插件',
     '`/plugins check` 立即检查插件更新',
-    ...(reloadable ? ['`/plugins reload` 应用磁盘变更'] : []),
+    ...(reloadable ? ['`/plugins reload [--force]` 应用磁盘变更'] : []),
   ].join('\n');
 }
 
@@ -32,7 +34,7 @@ function usageFor(reloadable: boolean): string {
 const ALLOW_BUILDS_MISSING = '⚠️ --allow-builds 后要跟包名 · 用法: /help plugins';
 
 /** /plugins — 插件安装 / 更新 / 列表 / 热重载 */
-export function pluginsCommand({ config, logger, installer, reloader }: CommandDeps): SlashCommand {
+export function pluginsCommand({ config, logger, installer, reloader, manager }: CommandDeps): SlashCommand {
   return {
     name: 'plugins',
     scope: 'all',
@@ -54,7 +56,10 @@ export function pluginsCommand({ config, logger, installer, reloader }: CommandD
       try {
         parsed = parseArgs((cmdCtx.command?.raw ?? '').trim(), {
           command: 'plugins',
-          options: [{ name: 'allow-builds', kind: 'list', missing: ALLOW_BUILDS_MISSING }],
+          options: [
+            { name: 'allow-builds', kind: 'list', missing: ALLOW_BUILDS_MISSING },
+            { name: 'force', alias: 'f' },
+          ],
         });
       } catch (error) {
         if (error instanceof ArgError) return error.message;
@@ -161,6 +166,16 @@ export function pluginsCommand({ config, logger, installer, reloader }: CommandD
             return `⚠️ 不支持的子命令: \`${sub}\` · 用法: /help plugins`;
           }
 
+          // 重载会 dispose 整个 fiber：正在生成或有后台任务的会话会被一起打断。
+          // 先问会话层要事实，默认不执行；--force 是用户明确要求跳过这道闸门。
+          if (optionValue<boolean>(parsed, 'force') !== true) {
+            const busy = manager.busySessions();
+            if (busy.length > 0) {
+              await sendMarkdownChunked(cmdCtx, busyReloadText(busy), config.textChunkLimit);
+              return { kind: 'noop' as const };
+            }
+          }
+
           // 上一轮的结论可能还没送到（新 fiber 的 ready 补发之前又收到这条命令）：
           // run() 会把状态改写成 running，那一轮「应用了什么」就再也读不到了。
           if (bot !== undefined) await reloader.announce(bot);
@@ -177,6 +192,20 @@ export function pluginsCommand({ config, logger, installer, reloader }: CommandD
       }
     },
   };
+}
+
+/** 重载被运行中的会话挡住：说清在跑什么并给跳过闸门的入口，不预检有没有插件变更 */
+function busyReloadText(busy: readonly BusySession[]): string {
+  const running = busy.filter((session) => session.running).length;
+  const jobs = busy.length - running;
+  const reason = running === 0
+    ? `${jobs} 个会话有后台任务在跑`
+    : jobs === 0 ? `${running} 个会话正在生成` : `${running} 个会话正在生成，${jobs} 个会话有后台任务在跑`;
+  return [
+    `⚠️ 现在不能重载: ${reason}`,
+    '',
+    commandLink('/plugins reload --force', '强制执行'),
+  ].join('\n');
 }
 
 /** 列表视图：查询失败要给出理由，不能静默 */
