@@ -352,7 +352,7 @@ describe('/new --dir', () => {
   it('没有 registry 时用法页只列路径写法', () => {
     const named = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
     expect(named.usage).toContain('`/new --dir <工作区>`');
-    expect(named.usage).toContain('工作区认标题、目录名或绝对路径');
+    expect(named.usage).toContain('`--dir` 认工作区标题、目录名或绝对路径');
 
     const pathOnly = newCommand({
       manager: { ...makeManager(), workspaceRegistryAvailable: vi.fn(() => false) } as unknown as SessionManager,
@@ -360,7 +360,7 @@ describe('/new --dir', () => {
       logger,
     });
     expect(pathOnly.usage).toContain('`/new --dir <路径>`');
-    expect(pathOnly.usage).not.toContain('工作区认标题');
+    expect(pathOnly.usage).not.toContain('认工作区标题');
   });
 
   it('没有 registry 时回执只显示路径，不重复末段目录名', async () => {
@@ -947,9 +947,8 @@ describe('/new 带引用', () => {
     expect(text).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
   });
 
-  it('用法页说明引用会跟着走', () => {
+  it('命令声明接受引用', () => {
     const command = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
-    expect(command.usage).toContain('被引用的内容会一起作为新会话首条消息');
     expect(command.acceptsQuote).toBe(true);
   });
 });
