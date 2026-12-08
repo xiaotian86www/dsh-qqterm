@@ -8,7 +8,7 @@ import type { PluginInstaller } from '../../src/plugins/index.ts';
 import type { PluginOpState, PluginUpdateCheck } from '../../src/plugins/state.ts';
 import type { BundleInfoLike } from '../../src/plugins/types.ts';
 import type { Reloader } from '../../src/reload/index.ts';
-import type { SessionManager } from '../../src/session/index.ts';
+import type { BusySession, SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { pluginsCommand } from '../../src/commands/plugins.ts';
 
@@ -36,6 +36,7 @@ interface Harness {
   find: ReturnType<typeof vi.fn>;
   reloadAnnounce: ReturnType<typeof vi.fn>;
   reloadRun: ReturnType<typeof vi.fn>;
+  busySessions: ReturnType<typeof vi.fn>;
   checkUpdates: ReturnType<typeof vi.fn>;
   order: string[];
   bot: { sendMarkdown: ReturnType<typeof vi.fn> };
@@ -47,6 +48,7 @@ function harness(options?: {
   info?: BundleInfoLike;
   noInstaller?: boolean;
   reloadAvailable?: boolean;
+  busy?: BusySession[];
   check?: () => Promise<PluginUpdateCheck>;
 }): Harness {
   const order: string[] = [];
@@ -65,6 +67,7 @@ function harness(options?: {
   const list = vi.fn(async () => options?.bundles ?? [bundle({ name: 'dsh-x', version: '1.0.0' })]);
   const find = vi.fn(async () => options?.info ?? bundle({ name: 'dsh-x', version: '1.0.0' }));
   const pending = vi.fn(() => options?.running);
+  const busySessions = vi.fn(() => options?.busy ?? []);
   const checkUpdates = vi.fn(options?.check ?? (async () => ({ checked: 0, versions: {}, failed: [] })));
   const bot = {
     sendMarkdown: vi.fn(async () => {
@@ -92,13 +95,20 @@ function harness(options?: {
     describe: vi.fn(),
   } as unknown as Reloader;
   return {
-    command: pluginsCommand({ manager: {} as SessionManager, config, logger, installer, reloader }),
+    command: pluginsCommand({
+      manager: { busySessions } as unknown as SessionManager,
+      config,
+      logger,
+      installer,
+      reloader,
+    }),
     announce,
     run,
     list,
     find,
     reloadAnnounce,
     reloadRun,
+    busySessions,
     checkUpdates,
     order,
     bot,
@@ -387,6 +397,46 @@ describe('/plugins reload', () => {
     await h.command.handler(makeCtx('reload', h.bot));
     expect(h.reloadRun).toHaveBeenCalledTimes(1);
   });
+
+  it('有会话正在生成时默认不执行，回执给强制执行入口', async () => {
+    const h = harness({ busy: [{ sessionId: 'session-a', running: true, liveJobs: 0 }] });
+    const result = await h.command.handler(makeCtx('reload', h.bot));
+
+    expect(h.order).toEqual(['ack']);
+    expect(h.reloadAnnounce).not.toHaveBeenCalled();
+    expect(h.reloadRun).not.toHaveBeenCalled();
+    expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe(
+      '⚠️ 现在不能重载: 1 个会话正在生成\n\n<qqbot-cmd-input text="/plugins reload --force" show="强制执行"/>',
+    );
+    expect(result).toEqual({ kind: 'noop' });
+  });
+
+  it('只剩后台任务的会话也算在跑，回执分项说明', async () => {
+    const h = harness({
+      busy: [
+        { sessionId: 'session-a', running: true, liveJobs: 2 },
+        { sessionId: 'session-b', running: false, liveJobs: 1 },
+      ],
+    });
+    await h.command.handler(makeCtx('reload', h.bot));
+
+    expect(h.reloadRun).not.toHaveBeenCalled();
+    expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toContain(
+      '⚠️ 现在不能重载: 1 个会话正在生成，1 个会话有后台任务在跑',
+    );
+  });
+
+  it('--force / -f 跳过会话检查，照常重载', async () => {
+    const busy = [{ sessionId: 'session-a', running: true, liveJobs: 0 }];
+    for (const raw of ['reload --force', 'reload -f']) {
+      const h = harness({ busy });
+      const result = await h.command.handler(makeCtx(raw, h.bot));
+
+      expect(h.order).toEqual(['reload-announce', 'ack', 'reload-run']);
+      expect(h.busySessions).not.toHaveBeenCalled();
+      expect(result).toEqual({ kind: 'noop' });
+    }
+  });
 });
 
 describe('/plugins 用法', () => {
@@ -398,7 +448,7 @@ describe('/plugins 用法', () => {
 
   it('用法页列出 check，只在有 hmr 时列 reload', () => {
     expect(harness().command.usage).toContain('/plugins check');
-    expect(harness().command.usage).toContain('/plugins reload');
+    expect(harness().command.usage).toContain('/plugins reload [--force]');
     expect(harness({ reloadAvailable: false }).command.usage).not.toContain('/plugins reload');
   });
 });

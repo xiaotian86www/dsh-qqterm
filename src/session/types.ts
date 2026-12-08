@@ -439,6 +439,15 @@ export interface StopAllActivityOutcome {
   jobs: number;
 }
 
+/** 仍在跑的已获取会话（重载前闸门用） */
+export interface BusySession {
+  sessionId: string;
+  /** agent 是否正在生成 */
+  running: boolean;
+  /** 名下仍在跑（running / stopping）的后台任务数 */
+  liveJobs: number;
+}
+
 /** 切换会话结果 */
 export interface SwitchSessionOutcome {
   ok: boolean;

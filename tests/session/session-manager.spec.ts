@@ -1335,6 +1335,42 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     expect(manager.stopAllActivity()).toEqual({ cancelled: [], jobs: 0 });
     expect(jobs.list).not.toHaveBeenCalled();
   });
+
+  it('busySessions：列出正在生成和有后台任务的会话，空闲会话不列', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const jobs = {
+      list: vi.fn((sessionId: string) => (sessionId === 'session-other'
+        ? [{ id: 'job-b', owner: 'session-other', status: 'running' }]
+        : [])),
+    };
+    const otherAgent = fakeAgent('session-other');
+    const idleAgent = fakeAgent('session-idle');
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    registry.get = vi.fn((id: string) => {
+      if (id === 'session-other') return otherAgent;
+      if (id === 'session-idle') return idleAgent;
+      return undefined;
+    });
+    const manager = createManagerWithCtx(registry, stopCtx(jobs));
+    const current = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    current.agent.status = 'running';
+    expect((await manager.switchSession('c2c', PEER, 'session-other', PEER, REPLY, { openOnly: true })).ok).toBe(true);
+    expect((await manager.switchSession('c2c', PEER, 'session-idle', PEER, REPLY, { openOnly: true })).ok).toBe(true);
+
+    expect(manager.busySessions()).toEqual([
+      { sessionId: current.sessionId, running: true, liveJobs: 0 },
+      { sessionId: 'session-other', running: false, liveJobs: 1 },
+    ]);
+  });
+
+  it('busySessions：没有已获取会话时为空，不去查宿主', () => {
+    const jobs = { list: vi.fn() };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, stopCtx(jobs));
+
+    expect(manager.busySessions()).toEqual([]);
+    expect(jobs.list).not.toHaveBeenCalled();
+  });
 });
 
 describe('getTurnProgress — 生成中的现场', () => {

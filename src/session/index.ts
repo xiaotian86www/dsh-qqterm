@@ -26,6 +26,7 @@ export type {
   PermissionPresetEntry,
   PermissionSwitchOutcome,
   SessionRecord,
+  BusySession,
   SessionStatus,
   SessionContextUsage,
   SessionTurnProgress,
