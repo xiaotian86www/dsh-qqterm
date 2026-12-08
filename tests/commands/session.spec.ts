@@ -40,6 +40,7 @@ function makeManager() {
     teamsAvailable: vi.fn(() => true),
     armWorktree: vi.fn(),
     armTeam: vi.fn(),
+    worktreeUnavailableText: vi.fn(() => undefined as string | undefined),
     resolveWorkspace: vi.fn(() => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false })),
     changeChatWorkspace: vi.fn(async () => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false })),
     // 默认没有当前会话：既有用例不该被确认门禁挡住
@@ -503,7 +504,7 @@ describe('/new <提示词>', () => {
   it('--worktree 与提示词同时给：建树回执就是首行', async () => {
     const manager = {
       ...makeManager(),
-      promptNewSession: vi.fn(async () => ({ sessionId: 's2', worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' }, })),
+      promptNewSession: vi.fn(async () => ({ sessionId: 's2', worktreeReceipt: { baseCommit: '6b1f02c0ffee', parent: 'main' }, })),
     };
 
     const text = await run(manager, '--worktree 查一下为什么启动慢');
@@ -512,12 +513,38 @@ describe('/new <提示词>', () => {
     expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${foregroundLinks('s2')}`);
   });
 
+  it('--worktree 在非 Git 目录：动会话之前回绝，不留下意图', async () => {
+    const manager = {
+      ...makeManager(),
+      worktreeUnavailableText: vi.fn(() => '❌ 没能建工作树: 目录不是 Git 仓库'),
+    };
+
+    const text = await run(manager, '--worktree 查一下');
+
+    expect(text).toBe('❌ 没能建工作树: 目录不是 Git 仓库');
+    expect(manager.remove).not.toHaveBeenCalled();
+    expect(manager.armWorktree).not.toHaveBeenCalled();
+    expect(manager.promptNewSession).not.toHaveBeenCalled();
+  });
+
+  it('--background --worktree 在非 Git 目录：不启动后台会话', async () => {
+    const manager = {
+      ...makeManager(),
+      worktreeUnavailableText: vi.fn(() => '❌ 没能建工作树: 目录不是 Git 仓库'),
+    };
+
+    const text = await run(manager, '-b -w 修一下');
+
+    expect(text).toBe('❌ 没能建工作树: 目录不是 Git 仓库');
+    expect(manager.startBackgroundSession).not.toHaveBeenCalled();
+  });
+
   it('--dir 与 --worktree 同给：工作区融进同一句，不再单说路径', async () => {
     const manager = {
       ...makeManager(),
       promptNewSession: vi.fn(async () => ({
         sessionId: 's2',
-        worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' },
+        worktreeReceipt: { baseCommit: '6b1f02c0ffee', parent: 'main' },
       })),
     };
 
@@ -531,7 +558,7 @@ describe('/new <提示词>', () => {
       ...makeManager(),
       promptNewSession: vi.fn(async () => ({
         sessionId: 's2',
-        worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' },
+        worktreeReceipt: { baseCommit: '6b1f02c0ffee', parent: 'main' },
         teamError: 'flush failed',
       })),
     };
@@ -782,7 +809,7 @@ describe('/new --background', () => {
       ...makeManager(),
       startBackgroundSession: vi.fn(async () => ({
         sessionId: 'session-abcdef123',
-        worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' },
+        worktreeReceipt: { baseCommit: '6b1f02c0ffee', parent: 'main' },
       })),
     };
 
@@ -799,7 +826,7 @@ describe('/new --background', () => {
       ...makeManager(),
       startBackgroundSession: vi.fn(async () => ({
         sessionId: 'session-abcdef123',
-        worktreeReceipt: { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' },
+        worktreeReceipt: { baseCommit: '6b1f02c0ffee', parent: 'main' },
       })),
     };
 

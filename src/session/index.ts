@@ -5,7 +5,7 @@
  */
 export { SessionManager } from './session-manager.ts';
 export { WorktreeError, worktreeErrorText, worktreeReceipt, sessionOpenedHead } from './worktree.ts';
-export type { WorktreeReceiptFacts, WorktreeSkipReason } from './worktree.ts';
+export type { WorktreeReceiptFacts } from './worktree.ts';
 export type {
   AgentSetup,
   AgentOptionsLike,

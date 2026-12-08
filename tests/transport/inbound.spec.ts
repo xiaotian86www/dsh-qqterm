@@ -251,7 +251,7 @@ describe('handleInbound：工作树', () => {
 
   it('新会话建了树：回执只发一次，之后不再重复', async () => {
     const { record } = makeRecord('session-a');
-    record.worktreeReceipt = { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' };
+    record.worktreeReceipt = { baseCommit: '6b1f02c0ffee', parent: 'main' };
     const manager = managerOf([record]);
     const first = makeCtx('一');
 

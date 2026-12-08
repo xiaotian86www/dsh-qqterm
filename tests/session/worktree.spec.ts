@@ -11,6 +11,8 @@ import { join } from 'node:path';
 import {
   mainRepositoryRoot,
   shortCommit,
+  WorktreeError,
+  worktreeErrorText,
   worktreeFailureText,
   worktreeReceipt,
   worktreeSourceRoot,
@@ -154,10 +156,10 @@ describe('worktreeFailureText', () => {
 });
 
 describe('回执文案', () => {
-  const tree = { kind: 'tree', baseCommit: '6b1f02c0ffee', parent: 'main' } as const;
+  const tree = { baseCommit: '6b1f02c0ffee', parent: 'main' } as const;
 
   it('没有父分支：说从基点拉出，不报树分支名和路径', () => {
-    expect(worktreeReceipt({ kind: 'tree', baseCommit: '6b1f02c0ffee' })).toBe(
+    expect(worktreeReceipt({ baseCommit: '6b1f02c0ffee' })).toBe(
       '✅ 已开启新会话（从基点 `6b1f02c` 拉出新工作树）',
     );
   });
@@ -178,9 +180,9 @@ describe('回执文案', () => {
     );
   });
 
-  it('没开成树：就地开启，后台改句子，团队模式不出现', () => {
-    expect(worktreeReceipt({ kind: 'skip', reason: 'not-repo' }, { background: true })).toBe(
-      '⚠️ 当前目录不是 Git 仓库，本次就地开启后台会话',
+  it('非 Git 目录按建树失败说，不就地开', () => {
+    expect(worktreeErrorText(new WorktreeError('create', '目录不是 Git 仓库'))).toBe(
+      '❌ 没能建工作树: 目录不是 Git 仓库',
     );
   });
 

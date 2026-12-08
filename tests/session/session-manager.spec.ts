@@ -16,7 +16,7 @@ import type { CommandDeps } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
 import type { DshAgent, DshAgentHandle, DshAgentRegistry, SessionEventLike } from '../../src/session/types.ts';
-import { WorktreeError } from '../../src/session/worktree.ts';
+import { WorktreeError, worktreeErrorText } from '../../src/session/worktree.ts';
 
 const env = vi.hoisted(() => ({ home: '' }));
 
@@ -1527,7 +1527,6 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect((await manager.chatWorkspaceInfo('c2c', PEER))?.branch).toBe('main');
     expect((await manager.currentWorkspaceInfo('c2c', PEER))?.path).toBe(tree.path);
     expect(record.worktreeReceipt).toEqual({
-      kind: 'tree',
       baseCommit: tree.baseCommit,
       parent: 'main',
     });
@@ -1690,7 +1689,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(new PrefsStore().getDirectory(KEY)).toBe(repo);
   });
 
-  it('目录不是 Git 仓库：就地开会话', async () => {
+  it('目录不是 Git 仓库：不创建会话，按建树失败报原因', async () => {
     const plain = join(env.home, 'plain');
     mkdirSync(plain, { recursive: true });
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
@@ -1699,11 +1698,17 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     await manager.changeChatWorkspace('c2c', PEER, plain);
     manager.armWorktree();
 
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const failed = await manager.getOrCreate('c2c', PEER, PEER, REPLY)
+      .then(() => undefined, (err: unknown) => err);
 
+    expect(failed).toBeInstanceOf(WorktreeError);
+    expect((failed as WorktreeError).kind).toBe('create');
+    expect(worktreeErrorText(failed as WorktreeError)).toBe('❌ 没能建工作树: 目录不是 Git 仓库');
     expect(create).not.toHaveBeenCalled();
+    expect(registry.create).not.toHaveBeenCalled();
+    expect(manager.size).toBe(0);
+    expect(persistedId()).toBeUndefined();
     expect(manager.chatDirectory()).toBe(plain);
-    expect(record.worktreeReceipt).toEqual({ kind: 'skip', reason: 'not-repo' });
   });
 
   it('没要求开树就不建：/new 的意图被 remove 清掉', async () => {

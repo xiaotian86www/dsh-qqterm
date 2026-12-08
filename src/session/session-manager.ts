@@ -24,8 +24,10 @@ import { mintSessionId } from './session-id.ts';
 import { createQQUserMessage } from './user-message.ts';
 import {
   mainRepositoryRoot,
+  WORKTREE_NOT_REPO_REASON,
   WORKTREE_TIMEOUT_MS,
   WorktreeError,
+  worktreeErrorText,
   worktreeFailureText,
   worktreeSourceRoot,
   type WorktreeReceiptFacts,
@@ -415,6 +417,18 @@ export class SessionManager {
    */
   worktreesAvailable(): boolean {
     return this.host.worktrees() !== undefined;
+  }
+
+  /**
+   * `/new --worktree` 的预检：目录不在任何 Git 仓库里时，返回建树失败的文案。
+   *
+   * 判定与建会话同一处（`mainRepositoryRoot`），只是把拒绝提前到命令上：这样
+   * `-w` 的意图不会被留下，下一条消息不必再撞一次。
+   */
+  worktreeUnavailableText(directory: string): string | undefined {
+    if (!this.worktreesAvailable()) return undefined;
+    if (mainRepositoryRoot(directory) !== undefined) return undefined;
+    return worktreeErrorText(new WorktreeError('create', WORKTREE_NOT_REPO_REASON));
   }
 
   /**
@@ -1619,7 +1633,6 @@ export class SessionManager {
     let handle: DshAgentHandle | undefined;
     let agentPreset: string | undefined;
     let worktree: SpawnedWorktree | undefined;
-    let worktreeSkipped: 'not-repo' | undefined;
     let teamError: string | undefined;
 
     const live = this.agents.get(sessionId);
@@ -1671,7 +1684,6 @@ export class SessionManager {
         handle = created.handle;
         directory = created.directory;
         worktree = created.worktree;
-        worktreeSkipped = created.worktreeSkipped;
         // 团队模式要赶在首条消息之前落进会话日志；失败只带回原因，不回滚会话
         if (this.pendingTeam) teamError = await this.enableTeam(agent, key);
         // 无会话时按下的 auto 同样赶在首条消息之前落到这个会话上；只用一次，
@@ -1698,12 +1710,9 @@ export class SessionManager {
 
     if (worktree !== undefined) {
       record.worktreeReceipt = {
-        kind: 'tree',
         baseCommit: worktree.tree.baseCommit,
         ...(worktree.parent === undefined ? {} : { parent: worktree.parent }),
       };
-    } else if (worktreeSkipped !== undefined) {
-      record.worktreeReceipt = { kind: 'skip', reason: worktreeSkipped };
     }
     if (teamError !== undefined) record.teamError = teamError;
 
@@ -1728,8 +1737,8 @@ export class SessionManager {
   /**
    * 新会话要不要开在工作树里：要就返回建树的基点（主仓库根）。
    *
-   * 只有 `/new --worktree` 显式要求才建。两处不建：部署没有 worktrees 服务、当前
-   * 目录不是主仓库——后一种由调用方就地开会话并说明原因，服务缺失不提（部署差异）。
+   * 只有 `/new --worktree` 显式要求才建。部署没有 worktrees 服务时不建、也不提；
+   * 目录不是任何 Git 仓库时同样不建，由 spawnSession 按建树失败报原因。
    * 会话只读不在预检里拦：照常交给宿主的 create，被拒就整个会话不建、只回报原因。
    */
   private worktreeBase(directory: string, wanted: boolean): string | undefined {
@@ -1760,9 +1769,12 @@ export class SessionManager {
     handle: DshAgentHandle;
     directory: string;
     worktree?: SpawnedWorktree;
-    worktreeSkipped?: 'not-repo';
   }> {
     const base = this.worktreeBase(directory, wanted);
+    // 要求开树却不在任何 Git 仓库里：树建不出来，会话也不建——结果与建树失败一致
+    if (wanted && base === undefined && this.host.worktrees() !== undefined) {
+      throw new WorktreeError('create', WORKTREE_NOT_REPO_REASON);
+    }
     // 基点按 chatDir 的 HEAD 算：宿主默认取 repository root 的 HEAD，在树里再开会话
     // 会从主检出而不是当前分支拉出。读不到 HEAD 就不建会话——不降级到主检出。
     const plan = base === undefined
@@ -1781,10 +1793,7 @@ export class SessionManager {
 
     const worktrees = this.host.worktrees();
     if (plan === undefined || worktrees === undefined) {
-      // 明确要求过却没开成：意图用完即弃，并把原因带回回执
-      if (!wanted) return { agent: created.agent, handle: created, directory };
-      if (worktrees === undefined) return { agent: created.agent, handle: created, directory };
-      return { agent: created.agent, handle: created, directory, worktreeSkipped: 'not-repo' };
+      return { agent: created.agent, handle: created, directory };
     }
 
     try {
@@ -2366,13 +2375,10 @@ export class SessionManager {
 
     const receipt: WorktreeReceiptFacts | undefined = created.worktree !== undefined
       ? {
-          kind: 'tree',
           baseCommit: created.worktree.tree.baseCommit,
           ...(created.worktree.parent === undefined ? {} : { parent: created.worktree.parent }),
         }
-      : created.worktreeSkipped === undefined
-        ? undefined
-        : { kind: 'skip', reason: created.worktreeSkipped };
+      : undefined;
     return {
       sessionId,
       ...(receipt === undefined ? {} : { worktreeReceipt: receipt }),
