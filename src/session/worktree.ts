@@ -62,8 +62,8 @@ export function worktreeFailureText(err: unknown): string {
   return text.length > FAILURE_LIMIT ? `${text.slice(0, FAILURE_LIMIT)}…` : text;
 }
 
-/** 明确要求开树却没能开成的原因（会话照常就地开了，不是失败） */
-export type WorktreeSkipReason = 'not-repo';
+/** 明确要求建树、目录却不在任何 Git 仓库里：树建不出来，会话也不创建 */
+export const WORKTREE_NOT_REPO_REASON = '目录不是 Git 仓库';
 
 /**
  * 建树事实：回执从它拼句，命令层与入站路径共用。
@@ -71,9 +71,7 @@ export type WorktreeSkipReason = 'not-repo';
  * 会话落在哪个工作区、是不是后台会话不算事实：同一棵树落在前台还是后台，
  * 取决于用户怎么要的，由调用方补进 options。
  */
-export type WorktreeReceiptFacts =
-  | { kind: 'tree'; baseCommit: string; parent?: string }
-  | { kind: 'skip'; reason: WorktreeSkipReason };
+export type WorktreeReceiptFacts = { baseCommit: string; parent?: string };
 
 /**
  * 会话开启回执的首行：带工作区时并进首行，后台只写「后台会话」，短 id 留给
@@ -100,10 +98,6 @@ export function worktreeReceipt(
   options: { workspace?: string; background?: boolean } = {},
 ): string {
   const background = options.background === true;
-  if (facts.kind === 'skip') {
-    const mode = background ? '后台会话' : '会话';
-    return `⚠️ 当前目录不是 Git 仓库，本次就地开启${mode}`;
-  }
   const head = sessionOpenedHead(options.workspace, background);
   if (facts.parent === undefined) {
     return `${head}（从基点 \`${shortCommit(facts.baseCommit)}\` 拉出新工作树）`;

@@ -299,7 +299,7 @@ export interface SessionRecord {
   /**
    * 待发送的建树回执（只发一次）。
    *
-   * 建出树后交代会话落在哪个工作区、从哪拉出；没开成时说明就地开启的原因。
+   * 建出树后交代会话落在哪个工作区、从哪拉出。
    * 入站发完即清，后续消息不重复。
    */
   worktreeReceipt?: WorktreeReceiptFacts;
