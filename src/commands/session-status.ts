@@ -192,7 +192,13 @@ async function renderStatus(
     lines.push('', links.join(' · '));
   } else {
     // 看的是别的会话：给回它、重看状态、切过去与停它的入口；空闲会话只留前三个
-    lines.push('', sessionLinkRow(sessionId, false, activity !== 'idle', true));
+    lines.push('', sessionLinkRow(
+      sessionId,
+      false,
+      activity !== 'idle',
+      true,
+      manager.sessionReferencesAvailable(),
+    ));
   }
 
   return lines.join('\n');

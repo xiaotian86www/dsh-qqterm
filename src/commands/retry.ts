@@ -23,7 +23,7 @@ export function retryCommand({ manager, config }: CommandDeps): SlashCommand {
     description: '重发上一条消息',
     handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);
-      const outcome = manager.retryLastPrompt(scope, peerId);
+      const outcome = await manager.retryLastPrompt(scope, peerId);
       if (outcome.ok) {
         if (outcome.placement === 'started') return '✅ 已重发上一条消息';
         const record = manager.findBySessionId(outcome.sessionId);

@@ -1836,7 +1836,7 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
     record.agent.steer = vi.fn();
 
-    const submitted = manager.submitPrompt(record, '  继续  ');
+    const submitted = await manager.submitPrompt(record, '  继续  ');
 
     expect(submitted.placement).toBe('started');
     expect(record.lastPrompt).toBe('继续');
@@ -1851,7 +1851,7 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     ])));
     const record = await runningRecord(manager);
 
-    const submitted = manager.submitPrompt(record, '继续');
+    const submitted = await manager.submitPrompt(record, '继续');
 
     expect(submitted.placement).toBe('queued');
     expect(record.agent.followup).toHaveBeenCalledTimes(1);
@@ -1865,7 +1865,7 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     ])));
     const record = await runningRecord(manager);
 
-    const submitted = manager.submitPrompt(record, '继续');
+    const submitted = await manager.submitPrompt(record, '继续');
 
     expect(submitted.placement).toBe('steered');
     expect(record.agent.steer).toHaveBeenCalledTimes(1);
@@ -1876,13 +1876,13 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const { registry: missingRegistry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const missing = createManagerWithCtx(missingRegistry, placementCtx());
     const missingRecord = await runningRecord(missing);
-    expect(missing.submitPrompt(missingRecord, '继续').placement).toBe('queued');
+    expect((await missing.submitPrompt(missingRecord, '继续')).placement).toBe('queued');
     expect(missingRecord.agent.followup).toHaveBeenCalledTimes(1);
 
     const { registry: brokenRegistry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const broken = createManagerWithCtx(brokenRegistry, placementCtx(() => { throw new Error('EIO'); }));
     const brokenRecord = await runningRecord(broken);
-    expect(broken.submitPrompt(brokenRecord, '继续').placement).toBe('queued');
+    expect((await broken.submitPrompt(brokenRecord, '继续')).placement).toBe('queued');
     expect(brokenRecord.agent.steer).not.toHaveBeenCalled();
   });
 
@@ -1893,8 +1893,74 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     ])));
     const record = await runningRecord(manager);
 
-    expect(manager.submitPrompt(record, '继续').placement).toBe('queued');
+    expect((await manager.submitPrompt(record, '继续')).placement).toBe('queued');
     expect(record.agent.steer).not.toHaveBeenCalled();
+  });
+});
+
+describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
+  const SID = 'session-abcdef12-3456-7890-abcd-ef1234567890';
+  const MENTION = '@[目标](dsh-session:eyJpZCI6IngifQ)';
+
+  /** 在默认替身之上挂一个跨会话引用服务（其余服务照旧现查） */
+  function referenceCtx(candidates: unknown): Context {
+    const base = absentCtx() as unknown as Record<string, unknown>;
+    const original = base.get as (name: string) => unknown;
+    base.get = (name: string) => (name === 'sessionReferenceResolver'
+      ? { remoteExportCandidates: async () => candidates }
+      : original(name));
+    return base as unknown as Context;
+  }
+
+  it('解析得到就换成 mention，落点不变', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, referenceCtx([{ sessionId: SID, mention: MENTION }]));
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    const submitted = await manager.submitPrompt(record, '看看 @session:#abcdef12 这个会话');
+
+    expect(submitted.placement).toBe('started');
+    expect(record.lastPrompt).toBe(`看看 ${MENTION} 这个会话`);
+    expect(record.agent.followup).toHaveBeenCalledTimes(1);
+  });
+
+  it('解析不到就按原文发出去', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, referenceCtx([]));
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    await manager.submitPrompt(record, '问 @session:#deadbeef 一下');
+
+    expect(record.lastPrompt).toBe('问 @session:#deadbeef 一下');
+    expect(record.agent.followup).toHaveBeenCalledTimes(1);
+  });
+
+  it('服务缺失：不翻译也不报错', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, absentCtx());
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    await manager.submitPrompt(record, '问 @session:#abcdef12 一下');
+
+    expect(record.lastPrompt).toBe('问 @session:#abcdef12 一下');
+    expect(manager.sessionReferencesAvailable()).toBe(false);
+  });
+
+  it('候选查询抛错：按原文发，只记日志', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const base = absentCtx() as unknown as Record<string, unknown>;
+    const original = base.get as (name: string) => unknown;
+    base.get = (name: string) => (name === 'sessionReferenceResolver'
+      ? { remoteExportCandidates: async () => { throw new Error('EIO'); } }
+      : original(name));
+    const logger = createLogger();
+    const manager = createManagerWithCtx(registry, base as unknown as Context, logger);
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    await manager.submitPrompt(record, '问 @session:#abcdef12 一下');
+
+    expect(record.lastPrompt).toBe('问 @session:#abcdef12 一下');
+    expect(allLogText(logger)).toContain('会话引用翻译失败');
   });
 });
 

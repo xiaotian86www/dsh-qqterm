@@ -40,6 +40,10 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `/stop` also stops background jobs: `/stop`, `/stop <id>`, and `/stop all` now close the matching sessions' background jobs in addition to aborting generation, and the receipt counts what the host actually accepted; with no `jobs` service only generation stops.
 
+- `@session:#short-id`: write another session's short id in a message and it is swapped for the host's cross-session reference, with the host attaching a read-only snapshot of that session for the model; an unresolvable id or a deployment without the service leaves the text untouched and sends it as-is. More than 3 references or an unreadable target are rejected by the host, which fails the turn and still offers the retry card.
+
+- "引用" (reference) shortcut: `/sessions` rows, the footer of messages from other sessions, `/to` receipts, and `/status <id>` gain a "引用" link when the deployment has the cross-session reference service; tapping it fills in `@session:#short-id `.
+
 ### Changed
 
 - `/sessions` is now a single all-sessions list grouped by the host's accounting, 10 per page; the current session is marked with `✅` in its row, and when that row is on another page the title is followed by `**当前**: #short-id`. The held-sessions view, the `/sessions all` alias, the archive picker, and the trailing `📌` marker are gone; `/sessions archive` now requires a target. A legacy `held` key in `model-prefs.json` is ignored and dropped on the next write.

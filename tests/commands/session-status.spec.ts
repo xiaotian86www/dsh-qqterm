@@ -66,6 +66,7 @@ function makeManager(options: StubOptions = {}) {
     : undefined;
 
   return {
+    sessionReferencesAvailable: vi.fn(() => false),
     getStatus: vi.fn(() => ({
       active,
       sessionId: active ? SESSION_ID : undefined,

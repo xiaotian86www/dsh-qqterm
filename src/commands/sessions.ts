@@ -41,7 +41,12 @@ import { ArgError, parseArgs, quoteArg } from './args.ts';
 import type { CommandArgs } from './args.ts';
 import { getScopePeer, formatRelativeTime, sendMarkdownChunked, shortSessionId } from '../shared/index.ts';
 import { cleanInline, clip, commandLink, commandLinkRaw } from '../shared/inline.ts';
-import { sessionReplyLink, sessionResumeLink, sessionStatusLink } from '../transport/session-source.ts';
+import {
+  sessionReferenceLink,
+  sessionReplyLink,
+  sessionResumeLink,
+  sessionStatusLink,
+} from '../transport/session-source.ts';
 import type { ArchiveSessionOutcome, WorkspaceGroup, WorkspaceSession } from '../session/index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { pageCount, pageLinks, pageOutOfRange, pageSlice } from '../shared/paging.ts';
@@ -361,10 +366,12 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
  * 只有未归档、当页可见的会话才走到这里：列表滤掉了已归档的行（它们在 `/sessions archived`
  * 里各有「取消归档」入口，已归档的也拉不出来）。与行首的整行切换入口同处一行，用 ` · ` 分隔。
  */
-function quickLinks(entry: WorkspaceSession, archivable: boolean): string {
+function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable: boolean): string {
   const links: string[] = [];
   if (!entry.current) {
     links.push(sessionReplyLink(entry.id));
+    // 引用只在部署有跨会话引用时给：没有该服务时 mention 只是普通文本
+    if (referenceable) links.push(sessionReferenceLink(entry.id));
   }
   links.push(commandLink(`/pull ${displayId(entry.id)}`, '回放'));
   // 活跃行给状态入口：当前会话也能用无参 /status，但行里有链接更好认
@@ -474,7 +481,7 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
             await manager.fillSessionTitles(rows.map((row) => row.entry));
             // 工作树同样只为当页的行读：冷会话要扫一次日志，翻页后再补下一页
             await manager.fillSessionWorktrees(rows.map((row) => row.entry));
-            return renderGroups(ordered, page, archivable);
+            return renderGroups(ordered, page, archivable, manager.sessionReferencesAvailable());
           }
 
           case 'workspaces':
@@ -779,7 +786,12 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
  * @param page 页码（1 起）
  * @param archivable 部署里有没有 registry（决定页脚是否给已归档入口）
  */
-function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = true): string {
+function renderGroups(
+  groups: readonly WorkspaceGroup[],
+  page = 1,
+  archivable = true,
+  referenceable = false,
+): string {
   // 只列有未归档会话的工作区：空工作区、整组已归档的工作区都不在这里占位，
   // 否则标题下没有一行会话（全部工作区看 workspaces，归档看 archived）
   const displayable = groups.filter((group) => group.sessions.some((entry) => !entry.archived));
@@ -828,7 +840,11 @@ function renderGroups(groups: readonly WorkspaceGroup[], page = 1, archivable = 
       lines.push(...workspaceHeader(group.title, group.path, group.missing, true), '');
       lastGroupId = group.id;
     }
-    lines.push(renderLine(entry, renderRow(entry, { showCurrent: true }), quickLinks(entry, archivable)));
+    lines.push(renderLine(
+      entry,
+      renderRow(entry, { showCurrent: true }),
+      quickLinks(entry, archivable, referenceable),
+    ));
   }
 
   const nav = pageLinks(page, pages, (next) => `/sessions ${next}`);
