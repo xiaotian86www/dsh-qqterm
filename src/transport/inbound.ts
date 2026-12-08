@@ -120,7 +120,7 @@ export async function handleInbound(
   // 消息 id 与落点。这里绝不能 await whenIdle()：concurrencyGuard 以 QQ 用户为键，
   // 处理函数挂到本轮结束会把同一个人的所有消息串成一条队列——正在生成的会话会挡住
   // 另一个空闲会话（多会话下表现为「消息发给空闲会话，却在排队」）。
-  const submitted = manager.submitPrompt(record, agentBody);
+  const submitted = await manager.submitPrompt(record, agentBody);
   logger.info(`→ prompt sent: key=${scope}:${peerId} placement=${submitted.placement}`);
 
   // 排队 / 插话的回执是提示，不挡返回：发不出去只记日志，消息已经交给宿主

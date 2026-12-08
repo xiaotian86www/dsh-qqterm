@@ -66,6 +66,17 @@ export function sessionReplyLink(sessionId: string, label = '回复'): string {
   return commandLink(`/to #${shortSessionId(sessionId)} -- `, label);
 }
 
+/**
+ * 引用链接：把 `@session:#短id ` 填进输入框，把这段会话的内容带进下一条 prompt。
+ *
+ * 走宿主自带的跨会话引用：消息发出去后由宿主在 pre-step 里换成
+ * `## Referenced sessions` 快照。前提是部署有这个可选服务（调用方先问），
+ * 缺失时链接不出现，也不退化成别的用法。
+ */
+export function sessionReferenceLink(sessionId: string, label = '引用'): string {
+  return commandLink(`@session:#${shortSessionId(sessionId)} `, label);
+}
+
 /** 切换链接：把这个会话切回当前（后续消息发给它）；`show` 同样只写动作 */
 export function sessionResumeLink(sessionId: string, label = '切换'): string {
   return commandLink(`/sessions resume #${shortSessionId(sessionId)}`, label);
@@ -154,14 +165,16 @@ export function unqueuedPromptReceipt(
     : `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}`;
 }
 
-/** 尾部链接行（正文下方独占一行）：回复 + 状态 + 切换 [+ 停止] [+ 归档] */
+/** 尾部链接行（正文下方独占一行）：回复 + [引用] + 状态 + 切换 [+ 停止] [+ 归档] */
 export function sessionLinkRow(
   sessionId: string,
   archivable = false,
   stoppable = false,
   inspectable = false,
+  referenceable = false,
 ): string {
   const links = [sessionReplyLink(sessionId)];
+  if (referenceable) links.push(sessionReferenceLink(sessionId));
   if (inspectable) links.push(sessionStatusLink(sessionId));
   links.push(sessionResumeLink(sessionId));
   if (stoppable) links.push(sessionStopLink(sessionId));
@@ -236,10 +249,11 @@ export function decorateSessionMessage(
   title?: string,
   archivable = false,
   stoppable = false,
+  referenceable = false,
 ): string {
   const body = text.trim();
   if (body === '') return '';
   // 非当前会话的正文都带状态入口：收到后台会话的输出后，可顺手看它的进度与上下文
-  return `${sessionSourceHeader(sessionId, title)}\n\n${body}\n\n${sessionLinkRow(sessionId, archivable, stoppable, true)}`;
+  return `${sessionSourceHeader(sessionId, title)}\n\n${body}\n\n${sessionLinkRow(sessionId, archivable, stoppable, true, referenceable)}`;
 }
 

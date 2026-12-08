@@ -68,6 +68,8 @@ function makeManager(over: ManagerStub = {}) {
     unarchiveSession: vi.fn(async () => ({ ok: true })),
     // 默认有 workspaceRegistry；没有的部署由用例显式传 false
     workspaceRegistryAvailable: vi.fn(() => true),
+    // 默认没有跨会话引用：给了服务才该出现「引用」入口
+    sessionReferencesAvailable: vi.fn(() => false),
     // 默认没有工作树；归档回执据此决定要不要交代清理策略
     hasWorktree: vi.fn(() => false),
     ...over,

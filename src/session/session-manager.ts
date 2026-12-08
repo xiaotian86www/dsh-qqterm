@@ -43,6 +43,12 @@ import { basename, isAbsolute, resolve } from 'node:path';
 import { resolveAgentCwd } from '../shared/dirs.ts';
 import { optionalService } from '../shared/index.ts';
 import { sessionTitleOf } from '../transport/session-source.ts';
+import {
+  applySessionMentions,
+  collectSessionRefIds,
+  sessionMentionMap,
+  type SessionReferenceResolverLike,
+} from '../transport/session-mentions.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
 import type { QQTermConfig } from '../config.ts';
 import { ModelResolver } from '../model/model-resolver.ts';
@@ -2066,8 +2072,9 @@ export class SessionManager {
    * （下一步消费），其余一律 `followup`（排队到本轮之后）。空闲永远 followup。
    * 设置读不到时按 queue——`followup` 就是宿主的排队原语，插件不另存默认值。
    */
-  public submitPrompt(record: SessionRecord, text: string): PromptSubmission {
-    const body = text.trim();
+  public async submitPrompt(record: SessionRecord, text: string): Promise<PromptSubmission> {
+    // 手打的 `@session:#短id` 先换成宿主认的 mention；翻不动就按原文发
+    const body = await this.translateSessionMentions(record, text.trim());
     // 原文留档：轮次失败后「重发」要用（宿主没有重跑已结束一轮的 API）
     record.lastPrompt = body;
     const message = createQQUserMessage(body);
@@ -2095,6 +2102,30 @@ export class SessionManager {
   /** 部署是否有排队消息改写入口（sessionController.updateQueue） */
   public canMutateQueue(): boolean {
     return this.host.supportsQueueMutation();
+  }
+
+  /** 部署是否有跨会话引用（宿主 sessionReferenceResolver）：三处「引用」入口都先问它 */
+  public sessionReferencesAvailable(): boolean {
+    return optionalService<SessionReferenceResolverLike>(this.ctx, 'sessionReferenceResolver') !== undefined;
+  }
+
+  /**
+   * 把 prompt 里的 `@session:#短id` 换成宿主的引用 mention。
+   *
+   * 只翻译，不判定：解析不到就按原文发出去，绝不拦消息。候选表由宿主给，
+   * 自引用、上限、归档、预算都留给宿主判——插件再判一遍会与宿主分叉。
+   */
+  private async translateSessionMentions(record: SessionRecord, text: string): Promise<string> {
+    if (collectSessionRefIds(text).length === 0) return text;
+    const resolver = optionalService<SessionReferenceResolverLike>(this.ctx, 'sessionReferenceResolver');
+    if (resolver?.remoteExportCandidates === undefined) return text;
+    try {
+      const candidates = await resolver.remoteExportCandidates(record.agent, '', new AbortController().signal);
+      return applySessionMentions(text, sessionMentionMap(candidates ?? []));
+    } catch (err) {
+      this.logger.warn(`会话引用翻译失败: ${errorText(err)}`);
+      return text;
+    }
   }
 
   /** 把一条仍在排队的消息改成插话；不 cancel、不改当前指针 */
@@ -2189,7 +2220,7 @@ export class SessionManager {
 
     let submitted: PromptSubmission;
     try {
-      submitted = this.submitPrompt(record, body);
+      submitted = await this.submitPrompt(record, body);
     } catch (err) {
       const message = errorText(err);
       this.logger.warn(`/to prompt failed: sessionId=${sessionId} err=${message}`);
@@ -2206,14 +2237,14 @@ export class SessionManager {
    * 宿主没有「重跑已结束一轮」的 API：只能靠记住的原文再开一轮，历史里因此会
    * 多出一条相同的用户消息——这是换取「不重打原文就能再试一次」的既定代价。
    */
-  public retryLastPrompt(scope: ChatScope, peerId: string): RetryPromptOutcome {
+  public async retryLastPrompt(scope: ChatScope, peerId: string): Promise<RetryPromptOutcome> {
     const record = this.getSessionRecord(scope, peerId);
     if (!record) return { ok: false, reason: 'no-session' };
     const prompt = record.lastPrompt;
     if (prompt === undefined || prompt.trim() === '') return { ok: false, reason: 'no-prompt' };
     let submitted: PromptSubmission;
     try {
-      submitted = this.submitPrompt(record, prompt);
+      submitted = await this.submitPrompt(record, prompt);
     } catch (err) {
       const message = errorText(err);
       this.logger.warn(`/retry prompt failed: sessionId=${record.sessionId} err=${message}`);
@@ -2246,7 +2277,7 @@ export class SessionManager {
     // 会话已经建好：提示词发不出去只说这一句，不能让回执报「没能开启会话」
     let promptError: string | undefined;
     try {
-      this.submitPrompt(record, prompt);
+      await this.submitPrompt(record, prompt);
     } catch (err) {
       promptError = errorText(err);
       this.logger.warn(`prompt with /new failed: sessionId=${record.sessionId} err=${promptError}`);
@@ -2324,7 +2355,7 @@ export class SessionManager {
     // 会话已经建好：提示词发不出去只说这一句，回执照给短 id
     let promptError: string | undefined;
     try {
-      this.submitPrompt(record, input.prompt);
+      await this.submitPrompt(record, input.prompt);
     } catch (err) {
       promptError = errorText(err);
       this.logger.warn(`background prompt failed: sessionId=${sessionId} err=${promptError}`);

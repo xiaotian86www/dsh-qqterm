@@ -64,6 +64,7 @@ function makeManager(over: {
   current?: boolean;
   canMutateQueue?: boolean;
   awaiting?: boolean;
+  referenceable?: boolean;
 } = {}) {
   return {
     listWorkspaceGroups: vi.fn(async () => over.groups ?? groups()),
@@ -71,6 +72,7 @@ function makeManager(over: {
     hasLiveSession: vi.fn(() => over.live ?? true),
     findBySessionId: vi.fn(() => over.record),
     isCurrentSession: vi.fn(() => over.current ?? false),
+    sessionReferencesAvailable: vi.fn(() => over.referenceable ?? false),
     canMutateQueue: vi.fn(() => over.canMutateQueue ?? true),
     isAwaitingAnswer: vi.fn(() => over.awaiting ?? false),
     sendTo: vi.fn(async () => over.sendTo ?? { ok: true, kind: 'sent', sessionId: TARGET }),

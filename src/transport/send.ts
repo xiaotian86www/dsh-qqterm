@@ -31,6 +31,8 @@ export interface SessionView {
   isCurrent(sessionId: string): boolean;
   titleOf(sessionId: string): string | undefined;
   canArchive(): boolean;
+  /** 部署有跨会话引用（sessionReferenceResolver）时才给「引用」入口 */
+  canReference?(): boolean;
   /** 会话是否正在生成：给了才在尾部加「停止」入口，缺省视为空闲 */
   isRunning?(sessionId: string): boolean;
 }
@@ -119,6 +121,7 @@ export function createSender(options: CreateSenderOptions): Sender {
       sessions.titleOf(sessionId),
       sessions.canArchive(),
       sessions.isRunning?.(sessionId) ?? false,
+      sessions.canReference?.() ?? false,
     ));
 
   const text = async (target: ReplyTarget, body: string): Promise<void> => {

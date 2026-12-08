@@ -391,6 +391,7 @@ function sessionViewOf(manager: SessionManager): SessionView {
     sessionTitle?(sessionId: string): string | undefined;
     workspaceRegistryAvailable?(): boolean;
     isRunningSession?(sessionId: string): boolean;
+    sessionReferencesAvailable?(): boolean;
   };
   return {
     isCurrent: (sessionId) => manager.isCurrentSession(sessionId),
@@ -399,6 +400,8 @@ function sessionViewOf(manager: SessionManager): SessionView {
     canArchive: () => optional.workspaceRegistryAvailable?.() ?? false,
     // 停止入口只在会话确实在生成时给：空闲会话点了也没东西可停
     isRunning: (sessionId) => optional.isRunningSession?.(sessionId) ?? false,
+    // 引用入口只在部署有跨会话引用时给：没有该服务时 mention 只是普通文本
+    canReference: () => optional.sessionReferencesAvailable?.() ?? false,
   };
 }
 
