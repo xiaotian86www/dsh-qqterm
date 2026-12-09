@@ -42,7 +42,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `@session:#short-id`: write another session's short id in a message and it is swapped for the host's cross-session reference, with the host attaching a read-only snapshot of that session for the model; an unresolvable id or a deployment without the service leaves the text untouched and sends it as-is. More than 3 references or an unreadable target are rejected by the host, which fails the turn and still offers the retry card.
 
-- "引用" (reference) shortcut: `/sessions` rows, the footer of messages from other sessions, `/to` receipts, and `/status <id>` gain a "引用" link when the deployment has the cross-session reference service; tapping it fills in `@session:#short-id `.
+- "引用" (reference) shortcut: with the cross-session reference service available, every session is referenceable — `/sessions` rows (including the current one), the footer of messages from other sessions, `/to` receipts, `/status` receipts, and unarchive receipts gain a "引用" link; tapping it fills in `@session:#short-id `.
 
 ### Changed
 

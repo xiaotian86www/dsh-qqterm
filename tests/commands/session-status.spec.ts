@@ -38,6 +38,8 @@ interface StubOptions {
   team?: boolean;
   /** 会话还没建时的团队意图（默认没有） */
   pendingTeam?: boolean;
+  /** 有跨会话引用服务（默认没有：底部不出现引用入口） */
+  referenceable?: boolean;
   /** 思考强度视图：默认支持 high、未显式设置 */
   effort?: { options?: Array<{ id: string; name: string }>; current?: { id: string; name: string }; defaulted: boolean };
   /** 生效 preset（没有会话时是部署默认值） */
@@ -66,7 +68,7 @@ function makeManager(options: StubOptions = {}) {
     : undefined;
 
   return {
-    sessionReferencesAvailable: vi.fn(() => false),
+    sessionReferencesAvailable: vi.fn(() => options.referenceable ?? false),
     getStatus: vi.fn(() => ({
       active,
       sessionId: active ? SESSION_ID : undefined,
@@ -337,6 +339,12 @@ describe('/status（有会话）', () => {
     expect(text).not.toContain('/stop');
   });
 
+  it('有跨会话引用服务时当前会话也给引用入口，排在状态之前', async () => {
+    const text = await run(makeManager({ referenceable: true }));
+    expect(text).toContain('<qqbot-cmd-input text="@session:#9d2c4410 " show="引用"/>');
+    expect(text.indexOf('show="引用"')).toBeLessThan(text.indexOf('show="状态"'));
+  });
+
   it('生成中状态入口在停止入口之前', async () => {
     const text = await run(makeManager({ agentStatus: 'running' }));
     expect(text.indexOf('show="状态"')).toBeLessThan(text.indexOf('show="停止"'));
@@ -389,6 +397,11 @@ describe('/status <会话 id>', () => {
     expect(text).toContain('<qqbot-cmd-input text="/sessions resume #11112222" show="切换"/>');
     expect(text).toContain('<qqbot-cmd-input text="/stop #11112222" show="停止"/>');
     expect(text).not.toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
+  });
+
+  it('有引用服务时指定当前会话也给引用入口', async () => {
+    const text = await run(makeManager({ referenceable: true }), config, '#9d2c4410');
+    expect(text).toContain('<qqbot-cmd-input text="@session:#9d2c4410 " show="引用"/>');
   });
 
   it('目标是当前会话时只给状态与 /stop，不重复回复与切换', async () => {
