@@ -3,7 +3,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { ChatScope, ReplyTarget } from '../types.ts';
-import type { EffortOption } from '../model/types.ts';
+import type { EffortOption, ModelRoute } from '../model/types.ts';
 import type { WorktreeReceiptFacts } from './worktree.ts';
 
 export type { EffortOption } from '../model/types.ts';
@@ -104,10 +104,14 @@ export type HostCommandRun =
 export interface PresetSwitchOutcome {
   ok: boolean;
   /** unavailable = 部署里没有 agent-preset-registry，任何 preset 都切不了 */
-  reason?: 'unknown-preset' | 'broken' | 'failed' | 'unavailable';
+  reason?: 'unknown-preset' | 'broken' | 'failed' | 'unavailable' | 'session-immutable';
   presetId?: string;
-  /** true = 目标就是当前默认值，未写入 */
+  /** true = 当前和默认都已等于目标，未写入 */
   unchanged?: boolean;
+  /** true = 这一轮写了部署默认值 */
+  defaultChanged?: boolean;
+  /** 显式 --default 时写默认值失败的原因（当前值不回滚） */
+  defaultError?: string;
   message?: string;
 }
 
@@ -115,10 +119,16 @@ export interface PresetSwitchOutcome {
 export interface ModelSwitchOutcome {
   provider: string;
   model: string;
-  /** true = 目标就是当前模型，未写选择 */
+  /** true = 当前和默认都已等于目标，未写选择 */
   unchanged?: boolean;
   /** unknown-model = 宿主的模型目录里没有这个路由；failed = 宿主写选择抛错 */
   reason?: 'unknown-model' | 'failed';
+  /** true = 这一轮写了部署默认值 */
+  defaultChanged?: boolean;
+  /** 显式 --default 时写默认值失败的原因（当前值不回滚） */
+  defaultError?: string;
+  /** 换模型后原思考强度不被支持，已丢弃 */
+  effortReset?: boolean;
   message?: string;
 }
 
@@ -150,11 +160,15 @@ export interface EffortView {
 /** 思考强度切换结果 */
 export interface EffortSwitchOutcome {
   ok: boolean;
-  reason?: 'unsupported' | 'unknown-effort' | 'failed';
+  reason?: 'unsupported' | 'unknown-effort' | 'failed' | 'default-unsupported';
   /** 切换后生效的档位 id（恢复默认时为模型解析出的默认值） */
   effort?: string;
   /** true = 目标就是当前值，未改动会话 */
   unchanged?: boolean;
+  /** true = 这一轮写了部署默认值 */
+  defaultChanged?: boolean;
+  /** 显式 --default 时写默认值失败的原因（当前值不回滚） */
+  defaultError?: string;
   /** reason=unknown-effort 时的可选项 */
   options?: EffortOption[];
   message?: string;
@@ -255,15 +269,57 @@ export interface PermissionPresetEntry {
   description?: string;
 }
 
+/** 模型当前/默认两行视图 */
+export interface ModelSettingsView {
+  hasSession: boolean;
+  current: ModelRoute;
+  default: ModelRoute;
+}
+
+/** 思考强度当前/默认两行视图 */
+export interface EffortSettingsView {
+  hasSession: boolean;
+  options?: EffortOption[];
+  current?: EffortOption;
+  currentDefaulted: boolean;
+  default?: EffortOption;
+  defaultDefaulted: boolean;
+}
+
+/** preset 当前/默认两行视图 */
+export interface PresetSettingsView {
+  hasSession: boolean;
+  current?: string;
+  default?: string;
+}
+
+/** 权限预设当前/默认两行视图 */
+export interface PermissionSettingsView {
+  hasSession: boolean;
+  current?: string;
+  /** 无会话时已经按过 auto，下一条消息建的会话会用它 */
+  pendingAuto: boolean;
+  default?: string;
+}
+
+/** 当前/默认写入选项：writeDefault 对应命令上的 --default */
+export interface SettingWriteOptions {
+  writeDefault?: boolean;
+}
+
 /** 权限预设切换结果 */
 export interface PermissionSwitchOutcome {
   ok: boolean;
-  reason?: 'unknown-preset' | 'failed';
+  reason?: 'unknown-preset' | 'failed' | 'not-defaultable';
   preset?: string;
   /** true = 目标就是当前预设，未写会话 */
   unchanged?: boolean;
   /** true = 会话级预设（auto）：只作用于一个会话，不改部署默认 */
   sessionOnly?: boolean;
+  /** true = 这一轮写了部署默认值 */
+  defaultChanged?: boolean;
+  /** 显式 --default 时写默认值失败的原因（当前值不回滚） */
+  defaultError?: string;
   message?: string;
 }
 
@@ -305,6 +361,8 @@ export interface SessionRecord {
   worktreeReceipt?: WorktreeReceiptFacts;
   /** `/new --team` 建成会话但团队模式没开成的原因（回执用，读后即删） */
   teamError?: string;
+  /** 待定设置落到新会话时失败的原因（回执用，读后即删） */
+  settingWarning?: string;
 }
 
 /** 会话所在的工作树（/status 用；只有会话日志里有建树记录的会话才有） */

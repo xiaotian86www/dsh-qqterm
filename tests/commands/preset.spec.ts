@@ -1,7 +1,7 @@
 /**
- * /preset：列出可用 preset 并标注核心默认值；切换只改默认值
+ * /preset：查看当前与默认 preset；切换当前只在没有会话时可用
  *
- * manager 用替身，只验证「默认值 → 标注 → 按钮参数」；真正的写入与默认值语义
+ * manager 用替身，只验证「值 → 标注 → 按钮参数」；真正的写入与默认值语义
  * 由 session-manager.spec.ts 覆盖。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -36,14 +36,16 @@ const PRESETS: PresetEntry[] = [
 
 interface StubOptions {
   presets?: PresetEntry[];
-  /** 部署默认 preset（agentPresets.defaultId） */
-  effective?: string;
-  /** 切换结果是否为「已经是默认值」 */
+  /** 当前会话（或新会话待定值）的 preset */
+  current?: string;
+  /** 部署默认 preset */
+  default?: string;
   unchanged?: boolean;
-  /** 切换失败原因 */
-  fail?: 'unknown-preset' | 'broken' | 'failed' | 'unavailable';
-  /** 部署里有没有 agentPresets 服务（决定命令是否注册） */
+  defaultChanged?: boolean;
+  defaultError?: string;
+  fail?: 'unknown-preset' | 'session-immutable' | 'broken' | 'failed' | 'unavailable';
   available?: boolean;
+  noSession?: boolean;
 }
 
 function makeManager(options: StubOptions = {}) {
@@ -52,11 +54,26 @@ function makeManager(options: StubOptions = {}) {
     worktreesAvailable: vi.fn(() => true),
     canMutateQueue: vi.fn(() => false),
     listPresets: vi.fn(async () => options.presets ?? PRESETS),
-    getEffectivePreset: vi.fn(() => options.effective),
-    setPresetOverride: vi.fn(async (_scope: unknown, _peer: unknown, id: string) => (
+    getPresetSettings: vi.fn(() => ({
+      hasSession: !options.noSession,
+      current: options.current ?? 'beta',
+      default: options.default ?? 'beta',
+    })),
+    setPresetOverride: vi.fn(async (
+      _scope: unknown,
+      _peer: unknown,
+      id: string,
+      _writeOptions?: { writeDefault?: boolean },
+    ) => (
       options.fail
         ? { ok: false, reason: options.fail, message: options.fail === 'failed' ? 'write failed' : undefined }
-        : { ok: true, presetId: id, ...(options.unchanged ? { unchanged: true } : {}) }
+        : {
+            ok: true,
+            presetId: id,
+            ...(options.unchanged ? { unchanged: true } : {}),
+            ...(options.defaultChanged ? { defaultChanged: true } : {}),
+            ...(options.defaultError !== undefined ? { defaultError: options.defaultError } : {}),
+          }
     )),
   } as unknown as SessionManager;
 }
@@ -81,49 +98,80 @@ beforeEach(() => {
 });
 
 describe('/preset（查看）', () => {
-  it('默认项带 ✅，链接仍指向真实切换命令', async () => {
-    const text = await run(makeManager({ effective: 'beta' }));
+  it('有会话时显示当前与默认，列表链接只改默认值', async () => {
+    const text = await run(makeManager({ current: 'alpha', default: 'beta' }));
 
-    expect(text).toContain('**当前**: beta');
-    expect(text).toContain('text="/preset beta" show="/preset Beta (beta) ✅"');
-    expect(text).toContain('text="/preset alpha" show="/preset Alpha (alpha)"');
-    // 只有默认项带 ✅
-    expect(text.split('✅')).toHaveLength(2);
+    expect(text).toContain('**当前**: alpha');
+    expect(text).toContain('**默认**: beta');
+    expect(text).toContain('text="/preset beta --default" show="/preset Beta (beta) ✅"');
+    expect(text).toContain('text="/preset alpha --default" show="/preset Alpha (alpha)"');
     expect(text).not.toContain('可用 preset');
-    expect(text).not.toContain('对之后新建的会话生效');
   });
 
-  it('没有默认值时按列表的 isDefault 标注，不重复显示 ✅', async () => {
-    const text = await run(makeManager());
+  it('没有会话时链接改当前值，✅ 跟着当前值走', async () => {
+    const text = await run(makeManager({ noSession: true, current: 'alpha', default: 'beta' }));
 
-    expect(text).toContain('**当前**: beta');
-    expect(text).toContain('text="/preset beta" show="/preset Beta (beta) ✅"');
-    expect(text.split('✅')).toHaveLength(2);
+    expect(text).toContain('**当前**: alpha');
+    expect(text).toContain('text="/preset alpha" show="/preset Alpha (alpha) ✅"');
+    expect(text).toContain('text="/preset beta" show="/preset Beta (beta)"');
   });
 
-  it('无别名的项直接显示 id，列表没标 isDefault 时用生效默认值', async () => {
+  it('列表没标 isDefault 时用视图里的默认值', async () => {
     const text = await run(makeManager({
-      effective: 'gamma',
+      current: 'gamma',
+      default: 'gamma',
       presets: [{ id: 'alpha', name: 'Alpha' }, { id: 'beta', name: 'Beta' }, { id: 'gamma' }],
     }));
 
     expect(text).toContain('**当前**: gamma');
-    expect(text).toContain('text="/preset gamma" show="/preset gamma ✅"');
-    expect(text.split('✅')).toHaveLength(2);
+    expect(text).toContain('**默认**: gamma');
+    expect(text).toContain('text="/preset gamma --default" show="/preset gamma ✅"');
   });
 });
 
 describe('/preset（切换）', () => {
-  it('切换成功只回显 preset id', async () => {
-    const manager = makeManager({ effective: 'alpha' });
+  it('有会话时不带 --default：拒绝改当前，只给默认值入口', async () => {
+    const manager = makeManager({ current: 'alpha', default: 'alpha', fail: 'session-immutable' });
     const text = await run(manager, 'beta');
 
-    expect(manager.setPresetOverride).toHaveBeenCalledWith('c2c', 'owner', 'beta');
-    expect(text).toBe('✅ preset 已切换: beta');
+    expect(manager.setPresetOverride).toHaveBeenCalledWith('c2c', 'owner', 'beta', { writeDefault: false });
+    expect(text.split('\n')[0]).toBe('❌ preset 不能修改当前会话，只支持默认值');
+    expect(text).toContain('text="/preset beta --default"');
   });
 
-  it('切到当前默认值是幂等的，只回一行', async () => {
-    const manager = makeManager({ effective: 'beta', unchanged: true });
+  it('有会话时带 --default：只改默认值并说明生效范围', async () => {
+    const manager = makeManager({ current: 'alpha', default: 'alpha', defaultChanged: true });
+    const text = await run(manager, 'beta --default');
+
+    expect(manager.setPresetOverride).toHaveBeenCalledWith('c2c', 'owner', 'beta', { writeDefault: true });
+    expect(text.split('\n')).toEqual([
+      '✅ 默认 preset 已切换: beta',
+      '> 💡 对新建会话生效',
+    ]);
+  });
+
+  it('没有会话时切换成功回显 preset id', async () => {
+    const manager = makeManager({ noSession: true, current: 'alpha', default: 'alpha' });
+    const text = await run(manager, 'beta');
+
+    expect(manager.setPresetOverride).toHaveBeenCalledWith('c2c', 'owner', 'beta', { writeDefault: false });
+    expect(text.split('\n')[0]).toBe('✅ preset 已设置: beta');
+    expect(text).toContain('<qqbot-cmd-input text="/preset beta --default" show="设为默认"/>');
+  });
+
+  it('没有会话时带 --default 同时改当前与默认值', async () => {
+    const text = await run(
+      makeManager({ noSession: true, current: 'alpha', default: 'alpha', defaultChanged: true }),
+      'beta --default',
+    );
+    expect(text.split('\n')).toEqual([
+      '✅ preset 已设置: beta',
+      '✅ 默认 preset 已切换: beta',
+    ]);
+  });
+
+  it('没有会话时切到当前值是幂等的，只回一行', async () => {
+    const manager = makeManager({ noSession: true, current: 'beta', default: 'beta', unchanged: true });
     const text = await run(manager, 'beta');
 
     expect(text).toBe('✅ 已是当前 preset: beta');
@@ -151,6 +199,15 @@ describe('/preset（切换）', () => {
     const text = await run(makeManager({ fail: 'unavailable' }), 'beta');
 
     expect(text).toBe('⚠️ 当前部署无可用的 agent preset');
+  });
+
+  it('默认写失败不回滚当前值，只补一行原因', async () => {
+    const text = await run(
+      makeManager({ noSession: true, current: 'alpha', default: 'alpha', defaultChanged: true, defaultError: 'settings 只读' }),
+      'beta --default',
+    );
+    expect(text).toContain('✅ preset 已设置: beta');
+    expect(text).toContain('⚠️ 默认 preset 没写成: settings 只读');
   });
 });
 

@@ -46,6 +46,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- `/model`, `/reasoning`, `/permission`, and `/preset` now separate the current value from the default: without `--default` only the current value changes (for a new session when none exists), while `--default` also updates the deployment default; inspection shows both lines, and changing only the current value offers a "set as default" link. `/preset` can no longer change the current value of an existing session, and `auto` cannot be set as the default permission preset.
+
 - `/plugins reload` no longer interrupts sessions that are still working by default: when a session is generating or owns background jobs, it only reports why and offers a "force" link; `--force` (`-f`) skips the check and reloads immediately.
 
 - `/new --worktree` no longer opens the session in place when the directory is not a Git repository: it now ends like any other tree-creation failure — no session is created, only the reason is reported, and the `-w` intent is not left for the next message.

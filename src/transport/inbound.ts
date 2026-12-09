@@ -115,6 +115,18 @@ export async function handleInbound(
     }
   }
 
+  // 新会话的待定模型/强度/权限在创建后应用：某项失败时在这里补一句——
+  // 会话本身已经建好，不能因为一项设置失败就吞掉整条消息
+  if (record.settingWarning !== undefined) {
+    const settingWarning = record.settingWarning;
+    delete record.settingWarning;
+    try {
+      await sendText(replyTarget, `⚠️ 设置没生效: ${settingWarning}`);
+    } catch (sendErr) {
+      logger.warn(`setting notice failed: ${errorMessage(sendErr)}`);
+    }
+  }
+
   // ── 构建 UserMessage → 交给宿主 ──
   // submitPrompt 统一决定排队还是插话（读宿主 ui-conversation.busyEnter），并记下
   // 消息 id 与落点。这里绝不能 await whenIdle()：concurrencyGuard 以 QQ 用户为键，

@@ -1,11 +1,12 @@
 /**
  * 思考强度命令：/reasoning — 查看或切换当前会话的思考强度
  *
- * 档位由宿主 adapter 提供（`ctx.llm.resolveModelInfo` 的 reasoning 段），
- * 读与写都交给宿主（`agent.model.select` / `agentDefaultModel`），插件不存偏好。
+ * 当前值与默认值分开：不带参数只看两者；带档位只改当前；再加 `--default`
+ * 才同时改部署默认值。档位由宿主 adapter 提供（`ctx.llm.resolveModelInfo`
+ * 的 reasoning 段），插件不存偏好。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { parseRest } from './args.ts';
+import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
 import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
 import { commandLinkRaw } from '../shared/inline.ts';
@@ -18,6 +19,11 @@ const UNSUPPORTED_REASON = '⚠️ 当前模型不支持思考强度';
 /** 恢复模型默认的参数：不是 adapter 档位，等价于「不指定 effort」 */
 const MODEL_DEFAULT = 'default';
 
+const REASONING_SPEC = {
+  command: 'reasoning',
+  options: [{ name: 'default', kind: 'flag' as const }],
+} as const;
+
 export function reasoningCommand({ manager, config, logger }: CommandDeps): SlashCommand {
   return {
     name: ['reasoning', 'think'],
@@ -28,38 +34,47 @@ export function reasoningCommand({ manager, config, logger }: CommandDeps): Slas
     usage: [
       '### 📖 /reasoning 用法',
       '',
-      '`/reasoning` 查看当前思考强度',
-      '`/reasoning <档位>` 切换思考强度',
-      '`/reasoning default` 恢复模型默认档位',
+      '`/reasoning` 查看当前与默认思考强度',
+      '`/reasoning <档位>` 只改当前思考强度',
+      '`/reasoning default` 当前恢复模型默认档位',
+      '`/reasoning <档位|default> --default` 同时改默认思考强度',
     ].join('\n'),
     handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);
-      const args = parseRest(cmdCtx.command?.raw ?? '').toLowerCase();
 
-      const view = await manager.getEffortView(scope, peerId);
+      let parsed: ReturnType<typeof parseArgs>;
+      try {
+        parsed = parseArgs(cmdCtx.command?.raw ?? '', REASONING_SPEC);
+      } catch (err) {
+        if (err instanceof ArgError) return err.message;
+        throw err;
+      }
 
-      // 无参数：一行现状 + 可点击的档位
-      if (!args) {
+      const view = await manager.getEffortSettings(scope, peerId);
+
+      // 无参数：当前/默认两行 + 可点击的档位
+      if (parsed.words.length === 0) {
         if (!view.options || view.options.length === 0) {
           return UNSUPPORTED_REASON;
         }
 
-        // 有会话看会话自己的值；没有会话时这里是核心默认档位（新建会话会用它）
-        const current = view.current;
-        const lines: string[] = ['### 🧠 思考强度'];
-        if (current) lines.push('', `当前: ${optionLabel(current)}`);
-        lines.push('');
-        // 「默认」不是 adapter 档位，而是「不指定 effort、交给模型默认」——与 Web 的 Default 同义
-        lines.push(
+        const currentLabel = view.current ? optionLabel(view.current) : '—';
+        const lines: string[] = [
+          '### 🧠 思考强度',
+          '',
+          `**当前**: ${currentLabel}`,
+          `**默认**: ${view.default ? optionLabel(view.default) : '—'}`,
+          '',
+          // 「默认」不是 adapter 档位，而是「不指定 effort、交给模型默认」——与 Web 的 Default 同义
           commandLinkRaw(
             `/reasoning ${MODEL_DEFAULT}`,
-            `/reasoning 默认（跟随模型）${view.defaulted ? ' ✅' : ''}`,
+            `/reasoning 默认（跟随模型）${view.currentDefaulted ? ' ✅' : ''}`,
           ),
-        );
+        ];
 
         for (const option of view.options) {
-          // 跟随模型时当前值虽解析成某一档，选中的仍是「默认」，不再给该档打 ✅
-          const isCurrent = !view.defaulted && current?.id === option.id;
+          // 跟随模型时选中的仍是「默认」，不再给具体档位打 ✅
+          const isCurrent = !view.currentDefaulted && view.current?.id === option.id;
           lines.push(
             commandLinkRaw(`/reasoning ${option.id}`, `/reasoning ${optionLabel(option)}${isCurrent ? ' ✅' : ''}`),
           );
@@ -69,30 +84,62 @@ export function reasoningCommand({ manager, config, logger }: CommandDeps): Slas
         return { kind: 'noop' as const };
       }
 
-      // 切换：`default` 不是 adapter 档位，而是交回「不指定 effort，用模型默认」
-      const isDefault = args === MODEL_DEFAULT;
-      const outcome = await manager.selectEffort(scope, peerId, isDefault ? undefined : args);
+      if (parsed.words.length > 1) {
+        return '⚠️ 用法: /reasoning <档位|default> [--default]';
+      }
+
+      const arg = (parsed.words[0] as string).toLowerCase();
+      const isDefault = arg === MODEL_DEFAULT;
+      const target = isDefault ? undefined : view.options?.find((option) => option.id === arg);
+      if (!isDefault && !target) {
+        return `⚠️ 不支持的档位: \`${arg}\``;
+      }
+
+      const writeDefault = parsed.options.default === true;
+      const outcome = await manager.selectEffort(
+        scope,
+        peerId,
+        isDefault ? undefined : arg,
+        { writeDefault },
+      );
 
       if (!outcome.ok) {
-        if (outcome.reason === 'unsupported') {
-          return UNSUPPORTED_REASON;
-        }
-        if (outcome.reason === 'unknown-effort') {
-          return `⚠️ 不支持的档位: \`${args}\``;
+        if (outcome.reason === 'unsupported') return UNSUPPORTED_REASON;
+        if (outcome.reason === 'unknown-effort') return `⚠️ 不支持的档位: \`${arg}\``;
+        if (outcome.reason === 'default-unsupported') {
+          return `❌ 默认模型不支持思考强度: ${target ? optionLabel(target) : '模型默认'}`;
         }
         return `❌ 思考强度切换失败${outcome.message ? `: ${outcome.message}` : ''}`;
       }
 
       const label = view.options?.find((option) => option.id === outcome.effort);
-      const display = label ? optionLabel(label) : outcome.effort ?? '模型默认';
+      const display = isDefault ? '模型默认' : (label ? optionLabel(label) : outcome.effort ?? arg);
+      const currentChanged = isDefault ? !view.currentDefaulted : view.current?.id !== arg;
+      const defaultChanged = outcome.defaultChanged === true;
+      const lines: string[] = [];
 
-      if (isDefault) {
-        return outcome.unchanged
-          ? `✅ 已是默认思考强度: ${display}`
-          : `✅ 思考强度已恢复默认: ${display}`;
+      if (currentChanged) {
+        lines.push(`✅ ${view.hasSession ? '思考强度已切换' : '思考强度已设置'}: ${display}`);
       }
-      if (outcome.unchanged) return `✅ 已是当前思考强度: ${display}`;
-      return `✅ 思考强度已切换: ${display}`;
+      if (defaultChanged) {
+        lines.push(`✅ 默认思考强度已切换: ${display}`);
+      }
+      if (lines.length === 0) {
+        lines.push(`✅ 已是当前思考强度: ${display}`);
+      }
+      if (outcome.defaultError !== undefined) {
+        lines.push(`⚠️ 默认思考强度没写成: ${outcome.defaultError}`);
+      }
+
+      // 只改了当前值时，给一条能直接补写默认值的链接
+      if (!writeDefault) {
+        const defaultDiffers = isDefault ? !view.defaultDefaulted : view.default?.id !== arg;
+        if (defaultDiffers) {
+          lines.push('', commandLinkRaw(`/reasoning ${arg} --default`, '设为默认'));
+        }
+      }
+
+      return lines.join('\n');
     },
   };
 }

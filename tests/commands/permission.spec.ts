@@ -1,5 +1,5 @@
 /**
- * /permission：权限预设的查看 / 切换 / 重置
+ * /permission：权限预设的查看 / 切换
  *
  * manager 用替身，只验证「参数 → 调用 → 文案」；鉴权要求白名单（与 /model 不同），
  * 宿主侧真正写沙箱与审批策略的行为由 permission-presets.spec.ts 覆盖。
@@ -36,16 +36,26 @@ const PRESETS: PermissionPresetEntry[] = [
 interface StubOptions {
   presets?: PermissionPresetEntry[];
   current?: string;
+  default?: string;
   outcome?: PermissionSwitchOutcome;
   noSession?: boolean;
 }
 
 function makeManager(options: StubOptions = {}) {
   return {
-    hasCurrentSession: vi.fn(() => !options.noSession),
+    getPermissionSettings: vi.fn(() => ({
+      hasSession: !options.noSession,
+      current: 'current' in options ? options.current : 'read-only',
+      pendingAuto: false,
+      default: options.default ?? 'read-only',
+    })),
     listPermissionPresets: vi.fn(() => options.presets ?? PRESETS),
-    getPermissionPreset: vi.fn(() => options.current),
-    setPermissionPreset: vi.fn(async () => options.outcome ?? { ok: true, preset: 'auto' }),
+    setPermissionPreset: vi.fn(async (
+      _scope: unknown,
+      _peer: unknown,
+      preset: string,
+      _writeOptions?: { writeDefault?: boolean },
+    ) => options.outcome ?? { ok: true, preset }),
   } as unknown as SessionManager;
 }
 
@@ -93,28 +103,27 @@ describe('/permission 命令声明与鉴权', () => {
 });
 
 describe('/permission（查看）', () => {
-  it('一行现状 + 可点击选项，不铺说明文字，也不提默认值', async () => {
-    const text = await run(makeManager({ current: 'workspace-write' }));
+  it('分别显示当前与默认预设，再接可点击选项', async () => {
+    const text = await run(makeManager({ current: 'workspace-write', default: 'read-only' }));
     expect(text).toContain('### 🛡️ 权限预设');
-    expect(text).toContain('当前: 工作区内修改 (workspace-write)');
+    expect(text).toContain('**当前**: 工作区内修改 (workspace-write)');
+    expect(text).toContain('**默认**: 仅可查看 (read-only)');
     expect(text).toContain('text="/permission auto"');
     expect(text).toContain('/permission 自动审查 (auto) · EXP');
-    // 默认值与说明性的页脚/提示都不要
-    expect(text).not.toContain('默认');
-    expect(text).not.toContain('手动指定');
+    // 当前项标 ✅，默认项不额外标
+    expect(text).toContain('/permission 工作区内修改 (workspace-write) ✅');
     expect(text).not.toContain('立即生效');
   });
 
-  it('取不到当前值时不显示当前行', async () => {
-    const text = await run(makeManager({ current: undefined }));
-    expect(text).not.toContain('当前:');
-    expect(text).toContain('### 🛡️ 权限预设');
+  it('取不到当前值时当前行显示占位，不丢默认行', async () => {
+    const text = await run(makeManager({ current: undefined, default: 'read-only' }));
+    expect(text).toContain('**当前**: —');
+    expect(text).toContain('**默认**: 仅可查看 (read-only)');
   });
 
-  it('没有会话时也照常展示当前值（部署默认预设），写法不变', async () => {
-    const text = await run(makeManager({ noSession: true, current: 'auto' }));
-    expect(text).toContain('当前: 自动审查 (auto)');
-    // 部署默认值同样标 ✅：新建会话会用它（auto 不再追加 EXP）
+  it('没有会话时当前值就是待定或部署默认值', async () => {
+    const text = await run(makeManager({ noSession: true, current: 'auto', default: 'read-only' }));
+    expect(text).toContain('**当前**: 自动审查 (auto)');
     expect(text).toContain('/permission 自动审查 (auto) ✅');
   });
 
@@ -126,18 +135,47 @@ describe('/permission（查看）', () => {
 
 describe('/permission（切换）', () => {
   it('切换成功只回一行结果', async () => {
-    const manager = makeManager({ outcome: { ok: true, preset: 'workspace-write' } });
+    const manager = makeManager({
+      current: 'read-only',
+      default: 'workspace-write',
+      outcome: { ok: true, preset: 'workspace-write' },
+    });
     const text = await run(manager, 'workspace-write');
     expect(manager.setPermissionPreset).toHaveBeenCalledWith(
       'c2c',
       'owner',
       'workspace-write',
+      { writeDefault: false },
     );
     expect(text).toBe('✅ 权限已切换: 工作区内修改 (workspace-write)');
   });
 
+  it('只改当前值时给「设为默认」链接', async () => {
+    const manager = makeManager({
+      current: 'read-only',
+      default: 'read-only',
+      outcome: { ok: true, preset: 'workspace-write' },
+    });
+    const text = await run(manager, 'workspace-write');
+    expect(text).toContain('text="/permission workspace-write --default" show="设为默认"');
+  });
+
+  it('没有会话时回执用「已设置」，不追加仅当前会话的说明', async () => {
+    const manager = makeManager({
+      noSession: true,
+      current: 'read-only',
+      default: 'workspace-write',
+      outcome: { ok: true, preset: 'workspace-write' },
+    });
+    const text = await run(manager, 'workspace-write');
+    expect(text).toBe('✅ 权限已设置: 工作区内修改 (workspace-write)');
+  });
+
   it('切到当前预设是可重入的：只回一行，不再写会话', async () => {
-    const manager = makeManager({ outcome: { ok: true, preset: 'auto', unchanged: true, sessionOnly: true } });
+    const manager = makeManager({
+      current: 'auto',
+      outcome: { ok: true, preset: 'auto', unchanged: true, sessionOnly: true },
+    });
     const text = await run(manager, 'auto');
 
     expect(manager.setPermissionPreset).toHaveBeenCalled();
@@ -147,13 +185,50 @@ describe('/permission（切换）', () => {
     ]);
   });
 
-  it('切到 auto 补风险提示 + 「只管一个会话」的说明', async () => {
-    const text = await run(makeManager({ outcome: { ok: true, preset: 'auto', sessionOnly: true } }), 'auto');
+  it('切到 auto 补风险提示 +「只管一个会话」的说明', async () => {
+    const manager = makeManager({
+      current: 'read-only',
+      outcome: { ok: true, preset: 'auto', sessionOnly: true },
+    });
+    const text = await run(manager, 'auto');
     expect(text.split('\n')).toEqual([
       '✅ 权限已切换: 自动审查 (auto)',
       '⚠️ 不启用沙箱，每次工具调用先由模型预审（额外消耗 token）',
       '> 💡 仅对当前会话有效，不改默认权限预设',
     ]);
+  });
+
+  it('auto 不能设为默认权限预设', async () => {
+    const manager = makeManager({ current: 'read-only', outcome: { ok: false, reason: 'not-defaultable' } });
+    const text = await run(manager, 'auto --default');
+    expect(manager.setPermissionPreset).toHaveBeenCalledWith('c2c', 'owner', 'auto', { writeDefault: true });
+    expect(text).toBe('❌ 自动审查 (auto) 不能设为默认权限预设');
+  });
+
+  it('带 --default 时同时写当前与默认值', async () => {
+    const manager = makeManager({
+      current: 'read-only',
+      default: 'read-only',
+      outcome: { ok: true, preset: 'workspace-write', defaultChanged: true },
+    });
+    const text = await run(manager, 'workspace-write --default');
+    expect(text).toBe([
+      '✅ 权限已切换: 工作区内修改 (workspace-write)',
+      '✅ 默认权限已切换: 工作区内修改 (workspace-write)',
+    ].join('\n'));
+  });
+
+  it('默认写失败不回滚当前值，只补一行原因', async () => {
+    const text = await run(
+      makeManager({
+        current: 'read-only',
+        default: 'read-only',
+        outcome: { ok: true, preset: 'workspace-write', defaultChanged: true, defaultError: 'settings 只读' },
+      }),
+      'workspace-write --default',
+    );
+    expect(text).toContain('✅ 权限已切换: 工作区内修改 (workspace-write)');
+    expect(text).toContain('⚠️ 默认权限没写成: settings 只读');
   });
 
   it('未知预设只报原因，不写会话', async () => {
@@ -165,7 +240,7 @@ describe('/permission（切换）', () => {
   it('reset 不再特殊处理，按未知预设拒绝', async () => {
     const manager = makeManager({ outcome: { ok: false, reason: 'unknown-preset' } });
     const text = await run(manager, 'reset');
-    expect(manager.setPermissionPreset).toHaveBeenCalledWith('c2c', 'owner', 'reset');
+    expect(manager.setPermissionPreset).toHaveBeenCalledWith('c2c', 'owner', 'reset', { writeDefault: false });
     expect(text).toContain('未知权限预设: reset');
   });
 

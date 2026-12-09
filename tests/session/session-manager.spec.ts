@@ -649,17 +649,22 @@ describe('切换类操作 — 可重入', () => {
     expect(manager.getSessionRecord('c2c', PEER)?.sessionId).toBe(before);
   });
 
-  it('preset：已开始的会话也能改默认值，但只对之后新建的会话生效', async () => {
+  it('preset：已开始的会话不能改当前，只能带 --default 改默认值', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const ctx = presetsCtx();
     const manager = createManagerWithCtx(registry, ctx);
     const started = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
     expect(started.agentPreset).toBe('default');
 
-    // 写核心 agent-preset-registry 的 selectedDefault，而不是按会话存待定值
-    const outcome = await manager.setPresetOverride('c2c', PEER, 'beta');
+    const refused = await manager.setPresetOverride('c2c', PEER, 'beta');
+    expect(refused).toEqual({ ok: false, reason: 'session-immutable' });
+    expect(ctx.settings.update).not.toHaveBeenCalled();
+    expect(manager.getEffectivePreset('c2c', PEER)).toBe('default');
 
-    expect(outcome).toEqual({ ok: true, presetId: 'beta' });
+    // 写核心 agent-preset-registry 的 selectedDefault，而不是按会话存待定值
+    const outcome = await manager.setPresetOverride('c2c', PEER, 'beta', { writeDefault: true });
+
+    expect(outcome).toEqual({ ok: true, presetId: 'beta', defaultChanged: true });
     expect(ctx.settings.update).toHaveBeenCalledWith('agent-preset-registry', { selectedDefault: 'beta' });
     // 已开始的会话保持自己的 preset，/new 之后的新会话才用它
     expect(started.agentPreset).toBe('default');
@@ -694,9 +699,10 @@ describe('切换类操作 — 可重入', () => {
     expect(manager.getEffectiveModel('c2c', PEER)).toEqual({ provider: 'p', model: 'm' });
   });
 
-  it('模型：没有活跃会话时写部署默认值，不新开会话', async () => {
+  it('模型：没有活跃会话时只设待定值，带 --default 才写部署默认', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
-    const saveSelection = vi.fn(async () => {});
+    let saved: { provider: string; model: string } = { provider: 'p', model: 'm' };
+    const saveSelection = vi.fn(async (next: { provider: string; model: string }) => { saved = next; });
     const ctx = {
       ...hostCtxServices(),
       llm: {
@@ -705,19 +711,56 @@ describe('切换类操作 — 可重入', () => {
         resolveModelInfo: async () => ({}),
       },
       agentDefaultModel: {
-        currentSelection: () => ({ provider: 'p', model: 'm' }),
+        currentSelection: () => saved,
         saveSelection,
       },
       on: vi.fn(),
     } as unknown as Context;
     const manager = createManagerWithCtx(registry, ctx);
 
-    const outcome = await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'other' });
+    const pending = await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'other' });
 
-    expect(outcome).toEqual({ provider: 'p', model: 'other' });
-    expect(saveSelection).toHaveBeenCalledWith({ provider: 'p', model: 'other' });
+    expect(pending).toEqual({ provider: 'p', model: 'other' });
+    expect(saveSelection).not.toHaveBeenCalled();
+    expect(manager.getEffectiveModel('c2c', PEER)).toEqual({ provider: 'p', model: 'other' });
     expect(registry.create).not.toHaveBeenCalled();
     expect(new PrefsStore().getSessionId(KEY)).toBeUndefined();
+
+    const outcome = await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'other' }, { writeDefault: true });
+
+    expect(outcome).toEqual({ provider: 'p', model: 'other', defaultChanged: true });
+    expect(saveSelection).toHaveBeenCalledWith({ provider: 'p', model: 'other' });
+  });
+
+  it('模型：settings.yaml 固定默认模型时，写默认未生效就报默认失败', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    let saved: { provider: string; model: string } = { provider: 'p', model: 'm' };
+    const saveSelection = vi.fn(async (next: { provider: string; model: string }) => { saved = next; });
+    const ctx = {
+      ...hostCtxServices(),
+      llm: {
+        listProviders: () => [{ id: 'p', name: 'p' }],
+        listModels: async () => [{ id: 'm' }, { id: 'other' }],
+        resolveModelInfo: async () => ({}),
+      },
+      agentDefaultModel: {
+        currentSelection: () => saved,
+        saveSelection,
+      },
+      on: vi.fn(),
+    } as unknown as Context;
+    const manager = createManagerWithCtx(registry, ctx);
+    // 模拟 settings.yaml 的 agent-default-model 固定住默认模型：宿主默认写进去也不生效
+    (manager as unknown as { modelResolver: { resolveDefault: () => { provider: string; model: string } } })
+      .modelResolver.resolveDefault = () => ({ provider: 'p', model: 'm' });
+
+    const outcome = await manager.setModelOverride(
+      'c2c', PEER, { provider: 'p', model: 'other' }, { writeDefault: true },
+    );
+
+    expect(outcome).toMatchObject({ provider: 'p', model: 'other', defaultError: '默认值仍是 p/m' });
+    expect(outcome.defaultChanged).toBeUndefined();
+    expect(saveSelection).toHaveBeenCalledWith({ provider: 'p', model: 'other' });
   });
 
   it('模型：没有活跃会话且路由不在模型目录时拒绝，不写默认值', async () => {
@@ -744,7 +787,7 @@ describe('切换类操作 — 可重入', () => {
     expect(saveSelection).not.toHaveBeenCalled();
   });
 
-  it('权限：没有会话时写部署默认预设，不新开会话', async () => {
+  it('权限：没有会话时只设待定值，带 --default 才写部署默认预设', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const settings = { update: vi.fn(async () => {}) };
     const ctx = {
@@ -759,11 +802,17 @@ describe('切换类操作 — 可重入', () => {
     } as unknown as Context;
     const manager = createManagerWithCtx(registry, ctx);
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'workspace-write');
+    const pending = await manager.setPermissionPreset('c2c', PEER, 'workspace-write');
 
-    expect(outcome).toEqual({ ok: true, preset: 'workspace-write' });
-    expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'workspace-write' });
+    expect(pending).toEqual({ ok: true, preset: 'workspace-write' });
+    expect(settings.update).not.toHaveBeenCalled();
+    expect(manager.getPermissionPreset('c2c', PEER)).toBe('workspace-write');
     expect(registry.create).not.toHaveBeenCalled();
+
+    const outcome = await manager.setPermissionPreset('c2c', PEER, 'workspace-write', { writeDefault: true });
+
+    expect(outcome).toEqual({ ok: true, preset: 'workspace-write', defaultChanged: true });
+    expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'workspace-write' });
   });
 
   it('权限：没有会话时目标等于部署默认值 → 已是当前，不重复写 settings', async () => {
@@ -787,16 +836,18 @@ describe('切换类操作 — 可重入', () => {
     expect(settings.update).not.toHaveBeenCalled();
   });
 
-  it('preset：目标就是当前默认值时不重复写 settings', async () => {
+  it('preset：没有会话时先改当前值，--default 才写默认且不重复写', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const ctx = presetsCtx();
     const manager = createManagerWithCtx(registry, ctx);
 
     const first = await manager.setPresetOverride('c2c', PEER, 'alpha');
     const second = await manager.setPresetOverride('c2c', PEER, 'alpha');
+    const third = await manager.setPresetOverride('c2c', PEER, 'alpha', { writeDefault: true });
 
     expect(first).toEqual({ ok: true, presetId: 'alpha' });
     expect(second).toEqual({ ok: true, presetId: 'alpha', unchanged: true });
+    expect(third).toEqual({ ok: true, presetId: 'alpha', defaultChanged: true });
     expect(ctx.settings.update).toHaveBeenCalledTimes(1);
     expect(ctx.settings.update).toHaveBeenCalledWith('agent-preset-registry', { selectedDefault: 'alpha' });
   });
@@ -1009,17 +1060,20 @@ describe('思考强度 — 宿主选择与重建', () => {
     });
   });
 
-  it('改思考强度按核心行为写入部署默认（不再写回旧值）', async () => {
+  it('改思考强度只写会话选择，带 --default 才写部署默认', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
     await manager.getOrCreate('c2c', PEER, PEER, REPLY);
 
     await manager.selectEffort('c2c', PEER, 'max');
-
-    // 写会话选择后插件同步写部署默认值：新会话跟着变，旧默认不恢复
-    expect(host.state.saved).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'max' });
+    expect(host.state.saved).toEqual({ provider: 'p', model: 'm' });
     expect(await manager.getEffortView('c2c', PEER)).toMatchObject({ current: { id: 'max' } });
+
+    const outcome = await manager.selectEffort('c2c', PEER, 'max', { writeDefault: true });
+
+    expect(outcome).toMatchObject({ ok: true, effort: 'max', defaultChanged: true });
+    expect(host.state.saved).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'max' });
   });
 
   it('恢复默认交回模型默认档位，宿主选择里不再带 reasoningEffort', async () => {
@@ -1043,7 +1097,7 @@ describe('思考强度 — 宿主选择与重建', () => {
     });
   });
 
-  it('换成不支持思考强度的模型时不显示档位，重建只带路由', async () => {
+  it('换成不支持思考强度的模型时不显示档位，选择里不带档位', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING, ['plain']);
     const manager = createManagerWithCtx(registry, host.ctx);
@@ -1055,7 +1109,7 @@ describe('思考强度 — 宿主选择与重建', () => {
     expect(await manager.getEffortView('c2c', PEER)).toEqual({ defaulted: true });
 
     await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    expect(lastAgentOptions(registry)).toEqual({ provider: 'p', model: 'plain' });
+    expect(host.state.pending).toEqual({ provider: 'p', model: 'plain' });
   });
 
   it('未知档位与不支持思考强度的模型都拒绝写入', async () => {
@@ -1074,20 +1128,40 @@ describe('思考强度 — 宿主选择与重建', () => {
     expect(await manager.selectEffort('c2c', PEER, 'high')).toEqual({ ok: false, reason: 'unsupported' });
   });
 
-  it('没有会话时写部署默认思考强度，不新开会话', async () => {
+  it('没有会话时把强度记成待定值，带 --default 才写部署默认', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
 
     expect(await manager.selectEffort('c2c', PEER, 'max')).toEqual({ ok: true, effort: 'max' });
     expect(host.selectModel).not.toHaveBeenCalled();
-    expect(host.state.saved).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'max' });
+    expect(host.state.saved).toEqual({ provider: 'p', model: 'm' });
     expect(registry.create).not.toHaveBeenCalled();
-    // 视图读的是同一份部署默认值
+    // 视图读的是同一份待定值
     expect(await manager.getEffortView('c2c', PEER)).toMatchObject({
       current: { id: 'max' },
       defaulted: false,
     });
+
+    const outcome = await manager.selectEffort('c2c', PEER, 'max', { writeDefault: true });
+
+    expect(outcome).toMatchObject({ ok: true, effort: 'max', defaultChanged: true });
+    expect(host.state.saved).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'max' });
+  });
+
+  it('改默认思考强度后重读未生效时如实报默认失败', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const host = effortCtx(REASONING);
+    const manager = createManagerWithCtx(registry, host.ctx);
+    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    // 保存返回成功但没有真正落地：回执不能报默认已切换
+    (host.ctx as unknown as { agentDefaultModel: { saveSelection: () => Promise<void> } })
+      .agentDefaultModel.saveSelection = async () => {};
+
+    const outcome = await manager.selectEffort('c2c', PEER, 'max', { writeDefault: true });
+
+    expect(outcome).toMatchObject({ ok: true, effort: 'max', defaultError: '默认值仍是模型默认' });
+    expect(outcome.defaultChanged).toBeUndefined();
   });
 
   it('模型与档位写进会话选择，不经过 sessionController', async () => {
@@ -1103,8 +1177,12 @@ describe('思考强度 — 宿主选择与重建', () => {
     // low 不是 m2 的默认档位（high），会真正写一条会话选择
     expect(await manager.selectEffort('c2c', PEER, 'low')).toEqual({ ok: true, effort: 'low' });
     expect(agentSelections.get(record.sessionId)).toEqual({ provider: 'p', model: 'm2', reasoningEffort: 'low' });
-    // 会话选择之后插件顺手把部署默认值写成同一份（新会话沿用）
-    expect(host.state.saved).toEqual({ provider: 'p', model: 'm2', reasoningEffort: 'low' });
+    // 不带 --default 不改部署默认值
+    expect(host.state.saved).toEqual({ provider: 'p', model: 'm' });
+
+    expect(await manager.selectEffort('c2c', PEER, 'low', { writeDefault: true }))
+      .toMatchObject({ ok: true, effort: 'low', defaultChanged: true });
+    expect(host.state.saved).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'low' });
   });
 
   it('同一会话并发的模型切换串行执行（后一次不会拿着旧选择校验）', async () => {
