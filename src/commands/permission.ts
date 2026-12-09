@@ -1,16 +1,18 @@
 /**
  * 权限命令：/permission — 查看或切换权限预设（沙箱模式 + 审批策略）
  *
- * 与宿主的 `/permission` 同语义：切换立即生效。有当前会话时写进这个会话，并同时
- * 改写部署默认预设（同 `/model`、`/reasoning`），`/new` 之后的新会话沿用这次选择；
- * 没有会话时只写部署默认。例外是 `auto`：会话级实验预设，只改会话——还没有会话
- * 时先记成意图，会话建立那一刻再落到会话上；回执只说它管一个会话、不改默认。
+ * 与宿主的 `/permission` 同语义：切换立即生效。当前值与默认值分开：不带参数
+ * 只看两者；带预设只改当前；再加 `--default` 才同时改部署默认值。没有会话时
+ * 「当前」是下一条消息要用的待定值。
+ *
+ * `auto` 是会话级实验预设，永远不能写成默认值；有会话时只改当前并提示「仅对
+ * 当前会话有效」。
  *
  * 这是唯一能把沙箱关掉的指令（`auto` / `danger-full-access` 都不启用沙箱），
  * 因此和其他管理命令一样只允许唯一绑定用户执行（见 auth.ts 的 ownerOnlyAuth）。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { parseRest } from './args.ts';
+import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
 import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
 import { commandLinkRaw } from '../shared/inline.ts';
@@ -30,6 +32,11 @@ const PRESET_WARNINGS: Record<string, string> = {
   'danger-full-access': '⚠️ 不启用沙箱，也不再逐次审批',
 };
 
+const PERMISSION_SPEC = {
+  command: 'permission',
+  options: [{ name: 'default', kind: 'flag' as const }],
+} as const;
+
 /** 展示用标签：中文名 (id)；未知预设按 id 展示（/status 的权限行同用） */
 export function presetLabel(id: string, entry?: PermissionPresetEntry): string {
   const label = PRESET_LABELS[id] ?? entry?.name ?? id;
@@ -46,30 +53,43 @@ export function permissionCommand({ manager, config, logger }: CommandDeps): Sla
     usage: [
       '### 📖 /permission 用法',
       '',
-      '`/permission` 查看当前权限',
-      '`/permission <预设>` 切换权限预设',
+      '`/permission` 查看当前与默认权限预设',
+      '`/permission <预设>` 只改当前权限预设',
+      '`/permission <预设> --default` 同时改默认权限预设',
+      '`auto` 只改当前，不能设为默认',
     ].join('\n'),
     handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);
-      const args = parseRest(cmdCtx.command?.raw ?? '');
+
+      let parsed: ReturnType<typeof parseArgs>;
+      try {
+        parsed = parseArgs(cmdCtx.command?.raw ?? '', PERMISSION_SPEC);
+      } catch (err) {
+        if (err instanceof ArgError) return err.message;
+        throw err;
+      }
 
       const entries = manager.listPermissionPresets();
       if (entries.length === 0) {
         return '⚠️ 当前部署没有权限预设';
       }
 
-      // 有会话看会话自己的值；没有会话时这里是宿主的部署默认值（新建会话会用它）
-      // 沿用「当前」的写法，不另造标签
-      const current = manager.getPermissionPreset(scope, peerId);
+      const view = manager.getPermissionSettings(scope, peerId);
+      const labelOf = (id: string | undefined): string =>
+        id ? presetLabel(id, entries.find((entry) => entry.id === id)) : '—';
 
-      // 无参数：一行现状 + 可点击切换的预设
-      if (!args) {
-        const lines: string[] = ['### 🛡️ 权限预设'];
-        if (current) lines.push('', `当前: ${presetLabel(current)}`);
-        lines.push('');
+      // 无参数：当前 + 默认两行，再接可点击切换的预设
+      if (parsed.words.length === 0) {
+        const lines: string[] = [
+          '### 🛡️ 权限预设',
+          '',
+          `**当前**: ${labelOf(view.current)}`,
+          `**默认**: ${labelOf(view.default)}`,
+          '',
+        ];
         for (const entry of entries) {
           const label = presetLabel(entry.id, entry);
-          const suffix = entry.id === current ? ' ✅' : entry.id === 'auto' ? ' · EXP' : '';
+          const suffix = entry.id === view.current ? ' ✅' : entry.id === 'auto' ? ' · EXP' : '';
           lines.push(commandLinkRaw(`/permission ${entry.id}`, `/permission ${label}${suffix}`));
         }
 
@@ -77,31 +97,56 @@ export function permissionCommand({ manager, config, logger }: CommandDeps): Sla
         return { kind: 'noop' as const };
       }
 
-      const target = args;
+      if (parsed.words.length > 1) {
+        return '⚠️ 用法: /permission <预设> [--default]';
+      }
 
-      const outcome = await manager.setPermissionPreset(scope, peerId, target);
+      const target = parsed.words[0] as string;
+      const writeDefault = parsed.options.default === true;
+      const outcome = await manager.setPermissionPreset(scope, peerId, target, { writeDefault });
 
       if (!outcome.ok) {
         switch (outcome.reason) {
           case 'unknown-preset':
             return `⚠️ 未知权限预设: ${target}`;
+          case 'not-defaultable':
+            return `❌ ${labelOf(target)} 不能设为默认权限预设`;
           default:
             return `❌ 权限切换失败: ${outcome.message ?? '未知错误'}`;
         }
       }
 
-      const label = presetLabel(target, entries.find((entry) => entry.id === target));
-      // auto 只作用于一个会话：回执要说清楚它管到哪儿，别让人当成新的默认值
-      const sessionOnlyHint = outcome.sessionOnly ? '> 💡 仅对当前会话有效，不改默认权限预设' : undefined;
-      if (outcome.unchanged) {
-        const lines = [`✅ 已是当前权限预设: ${label}`];
-        if (sessionOnlyHint) lines.push(sessionOnlyHint);
-        return lines.join('\n');
+      const label = labelOf(target);
+      const currentChanged = view.current !== target;
+      const defaultChanged = outcome.defaultChanged === true;
+      const lines: string[] = [];
+
+      if (currentChanged) {
+        lines.push(`✅ ${view.hasSession ? '权限已切换' : '权限已设置'}: ${label}`);
+        // 风险提示只说明即将生效的权限，不跟默认值一起展示
+        const warning = PRESET_WARNINGS[target];
+        if (warning) lines.push(warning);
       }
-      const lines = [`✅ 权限已切换: ${label}`];
-      const warning = PRESET_WARNINGS[target];
-      if (warning) lines.push(warning);
-      if (sessionOnlyHint) lines.push(sessionOnlyHint);
+      if (defaultChanged) {
+        lines.push(`✅ 默认权限已切换: ${label}`);
+      }
+      if (lines.length === 0) {
+        lines.push(`✅ 已是当前权限预设: ${label}`);
+      }
+
+      // auto 只作用于一个会话：回执要说清楚它管到哪儿，别让人当成新的默认值
+      if (view.hasSession && outcome.sessionOnly) {
+        lines.push('> 💡 仅对当前会话有效，不改默认权限预设');
+      }
+      if (outcome.defaultError !== undefined) {
+        lines.push(`⚠️ 默认权限没写成: ${outcome.defaultError}`);
+      }
+
+      // 只改了当前值、且这个预设可以设为默认时，给一条补写默认值的链接
+      if (!writeDefault && target !== 'auto' && target !== view.default) {
+        lines.push('', commandLinkRaw(`/permission ${target} --default`, '设为默认'));
+      }
+
       return lines.join('\n');
     },
   };

@@ -297,11 +297,12 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 ### 模型、preset 与思考强度
 
 - 新会话的模型按 `settings.yaml` → `agentDefaultModel` → `deepseek-official/deepseek-v4-flash` 解析。
-- `/model`、`/reasoning`：有活跃会话时写进当前会话，下一轮生效（不 fork、不重建），同时写部署默认；没有会话时只写默认。
-- `/reasoning` 选的档位同时成为全局默认，之后的会话沿用；`/reasoning default` 不指定档位、回到模型自己的默认（与 Web 的 Default 同义），同样写进当前会话与部署默认。
-- `/preset` 是部署级：落盘到 `settings.yaml`，只影响新建会话；插件不存 preset。
-- `/permission`：有活跃会话时在当前会话立即生效，没有会话时改默认。
-- 查看视图显示当前值并标 `✅`，不造「全局」标签。
+- 当前值与默认值分开：查看时两行都显示。不带 `--default` 只改当前；加 `--default` 才同时改部署默认值。
+- 有活跃会话时，当前值写进该会话，下一轮生效（不 fork、不重建）；没有会话时，当前值用于下一条消息要建的会话。
+- `/reasoning` 的档位按同一规则写入；`/reasoning default` 不指定档位、回到模型自己的默认（与 Web 的 Default 同义）。
+- `/preset` 是部署级：有会话时当前值已固定在会话上，不能改，只能带 `--default` 改默认；没有会话时可以单独设置当前值。默认值落盘到 `settings.yaml`，只影响新建会话；插件不存 preset。
+- `/permission` 的当前值立即生效；`auto` 是会话级实验预设，不能设成默认值。
+- 列表里的 `✅` 标的是点它会改的那个值：有会话标当前值；没有会话标下一条消息要用的当前值；`/preset` 有会话时标默认值。不造「全局」标签。
 
 ### 文件与富媒体
 
@@ -332,10 +333,10 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 | `/ls` | 列出当前目录（dsh 进程启动时所在的位置）里的子目录与文件，点目录进入、点文件发送；路径可用绝对路径或 `~` |
 | `/get` | 把文件发到当前聊天（图片 / 视频 / 语音按类型发送），路径不限 |
 | `/run` | 在当前目录执行一条本地命令（shell 用系统自带的，可在 `exec` 配置里换）；`--timeout <秒>` 改超时（默认 120 秒、最长 600 秒） |
-| `/model` | 查看或切换当前会话的模型 |
-| `/reasoning`（别名 `/think`） | 查看或切换当前会话的思考强度；`/reasoning default` 回到模型默认档位 |
-| `/preset` | 查看或切换当前 agent preset（只对新建会话生效） |
-| `/permission` | 查看或切换当前会话的权限预设（仅绑定用户） |
+| `/model` | 查看当前与默认模型；`/model <provider/model>` 只改当前，加 `--default` 同时改默认 |
+| `/reasoning`（别名 `/think`） | 查看当前与默认思考强度；`/reasoning <档位>` 只改当前（`default` 跟随模型），加 `--default` 同时改默认 |
+| `/preset` | 查看当前与默认 preset；没有会话时可设当前值，`--default` 改默认值（只对新建会话生效） |
+| `/permission` | 查看当前与默认权限预设；带预设只改当前，加 `--default` 同时改默认（`auto` 不能设为默认） |
 | `/cost` | 查看当前会话的 token 消耗 |
 | `/status` | 查看会话状态：不带参数看当前会话，`<id>` 看指定已获取会话（不切当前指针）；会话、状态（生成中 / 等待后台任务 / 空闲）、工作区、工作树、模型（含思考强度）、preset、权限、上下文 |
 | `/stop` | 中止当前生成并停止它名下的后台任务；`/stop <id>` 停指定已获取会话；`/stop all` 停全部；排队中的消息一并丢弃 |

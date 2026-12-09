@@ -1,5 +1,5 @@
 /**
- * /model：当前模型与模型列表都必须带 provider
+ * /model：当前/默认模型与模型列表都必须带 provider
  *
  * 同名模型可能来自不同 provider，只显示别名会让用户无法区分、也无法判断
  * 点击按钮后切到哪一个。这里用 manager 替身验证文案与按钮参数。
@@ -35,26 +35,54 @@ const MODELS: ModelEntry[] = [
   { provider: 'openrouter', id: 'openai/gpt-4o' },
 ];
 
+const DEFAULT_ROUTE: ModelRoute = { provider: 'deepseek-official', model: 'deepseek-v4-flash' };
+
 function makeManager(
   options: {
     current?: ModelRoute;
+    default?: ModelRoute;
     models?: ModelEntry[];
     unchanged?: boolean;
     unknownModel?: boolean;
     noSession?: boolean;
-    effort?: { options?: Array<{ id: string; name: string }>; current?: { id: string; name: string }; defaulted: boolean };
+    defaultChanged?: boolean;
+    effortReset?: boolean;
+    defaultError?: string;
+    effort?: {
+      options?: Array<{ id: string; name: string }>;
+      current?: { id: string; name: string };
+      currentDefaulted?: boolean;
+      default?: { id: string; name: string };
+      defaultDefaulted?: boolean;
+    };
   } = {},
 ) {
+  const current = options.current ?? DEFAULT_ROUTE;
+  const fallback = options.default ?? DEFAULT_ROUTE;
   return {
     hasCurrentSession: vi.fn(() => !options.noSession),
-    // getEffectiveModel 现在总是有值：没有会话偏好时回核心默认
-    getEffectiveModel: vi.fn(() => options.current ?? { provider: 'deepseek-official', model: 'deepseek-v4-flash' }),
+    getModelSettings: vi.fn(() => ({
+      hasSession: !options.noSession,
+      current,
+      default: fallback,
+    })),
     listAvailableModels: vi.fn(async () => options.models ?? MODELS),
-    getEffortView: vi.fn(async () => options.effort ?? { defaulted: true }),
-    setModelOverride: vi.fn(async (_scope: unknown, _peer: unknown, route: ModelRoute) => ({
+    getEffortSettings: vi.fn(async () => ({
+      hasSession: !options.noSession,
+      ...(options.effort ?? {}),
+    })),
+    setModelOverride: vi.fn(async (
+      _scope: unknown,
+      _peer: unknown,
+      route: ModelRoute,
+      writeOptions?: { writeDefault?: boolean },
+    ) => ({
       ...route,
       ...(options.unchanged ? { unchanged: true } : {}),
       ...(options.unknownModel ? { reason: 'unknown-model' as const } : {}),
+      ...(writeOptions?.writeDefault && options.defaultChanged ? { defaultChanged: true } : {}),
+      ...(options.effortReset ? { effortReset: true } : {}),
+      ...(options.defaultError !== undefined ? { defaultError: options.defaultError } : {}),
     })),
   } as unknown as SessionManager;
 }
@@ -85,6 +113,7 @@ describe('/model（查看）', () => {
     );
     expect(text).toContain('### 🤖 模型配置');
     expect(text).toContain('**当前模型**: DeepSeek V4 Flash · openrouter');
+    expect(text).toContain('**默认模型**: DeepSeek V4 Flash · deepseek-official');
     // 不再是无法区分 provider 的裸别名
     expect(text).not.toContain('**当前模型**: DeepSeek V4 Flash\n');
   });
@@ -102,9 +131,18 @@ describe('/model（查看）', () => {
   it('没有会话时也照常展示当前值（核心默认值），写法不变', async () => {
     const text = await run(makeManager({ noSession: true }));
     expect(text).toContain('**当前模型**: DeepSeek V4 Flash · deepseek-official');
-    // 核心默认值同样标 ✅：新建会话会用它
+    // 当前值同样标 ✅：新建会话会用它
     expect(text).toContain('text="/model deepseek-official/deepseek-v4-flash" show="/model DeepSeek V4 Flash ✅"');
     expect(text).toContain('**可用模型**');
+  });
+
+  it('当前与默认不同时两行各显示自己的值', async () => {
+    const text = await run(makeManager({
+      current: { provider: 'openrouter', model: 'deepseek-v4-flash' },
+      default: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+    }));
+    expect(text).toContain('**当前模型**: DeepSeek V4 Flash · openrouter');
+    expect(text).toContain('**默认模型**: DeepSeek V4 Flash · deepseek-official');
   });
 
   it('模型列表按 provider 分组，组内只显示短名', async () => {
@@ -153,7 +191,13 @@ describe('/model（查看）', () => {
   it('支持思考强度时在模型下面显示当前档位', async () => {
     const text = await run(makeManager({
       current: { provider: 'openrouter', model: 'deepseek-v4-flash' },
-      effort: { options: [{ id: 'max', name: 'Max' }], current: { id: 'max', name: 'Max' }, defaulted: false },
+      effort: {
+        options: [{ id: 'max', name: 'Max' }],
+        current: { id: 'max', name: 'Max' },
+        currentDefaulted: false,
+        default: { id: 'max', name: 'Max' },
+        defaultDefaulted: false,
+      },
     }));
     expect(text).toContain('**思考强度**: 最高');
     expect(text).not.toContain('（默认）');
@@ -162,7 +206,13 @@ describe('/model（查看）', () => {
   it('未显式设置时也只显示档位，不标默认', async () => {
     const text = await run(makeManager({
       current: { provider: 'openrouter', model: 'deepseek-v4-flash' },
-      effort: { options: [{ id: 'high', name: 'High' }], current: { id: 'high', name: 'High' }, defaulted: true },
+      effort: {
+        options: [{ id: 'high', name: 'High' }],
+        current: { id: 'high', name: 'High' },
+        currentDefaulted: true,
+        default: { id: 'high', name: 'High' },
+        defaultDefaulted: true,
+      },
     }));
     expect(text).toContain('**思考强度**: 高');
     expect(text).not.toContain('（默认）');
@@ -176,18 +226,62 @@ describe('/model（查看）', () => {
 
 describe('/model（切换）', () => {
   it('provider/model 原样写入并回显完整路由', async () => {
+    const manager = makeManager({
+      default: { provider: 'openrouter', model: 'deepseek-v4-flash' },
+    });
+    const text = await run(manager, 'openrouter/deepseek-v4-flash');
+    expect(manager.setModelOverride).toHaveBeenCalledWith(
+      'c2c',
+      'owner',
+      { provider: 'openrouter', model: 'deepseek-v4-flash' },
+      { writeDefault: false },
+    );
+    expect(text).toBe('✅ 模型已切换: openrouter/deepseek-v4-flash');
+  });
+
+  it('只改当前值时给「设为默认」链接，不带 --default 不改默认', async () => {
     const manager = makeManager();
     const text = await run(manager, 'openrouter/deepseek-v4-flash');
-    expect(manager.setModelOverride).toHaveBeenCalledWith('c2c', 'owner', {
-      provider: 'openrouter',
-      model: 'deepseek-v4-flash',
+
+    expect(text).toContain('✅ 模型已切换: openrouter/deepseek-v4-flash');
+    expect(text).toContain('text="/model openrouter/deepseek-v4-flash --default" show="设为默认"');
+  });
+
+  it('没有会话时回执用「已设置」', async () => {
+    const manager = makeManager({
+      noSession: true,
+      default: { provider: 'openrouter', model: 'deepseek-v4-flash' },
     });
-    expect(text).toBe('✅ 模型已切换: openrouter/deepseek-v4-flash');
+    expect(await run(manager, 'openrouter/deepseek-v4-flash'))
+      .toBe('✅ 模型已设置: openrouter/deepseek-v4-flash');
+  });
+
+  it('带 --default 时同时写当前与默认值', async () => {
+    const manager = makeManager({ defaultChanged: true });
+    const text = await run(manager, 'openrouter/deepseek-v4-flash --default');
+
+    expect(manager.setModelOverride).toHaveBeenCalledWith(
+      'c2c',
+      'owner',
+      { provider: 'openrouter', model: 'deepseek-v4-flash' },
+      { writeDefault: true },
+    );
+    expect(text).toBe('✅ 模型已切换: openrouter/deepseek-v4-flash\n✅ 默认模型已切换: openrouter/deepseek-v4-flash');
+  });
+
+  it('当前值没变、只改默认值时只回默认行', async () => {
+    const manager = makeManager({
+      current: { provider: 'openrouter', model: 'deepseek-v4-flash' },
+      defaultChanged: true,
+    });
+    const text = await run(manager, 'openrouter/deepseek-v4-flash --default');
+    expect(text).toBe('✅ 默认模型已切换: openrouter/deepseek-v4-flash');
   });
 
   it('切到当前模型是可重入的，返回「已是当前模型」', async () => {
     const manager = makeManager({
       current: { provider: 'openrouter', model: 'deepseek-v4-flash' },
+      default: { provider: 'openrouter', model: 'deepseek-v4-flash' },
       unchanged: true,
     });
     const text = await run(manager, 'openrouter/deepseek-v4-flash');
@@ -197,14 +291,33 @@ describe('/model（切换）', () => {
   it('只写模型名时继承当前 provider', async () => {
     const manager = makeManager({ current: { provider: 'openrouter', model: 'deepseek-v4-flash' } });
     await run(manager, 'deepseek-v4-pro');
-    expect(manager.setModelOverride).toHaveBeenCalledWith('c2c', 'owner', {
-      provider: 'openrouter',
-      model: 'deepseek-v4-pro',
-    });
+    expect(manager.setModelOverride).toHaveBeenCalledWith(
+      'c2c',
+      'owner',
+      { provider: 'openrouter', model: 'deepseek-v4-pro' },
+      { writeDefault: false },
+    );
   });
 
   it('模型目录里没有该路由时只报原因', async () => {
     const text = await run(makeManager({ unknownModel: true }), 'openrouter/deepseek-v4-flash');
     expect(text).toBe('⚠️ 未知模型: `openrouter/deepseek-v4-flash`');
+  });
+
+  it('写默认失败不回滚当前值，只补一行原因', async () => {
+    const text = await run(
+      makeManager({ defaultChanged: true, defaultError: 'settings 只读' }),
+      'openrouter/deepseek-v4-flash --default',
+    );
+    expect(text).toBe([
+      '✅ 模型已切换: openrouter/deepseek-v4-flash',
+      '✅ 默认模型已切换: openrouter/deepseek-v4-flash',
+      '⚠️ 默认模型没写成: settings 只读',
+    ].join('\n'));
+  });
+
+  it('新模型不支持原档位时补一行重置说明', async () => {
+    const text = await run(makeManager({ effortReset: true }), 'openrouter/deepseek-v4-flash');
+    expect(text).toContain('⚠️ 原思考强度不被新模型支持，已重置');
   });
 });
