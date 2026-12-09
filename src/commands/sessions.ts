@@ -357,6 +357,8 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
  * - `回复`：把 `/to #短id -- ` 填进输入框，给这个会话发消息。当前会话本来就在跟它
  *   说话，不给；其余一律给——列表不区分会话是否已打开，不给入口等于把「冷会话」
  *   这个概念漏到界面上（会话还没打开时 `/to` 会先把它接回来）。
+ * - `引用`：把 `@session:#短id ` 填进输入框，让模型引用这个会话的内容；当前会话也给，
+ *   入口不按是否为当前会话区分，是否引用得成由宿主判定。
  * - `回放`：`/pull #短id`，把这个会话最近一条到达 QQ 的内容再收回一遍；
  *   当前会话也给，不必先切过去。
  * - `停止`：`/stop #短id`，给正在生成或名下有后台任务的会话；真正空闲时没有可停的东西。
@@ -368,11 +370,10 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
  */
 function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable: boolean): string {
   const links: string[] = [];
-  if (!entry.current) {
-    links.push(sessionReplyLink(entry.id));
-    // 引用只在部署有跨会话引用时给：没有该服务时 mention 只是普通文本
-    if (referenceable) links.push(sessionReferenceLink(entry.id));
-  }
+  if (!entry.current) links.push(sessionReplyLink(entry.id));
+  // 引用只在部署有跨会话引用时给：没有该服务时 mention 只是普通文本。当前会话也给，
+  // 入口本身不区分是不是当前会话。
+  if (referenceable) links.push(sessionReferenceLink(entry.id));
   links.push(commandLink(`/pull ${displayId(entry.id)}`, '回放'));
   // 活跃行给状态入口：当前会话也能用无参 /status，但行里有链接更好认
   if (entry.running || entry.liveJobs > 0) links.push(sessionStatusLink(entry.id));
@@ -669,7 +670,13 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
             for (const entry of picks) {
               results.push({ entry, outcome: await manager.unarchiveSession(entry.id) });
             }
-            return renderArchiveResults('unarchive', results, skipped, batch.errors);
+            return renderArchiveResults(
+              'unarchive',
+              results,
+              skipped,
+              batch.errors,
+              manager.sessionReferencesAvailable(),
+            );
           }
 
           case 'help':
@@ -971,12 +978,13 @@ function renderArchiveResults(
   results: readonly ArchiveResult[],
   skipped: readonly string[],
   errors: readonly string[],
+  referenceable = false,
 ): string {
   if (results.length === 1 && skipped.length === 0 && errors.length === 0) {
     const only = results[0]!;
     return verb === 'archive'
       ? renderArchive(only.entry, only.outcome)
-      : renderUnarchive(only.entry, only.outcome);
+      : renderUnarchive(only.entry, only.outcome, referenceable);
   }
 
   const okCount = results.filter((item) => item.outcome.ok).length;
@@ -1022,18 +1030,23 @@ function renderArchive(entry: WorkspaceSession, outcome: ArchiveSessionOutcome):
 }
 
 /** 渲染单条取消归档结果 */
-function renderUnarchive(entry: WorkspaceSession, outcome: ArchiveSessionOutcome): string {
+function renderUnarchive(
+  entry: WorkspaceSession,
+  outcome: ArchiveSessionOutcome,
+  referenceable: boolean,
+): string {
   if (!outcome.ok) {
     return `⚠️ ${archiveFailureText(entry, outcome, 'unarchive')} · ${commandLink('/sessions archived', '已归档')}`;
   }
 
-  // 取消归档后，这个会话和其它会话没有区别：尾部按统一顺序给回复、回放、切换。
+  // 取消归档后，这个会话和其它会话没有区别：尾部按统一顺序给回复、引用、回放、切换。
   // 状态入口不给——此状态下点开状态只会回一句「没有这个会话」。
-  const links = [
-    sessionReplyLink(entry.id),
+  const links = [sessionReplyLink(entry.id)];
+  if (referenceable) links.push(sessionReferenceLink(entry.id));
+  links.push(
     commandLink(`/pull ${displayId(entry.id)}`, '回放'),
     sessionResumeLink(entry.id),
-  ];
+  );
   return [
     `♻️ 已取消归档「${shortTitle(entry)}」 · \`${displayId(entry.id)}\``,
     '',

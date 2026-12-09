@@ -15,6 +15,7 @@ import { getScopePeer, num, sendMarkdownChunked } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
 import {
   sessionLinkRow,
+  sessionReferenceLink,
   sessionStatusLink,
   sessionStopLink,
   sessionTargetLabel,
@@ -178,14 +179,19 @@ async function renderStatus(
   }
 
   // 底部动作行：「状态」入口始终在——看状态往往连着看好几次，点一下就能重看同一张卡。
-  // 两个链接都带会话 id：这张卡是哪个会话的现场，点开就还回到那个会话，之后指针换了
+  // 链接都带会话 id：这张卡是哪个会话的现场，点开就还回到那个会话，之后指针换了
   // 也不受影响。生成中 / 等后台任务再补可点击的停止入口（QQ 不能编辑消息，停止要能
   // 直接点到），写「停止」：/stop 停的就是这个会话的前后台，不按当前在跑什么改说法。
+  // 引用入口不按是否为当前会话区分：能在别的会话里引用它，就给它这个入口。
   if (sessionId === undefined || manager.isCurrentSession(sessionId)) {
     const statusLink = displaySessionId === undefined
       ? commandLink('/status', '状态')
       : sessionStatusLink(displaySessionId);
-    const links = [statusLink];
+    const links: string[] = [];
+    if (displaySessionId !== undefined && manager.sessionReferencesAvailable()) {
+      links.push(sessionReferenceLink(displaySessionId));
+    }
+    links.push(statusLink);
     if (activity !== 'idle' && displaySessionId !== undefined) {
       links.push(sessionStopLink(displaySessionId));
     }

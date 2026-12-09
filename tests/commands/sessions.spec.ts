@@ -52,7 +52,8 @@ function groupsOf(...sessions: WorkspaceSession[]): WorkspaceGroup[] {
 type ManagerStub = Partial<Record<
   'listWorkspaceGroups'
   | 'fillSessionTitles' | 'fillSessionWorktrees' | 'switchSession' | 'renameSessionWithOpen'
-  | 'archiveSession' | 'unarchiveSession' | 'workspaceRegistryAvailable' | 'hasWorktree',
+  | 'archiveSession' | 'unarchiveSession' | 'workspaceRegistryAvailable' | 'hasWorktree'
+  | 'sessionReferencesAvailable',
   unknown
 >>;
 
@@ -264,6 +265,24 @@ describe('/sessions 列表', () => {
     expect(lineOf('#bbbb2222')).toContain('text="/sessions archive #bbbb2222" show="归档"');
     expect(lineOf('#bbbb2222')).not.toContain('show="停止"');
     expect(lineOf('#bbbb2222')).not.toContain('show="状态"');
+  });
+
+  it('有跨会话引用服务时每行都给引用入口，当前行同样给', async () => {
+    const manager = makeManager({
+      sessionReferencesAvailable: vi.fn(() => true),
+      listWorkspaceGroups: vi.fn(async () => groupsOf(
+        entry({ id: 'session-aaaa1111', title: '当前的', current: true }),
+        entry({ id: 'session-bbbb2222', title: '别的' }),
+      )),
+    });
+
+    const text = await run(manager, '');
+    const lineOf = (id: string): string => text.split('\n').find((line) => line.includes(id)) ?? '';
+
+    expect(lineOf('#aaaa1111')).toContain('text="@session:#aaaa1111 " show="引用"');
+    // 引用不按当前会话区分；回复仍然只给非当前行
+    expect(lineOf('#aaaa1111')).not.toContain('show="回复"');
+    expect(lineOf('#bbbb2222')).toContain('text="@session:#bbbb2222 " show="引用"');
   });
 
   it('空闲但名下有后台任务的会话在行首标 ⏳', async () => {
@@ -1246,6 +1265,24 @@ describe('/sessions unarchive', () => {
     // 底部是统一的一行快捷入口：先回消息、再看最近内容，最后切过去（此状态没有「状态」可看）
     expect(text).toContain(
       '\n\n<qqbot-cmd-input text="/to #22222222 -- " show="回复"/> · '
+      + '<qqbot-cmd-input text="/pull #22222222" show="回放"/> · '
+      + '<qqbot-cmd-input text="/sessions resume #22222222" show="切换"/>',
+    );
+  });
+
+  it('有跨会话引用服务时，取消归档回执也给引用入口', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => groupsOf(
+        entry({ id: 'session-cccc1111' }),
+        entry({ id: 'session-22222222', title: '旧活儿', archived: true }),
+      )),
+      sessionReferencesAvailable: vi.fn(() => true),
+    });
+    const text = await run(manager, 'unarchive #22222222');
+
+    expect(text).toContain(
+      '\n\n<qqbot-cmd-input text="/to #22222222 -- " show="回复"/> · '
+      + '<qqbot-cmd-input text="@session:#22222222 " show="引用"/> · '
       + '<qqbot-cmd-input text="/pull #22222222" show="回放"/> · '
       + '<qqbot-cmd-input text="/sessions resume #22222222" show="切换"/>',
     );

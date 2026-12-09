@@ -234,7 +234,7 @@ describe('/to', () => {
     expect(state.sent.at(-1)).toBe(text);
   });
 
-  it('目标是当前会话时只给停止入口', async () => {
+  it('没有引用服务时，目标是当前会话只给停止入口', async () => {
     const manager = makeManager({ current: true });
 
     const text = await run(manager, '#3f2a9b1c -- 继续修登录');
@@ -244,6 +244,18 @@ describe('/to', () => {
         + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
     );
     expect(state.sent).toHaveLength(1);
+  });
+
+  it('有跨会话引用服务时，当前会话的回执也给引用入口', async () => {
+    const manager = makeManager({ current: true, referenceable: true });
+
+    const text = await run(manager, '#3f2a9b1c -- 继续修登录');
+
+    expect(text).toBe(
+      '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
+        + '<qqbot-cmd-input text="@session:#3f2a9b1c " show="引用"/> · '
+        + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
+    );
   });
 
   it('目标正在生成且核心设为插话：回执说已插话，不给入口', async () => {
