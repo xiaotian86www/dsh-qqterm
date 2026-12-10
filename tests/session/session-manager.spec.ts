@@ -186,6 +186,44 @@ function onDiskCtx(...ids: string[]): Context {
   return persistenceCtx(async (id) => (ids.includes(id) ? { header: {} } : undefined));
 }
 
+
+/**
+ * 替身：可归档的 workspaceRegistry，并记录 ctx.on 注册的监听器。
+ *
+ * 归档动作按宿主顺序派发 `workspace/session-archived`——监听器因此会先于
+ * `archiveSession()` 的返回执行，正是线上发生的时序。
+ */
+function archiveCtx(options: { archived?: string[] } = {}) {
+  const handlers = new Map<string, (...args: unknown[]) => void>();
+  const registrations: Array<{ event: string; options?: { global?: boolean } }> = [];
+  const archived = new Set(options.archived ?? []);
+  const registry = {
+    list: () => [],
+    create: async () => ({ path: '/', attachSession: async () => {} }),
+    archivedSessionIds: archived,
+    pinnedSessionIds: new Set<string>(),
+    archiveSession: vi.fn(async (id: string) => {
+      archived.add(id);
+      handlers.get('workspace/session-archived')?.({ sessionId: id });
+    }),
+    unarchiveSession: vi.fn(async (id: string) => { archived.delete(id); }),
+  };
+  const base = persistenceCtx(async () => ({ header: {} }));
+  const ctx = {
+    ...base,
+    get: (name: string) => (
+      name === 'workspaceRegistry'
+        ? registry
+        : (base as unknown as { get(service: string): unknown }).get(name)
+    ),
+    on: (event: string, handler: (...args: unknown[]) => void, opts?: { global?: boolean }) => {
+      handlers.set(event, handler);
+      registrations.push({ event, options: opts });
+    },
+  } as unknown as Context;
+  return { ctx, registry, handlers, registrations, archived };
+}
+
 function createManagerWithCtx(
   registry: Pick<DshAgentRegistry, 'get' | 'resume' | 'create'>,
   ctx: Context,
@@ -1277,6 +1315,88 @@ describe('restoreCurrentSession — 启动恢复上次会话', () => {
     const manager = createManagerWithCtx(registry, onDiskCtx('session-current'));
 
     expect(await manager.restoreCurrentSession()).toEqual({ kind: 'none' });
+  });
+});
+
+
+describe('workspace/session-archived — 外部归档清指针', () => {
+  it('订阅宿主事件：根作用域的监听器必须带 global', () => {
+    const { ctx, registrations } = archiveCtx();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    createManagerWithCtx(registry, ctx);
+
+    expect(registrations).toContainEqual({
+      event: 'workspace/session-archived',
+      options: { global: true },
+    });
+  });
+
+  it('清掉所有指向该会话的指针，别的会话不动', async () => {
+    const prefs = new PrefsStore();
+    prefs.setSessionId(KEY, 'session-archived');
+    prefs.setSessionId('qqterm:app1:c2c:user1', 'session-archived');
+    prefs.setSessionId('qqterm:app1:other', 'session-keep');
+    const { ctx } = archiveCtx();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, ctx);
+
+    await manager.handleSessionArchived('session-archived');
+
+    expect(new PrefsStore().getSessionId(KEY)).toBeUndefined();
+    expect(new PrefsStore().getSessionId('qqterm:app1:c2c:user1')).toBeUndefined();
+    expect(new PrefsStore().getSessionId('qqterm:app1:other')).toBe('session-keep');
+  });
+
+  it('摘掉本进程持有的记录：cancel + dispose，/status 变回没有会话', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const { ctx } = archiveCtx();
+    const held = fakeHandle('session-current');
+    const { registry } = createRegistry(async () => held);
+    const manager = createManagerWithCtx(registry, ctx);
+    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    await manager.handleSessionArchived('session-current');
+
+    expect(held.agent.cancel).toHaveBeenCalled();
+    expect(held.dispose).toHaveBeenCalled();
+    expect(manager.getStatus('c2c', PEER)).toMatchObject({ active: false });
+  });
+
+  it('宿主派发事件：监听器同步清掉指针', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const { ctx, handlers } = archiveCtx();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    createManagerWithCtx(registry, ctx);
+
+    handlers.get('workspace/session-archived')!({ sessionId: 'session-current' });
+
+    // 事件在 workspace 写队列里派发：同步部分必须先完成，不能等 dispose
+    expect(new PrefsStore().getSessionId(KEY)).toBeUndefined();
+  });
+
+  it('归档当前会话：事件先清掉指针，回执仍报 remapped', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const { ctx } = archiveCtx();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, ctx);
+    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    const outcome = await manager.archiveSession('session-current');
+
+    expect(outcome).toMatchObject({ ok: true, remapped: 1 });
+    expect(new PrefsStore().getSessionId(KEY)).toBeUndefined();
+  });
+
+  it('启动恢复：指针指向已归档的会话时不接回，清指针返回 none', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-archived');
+    const { ctx } = archiveCtx({ archived: ['session-archived'] });
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, ctx);
+
+    expect(await manager.restoreCurrentSession()).toEqual({ kind: 'none' });
+    expect(registry.resume).not.toHaveBeenCalled();
+    expect(registry.create).not.toHaveBeenCalled();
+    expect(new PrefsStore().getSessionId(KEY)).toBeUndefined();
   });
 });
 
