@@ -12,6 +12,7 @@ import { toCommand } from './to.ts';
 import { pullCommand } from './pull.ts';
 import { lsCommand } from './ls.ts';
 import { getCommand } from './get.ts';
+import { diffCommand } from './diff.ts';
 import { runCommand } from './run.ts';
 import { modelCommand } from './model.ts';
 import { reasoningCommand } from './reasoning.ts';
@@ -40,6 +41,7 @@ export function buildCommandList(deps: CommandDeps): SlashCommand[] {
     pullCommand(deps),
     lsCommand(deps),
     getCommand(deps),
+    diffCommand(deps),
     runCommand(deps),
     modelCommand(deps),
     reasoningCommand(deps),
