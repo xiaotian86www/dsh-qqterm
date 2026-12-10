@@ -33,29 +33,6 @@ describe('splitForLimit', () => {
     }
   });
 
-  it('末片只剩行内标签时，从上一片让一段正文过来', () => {
-    // 正文顶到上限，尾部链接行被单独切出来：只有标签的消息在 QQ 端是空的
-    const chunks = splitForLimit(decorateSessionMessage('a'.repeat(800), id, '修登录', true), 400);
-
-    expect(chunks.length).toBeGreaterThan(1);
-    for (const chunk of chunks) {
-      expect(chunk.length).toBeLessThanOrEqual(400);
-      expect(chunk.replace(/<qqbot-cmd-input[^>]*\/>/g, '').trim()).not.toBe('');
-    }
-    expect(chunks[chunks.length - 1]!.startsWith('<qqbot-cmd-input')).toBe(false);
-    expect(chunks[chunks.length - 1]!).toContain('show="切换"');
-  });
-
-  it('末片只有标签、上一片余量够时，直接并进上一片', () => {
-    // 单行正文硬切后，末片只剩一小截正文 + 标签行，合进来比再切一刀更省一条消息
-    const chunks = splitForLimit(decorateSessionMessage('a'.repeat(500), id, '修登录'), 400);
-
-    expect(chunks.length).toBe(2);
-    expect(chunks[1]!.startsWith('a')).toBe(true);
-    expect(chunks[1]).toContain('show="切换"');
-    for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(400);
-  });
-
   it('放得下的代码块整块留在同一片', () => {
     const text = ['前文', '\`\`\`ts', 'const a = 1;', 'const b = 2;', '\`\`\`', '后文'].join('\n');
     const chunks = splitForLimit(text, 40);
@@ -129,6 +106,24 @@ describe('splitForLimit', () => {
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks.join('')).toBe(text);
     for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(100);
+  });
+
+  it('片数定下后把各片长度摊平，不留下一条短尾巴', () => {
+    const chunks = splitForLimit('a'.repeat(4100), 4000);
+
+    expect(chunks.length).toBe(2);
+    expect(chunks[0]!.length).toBe(2050);
+    expect(chunks[1]!.length).toBe(2050);
+  });
+
+  it('多片时长短也摊平，每片都接近平均长度', () => {
+    const text = Array.from({ length: 900 }, (_, i) => `第 ${i} 行--------`).join('\n');
+    const chunks = splitForLimit(text, 4000);
+
+    expect(chunks.length).toBe(4);
+    const sizes = chunks.map((chunk) => chunk.length);
+    expect(Math.min(...sizes)).toBeGreaterThan(2500);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(4000);
   });
 
   it('半截标签降级成纯文本，内容一个字不丢', () => {

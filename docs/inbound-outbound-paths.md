@@ -15,7 +15,7 @@
 | 约束 | 表现 | 实现位置 |
 |---|---|---|
 | 被动回复凭证 | 只能回复最近一条用户消息或交互；5 分钟内有效；每条消息最多回 4 条；过期报 40034005 | `src/transport/reply-store.ts`、`src/transport/reply-bot.ts:41` |
-| 单条长度 | 平台上限约 5000 字符，配置 `textChunkLimit` 默认 4500；超长报 40054007 / 40054018 | `src/transport/chunker.ts:92` |
+| 单条长度 | 平台上限约 5000 字符，配置 `textChunkLimit` 默认 4500；超长报 40054007 / 40054018 | `src/transport/chunker.ts:333` |
 | 失败要分类 | 网络类可重试、超长要重切、风控与鉴权重试无用 | `src/transport/outbox.ts` 的 `classifyDeliveryError` |
 | 单窗口多会话 | 所有会话的输出都回到同一个 QQ 窗口，必须靠署名区分 | `src/transport/session-source.ts` |
 
@@ -137,6 +137,6 @@
 | 出站 | 统一发送层 | `src/transport/send.ts:95` 的 `createSender`（`text` / `card` / `session` / `decorate`）、`sendChunkedText`（`:73`）、`SendText` 类型（`:61`） |
 | 出站 | 发送与入队 | `src/transport/send.ts` 的 `session`（分片 → Outbox → 超长减半 → 拦截提示） |
 | 出站 | 凭证 | `src/transport/reply-bot.ts:41`、`src/transport/reply-store.ts` |
-| 出站 | 分片 | `src/transport/chunker.ts:92` |
+| 出站 | 分片 | `src/transport/chunker.ts:333` |
 | 出站 | 失败分类 | `src/transport/outbox.ts` 的 `classifyDeliveryError` |
 | 出站 | 署名 | `src/transport/session-source.ts` |

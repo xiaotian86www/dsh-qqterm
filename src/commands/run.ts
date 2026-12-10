@@ -216,8 +216,11 @@ function hasBody(output: LocalExecStream): boolean {
 }
 
 /** 一路输出：代码块 + 截断说明 */
+/** 终端转义序列：颜色、光标控制、超链接等，发到 QQ 前一律去掉 */
+const ANSI_ESCAPE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001B\\)|[@-_])/g;
+
 function renderStream(output: LocalExecStream): string {
-  const text = output.text.replace(/\s+$/, '');
+  const text = output.text.replace(ANSI_ESCAPE, '').replace(/\s+$/, '');
   const clipped = text.length > MAX_OUTPUT_CHARS;
   const body = clipped ? text.slice(-MAX_OUTPUT_CHARS) : text;
 

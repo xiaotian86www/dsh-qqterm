@@ -191,6 +191,14 @@ describe('/run 执行', () => {
     expect(text).toContain('a'.repeat(3_000));
   });
 
+  it('输出里的 ANSI 转义在显示前去掉', async () => {
+    spawn.mockResolvedValue(resultOf({ stdout: { text: '\u001B[31mFAIL\u001B[0m 明细\n', truncated: false } }));
+    const { text } = await run('"true"');
+
+    expect(text).toContain('FAIL 明细');
+    expect(text).not.toContain('\u001B');
+  });
+
   it('执行面先截断时说明只留了末尾', async () => {
     spawn.mockResolvedValue(resultOf({ stdout: { text: 'tail', truncated: true } }));
     const { text } = await run('"true"');

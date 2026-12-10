@@ -77,7 +77,13 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - The queued receipt's first line now reads `✅ 正在排队` instead of `✅ 已排队`: the message waits in the queue for the current turn to end, so the ongoing form replaces the completed one.
 - The `/new` receipt is slimmer again: a worktree session now names the workspace it landed in first, with the branch it was pulled from in parentheses at the end of the sentence; the tree's branch name and directory are no longer listed, and background sessions no longer show a short id (use `/status` to locate the tree and `/sessions` to find the background session). Team mode is no longer part of the receipt; it gets a line of its own only when it failed to turn on. The in-place notice (read-only sandbox, non-Git directory) follows the same shape.
 
+### Changed
+
+- Long messages are now split on structure: a fenced code block or GFM table that fits in one message stays whole, and only a block larger than the limit is split, with each piece keeping paired fences or a repeated table header. Once the number of messages is fixed, lengths are evened out across them, so a trailing message no longer shrinks to a few dozen characters; when a structural block blocks the way, a code block or table is no longer torn open just to give a trailing link some visible text.
+
 ### Fixed
+
+- `/run` strips ANSI escapes from output before clipping, so colour codes no longer eat into the visible text.
 
 - The settings page's command groups now include `/pull`: the replay command no longer lands in the unclassified card.
 
