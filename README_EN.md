@@ -280,8 +280,8 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 - Changing workspace is only possible through `/new --dir <workspace>`, which decides where the next message lands; bare `/new` stays in the current workspace.
 - Matching order: workspace title → directory name (case-insensitive, unique prefix) → absolute path. Without `workspaceRegistry` only absolute paths are accepted.
 - The title defaults to the last path segment and can be changed in the web sidebar; a manually edited title is never overwritten automatically.
-- Worktrees: `/new --worktree` makes the next message create a tree from the current directory's HEAD first, then opens the session in that tree, on branch `dsh-<short session id>`. Uncommitted changes do not travel into the tree. If HEAD cannot be read or tree creation fails, no session is created that round; the reply gives only the reason, the intent is kept, and resending retries. A directory that is not a Git repository is handled the same way but refused on the spot, so no `-w` intent is left behind; a read-only session makes tree creation fail and is handled like any other creation failure. When a session is archived, the host removes a clean worktree and keeps the branch, and keeps the tree if there are uncommitted changes.
-- Team mode: `/new --team` opens the session created by the next message with agent team collaboration enabled — the same switch as "Enable agent team collaboration" in the Web UI; `/status` adds a "Team" line, and while no session exists a pending intent shows as "Next message: team mode". When the team service is absent, `--team` is treated as an unknown argument.
+- Worktrees: `/worktree` shows the current worktree (the session's when one exists, otherwise the pending value for the next session) or toggles whether the next new session gets a worktree (off by default, the default cannot be changed); `/new --worktree` applies it to that one message only. With it on, the next message creates a tree from the current directory's HEAD first, then opens the session in that tree on branch `dsh-<short session id>`; uncommitted changes do not travel into the tree. The flag only applies to the next new session and resets once it is created; `/new` and `/clear` do not clear it. If HEAD cannot be read or tree creation fails, no session is created that round; the reply gives only the reason, the flag is kept, and resending retries. A directory that is not a Git repository is handled the same way but refused on the spot, so no `-w` flag is left behind; a read-only session makes tree creation fail and is handled like any other creation failure. When a session is archived, the host removes a clean worktree and keeps the branch, and keeps the tree if there are uncommitted changes.
+- Team mode: `/team` shows the current team mode (the session's when one exists, otherwise the pending value for the next session) or toggles whether the next new session opens with team mode (off by default, the default cannot be changed) — the same switch as "Enable agent team collaboration" in the Web UI; `/new --team` applies it to that one message only. The flag only applies to the next new session and resets once it is created; `/new` and `/clear` do not clear it. `/status` adds a "Team" line when a session exists, and while no session exists the flag shows on the "Session" line as "team mode". When the team service is absent, `/team` is treated as an unknown command and `--team` as an unknown argument.
 - Run directory and workspace are two different things: a runtime `cd` only changes the run directory, while `/get` and `/ls` keep using the directory the dsh process was started in; workspace grouping, the workspace line in `/status`, and the landing point of the next `/new` still use the session's `header.cwd` at creation. For a worktree session, the workspace is the main repository root and the tree is only the run directory.
 
 ### Models, presets, and reasoning effort
@@ -314,6 +314,8 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 | Command | Description |
 |---|---|
 | `/new` | New session; `--dir` (`-d`) picks the workspace, `--worktree` (`-w`) makes the first message create a worktree first, `--team` (`-t`) opens the new session with team mode on, `--background` (`-b`) opens another session in the background without touching the current one; the remaining text is sent immediately as the prompt; replying to a message carries its quote along and a quote alone opens the session too; the old session keeps running |
+| `/worktree` | Show the current worktree, or toggle whether the next new session gets a worktree (`on` / `off`); off by default and the default cannot be changed; resets after the session is created |
+| `/team` | Show the current team mode, or toggle whether the next new session opens with team mode (`on` / `off`); off by default and the default cannot be changed; resets after the session is created; treated as an unknown command when the team service is absent |
 | `/clear` (alias `/reset`) | Stop the current session; the next message opens a new one in the original workspace; `/clear all` stops every acquired session; a 5-minute confirmation card comes first |
 | `/compact` | Compact session history (summaries replace older records); the reply includes the host command's result |
 | `/goal` | Set or view the current session's long-term goal; `/goal <goal>` sets it, `edit` / `pause` / `resume` / `clear` manage it |
@@ -348,8 +350,10 @@ Notes:
 | `/new <prompt>` | Send this prompt immediately in the new session (quote it when it contains spaces, or put it after `--`) |
 | `/new --dir <workspace>` | Open the new session in the given workspace (`-d`, one word only) |
 | `/new --background <prompt>` | Open another session in the background without touching the current session or workspace (`-b`, prompt required) |
-| `/new --worktree [prompt]` | Create a worktree before the next message (`-w`, see "Workspaces") |
-| `/new --team [prompt]` | The session created by the next message has team mode on (`-t`); treated as an unknown argument when the team service is absent |
+| `/new --worktree [prompt]` | Create a worktree before this message (`-w`, see "Workspaces") |
+| `/new --team [prompt]` | The session created by this message has team mode on (`-t`); treated as an unknown argument when the team service is absent |
+| `/worktree [on\|off]` | Show the current worktree, or toggle the flag for new sessions (no argument only shows it) |
+| `/team [on\|off]` | Show the current team mode, or toggle the flag for new sessions (no argument only shows it) |
 
 - Arguments and prompt may come in any order; the prompt is exactly one argument - quote it when it contains spaces, or put it after `--` (verbatim, never re-split or re-joined).
 - `-w` and `-b` combine as `-wb`; when short flags are clustered, the value-taking `-d` goes last (`-wbd <workspace>`).
@@ -436,7 +440,8 @@ Resolution order: acquired record → in-process live agent → persisted restor
 | `agentPresets` | `/preset` is not registered; new sessions use the host's default combination |
 | `webServer` | The in-app binding page is not registered; QR goes through the terminal / browser only |
 | `workspaceRegistry` | `/sessions` still groups by directory, but headers show only paths and there is no archive entry; archive subcommands are unknown; `/new --dir` accepts absolute paths only |
-| `worktrees` | `/new --worktree` is treated as an unknown argument; the session is created in place |
+| `worktrees` | `/worktree` is treated as an unknown command and `/new --worktree` as an unknown argument; the session is created in place |
+| `agentTeams` | `/team` is treated as an unknown command and `/new --team` as an unknown argument; new sessions have no team, while `/status` still shows team mode for already-open sessions (read from the log projection) |
 | `sessionController` | `/sessions` sorting degrades to creation time |
 | `jobs` | `/sessions` shows no `⏳`; `/status` shows only idle / generating; `/stop` stops generation only |
 

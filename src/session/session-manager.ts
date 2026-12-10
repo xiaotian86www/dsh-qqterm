@@ -212,13 +212,25 @@ function toHostSelection(input: {
   };
 }
 
-/** 无会话时按下的当前值：下一条消息建会话时消费，不落盘 */
-interface PendingSettings {
+/**
+ * 攒下的「新会话」参数：下一条消息、`/new <提示词>` 或 `/new --background`
+ * 建会话时用上，不落盘，重启即丢。
+ *
+ * 两类项的复位时机不同，放一个对象里只是为了让「新会话参数」只有一个事实来源：
+ * - 当前值型（model / effort / preset / permission）：`/new`、`/clear` 不清，
+ *   接到会话（`setCurrent`）时才清——它们同时是这个聊天的当前值。
+ * - 开关型（worktree / team）：`/worktree`、`/team` 或 `/new -w` / `-t` 设置，
+ *   默认关、不能改默认；只对下一个新建会话生效，建会话时消费复位，`/new` 与
+ *   `/clear` 不清。
+ */
+interface PendingSession {
   model?: ModelRoute;
   /** 对象存在表示显式设置过；value 为 undefined 表示恢复模型默认 */
   effort?: { value?: string };
   preset?: string;
   permission?: string;
+  worktree: boolean;
+  team: boolean;
 }
 
 export class SessionManager {
@@ -250,27 +262,14 @@ export class SessionManager {
    */
   private chatDir: string;
   /**
-   * `/new --worktree` 的意图：下一个新建会话开工作树。
+   * 下一个新建会话的参数：`/worktree` / `/team`（及 `/new -w` / `-t`）的开关，
+   * 加上无会话时按下的模型 / 思考强度 / preset / 权限。
    *
-   * 只记「要不要」，基线到创建那一刻才读（chatDir 的 HEAD），所以 `/new` 与第一条
-   * 消息之间切目录、切分支都按最终目录算。内存态，重启即丢；切走、恢复、删除都清。
+   * 两类都在建会话时消费：当前值型接到会话（`setCurrent`）才清，开关型在
+   * 下一个新会话建好时复位（后台会话不走 `setCurrent`，建好后自己复位）。
+   * `/new`、`/clear` 都不清。内存态，重启即丢。
    */
-  private pendingWorktree = false;
-  /**
-   * `/new --team` 的意图：下一个新建会话开团队模式。
-   *
-   * 与 `pendingWorktree` 同一条生命周期：只记「要不要」，建会话时交给宿主
-   * `agentTeams.setEnabled` 落进会话日志。内存态，重启即丢；切走、清空都清。
-   */
-  private pendingTeam = false;
-  /**
-   * 无会话时按下的当前值：模型 / 思考强度 / preset / 权限。
-   *
-   * 只在没有会话时写入；下一条消息建会话时消费，落到会话上。与 `pendingTeam`
-   * 不同：`/new`、`/clear` 不清，因为用户是在给即将创建的新会话设置当前值；
-   * 接上已有会话（`setCurrent`）才清。内存态，重启即丢。
-   */
-  private pendingSettings: PendingSettings = {};
+  private pendingSession: PendingSession = { worktree: false, team: false };
   private readonly modelResolver: ModelResolver;
   private readonly ctx: Context;
   private readonly host: HostAdapter;
@@ -387,7 +386,7 @@ export class SessionManager {
    */
   getEffectiveModel(scope: ChatScope, peerId: string, sessionId?: string): ModelRoute {
     const record = this.getSessionRecord(scope, peerId, sessionId);
-    return record ? this.routeOf(record) : (this.pendingSettings.model ?? this.modelResolver.resolveDefault());
+    return record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
   }
 
   /** 某个会话实际生效的路由（宿主选择 → 默认链） */
@@ -410,7 +409,7 @@ export class SessionManager {
    */
   getEffectivePreset(scope: ChatScope, peerId: string, sessionId?: string): string | undefined {
     const record = this.getSessionRecord(scope, peerId, sessionId);
-    return record ? record.agentPreset : (this.pendingSettings.preset ?? this.defaultPresetId());
+    return record ? record.agentPreset : (this.pendingSession.preset ?? this.defaultPresetId());
   }
 
   /** 模型当前/默认两行视图 */
@@ -439,16 +438,38 @@ export class SessionManager {
     return {
       hasSession: record !== undefined,
       current: this.getPermissionPreset(scope, peerId),
-      pendingAuto: record === undefined && this.pendingSettings.permission === 'auto',
+      pendingAuto: record === undefined && this.pendingSession.permission === 'auto',
       default: this.getDefaultPermissionPreset(),
+    };
+  }
+
+  /** 工作树当前/默认视图：有会话取会话，没有会话取下一条消息的待定值 */
+  getWorktreeSettings(scope: ChatScope, peerId: string): { hasSession: boolean; current: boolean } {
+    const record = this.getSessionRecord(scope, peerId);
+    return {
+      hasSession: record !== undefined,
+      current: record === undefined
+        ? this.pendingSession.worktree
+        : this.worktreeOf(scope, peerId) !== undefined,
+    };
+  }
+
+  /** 团队模式当前/默认视图：有会话读会话投影，没有会话取下一条消息的待定值 */
+  getTeamSettings(scope: ChatScope, peerId: string): { hasSession: boolean; current: boolean } {
+    const record = this.getSessionRecord(scope, peerId);
+    return {
+      hasSession: record !== undefined,
+      current: record === undefined
+        ? this.pendingSession.team
+        : this.teamEnabled(scope, peerId) === true,
     };
   }
 
   /** 当前路由的显式档位：无会话时先看待定，再看部署默认选择 */
   private selectedEffortFor(route: ModelRoute, record?: SessionRecord): string | undefined {
     if (record) return this.selectedEffortOf(this.hostSelection(record.agent), route);
-    if (this.pendingSettings.effort !== undefined) return this.pendingSettings.effort.value;
-    if (this.pendingSettings.model !== undefined) return undefined;
+    if (this.pendingSession.effort !== undefined) return this.pendingSession.effort.value;
+    if (this.pendingSession.model !== undefined) return undefined;
     return this.selectedEffortOf(this.defaultSelection(), route);
   }
 
@@ -494,35 +515,39 @@ export class SessionManager {
   }
 
   /**
-   * `/new --worktree`：下一个新建会话开工作树。
+   * `/worktree` 与 `/new -w` 共用：下一个新建会话开在独立工作树里。
    *
-   * 只是内存里的意图，基线在创建那一刻才读（chatDir 的 HEAD），所以 `/new` 与
-   * 第一条消息之间切目录、切分支都按最终目录算。不落盘，重启即丢。
+   * 只是内存里的开关，基线在创建那一刻才读（chatDir 的 HEAD），所以设完之后
+   * 再切目录、切分支都按最终目录算。建会话时消费，默认关，不落盘，重启即丢。
    */
-  armWorktree(): void {
-    this.pendingWorktree = true;
+  pendingWorktreeEnabled(): boolean {
+    return this.pendingSession.worktree;
   }
 
-  /** `/new --team`：下一个新建会话开团队模式（与 `armWorktree` 同一条内存意图） */
-  armTeam(): void {
-    this.pendingTeam = true;
+  setPendingWorktree(enabled: boolean): void {
+    this.pendingSession.worktree = enabled;
   }
 
-  /** `/status` 用：下一条消息会不会开团队模式（会话还没建时的唯一来源） */
+  /** `/team` 与 `/new -t` 共用：下一个新建会话开团队模式 */
   pendingTeamEnabled(): boolean {
-    return this.pendingTeam;
+    return this.pendingSession.team;
+  }
+
+  setPendingTeam(enabled: boolean): void {
+    this.pendingSession.team = enabled;
   }
 
   /**
    * 把无会话时设置的待定当前值落到刚建好的会话上。
    *
    * 模型 / 思考强度 / 权限都赶在首条消息之前写进会话；单项失败只记一条警示，
-   * 不影响其余设置，也不丢会话。成功建会话后 `setCurrent` 会清掉这些待定值。
+   * 不影响其余设置，也不丢会话。前台建会话后 `setCurrent` 会清掉这些待定值；
+   * `/new --background` 不接指针，值留着给下一条消息（仍是这个聊天的当前值）。
    */
   private async applyPendingSettings(agent: DshAgent, key: string): Promise<string | undefined> {
     const warnings: string[] = [];
-    const pendingModel = this.pendingSettings.model;
-    const pendingEffort = this.pendingSettings.effort;
+    const pendingModel = this.pendingSession.model;
+    const pendingEffort = this.pendingSession.effort;
 
     if (pendingModel !== undefined || pendingEffort !== undefined) {
       const fallback = this.hostSelection(agent);
@@ -560,7 +585,7 @@ export class SessionManager {
       }
     }
 
-    const permission = this.pendingSettings.permission;
+    const permission = this.pendingSession.permission;
     if (permission !== undefined) {
       const presets = this.getPermissionPresetsService();
       if (!presets.names.includes(permission)) {
@@ -641,7 +666,7 @@ export class SessionManager {
     const writeDefault = options.writeDefault === true;
 
     return this.serializeSelection(record?.sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<ModelSwitchOutcome> => {
-      const current = record ? this.routeOf(record) : (this.pendingSettings.model ?? this.modelResolver.resolveDefault());
+      const current = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
       const fallback = this.modelResolver.resolveDefault();
       const currentSame = current.provider === route.provider && current.model === route.model;
       const defaultSame = fallback.provider === route.provider && fallback.model === route.model;
@@ -671,10 +696,10 @@ export class SessionManager {
       // 1. 当前值：有会话写进会话，没有会话记成待定
       if (!currentSame) {
         if (!record) {
-          this.pendingSettings.model = { provider: route.provider, model: route.model };
-          const pendingEffort = this.pendingSettings.effort?.value;
+          this.pendingSession.model = { provider: route.provider, model: route.model };
+          const pendingEffort = this.pendingSession.effort?.value;
           if (pendingEffort !== undefined && await this.keepEffortFor(route, pendingEffort) === undefined) {
-            delete this.pendingSettings.effort;
+            delete this.pendingSession.effort;
             effortReset = true;
           }
         } else {
@@ -755,14 +780,14 @@ export class SessionManager {
    */
   async getEffortView(scope: ChatScope, peerId: string, sessionId?: string): Promise<EffortView> {
     const record = this.getSessionRecord(scope, peerId, sessionId);
-    const route = record ? this.routeOf(record) : (this.pendingSettings.model ?? this.modelResolver.resolveDefault());
+    const route = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
     return this.effortViewOf(route, this.selectedEffortFor(route, record));
   }
 
   /** 思考强度当前/默认两行视图 */
   async getEffortSettings(scope: ChatScope, peerId: string): Promise<EffortSettingsView> {
     const record = this.getSessionRecord(scope, peerId);
-    const currentRoute = record ? this.routeOf(record) : (this.pendingSettings.model ?? this.modelResolver.resolveDefault());
+    const currentRoute = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
     const currentView = await this.effortViewOf(currentRoute, this.selectedEffortFor(currentRoute, record));
     const defaultRoute = this.modelResolver.resolveDefault();
     const defaultView = await this.effortViewOf(
@@ -814,7 +839,7 @@ export class SessionManager {
     const writeDefault = options.writeDefault === true;
 
     return this.serializeSelection(record?.sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<EffortSwitchOutcome> => {
-      const currentRoute = record ? this.routeOf(record) : (this.pendingSettings.model ?? this.modelResolver.resolveDefault());
+      const currentRoute = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
       const reasoning = await this.modelResolver.reasoningInfo(currentRoute);
       if (!reasoning || reasoning.efforts.length === 0) return { ok: false, reason: 'unsupported' };
 
@@ -857,7 +882,7 @@ export class SessionManager {
       // 1. 当前值：有会话写进会话，没有会话记成待定
       if (!sameAsCurrent) {
         if (!record) {
-          this.pendingSettings.effort = { value: effort };
+          this.pendingSession.effort = { value: effort };
         } else {
           try {
             record.agent.model.select({
@@ -1009,7 +1034,7 @@ export class SessionManager {
    *
    * preset 决定新建会话的工具集与提示词，由核心 agent-preset-registry 持有：
    * 这里写它的 `selectedDefault`（与设置页「设为默认」同一个入口），之后新建的
-   * 会话用它；已经开始的会话保持自己的值。插件不另存待定 preset。
+   * 会话用它；已经开始的会话保持自己的值。插件不落盘 preset；待定值只活在内存里，接上会话即清。
    */
   async setPresetOverride(
     _scope: ChatScope,
@@ -1044,7 +1069,7 @@ export class SessionManager {
       return { ok: false, reason: 'session-immutable' };
     }
 
-    const current = record ? record.agentPreset : (this.pendingSettings.preset ?? this.defaultPresetId());
+    const current = record ? record.agentPreset : (this.pendingSession.preset ?? this.defaultPresetId());
     const fallback = this.defaultPresetId();
     const currentSame = current === targetId;
     const defaultSame = fallback === targetId;
@@ -1056,7 +1081,7 @@ export class SessionManager {
 
     // 2. 当前值：只有新会话（没有运行中的会话）才有待定值
     if (!record && !currentSame) {
-      this.pendingSettings.preset = targetId;
+      this.pendingSession.preset = targetId;
     }
 
     // 3. 默认值：只有显式 --default 才写；失败不回滚待定值
@@ -1148,7 +1173,7 @@ export class SessionManager {
       }
     } else {
       // 没有会话：先看待定值（`/permission auto` 等），再看部署默认
-      const pending = this.pendingSettings.permission;
+      const pending = this.pendingSession.permission;
       if (pending !== undefined && this.permissionNames(presets).includes(pending)) return pending;
     }
 
@@ -1201,7 +1226,7 @@ export class SessionManager {
    *
    * 例外只有 `auto`：它是会话级的实验预设，写不进部署默认（宿主 defaultSettings
    * 只认配置表里的键），所以只改当前值，不能设默认；没有会话时记进
-   * `pendingSettings.permission`，由下一条消息建出来的会话用上。
+   * `pendingSession.permission`，由下一条消息建出来的会话用上。
    */
   async setPermissionPreset(
     scope: ChatScope,
@@ -1242,7 +1267,7 @@ export class SessionManager {
     // 1. 当前值：有会话写进会话，没有会话记成待定
     if (!currentSame) {
       if (!record) {
-        this.pendingSettings.permission = preset;
+        this.pendingSession.permission = preset;
       } else {
         try {
           presets.set(record.agent.session, preset);
@@ -1819,9 +1844,9 @@ export class SessionManager {
   private setCurrent(key: string, sessionId: string): void {
     this.currentByKey.set(key, sessionId);
     this.persistSessionId(key, sessionId);
-    this.pendingWorktree = false;
-    this.pendingTeam = false;
-    this.pendingSettings = {};
+    // 接到会话：模型 / 强度 / preset / 权限落到会话上，工作树 / 团队开关也只对
+    // 这一个新会话有效——一并消费掉
+    this.pendingSession = { worktree: false, team: false };
   }
 
   /**
@@ -1834,9 +1859,6 @@ export class SessionManager {
   private clearCurrent(key: string): void {
     this.currentByKey.delete(key);
     if (this.modelResolver.getSessionId(key) !== undefined) this.modelResolver.clearSessionId(key);
-    this.pendingWorktree = false;
-    this.pendingTeam = false;
-    // pendingSettings 保留：这是给即将创建的新会话设的当前值，/new 与 /clear 不撤销
   }
 
   /** getOrCreate 的实际打开流程（已通过 singleflight 保证同 key 串行） */
@@ -1883,7 +1905,7 @@ export class SessionManager {
       // 优先 session 当初的 preset（started 锁定语义）；全新会话先看待定值，再回落到核心默认值。
       const persistedPreset = await this.resolvePersistedPreset(sessionId);
       const presetId = mapped === undefined
-        ? (this.pendingSettings.preset ?? persistedPreset)
+        ? (this.pendingSession.preset ?? persistedPreset)
         : persistedPreset;
       const composed = await this.composePreset(presetId);
       agentPreset = composed.agentPreset;
@@ -1918,14 +1940,14 @@ export class SessionManager {
           directory,
           agentPreset,
           composed.setup,
-          this.pendingWorktree,
+          this.pendingSession.worktree,
         );
         agent = created.agent;
         handle = created.handle;
         directory = created.directory;
         worktree = created.worktree;
         // 团队模式要赶在首条消息之前落进会话日志；失败只带回原因，不回滚会话
-        if (this.pendingTeam) teamError = await this.enableTeam(agent, key);
+        if (this.pendingSession.team) teamError = await this.enableTeam(agent, key);
         // 无会话时设的模型 / 思考强度 / 权限也赶在首条消息之前落到这个会话上；
         // 成功建会话后 setCurrent 会清掉待定值，失败则保留
         settingWarning = await this.applyPendingSettings(agent, key);
@@ -1989,7 +2011,7 @@ export class SessionManager {
    * 新建会话：要求开树（`/new --worktree`、`/new --background -w`）就开在树里，否则就地。
    *
    * `wanted` 由调用方传入（当前指针的意图，或后台启动自带的要求），这里不读也不清
-   * `pendingWorktree`：清意图只发生在 `setCurrent`（成功接上当前会话）那一步。
+   * `pendingSession.worktree`：清意图发生在 `/new`、`/clear`（`clearCurrent`）与 `setCurrent`；`/to`、`/pull` 只打开不切换，不清。
    *
    * 宿主不回滚建树的半成品（分支与检出可能留下），这里只关掉刚创建的 agent：
    * 指针与已获取集都不动；意图保留，用户重发一次就会重新尝试。
@@ -2518,6 +2540,7 @@ export class SessionManager {
     sessionId: string;
     worktreeReceipt?: WorktreeReceiptFacts;
     teamError?: string;
+    settingWarning?: string;
     promptError?: string;
   }> {
     const record = await this.getOrCreate(scope, peerId, senderId, replyTarget);
@@ -2534,10 +2557,15 @@ export class SessionManager {
     this.logger.info(`prompt sent with /new: sessionId=${record.sessionId}`);
     const teamError = record.teamError;
     if (teamError !== undefined) delete record.teamError;
+    // 提示词已经由这条命令发出去，入站消息那条「设置没生效」不会再触发：
+    // 在这里取走，随回执发出，免得残留到下一条普通消息上
+    const settingWarning = record.settingWarning;
+    if (settingWarning !== undefined) delete record.settingWarning;
     return {
       sessionId: record.sessionId,
       ...(receipt === undefined ? {} : { worktreeReceipt: receipt }),
       ...(teamError === undefined ? {} : { teamError }),
+      ...(settingWarning === undefined ? {} : { settingWarning }),
       ...(promptError === undefined ? {} : { promptError }),
     };
   }
@@ -2545,9 +2573,11 @@ export class SessionManager {
   /**
    * `/new --background`：另开一条会话并把提示词发出去，不接管当前聊天。
    *
-   * 与 `/new <提示词>` 的唯一区别是不动当前指针与聊天工作区：这条会话只进已获取
+   * 与 `/new <提示词>` 的区别只有不动当前指针与聊天工作区：这条会话只进已获取
    * 集合，输出、提问、审批照样回 QQ（带 `#短id` 署名），切过去用 `/sessions resume`。
-   * `--worktree` 的建树要求从参数进来，不经过 `pendingWorktree`，回执同样交给命令层。
+   * 无会话时设的模型 / 强度 / preset / 权限和前台一样用上，但不消费——它们仍是
+   * 这个聊天的当前值；`/worktree`、`/team` 的开关只作用于这条新会话，建好后
+   * 自己复位。回执交给命令层。
    */
   async startBackgroundSession(input: {
     directory: string;
@@ -2562,11 +2592,17 @@ export class SessionManager {
     sessionId: string;
     worktreeReceipt?: WorktreeReceiptFacts;
     teamError?: string;
+    settingWarning?: string;
     promptError?: string;
   }> {
     const key = this.sessionKey();
     const sessionId = SessionId(mintSessionId());
-    const presetId = await this.resolvePersistedPreset(sessionId);
+    // 后台也是新会话：开关与无会话时设的当前值都用上
+    const worktree = input.worktree || this.pendingSession.worktree;
+    const team = input.team || this.pendingSession.team;
+    // preset 在组合时先用上
+    const persistedPreset = await this.resolvePersistedPreset(sessionId);
+    const presetId = this.pendingSession.preset ?? persistedPreset;
     const composed = await this.composePreset(presetId);
     const directory = input.directory;
     mkdirSync(directory, { recursive: true });
@@ -2576,11 +2612,17 @@ export class SessionManager {
       directory,
       composed.agentPreset,
       composed.setup,
-      input.worktree,
+      worktree,
     );
+    // 后台不走 setCurrent：开关在这里消费，只对刚建好的这一条会话有效
+    this.pendingSession.worktree = false;
+    this.pendingSession.team = false;
 
-    // 后台会话不读 pendingTeam：要求从参数进来；失败不取消会话，由回执说明
-    const teamError = input.team ? await this.enableTeam(created.agent, key) : undefined;
+    // 失败不取消会话，由回执说明
+    const teamError = team ? await this.enableTeam(created.agent, key) : undefined;
+    // 模型 / 强度 / 权限和前台一样在建会话后落地；pending 不消费——它们仍是
+    // 这个聊天的当前值，接上会话（setCurrent）才清。失败在回执里说一句。
+    const settingWarning = await this.applyPendingSettings(created.agent, key);
 
     const record: SessionRecord = {
       sessionKey: key,
@@ -2608,7 +2650,7 @@ export class SessionManager {
       this.logger.warn(`background prompt failed: sessionId=${sessionId} err=${promptError}`);
     }
     this.logger.info(
-      `background session started: sessionId=${sessionId} dir=${created.directory} worktree=${input.worktree}`,
+      `background session started: sessionId=${sessionId} dir=${created.directory} worktree=${worktree}`,
     );
 
     const receipt: WorktreeReceiptFacts | undefined = created.worktree !== undefined
@@ -2621,6 +2663,7 @@ export class SessionManager {
       sessionId,
       ...(receipt === undefined ? {} : { worktreeReceipt: receipt }),
       ...(teamError === undefined ? {} : { teamError }),
+      ...(settingWarning === undefined ? {} : { settingWarning }),
       ...(promptError === undefined ? {} : { promptError }),
     };
   }

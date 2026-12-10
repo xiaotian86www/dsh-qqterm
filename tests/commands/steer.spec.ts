@@ -103,6 +103,7 @@ describe('/steer 命令声明', () => {
       canMutateQueue: vi.fn(() => canMutateQueue),
       presetsAvailable: vi.fn(() => true),
       worktreesAvailable: vi.fn(() => true),
+    teamsAvailable: vi.fn(() => true),
     } as unknown as SessionManager;
     const commands = buildCommandList({ manager, config, logger });
     const namesOf = (list: typeof commands): string[] =>

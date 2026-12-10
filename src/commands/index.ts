@@ -5,6 +5,7 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { newCommand, resetCommand, compactCommand } from './session.ts';
+import { teamCommand, worktreeCommand } from './session-mode.ts';
 import { goalCommand } from './goal.ts';
 import { sessionsCommand } from './sessions.ts';
 import { toCommand } from './to.ts';
@@ -29,6 +30,8 @@ import { steerCommand, stopCommand, unqueueCommand } from './misc.ts';
 export function buildCommandList(deps: CommandDeps): SlashCommand[] {
   const commands: SlashCommand[] = [
     newCommand(deps),
+    worktreeCommand(deps),
+    teamCommand(deps),
     resetCommand(deps),
     compactCommand(deps),
     goalCommand(deps),

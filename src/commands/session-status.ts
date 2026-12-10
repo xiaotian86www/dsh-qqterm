@@ -123,8 +123,12 @@ async function renderStatus(
     }
   } else {
     // 会话还没建：说「新会话」而不是「未建立」——懒创建是后端省开销的实现，
-    // 用户只需要知道当前这段对话是一个新会话（团队意图同行说清）
-    lines.push(manager.pendingTeamEnabled() ? '**会话**: 新会话 · 团队模式' : '**会话**: 新会话');
+    // 用户只需要知道当前这段对话是一个新会话（工作树 / 团队开关同行说清）
+    const pending = [
+      ...(manager.pendingWorktreeEnabled() ? ['工作树'] : []),
+      ...(manager.pendingTeamEnabled() ? ['团队模式'] : []),
+    ];
+    lines.push(pending.length === 0 ? '**会话**: 新会话' : `**会话**: 新会话 · ${pending.join(' · ')}`);
   }
 
   // 工作树：只有会话日志里有建树记录时才出现；工作区行给的是主仓库，树路径与分支放这里
