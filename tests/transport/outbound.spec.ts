@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createOutboundHandler } from '../../src/transport/outbound.ts';
 import { sessionTitleOf } from '../../src/transport/session-source.ts';
 import type { QQBotSender } from '../../src/transport/outbound.ts';
@@ -579,7 +579,8 @@ describe('OutboundRouter 轮末改动回执', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  const dir = 'D:/repo';
+  // 绝对路径：readWorktreeState 会对仓库根做一次 resolve，POSIX 上相对路径会被拼到 cwd 后面
+  const dir = resolve('repo-for-git-summary');
   const turnEnd = { type: 'turn/end', data: { reason: { kind: 'stop' } } };
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '', timedOut: false, failed: false });
 
