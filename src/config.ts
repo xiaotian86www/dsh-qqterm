@@ -49,6 +49,14 @@ export interface MenuConfig {
   autoSync: boolean;
 }
 
+/** 轮末改动回执配置（当前工作区的 git 改动清单） */
+export interface GitSummaryConfig {
+  /** 每轮结束时把工作区的改动清单发到聊天（非仓库 / 无改动不发） */
+  enabled: boolean;
+  /** 单条回执最多列出的文件数（小于 1 按 1 处理） */
+  maxFiles: number;
+}
+
 /** 轮次失败后的重发询问配置 */
 export interface RetryOfferConfig {
   /** 是否用「重发 / 放弃」卡片代替纯文本失败告知 */
@@ -120,6 +128,8 @@ export interface QQTermConfig {
   menu: MenuConfig;
   /** 本地命令执行（`/run` 的 shell；根目录固定为宿主进程当前目录） */
   exec: ExecConfig;
+  /** 轮末改动回执（当前工作区的 git 改动清单） */
+  gitSummary: GitSummaryConfig;
 }
 
 /** 访问控制子 Schema（独立导出：config 路由的服务端校验复用） */
@@ -167,4 +177,8 @@ export const ConfigSchema: Schema<QQTermConfig> = Schema.object({
       .default(DEFAULT_SHELL_ARGS)
       .description('shell 参数模板，{command} 原位展开成整条命令；默认按平台（cmd: /d /s /c，其它: -c），改成别的才按字面用'),
   }).description('本地命令执行配置'),
+  gitSummary: Schema.object({
+    enabled: Schema.boolean().default(true).description('每轮结束时把当前 git 工作区的改动清单发到聊天（非仓库 / 无改动不发）'),
+    maxFiles: Schema.number().default(20).description('单条回执最多列出的文件数（小于 1 按 1 处理）'),
+  }).description('轮末改动回执配置'),
 });

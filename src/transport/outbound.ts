@@ -5,7 +5,7 @@
  * 事件解析归一化在 events.ts，路由按事件类型分发到私有方法。
  */
 import type { SessionManager, SessionRecord } from '../session/index.ts';
-import type { QQTermConfig } from '../config.ts';
+import type { GitSummaryConfig, QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { createSender, type QQBotSender, type Sender, type SessionView } from './send.ts';
 import { Outbox } from './outbox.ts';
@@ -39,6 +39,9 @@ import {
   type RetryEvent,
 } from './events.ts';
 import { errorMessage } from '../shared/utils.ts';
+import { runGit, type GitRunner } from '../shell/git.ts';
+import { readWorktreeState } from '../shell/git-status.ts';
+import { renderGitSummary } from './git-summary.ts';
 
 export type { ToolsRegistryLike } from './tool-presenter.ts';
 
@@ -105,6 +108,8 @@ class OutboundRouter {
   private readonly deliverer: DeliverablesDelivererLike | undefined;
   /** assistant/message 里的 image 块 → QQ 图片；未注入时不发图 */
   private readonly images: OutboundImages | undefined;
+  /** 只读 git 执行器：轮末改动回执用；默认走真实 git，单测注入假实现 */
+  private readonly git: GitRunner;
 
   public constructor(
     manager: SessionManager,
@@ -114,6 +119,7 @@ class OutboundRouter {
     toolsRegistry: ToolsRegistryLike | undefined,
     deliverer?: DeliverablesDelivererLike,
     images?: OutboundImages,
+    git?: GitRunner,
   ) {
     this.manager = manager;
     this.sender = sender;
@@ -122,6 +128,7 @@ class OutboundRouter {
     this.toolsRegistry = toolsRegistry;
     this.deliverer = deliverer;
     this.images = images;
+    this.git = git ?? runGit;
   }
 
   /** 事件分发入口 */
@@ -302,8 +309,34 @@ class OutboundRouter {
       if (files.length > 0 && this.deliverer !== undefined) {
         await this.deliverer.deliver(record, files);
       }
+      // 交付文件之后补一条改动回执：路径链到 /diff，能取回整份文件的行再加 /get
+      const changes = await this.readGitSummary(record);
+      if (changes !== undefined) {
+        await this.sender.session(sessionId, record.replyTarget, changes, 'sendGitSummary');
+      }
       this.logger.debug(`qqterm: turn/end sessionId=${sessionId}`);
     });
+  }
+
+  /**
+   * 轮末改动回执：当前工作区「此刻」的全部改动（不是本轮增量）。
+   *
+   * 非仓库、git 不可用、读失败、没有改动都返回 undefined——回执是附赠信息，
+   * 不能因为它让这一轮的回复变成失败。
+   */
+  private async readGitSummary(record: SessionRecord): Promise<string | undefined> {
+    const options = this.config.gitSummary as GitSummaryConfig | undefined;
+    if (options !== undefined && options.enabled === false) return undefined;
+    const directory = this.manager.directoryForAgent(record.agent);
+    if (directory === undefined) return undefined;
+    try {
+      const state = await readWorktreeState(this.git, directory);
+      if (state === undefined) return undefined;
+      return renderGitSummary(state, { maxFiles: options?.maxFiles ?? 20 });
+    } catch (err) {
+      this.logger.debug(`qqterm: git summary skipped: ${errorMessage(err)}`);
+      return undefined;
+    }
   }
 
   /**
@@ -423,6 +456,7 @@ export function createOutboundHandler(
   deliverer?: DeliverablesDelivererLike,
   images?: OutboundImages,
   onChannelBroken?: (reason: string) => void,
+  git?: GitRunner,
 ): OutboundHandlers {
   // 只给 bot 时：内部自建端口与队列，鉴权失败仍能通过 onChannelBroken 上报
   const port = isSender(sender)
@@ -442,6 +476,7 @@ export function createOutboundHandler(
     toolsRegistry,
     deliverer,
     images,
+    git,
   );
   return {
     routeSessionEvent: (session, event) => router.route(session, event),

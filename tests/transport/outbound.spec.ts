@@ -8,6 +8,7 @@ import type { QQBotSender } from '../../src/transport/outbound.ts';
 import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
 import type { QQTermConfig } from '../../src/config.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
+import type { GitRunner } from '../../src/shell/git.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -60,6 +61,8 @@ function setup(opts?: {
   onChannelBroken?: (reason: string) => void;
   /** 部署是否有 workspaceRegistry（决定尾部有没有归档入口） */
   archivable?: boolean;
+  /** 只读 git 执行器（轮末改动回执） */
+  git?: GitRunner;
 }) {
   const bot = createBot();
   const record = 'record' in (opts ?? {}) ? opts!.record : createRecord(c2cTarget);
@@ -77,7 +80,7 @@ function setup(opts?: {
   } as unknown as SessionManager;
   const outbound = createOutboundHandler(
     manager, bot, opts?.config ?? createConfig(), createLogger(), undefined, opts?.deliverer,
-    opts?.images as never, opts?.onChannelBroken,
+    opts?.images as never, opts?.onChannelBroken, opts?.git,
   );
   return { outbound, bot, record };
 }
@@ -572,7 +575,98 @@ describe('OutboundRouter 本地文件链接', () => {
     expect(sent.join('')).not.toContain('![');
   });
 });
+describe('OutboundRouter 轮末改动回执', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
 
+  const dir = 'D:/repo';
+  const turnEnd = { type: 'turn/end', data: { reason: { kind: 'stop' } } };
+  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '', timedOut: false, failed: false });
+
+  function fakeGit(status: string) {
+    return vi.fn(async (args: readonly string[]) => {
+      if (args[0] === 'rev-parse') return ok(dir + '\n');
+      if (args[0] === 'status') return ok(status);
+      return ok('');
+    });
+  }
+
+  async function drain(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  }
+
+  it('有改动时在轮末补一条回执，路径链到 /diff', async () => {
+    const { outbound, bot } = setup({
+      dir,
+      config: createConfig({ gitSummary: { enabled: true, maxFiles: 20 } }),
+      git: fakeGit(' M src/a.ts\0') as unknown as GitRunner,
+    });
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    await drain();
+
+    const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls
+      .map((call) => call[1] as string)
+      .join('\n');
+    expect(sent).toContain('📝 1 个文件有改动');
+    expect(sent).toContain('/diff ' + join(dir, 'src/a.ts'));
+  });
+
+  it('没有改动不发消息', async () => {
+    const { outbound, bot } = setup({
+      dir,
+      config: createConfig({ gitSummary: { enabled: true, maxFiles: 20 } }),
+      git: fakeGit('') as unknown as GitRunner,
+    });
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    await drain();
+
+    expect(bot.sendMarkdown).not.toHaveBeenCalled();
+  });
+
+  it('开关关闭时不发', async () => {
+    const { outbound, bot } = setup({
+      dir,
+      config: createConfig({ gitSummary: { enabled: false, maxFiles: 20 } }),
+      git: fakeGit(' M a.ts\0') as unknown as GitRunner,
+    });
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    await drain();
+
+    expect(bot.sendMarkdown).not.toHaveBeenCalled();
+  });
+
+  it('不是仓库时静默跳过', async () => {
+    const git = vi.fn(async () => ({ code: 128, stdout: '', stderr: 'no repo', timedOut: false, failed: false }));
+    const { outbound, bot } = setup({
+      dir,
+      config: createConfig({ gitSummary: { enabled: true, maxFiles: 20 } }),
+      git: git as unknown as GitRunner,
+    });
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    await drain();
+
+    expect(bot.sendMarkdown).not.toHaveBeenCalled();
+  });
+
+  it('git 抛错也不影响这一轮', async () => {
+    const git = vi.fn(async () => { throw new Error('boom'); });
+    const { outbound, bot } = setup({
+      dir,
+      config: createConfig({ gitSummary: { enabled: true, maxFiles: 20 } }),
+      git: git as unknown as GitRunner,
+    });
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    await drain();
+
+    expect(bot.sendMarkdown).not.toHaveBeenCalled();
+  });
+});
 describe('OutboundRouter 投递失败', () => {
   const event = { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '你好' }] } } };
 
