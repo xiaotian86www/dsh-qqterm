@@ -50,10 +50,44 @@ describe('splitForLimit', () => {
     // 单行正文硬切后，末片只剩一小截正文 + 标签行，合进来比再切一刀更省一条消息
     const chunks = splitForLimit(decorateSessionMessage('a'.repeat(500), id, '修登录'), 400);
 
-    expect(chunks.length).toBe(3);
-    expect(chunks[2]!.startsWith('a')).toBe(true);
-    expect(chunks[2]).toContain('show="切换"');
+    expect(chunks.length).toBe(2);
+    expect(chunks[1]!.startsWith('a')).toBe(true);
+    expect(chunks[1]).toContain('show="切换"');
     for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(400);
+  });
+
+  it('放得下的代码块整块留在同一片', () => {
+    const text = ['前文', '\`\`\`ts', 'const a = 1;', 'const b = 2;', '\`\`\`', '后文'].join('\n');
+    const chunks = splitForLimit(text, 40);
+
+    expect(chunks.length).toBe(2);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(40);
+      expect((chunk.match(/^\`\`\`/gm) ?? []).length % 2).toBe(0);
+    }
+  });
+
+  it('超长代码块拆开后每片围栏成对', () => {
+    const text = ['\`\`\`ts', ...Array.from({ length: 30 }, (_, i) => `const v${i} = ${i};`), '\`\`\`'].join('\n');
+    const chunks = splitForLimit(text, 200);
+
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(200);
+      expect((chunk.match(/^\`\`\`/gm) ?? []).length % 2).toBe(0);
+    }
+  });
+
+  it('超长表格拆开后每片都带表头与分隔行', () => {
+    const text = ['| 列一 | 列二 |', '| --- | --- |', ...Array.from({ length: 30 }, (_, i) => `| 第 ${i} 行 | 内容${i} |`)].join('\n');
+    const chunks = splitForLimit(text, 160);
+
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(160);
+      expect(chunk.split('\n')[0]).toBe('| 列一 | 列二 |');
+      expect(chunk.split('\n')[1]).toBe('| --- | --- |');
+    }
   });
 
   it('单行超长时按字符硬切，不切断行内标签', () => {
