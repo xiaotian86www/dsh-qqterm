@@ -92,7 +92,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(home, { recursive: true, force: true });
+  // Windows 上临时目录偶尔被索引或杀软短暂占用：重试仍失败就留下，不算门禁失败
+  try {
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'ENOTEMPTY') throw error;
+  }
 });
 describe('QQ 消息全链路', () => {
   it('入站消息进 agent，助手回复原样发回 QQ', async () => {
