@@ -339,7 +339,7 @@ describe('/status（有会话）', () => {
   it('空闲时底部同样给状态入口，点一下重看同一张卡', async () => {
     const text = await run(makeManager());
     expect(text).toContain('<qqbot-cmd-input text="/status #9d2c4410" show="状态"/>');
-    expect(text).not.toContain('/stop');
+    expect(text.trimEnd().endsWith('/>')).toBe(true);
   });
 
   it('有跨会话引用服务时当前会话也给引用入口，排在状态之前', async () => {
@@ -353,8 +353,9 @@ describe('/status（有会话）', () => {
     expect(text.indexOf('show="状态"')).toBeLessThan(text.indexOf('show="停止"'));
   });
 
-  it('空闲与没有会话时不给 /stop 入口', async () => {
-    expect(await run(makeManager({ agentStatus: 'idle' }))).not.toContain('/stop');
+  it('停止入口恒定给，没有会话时才不给', async () => {
+    // 空闲也给：点开由 /stop 自己回答有没有在进行中的活
+    expect(await run(makeManager({ agentStatus: 'idle' }))).toContain('/stop');
     expect(await run(makeManager({ active: false }))).not.toContain('/stop');
     // 没有会话时即使替身报有后台任务，也不越权给停止入口
     expect(await run(makeManager({ active: false, liveJobs: 2 }))).not.toContain('/stop');

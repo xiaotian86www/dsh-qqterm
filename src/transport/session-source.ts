@@ -7,9 +7,10 @@
  * markdown 标题、列表、代码块粘成一段。
  *
  * `回复` 把 `/to #短id -- ` 填进输入框，`切换` 直接切走当前指针，`停止` 中止这个
- * 后台会话正在生成的回合，`归档` 把这个后台会话从列表里收走。四者独占一行、
- * 正文之后空一行，位置固定好找；停止只在会话确实在生成时出现，归档只在部署有
- * workspaceRegistry 时出现（没有对应能力时不给点了没用的入口）。
+ * 后台会话的生成与名下后台任务，`归档` 把这个后台会话从列表里收走。四者独占一行、
+ * 正文之后空一行，位置固定好找；停止恒定给出——QQ 消息发出去就改不了，按发送那一刻
+ * 的状态决定，用户点开时这个结论早就过期了；归档只在部署有 workspaceRegistry 时
+ * 出现（没有对应能力时不给点了没用的入口）。
  */
 import type { SessionEventLike, SessionRecord } from '../session/index.ts';
 import { shortSessionId } from '../shared/utils.ts';
@@ -98,10 +99,11 @@ export function sessionArchiveLink(sessionId: string, label = '归档'): string 
 }
 
 /**
- * 停止链接：中止这个后台会话正在生成的回合。
+ * 停止链接：中止这个会话的生成与其名下的后台任务。
  *
- * 只在该会话确实在生成时拼进尾部行：消息发出去时已经空闲的会话没有可停的东西，
- * 给了入口也只会回一句「没有进行中的生成」。
+ * 不按「此刻是否在生成」决定给不给：QQ 消息发出去就改不了，发送那一刻的状态到
+ * 用户点开时早已过期，按它判断只会让入口看起来像在说谎。空闲时点开由 `/stop`
+ * 自己回答「没有进行中的生成」。
  */
 export function sessionStopLink(sessionId: string, label = '停止'): string {
   return commandLink(`/stop #${shortSessionId(sessionId)}`, label);
@@ -165,19 +167,17 @@ export function unqueuedPromptReceipt(
     : `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}`;
 }
 
-/** 尾部链接行（正文下方独占一行）：回复 + [引用] + 状态 + 切换 [+ 停止] [+ 归档] */
+/** 尾部链接行（正文下方独占一行）：回复 + [引用] + 状态 + 切换 + 停止 [+ 归档] */
 export function sessionLinkRow(
   sessionId: string,
   archivable = false,
-  stoppable = false,
   inspectable = false,
   referenceable = false,
 ): string {
   const links = [sessionReplyLink(sessionId)];
   if (referenceable) links.push(sessionReferenceLink(sessionId));
   if (inspectable) links.push(sessionStatusLink(sessionId));
-  links.push(sessionResumeLink(sessionId));
-  if (stoppable) links.push(sessionStopLink(sessionId));
+  links.push(sessionResumeLink(sessionId), sessionStopLink(sessionId));
   if (archivable) links.push(sessionArchiveLink(sessionId));
   return links.join(' · ');
 }
@@ -248,12 +248,11 @@ export function decorateSessionMessage(
   sessionId: string,
   title?: string,
   archivable = false,
-  stoppable = false,
   referenceable = false,
 ): string {
   const body = text.trim();
   if (body === '') return '';
   // 非当前会话的正文都带状态入口：收到后台会话的输出后，可顺手看它的进度与上下文
-  return `${sessionSourceHeader(sessionId, title)}\n\n${body}\n\n${sessionLinkRow(sessionId, archivable, stoppable, true, referenceable)}`;
+  return `${sessionSourceHeader(sessionId, title)}\n\n${body}\n\n${sessionLinkRow(sessionId, archivable, true, referenceable)}`;
 }
 

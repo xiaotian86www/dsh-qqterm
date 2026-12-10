@@ -259,12 +259,12 @@ describe('/sessions 列表', () => {
         + ' · <qqbot-cmd-input text="/stop #aaaa1111" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #aaaa1111" show="归档"/>',
     );
-    // 还没打开的会话也照给，列表不区分打开与否；没在生成就不给状态与停止
+    // 还没打开的会话也照给，列表不区分打开与否；状态与停止恒定给出，不按是否在生成
     expect(lineOf('#bbbb2222')).toContain('text="/to #bbbb2222 -- " show="回复"');
     expect(lineOf('#bbbb2222')).toContain('text="/pull #bbbb2222" show="回放"');
+    expect(lineOf('#bbbb2222')).toContain('text="/status #bbbb2222" show="状态"');
+    expect(lineOf('#bbbb2222')).toContain('text="/stop #bbbb2222" show="停止"');
     expect(lineOf('#bbbb2222')).toContain('text="/sessions archive #bbbb2222" show="归档"');
-    expect(lineOf('#bbbb2222')).not.toContain('show="停止"');
-    expect(lineOf('#bbbb2222')).not.toContain('show="状态"');
   });
 
   it('有跨会话引用服务时每行都给引用入口，当前行同样给', async () => {

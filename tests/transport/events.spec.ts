@@ -31,3 +31,4 @@ describe('parseEvent: deliverables/presented', () => {
     expect(parseEvent(presented(data))).toBeUndefined();
   });
 });
+
