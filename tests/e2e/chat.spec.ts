@@ -92,7 +92,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(home, { recursive: true, force: true });
+  // Windows 上刚创建的子目录偶尔被系统短暂占用（EPERM）；重试仍失败照常让门禁失败
+  rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 describe('QQ 消息全链路', () => {
   it('入站消息进 agent，助手回复原样发回 QQ', async () => {
