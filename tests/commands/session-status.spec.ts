@@ -38,6 +38,8 @@ interface StubOptions {
   team?: boolean;
   /** 会话还没建时的团队意图（默认没有） */
   pendingTeam?: boolean;
+  /** 会话还没建时的工作树开关（默认没有） */
+  pendingWorktree?: boolean;
   /** 有跨会话引用服务（默认没有：底部不出现引用入口） */
   referenceable?: boolean;
   /** 思考强度视图：默认支持 high、未显式设置 */
@@ -96,6 +98,7 @@ function makeManager(options: StubOptions = {}) {
     worktreeOf: vi.fn(() => options.worktree),
     teamEnabled: vi.fn(() => options.team),
     pendingTeamEnabled: vi.fn(() => options.pendingTeam ?? false),
+    pendingWorktreeEnabled: vi.fn(() => options.pendingWorktree ?? false),
   } as unknown as SessionManager;
 }
 
@@ -442,7 +445,19 @@ describe('/status（没有会话）', () => {
   });
 
   it('没有团队意图时不说团队模式', async () => {
-    expect(await run(makeManager({ active: false }))).not.toContain('团队模式');
+    const text = await run(makeManager({ active: false }));
+    expect(text).not.toContain('团队模式');
+    expect(text).not.toContain('工作树');
+  });
+
+  it('没有会话但开了工作树开关时写在同一行', async () => {
+    expect(await run(makeManager({ active: false, pendingWorktree: true })))
+      .toContain('**会话**: 新会话 · 工作树');
+  });
+
+  it('工作树与团队都开着时按顺序缀在同一行', async () => {
+    expect(await run(makeManager({ active: false, pendingWorktree: true, pendingTeam: true })))
+      .toContain('**会话**: 新会话 · 工作树 · 团队模式');
   });
 
   it('没有会话时状态行不补后台任务', async () => {

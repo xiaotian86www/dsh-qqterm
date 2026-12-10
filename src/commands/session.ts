@@ -95,6 +95,14 @@ function withPromptFailure(head: string, promptError: string | undefined): strin
   return promptError === undefined ? head : `${head}\n⚠️ 提示词没能发出: ${promptError}`;
 }
 
+/**
+ * 待定设置没落成（模型 / 强度 / 权限）：会话照常回执，另起一行只说事实，
+ * 与入站消息那条「设置没生效」同一句。
+ */
+function withSettingFailure(head: string, settingWarning: string | undefined): string {
+  return settingWarning === undefined ? head : `${head}\n⚠️ 设置没生效: ${settingWarning}`;
+}
+
 /*
  * 回执底部的可点入口。带标签的文本必须走 markdown 通道（sendMarkdownChunked）：
  * handler 返回字符串时 SDK 按纯文本发出，`<qqbot-cmd-input>` 会原样露出来。
@@ -245,6 +253,9 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
         return '⚠️ 未知参数: --team · 用法: /help new';
       }
 
+      // /worktree、/team 的开关也作用于这条新会话；服务校验仍只看显式参数
+      const wantsWorktree = worktree || manager.pendingWorktreeEnabled();
+
       // 带工作区参数 = 换 agent 能读写的目录：只允许唯一绑定用户
       if (arg !== '') {
         const owner = config.access.owner.trim();
@@ -271,7 +282,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           const info = await manager.chatWorkspaceInfo(scope, peerId);
           directory = info?.path ?? '';
           // 建树回执要交代工作区，没有 --dir 时只能从当前工作区取
-          if (worktree) workspaceLabel = workspaceLabelOf(info, manager.workspaceRegistryAvailable());
+          if (wantsWorktree) workspaceLabel = workspaceLabelOf(info, manager.workspaceRegistryAvailable());
         } else {
           const resolved = manager.resolveWorkspace(arg);
           if (!resolved.ok) return describeChangeFailure(resolved);
@@ -281,7 +292,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
         if (directory === '') return '⚠️ 拿不到当前工作区 · 用 `/new --dir` 指定一个目录';
 
         // 与前台同一道预检：非 Git 目录在建树前就回绝，不留下一条半成品会话
-        if (worktree) {
+        if (wantsWorktree) {
           const refused = manager.worktreeUnavailableText(directory);
           if (refused !== undefined) return refused;
         }
@@ -294,6 +305,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           sessionId: string;
           worktreeReceipt?: WorktreeReceiptFacts;
           teamError?: string;
+          settingWarning?: string;
           promptError?: string;
         };
         try {
@@ -318,7 +330,10 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
               ...(workspaceLabel === undefined ? {} : { workspace: workspaceLabel }),
               background: true,
             });
-        const receipt = withPromptFailure(withTeamFailure(head, started.teamError), started.promptError);
+        const receipt = withPromptFailure(
+          withSettingFailure(withTeamFailure(head, started.teamError), started.settingWarning),
+          started.promptError,
+        );
         const links = backgroundNewLinks(started.sessionId, started.promptError === undefined);
         await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
         return { kind: 'noop' as const };
@@ -333,7 +348,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
       }
 
       // 要求建树却开不了（目录不是 Git 仓库）：在动当前会话之前回绝，意图不留到下一条消息
-      if (worktree) {
+      if (wantsWorktree) {
         const target = resolvedPath ?? (await manager.chatWorkspaceInfo(scope, peerId))?.path;
         if (target !== undefined) {
           const refused = manager.worktreeUnavailableText(target);
@@ -349,8 +364,8 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
         if (!changed.ok) return describeChangeFailure(changed);
         workspaceLabel = workspaceLabelOf(changed, manager.workspaceRegistryAvailable());
       }
-      if (worktree) manager.armWorktree();
-      if (team) manager.armTeam();
+      if (worktree) manager.setPendingWorktree(true);
+      if (team) manager.setPendingTeam(true);
 
       // 带提示词或引用：立刻开会话，把内容作为第一条消息发出（--worktree 的树也在这条上建）
       if (prompt !== undefined || quote !== undefined) {
@@ -362,6 +377,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           sessionId: string;
           worktreeReceipt?: WorktreeReceiptFacts;
           teamError?: string;
+          settingWarning?: string;
           promptError?: string;
         };
         try {
@@ -378,7 +394,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           return `❌ 没能开启会话: ${message}`;
         }
         // 树会话的工作区是主仓库：没有 --dir 时从刚建好的会话取（header.cwd）
-        if (worktree && started.worktreeReceipt !== undefined && workspaceLabel === undefined) {
+        if (wantsWorktree && started.worktreeReceipt !== undefined && workspaceLabel === undefined) {
           workspaceLabel = workspaceLabelOf(
             await manager.chatWorkspaceInfo(scope, peerId),
             manager.workspaceRegistryAvailable(),
@@ -389,7 +405,10 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           : worktreeReceipt(started.worktreeReceipt, {
               ...(workspaceLabel === undefined ? {} : { workspace: workspaceLabel }),
             });
-        const receipt = withPromptFailure(withTeamFailure(head, started.teamError), started.promptError);
+        const receipt = withPromptFailure(
+          withSettingFailure(withTeamFailure(head, started.teamError), started.settingWarning),
+          started.promptError,
+        );
         const links = foregroundNewLinks(started.sessionId, started.promptError === undefined);
         await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
         return { kind: 'noop' as const };

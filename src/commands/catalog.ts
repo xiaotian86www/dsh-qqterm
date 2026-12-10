@@ -10,7 +10,7 @@ export interface CommandGroup {
 }
 
 export const COMMAND_GROUPS: readonly CommandGroup[] = [
-  { label: '会话', names: ['new', 'clear', 'compact', 'goal', 'sessions', 'to', 'pull', 'status'] },
+  { label: '会话', names: ['new', 'worktree', 'team', 'clear', 'compact', 'goal', 'sessions', 'to', 'pull', 'status'] },
   { label: '生成控制', names: ['stop', 'steer', 'unqueue', 'retry'] },
   { label: '模型与权限', names: ['model', 'reasoning', 'cost', 'preset', 'permission'] },
   { label: '文件与执行', names: ['ls', 'get', 'run'] },

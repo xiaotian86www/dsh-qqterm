@@ -1742,7 +1742,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace('c2c', PEER, repo);
-    manager.armWorktree();
+    manager.setPendingWorktree(true);
 
     const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
 
@@ -1770,11 +1770,51 @@ describe('getOrCreate — 新会话开在工作树里', () => {
       path: tree.path,
     });
     expect(manager.hasWorktree(record.sessionId)).toBe(true);
+    // 开关只对这一个新会话有效：建好就复位，不会带给下一条
+    expect(manager.pendingWorktreeEnabled()).toBe(false);
 
     // 第二条消息复用同一个会话，不会二次建树
     const again = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
     expect(again).toBe(record);
     expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('清指针（/new、/clear 走同一条路）不清新会话开关', async () => {
+    const repo = makeRepo();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
+    await manager.changeChatWorkspace('c2c', PEER, repo);
+    manager.setPendingWorktree(true);
+    manager.setPendingTeam(true);
+
+    await manager.remove();
+
+    expect(manager.pendingWorktreeEnabled()).toBe(true);
+    expect(manager.pendingTeamEnabled()).toBe(true);
+  });
+
+  it('查看视图的当前值：有会话取会话，没有会话取待定值', async () => {
+    const repo = makeRepo();
+    const tree: WorktreeTree = {
+      path: join(repo, '.agents', 'worktrees', 'dsh-x'),
+      branch: 'dsh-x',
+      baseCommit: '6b1f02c0ffee1234',
+      repositoryRoot: repo,
+    };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const { ctx } = worktreeCtx({
+      create: async () => materializeTree(tree),
+      projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
+    });
+    const manager = createManagerWithCtx(registry, ctx);
+    await manager.changeChatWorkspace('c2c', PEER, repo);
+
+    manager.setPendingWorktree(true);
+    expect(manager.getWorktreeSettings('c2c', PEER)).toEqual({ hasSession: false, current: true });
+
+    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    expect(manager.getWorktreeSettings('c2c', PEER)).toEqual({ hasSession: true, current: true });
+    expect(manager.getTeamSettings('c2c', PEER)).toEqual({ hasSession: true, current: false });
   });
 
   it('读不到 HEAD 时工作区信息没有分支字段，其余照旧', async () => {
@@ -1814,7 +1854,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace('c2c', PEER, repo);
-    manager.armWorktree();
+    manager.setPendingWorktree(true);
 
     const first = await manager.getOrCreate('c2c', PEER, PEER, REPLY).then(() => undefined, (err: unknown) => err);
     expect(first).toBeInstanceOf(WorktreeError);
@@ -1845,7 +1885,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace('c2c', PEER, repo);
-    manager.armWorktree();
+    manager.setPendingWorktree(true);
 
     const failed = await manager.getOrCreate('c2c', PEER, PEER, REPLY)
       .then(() => undefined, (err: unknown) => err);
@@ -1868,7 +1908,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const manager = createManagerWithCtx(registry, absentCtx());
     await manager.changeChatWorkspace('c2c', PEER, repo);
     // 服务缺失时 /new 会把 --worktree 当未知参数；这里直接 arm，验证兜底不建、也不提部署差异
-    manager.armWorktree();
+    manager.setPendingWorktree(true);
 
     const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
 
@@ -1894,7 +1934,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     // 树路径不是工作区：换成主仓库，新会话从主仓库开新树
     const changed = await manager.changeChatWorkspace('c2c', PEER, oldTree);
     expect(changed.ok && changed.path).toBe(repo);
-    manager.armWorktree();
+    manager.setPendingWorktree(true);
 
     await manager.getOrCreate('c2c', PEER, PEER, REPLY);
 
@@ -1930,7 +1970,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { ctx, create } = worktreeCtx();
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace('c2c', PEER, plain);
-    manager.armWorktree();
+    manager.setPendingWorktree(true);
 
     const failed = await manager.getOrCreate('c2c', PEER, PEER, REPLY)
       .then(() => undefined, (err: unknown) => err);
@@ -1945,19 +1985,26 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(manager.chatDirectory()).toBe(plain);
   });
 
-  it('没要求开树就不建：/new 的意图被 remove 清掉', async () => {
+  it('/new、/clear 清指针不清开关：下一条消息仍建树，建好才复位', async () => {
     const repo = makeRepo();
+    const tree: WorktreeTree = {
+      path: join(repo, '.agents', 'worktrees', 'dsh-x'),
+      branch: 'dsh-x',
+      baseCommit: '6b1f02c0ffee1234',
+      repositoryRoot: repo,
+    };
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
-    const { ctx, create } = worktreeCtx();
+    const { ctx, create } = worktreeCtx({ create: async () => materializeTree(tree) });
     const manager = createManagerWithCtx(registry, ctx);
-    manager.armWorktree();
     await manager.changeChatWorkspace('c2c', PEER, repo);
+    manager.setPendingWorktree(true);
     await manager.remove();
 
     await manager.getOrCreate('c2c', PEER, PEER, REPLY);
 
-    expect(create).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
     expect(manager.chatDirectory()).toBe(repo);
+    expect(manager.pendingWorktreeEnabled()).toBe(false);
   });
 
   it('建树后意图已消费：/clear 回工作区就地开始', async () => {
@@ -1972,7 +2019,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { ctx, create } = worktreeCtx({ create: async () => tree });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace('c2c', PEER, repo);
-    manager.armWorktree();
+    manager.setPendingWorktree(true);
     await manager.getOrCreate('c2c', PEER, PEER, REPLY);
 
     await manager.resetCurrentSession();
@@ -1994,7 +2041,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { ctx, create } = worktreeCtx({ create: async () => tree, head: null });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace('c2c', PEER, repo);
-    manager.armWorktree();
+    manager.setPendingWorktree(true);
 
     const failure = await manager.getOrCreate('c2c', PEER, PEER, REPLY).catch((err: unknown) => err);
 
@@ -2278,3 +2325,70 @@ describe('canMutateQueue / steerQueued — 委托宿主 sessionController.update
       .toMatchObject({ ok: false, reason: 'failed' });
   });
 });
+// ── /new 的待定开关：显式参数优先，没给就取 pending ──
+
+/** 宿主 agentTeams 替身：setEnabled 记进 agentTeam 投影，teamEnabled 才读得到 */
+function teamCtx() {
+  const enabled = new Set<string>();
+  const setEnabled = vi.fn(async (agent: { id: string }, value: boolean) => {
+    if (value) enabled.add(agent.id);
+    else enabled.delete(agent.id);
+  });
+  const services = {
+    ...hostCtxServices(),
+    agentTeams: { setEnabled },
+    sessionProjections: {
+      stateOf: (session: { id?: string } | undefined, key: string) =>
+        key === 'agentTeam' && session?.id !== undefined ? { enabled: enabled.has(session.id) } : undefined,
+    },
+  };
+  const ctx = {
+    ...services,
+    get: (name: string) => (services as Record<string, unknown>)[name],
+    on: vi.fn(),
+  } as unknown as Context;
+  return { ctx, setEnabled };
+}
+
+describe('getOrCreate — 新会话取待定开关', () => {
+  it('没给 --team 时取 /team 的开关：新会话开团队模式，建好复位', async () => {
+    const { ctx, setEnabled } = teamCtx();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManagerWithCtx(registry, ctx);
+    manager.setPendingTeam(true);
+
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    expect(setEnabled).toHaveBeenCalledWith(record.agent, true);
+    expect(manager.teamEnabled('c2c', PEER)).toBe(true);
+    expect(manager.pendingTeamEnabled()).toBe(false);
+  });
+
+  it('上一会话的团队模式不带给 /new 之后的新会话', async () => {
+    const { ctx, setEnabled } = teamCtx();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManagerWithCtx(registry, ctx);
+    manager.setPendingTeam(true);
+    const first = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    await manager.remove();
+    const second = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    expect(second.sessionId).not.toBe(first.sessionId);
+    expect(setEnabled).toHaveBeenCalledTimes(1);
+    expect(manager.teamEnabled('c2c', PEER)).toBe(false);
+  });
+
+  it('没给 --dir 时新会话落在待定工作区', async () => {
+    const repo = makeRepo();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
+    await manager.changeChatWorkspace('c2c', PEER, repo);
+
+    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    const options = registry.create.mock.calls[0]![0];
+    expect(options.meta?.cwd).toBe(repo);
+  });
+});
+

@@ -38,8 +38,10 @@ function makeManager() {
     workspaceRegistryAvailable: vi.fn(() => true),
     worktreesAvailable: vi.fn(() => true),
     teamsAvailable: vi.fn(() => true),
-    armWorktree: vi.fn(),
-    armTeam: vi.fn(),
+    setPendingWorktree: vi.fn(),
+    setPendingTeam: vi.fn(),
+    pendingWorktreeEnabled: vi.fn(() => false),
+    pendingTeamEnabled: vi.fn(() => false),
     worktreeUnavailableText: vi.fn(() => undefined as string | undefined),
     resolveWorkspace: vi.fn(() => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false })),
     changeChatWorkspace: vi.fn(async () => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false })),
@@ -181,14 +183,14 @@ describe('/new（不带参数）', () => {
     expect(text).toBe('✅ 已开启新会话');
     expect(text.split('\n')).toHaveLength(1);
     expect(manager.remove).toHaveBeenCalledWith();
-    expect(manager.armWorktree).toHaveBeenCalledTimes(1);
+    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
     expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
   });
 
   it('-w 是 --worktree 的别名', async () => {
     const manager = makeManager();
     expect(await run(manager, '-w')).toBe('✅ 已开启新会话');
-    expect(manager.armWorktree).toHaveBeenCalledTimes(1);
+    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
   });
 
   it('没有 worktrees 服务：按未知参数处理，不动会话', async () => {
@@ -198,7 +200,7 @@ describe('/new（不带参数）', () => {
 
     expect(text).toBe('⚠️ 未知参数: --worktree · 用法: /help new');
     expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.armWorktree).not.toHaveBeenCalled();
+    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
   });
 
 });
@@ -308,6 +310,7 @@ describe('/new --dir', () => {
   it('目标解析失败时不动当前会话', async () => {
     const manager = {
       remove: vi.fn(async () => {}),
+      pendingWorktreeEnabled: vi.fn(() => false),
       workspaceRegistryAvailable: vi.fn(() => true),
       resolveWorkspace: vi.fn(() => ({ ok: false as const, reason: 'missing' as const, path: 'D:\\nope' })),
       changeChatWorkspace: vi.fn(async () => ({ ok: true as const, title: 'x', path: 'x', isNew: false })),
@@ -323,6 +326,7 @@ describe('/new --dir', () => {
   it('没有 registry 的部署不能按名字新建，提示用绝对路径', async () => {
     const manager = {
       remove: vi.fn(async () => {}),
+      pendingWorktreeEnabled: vi.fn(() => false),
       workspaceRegistryAvailable: vi.fn(() => false),
       resolveWorkspace: vi.fn(() => ({ ok: false as const, reason: 'unavailable' as const, arg: 'repo' })),
       changeChatWorkspace: vi.fn(async () => ({ ok: true as const, title: 'x', path: 'x', isNew: false })),
@@ -338,6 +342,7 @@ describe('/new --dir', () => {
   it('换目录在 remove 之后仍失败时如实报告（不回「已开启」）', async () => {
     const manager = {
       remove: vi.fn(async () => {}),
+      pendingWorktreeEnabled: vi.fn(() => false),
       workspaceRegistryAvailable: vi.fn(() => true),
       resolveWorkspace: vi.fn(() => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false })),
       changeChatWorkspace: vi.fn(async () => ({ ok: false as const, reason: 'missing' as const, path: 'D:\\repo' })),
@@ -367,6 +372,7 @@ describe('/new --dir', () => {
   it('没有 registry 时回执只显示路径，不重复末段目录名', async () => {
     const manager = {
       remove: vi.fn(async () => {}),
+      pendingWorktreeEnabled: vi.fn(() => false),
       workspaceRegistryAvailable: vi.fn(() => false),
       resolveWorkspace: vi.fn(() => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: true })),
       changeChatWorkspace: vi.fn(async () => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: true })),
@@ -395,7 +401,7 @@ describe('/new --dir', () => {
 
     expect(manager.resolveWorkspace).toHaveBeenCalledWith('D:\\My Repo');
     expect(manager.changeChatWorkspace).toHaveBeenCalledWith('c2c', 'user1', 'D:\\My Repo');
-    expect(manager.armWorktree).toHaveBeenCalledTimes(1);
+    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
     expect(text).toBe('✅ 已在工作区 repo 开启新会话');
   });
 
@@ -419,8 +425,8 @@ describe('/new --team', () => {
     const text = await run(manager, '--team');
 
     expect(text).toBe('✅ 已开启新会话');
-    expect(manager.armTeam).toHaveBeenCalledTimes(1);
-    expect(manager.armWorktree).not.toHaveBeenCalled();
+    expect(manager.setPendingTeam).toHaveBeenCalledTimes(1);
+    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
     expect(manager.remove).toHaveBeenCalledWith();
   });
 
@@ -428,7 +434,7 @@ describe('/new --team', () => {
     const manager = makeManager();
 
     expect(await run(manager, '-t')).toBe('✅ 已开启新会话');
-    expect(manager.armTeam).toHaveBeenCalledTimes(1);
+    expect(manager.setPendingTeam).toHaveBeenCalledTimes(1);
   });
 
   it('带提示词：回执只说会话已开启', async () => {
@@ -456,7 +462,7 @@ describe('/new --team', () => {
 
     expect(text).toBe('⚠️ 未知参数: --team · 用法: /help new');
     expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.armTeam).not.toHaveBeenCalled();
+    expect(manager.setPendingTeam).not.toHaveBeenCalled();
   });
 
   it('用法页只在有 agentTeams 服务时列 --team', () => {
@@ -487,7 +493,7 @@ describe('/new <提示词>', () => {
     const manager = makeManager();
 
     expect(await run(manager, '看下这个参数 -w')).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
-    expect(manager.armWorktree).toHaveBeenCalledTimes(1);
+    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
     expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '看下这个参数', { scope: 'c2c', targetId: 'user1' });
   });
 
@@ -509,7 +515,7 @@ describe('/new <提示词>', () => {
 
     const text = await run(manager, '--worktree 查一下为什么启动慢');
 
-    expect(manager.armWorktree).toHaveBeenCalledTimes(1);
+    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
     expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${foregroundLinks('s2')}`);
   });
 
@@ -523,7 +529,7 @@ describe('/new <提示词>', () => {
 
     expect(text).toBe('❌ 没能建工作树: 目录不是 Git 仓库');
     expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.armWorktree).not.toHaveBeenCalled();
+    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
     expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 
@@ -578,6 +584,17 @@ describe('/new <提示词>', () => {
     };
 
     expect(await run(manager, '修一下')).toBe(`✅ 已开启新会话\n⚠️ 提示词没能发出: boom\n\n${foregroundLinks('s1', false)}`);
+  });
+
+  it('待定设置没落成时随回执说明，不留给下一条消息', async () => {
+    const manager = {
+      ...makeManager(),
+      promptNewSession: vi.fn(async () => ({ sessionId: 's1', settingWarning: '模型没换成 x/y' })),
+    };
+
+    expect(await run(manager, '修一下')).toBe(
+      `✅ 已开启新会话\n⚠️ 设置没生效: 模型没换成 x/y\n\n${foregroundLinks('s1')}`,
+    );
   });
 
   it('--prompt 按未知参数回绝，不动会话', async () => {
@@ -777,7 +794,7 @@ describe('/new --background', () => {
     // 当前会话与它的工作区都不动
     expect(manager.remove).not.toHaveBeenCalled();
     expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
-    expect(manager.armWorktree).not.toHaveBeenCalled();
+    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
     expect(manager.promptNewSession).not.toHaveBeenCalled();
     expect(text.split('\n')[0]).toBe('✅ 已在后台开启会话');
     expect(text).toBe('✅ 已在后台开启会话\n\n' + BACKGROUND_LINKS);
@@ -791,7 +808,7 @@ describe('/new --background', () => {
     const text = await run(manager, '-bt 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ team: true }));
-    expect(manager.armTeam).not.toHaveBeenCalled();
+    expect(manager.setPendingTeam).not.toHaveBeenCalled();
     expect(text).toBe('✅ 已在后台开启会话\n\n' + BACKGROUND_LINKS);
   });
 
@@ -846,6 +863,20 @@ describe('/new --background', () => {
 
     expect(await run(manager, '-b 修一下')).toBe(
       `✅ 已在后台开启会话\n⚠️ 提示词没能发出: boom\n\n${sessionReplyLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')}`,
+    );
+  });
+
+  it('待定设置没落成时后台回执也说明', async () => {
+    const manager = {
+      ...makeManager(),
+      startBackgroundSession: vi.fn(async () => ({
+        sessionId: 'session-abcdef123',
+        settingWarning: '权限没换成 auto',
+      })),
+    };
+
+    expect(await run(manager, '-b 修一下')).toBe(
+      `✅ 已在后台开启会话\n⚠️ 设置没生效: 权限没换成 auto\n\n${BACKGROUND_LINKS}`,
     );
   });
 
