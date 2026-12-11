@@ -182,12 +182,12 @@ describe('/run 执行', () => {
     expect(text).toContain('（没有输出）');
   });
 
-  it('超长输出只显示末尾 3000 字符，截断处在正文里内联省略号', async () => {
+  it('超长输出只扣中间：头 1000、尾 2000，省略号单独占一行', async () => {
     spawn.mockResolvedValue(resultOf({ stdout: { text: 'a'.repeat(4_000), truncated: false } }));
     const { text } = await run('"true"');
 
-    expect(text).toContain('…' + 'a'.repeat(3_000));
-    expect(text).not.toContain('a'.repeat(4_001));
+    expect(text).toContain('a'.repeat(1_000) + '\n…\n' + 'a'.repeat(2_000));
+    expect(text).not.toContain('a'.repeat(2_001));
     expect(text).not.toContain('已截断');
   });
 
@@ -199,11 +199,12 @@ describe('/run 执行', () => {
     expect(text).not.toContain('\u001B');
   });
 
-  it('执行面先截断时同样只在正文里内联省略号', async () => {
-    spawn.mockResolvedValue(resultOf({ stdout: { text: 'tail', truncated: true } }));
+  it('执行面先截断时保留它给出的省略号行，不重复裁剪', async () => {
+    spawn.mockResolvedValue(resultOf({ stdout: { text: 'head\n…\ntail', truncated: true } }));
     const { text } = await run('"true"');
 
-    expect(text).toContain('…tail');
+    expect(text).toContain('head\n…\ntail');
+    expect(text).not.toContain('…tail');
     expect(text).not.toContain('只保留了输出末尾');
   });
 
