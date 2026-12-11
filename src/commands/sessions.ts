@@ -400,6 +400,9 @@ function renderRow(entry: WorkspaceSession, options: RowOptions = {}): string {
   return `${body.join(' · ')}${tail}`;
 }
 
+/** 快捷动作另起一行并缩进两个空格（少于 4 个，避免被 markdown 当成代码块）。 */
+const QUICK_LINK_INDENT = '  ';
+
 /**
  * 把一行渲染成可点击命令。
  *
@@ -407,9 +410,8 @@ function renderRow(entry: WorkspaceSession, options: RowOptions = {}): string {
  * 并直接提示，链接层不需要为当前项换命令。仍用按钮渲染是因为 QQ 把
  * `<qqbot-cmd-input>` 渲染成带内边距的块，纯文本行是齐左的，混在一起会错位。
  */
-function renderLine(entry: WorkspaceSession, label: string, extra = ''): string {
-  const line = commandLink(`/sessions resume ${displayId(entry.id)}`, label);
-  return extra === '' ? line : `${line} · ${extra}`;
+function renderLine(entry: WorkspaceSession, label: string): string {
+  return commandLink(`/sessions resume ${displayId(entry.id)}`, label);
 }
 
 /**
@@ -429,7 +431,8 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
  *   部署没有 `workspaceRegistry` 时这条命令按未知子命令处理，所以也不给入口。
  *
  * 只有未归档、当页可见的会话才走到这里：列表滤掉了已归档的行（它们在 `/sessions archived`
- * 里各有「取消归档」入口，已归档的也拉不出来）。与整行切换入口同处一行，用 ` · ` 分隔。
+ * 里各有「取消归档」入口，已归档的也拉不出来）。另起一行缩进给出，动作之间用 ` · ` 分隔，
+ * 位置不随标题长短移动。
  */
 function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable: boolean): string {
   const links: string[] = [];
@@ -989,11 +992,8 @@ function renderGroups(
     if (entry === undefined) continue;
     // 组标题与第一条会话之间空一行
     if (shown[i - 1]?.group.id !== group.id) lines.push('');
-    lines.push(renderLine(
-      entry,
-      renderRow(entry, { showCurrent: true }),
-      quickLinks(entry, archivable, referenceable),
-    ));
+    lines.push(renderLine(entry, renderRow(entry, { showCurrent: true })));
+    lines.push(`${QUICK_LINK_INDENT}${quickLinks(entry, archivable, referenceable)}`);
   }
 
   const nav = pageLinks(page, pages, (next) => `/sessions ${next}`);
