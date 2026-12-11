@@ -2,7 +2,7 @@
  * 会话管理命令：/sessions（别名 /session）
  *
  * 子命令：
- *   /sessions                     按工作区分组列出全部会话（行尾 ✅ 标当前，生成中行首 ⚡，
+ *   /sessions                     按工作区分组列出全部会话（行尾 ✅ 标当前，生成中「⚡ 状态」，
  *                                 带工作树的会话在短 id 后标 🌳）
  *   /sessions <页码>              列表的下一页（超过一页时才用）
  *   /sessions workspaces [页码]   列出全部工作区（含没有会话的，路径可直接开新会话）
@@ -352,13 +352,13 @@ function workspaceHeader(
   return lines;
 }
 
-/** 生成中的行首标记 */
+/** 生成中的状态标记：跟在「状态」入口前 */
 export const RUNNING_MARK = '⚡';
 
-/** 等后台任务结束的行首标记；与 ⚡ 互斥，生成优先 */
+/** 等后台任务结束的状态标记；与 ⚡ 互斥，生成优先 */
 export const WAITING_MARK = '⏳';
 
-/** 带工作树的会话标记：跟在短 id 后，不占行首（行首留给 ⚡ / ⏳） */
+/** 带工作树的会话标记：跟在短 id 后，不占行首 */
 export const WORKTREE_MARK = '🌳';
 
 /** 会话展示状态：生成中 > 等后台任务 > 空闲 */
@@ -375,14 +375,14 @@ export function sessionActivity(running: boolean, liveJobs: number): SessionActi
   return liveJobs > 0 ? 'waiting' : 'idle';
 }
 
-/** 行首状态标记（带尾随空格）；空闲不占位置 */
+/** 状态标记（带尾随空格）：拼在「状态」入口前；空闲不占位置 */
 export function sessionMark(activity: SessionActivity): string {
   if (activity === 'running') return `${RUNNING_MARK} `;
   if (activity === 'waiting') return `${WAITING_MARK} `;
   return '';
 }
 
-/** 一行会话的展示文本：`⚡ #9d2c4410 · 标题 · 3d 前 ✅`（空闲行没有标记，等任务用 ⏳） */
+/** 一行会话的展示文本：`#9d2c4410 · 标题 · 3d 前 ✅`（运行状态由行尾「⚡ 状态」入口说） */
 interface RowOptions {
   /** 展示当前项 `✅`（当前行在本页时开） */
   showCurrent?: boolean;
@@ -397,9 +397,7 @@ function renderRow(entry: WorkspaceSession, options: RowOptions = {}): string {
   if (time !== '—') body.push(time);
   // 当前项标记放行尾，与 /model、/preset 的按钮标签一致
   const tail = options.showCurrent && entry.current ? ' ✅' : '';
-  // 状态图标放行首、标记放行尾：生成中 / 等后台任务的行分别以 ⚡ / ⏳ 开头
-  const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs));
-  return `${mark}${body.join(' · ')}${tail}`;
+  return `${body.join(' · ')}${tail}`;
 }
 
 /**
@@ -424,13 +422,14 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
  *   入口不按是否为当前会话区分，是否引用得成由宿主判定。
  * - `回放`：`/pull #短id`，把这个会话最近一条到达 QQ 的内容再收回一遍；
  *   当前会话也给，不必先切过去。
- * - `状态` / `停止`：`/status #短id` 与 `/stop #短id`，恒定给出，不按这一行此刻是否在
- *   生成换样子；空闲时点开由 `/stop` 自己回答「没有进行中的生成」。
+ * - `状态` / `停止`：`/status #短id` 与 `/stop #短id`，恒定给出，不按这一行是否在生成
+ *   决定给不给；运行状态由「状态」入口上的 ⚡ / ⏳ 说，空闲时点开由 `/stop` 自己回答
+ *   「没有进行中的生成」。
  * - `归档`：`/sessions archive #短id`，从列表与 Web 侧栏收走（日志保留，可取消归档）。
  *   部署没有 `workspaceRegistry` 时这条命令按未知子命令处理，所以也不给入口。
  *
  * 只有未归档、当页可见的会话才走到这里：列表滤掉了已归档的行（它们在 `/sessions archived`
- * 里各有「取消归档」入口，已归档的也拉不出来）。与行首的整行切换入口同处一行，用 ` · ` 分隔。
+ * 里各有「取消归档」入口，已归档的也拉不出来）。与整行切换入口同处一行，用 ` · ` 分隔。
  */
 function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable: boolean): string {
   const links: string[] = [];
@@ -439,8 +438,10 @@ function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable:
   // 入口本身不区分是不是当前会话。
   if (referenceable) links.push(sessionReferenceLink(entry.id));
   links.push(commandLink(`/pull ${displayId(entry.id)}`, '回放'));
-  // 状态与停止恒定给出：行内链接是固定入口，这一行是否在生成由行首的 ⚡ / ⏳ 说
-  links.push(sessionStatusLink(entry.id));
+  // 状态与停止恒定给出：生成中 / 等后台任务的标记跟「状态」入口放在一起，
+  // 点开就是进度与模型；停止紧跟其后，看到标记就知道该点哪里。
+  const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs));
+  links.push(sessionStatusLink(entry.id, `${mark}状态`));
   links.push(commandLink(`/stop ${displayId(entry.id)}`, '停止'));
   if (archivable) links.push(commandLink(`/sessions archive ${displayId(entry.id)}`, '归档'));
   return links.join(' · ');
@@ -898,7 +899,7 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
 /**
  * 渲染全部会话的分组列表（`/sessions`，按会话分页）。
  *
- * 每行只给 8 位短 id，不编号；生成中的行首标 ⚡、等后台任务的标 ⏳，当前项
+ * 每行只给 8 位短 id，不编号；生成中的「状态」入口标 ⚡、等后台任务的标 ⏳，当前项
  * 在本页时行尾标 ✅。当前项在别的页时，标题下单独写一行 `**当前**:`，
  * 翻页后也知道当前是哪个；清单里没有当前行就什么都不写。
  *
@@ -956,6 +957,7 @@ function renderGroups(
   const onPage = new Set(
     shown.flatMap((row) => (row.entry === undefined ? [] : [row.entry.id])),
   );
+  // 当前项不在本页时仍把运行状态标在 id 前：这里没有「状态」入口可挂，值首标记是唯一提示
   const fields = current !== undefined && !onPage.has(current.id)
     ? [`**当前**: ${sessionMark(sessionActivity(current.running, current.liveJobs))}${displayId(current.id)}`]
     : [];

@@ -48,6 +48,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- The `/sessions` running-state mark moves from the start of the row onto the "状态" (status) shortcut: `⚡ 状态` while generating and `⏳ 状态` while idle with background jobs, so tapping it lands on the progress; idle rows keep a plain "状态".
+
 - A piece still rejected as too long no longer triggers repeated halving: that means the split is missing a limit (such as link length), so it now logs one line (piece length, limit, remaining pieces, longest inline tag and link) and replaces that piece with "over the length limit, not delivered" while dropping the remaining pieces; the sender no longer rewrites content in response to a failure. Outbound has two layers: links, signatures and bodies are assembled without consulting platform limits, and the platform layer turns oversized or truncated inline tags into copyable plain text before splitting, then splits, classifies failures, queues, and carries `msg_id` credentials.
 
 - `/model`, `/reasoning`, `/permission`, and `/preset` now separate the current value from the default: without `--default` only the current value changes (for a new session when none exists), while `--default` also updates the deployment default; inspection shows both lines, and changing only the current value offers a "set as default" link. `/preset` can no longer change the current value of an existing session, and `auto` cannot be set as the default permission preset.
