@@ -265,7 +265,7 @@ describe('/sessions 列表', () => {
       return index >= 0 ? lines[index + 1] ?? '' : '';
     };
 
-    // 快捷动作另起一行、行首用「· 」引出，位置不随标题长短移动
+    // 快捷动作另起一行，行首直接是动作，位置不随标题长短移动
     expect(lineOf('#aaaa1111')).toContain('show="#aaaa1111 · ');
     expect(nextLineOf('#aaaa1111')).toContain(
       '<qqbot-cmd-input text="/to #aaaa1111 -- " show="回复"/>'
@@ -276,7 +276,7 @@ describe('/sessions 列表', () => {
         + ' · <qqbot-cmd-input text="/sessions archive #aaaa1111" show="归档"/>',
     );
     // 还没打开的会话也照给，列表不区分打开与否；状态与停止恒定给出，不按是否在生成
-    expect(text).toContain('\n· <qqbot-cmd-input text="/to #bbbb2222 -- " show="回复"');
+    expect(text).toContain('\n<qqbot-cmd-input text="/to #bbbb2222 -- " show="回复"');
     expect(lineOf('#bbbb2222')).not.toContain('show="回复"');
     expect(nextLineOf('#bbbb2222')).toContain('text="/to #bbbb2222 -- " show="回复"');
     expect(nextLineOf('#bbbb2222')).toContain('text="/pull #bbbb2222" show="回放"');
@@ -320,7 +320,7 @@ describe('/sessions 列表', () => {
     const text = await run(manager, '');
 
     expect(text).toContain('show="#aaaa1111 · 等任务 · ');
-    expect(text).toContain('\n· <qqbot-cmd-input text="/to #aaaa1111 -- " show="回复"');
+    expect(text).toContain('\n<qqbot-cmd-input text="/to #aaaa1111 -- " show="回复"');
     expect(text).toContain('show="#bbbb2222 · 也在等 · ');
     expect(text).toContain('text="/status #bbbb2222" show="⏳ 状态"');
     expect(text).toContain('text="/stop #aaaa1111" show="停止"');
