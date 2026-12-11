@@ -59,7 +59,7 @@ const HMR_GRACE_MS = 2000;
 // ── 插件主体 ──
 export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   const agents = (ctx as unknown as Record<string, unknown>).agents as DshAgentRegistry;
-  const logger: Logger = ((ctx as unknown as Record<string, unknown>).logger as Logger) ?? console;
+  const logger = (ctx as unknown as Record<string, unknown>).logger as Logger;
 
   let appId = resolveEnv(config.appId, 'QQBOT_APPID');
   let appSecret = resolveEnv(config.appSecret, 'QQBOT_SECRET');

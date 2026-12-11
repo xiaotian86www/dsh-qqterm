@@ -195,6 +195,7 @@ describe('handleInbound：工作树', () => {
     expect(sent(ctx).at(-1)?.[1]).toBe(
       '❌ 没能建工作树: fatal: cannot lock ref',
     );
+    expect(logger.error).toHaveBeenCalledWith('ERROR creating session: fatal: cannot lock ref');
   });
 
   it('建树失败且读到了父分支：点明从哪个分支拉', async () => {
