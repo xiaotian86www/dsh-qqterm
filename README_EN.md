@@ -370,7 +370,7 @@ Notes:
 - `install` / `update` call the host reconcile immediately: install a new version; on update pick the latest compatible one and roll back to the old version on failure; packages with build scripts pause first for a "Continue install" button.
 - `check` queries the registry for updatable plugins right away instead of waiting for the scheduled check; the receipt reports how many plugins were checked, how many can be updated, and how many lookups failed.
 - `reload` replaces changed items by the on-disk identity of loaded modules and reports no changes when the disk has not changed; when a session is generating or owns background jobs it does not run by default; the receipt only reports why and offers a "force" link (or send `/plugins reload --force` directly).
-- For a local tgz dev package, run `pnpm dev:reload` first to snapshot and install it into the dev profile, then send `/plugins reload`.
+- For a local tgz dev package, run `pnpm deploy:dev` first to snapshot and install it into the dev profile, then send `/plugins reload`.
 - Update checks run automatically once 2 minutes after startup and every 6 hours after that; `check` is a manual trigger of the same check. Only the bound user can run the command.
 
 ## Core modules
@@ -475,7 +475,7 @@ pnpm dev
 | `pnpm dev` | Type-check watch |
 | `pnpm test` | Run tests (vitest) |
 | `pnpm typecheck:client` | Client type check |
-| `pnpm dev:reload` | Snapshot a local tgz and install it into the dev profile |
+| `pnpm deploy:dev` | Pull main, build, test, snapshot a local tgz and install it into the dev profile |
 | `pnpm run lint` | No eslint config; not a gate |
 
 Tests live in the top-level `tests/` directory, mirror `src/` by module, and never touch a real `~/.dsh`, real credentials, or the network.
