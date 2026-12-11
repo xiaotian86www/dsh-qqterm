@@ -392,7 +392,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 - `install` / `update` 立即调宿主的 reconcile：安装新版本、更新时选最新的兼容版本，失败回滚旧版本；带构建脚本的包会先停下来等「继续安装」按钮。
 - `check` 立即向 registry 查一遍可更新项，不等定时检查；回执给出检查数量、可更新数量与查询失败数量。
 - `reload` 按已加载模块的磁盘身份替换变化的项，磁盘没变时提示没有变更；有会话正在生成或名下有后台任务时默认不执行，只回原因，并给「强制执行」入口；也可直接发 `/plugins reload --force`。
-- 本地 tgz 开发包先用 `pnpm dev:reload` 打快照并装进开发 profile，再发 `/plugins reload`。
+- 本地 tgz 开发包先用 `pnpm deploy:dev` 打快照并装进开发 profile，再发 `/plugins reload`。
 - 启动 2 分钟后自动检查一次更新，之后每 6 小时一次；`check` 是同一份检查的手工触发。仅绑定用户可执行。
 
 ## 核心模块
@@ -502,7 +502,7 @@ pnpm dev
 | `pnpm test` | 跑测试（vitest） |
 | `pnpm check` | 本地门禁：构建 + 测试，加 `--client` 再跑客户端类型检查 |
 | `pnpm typecheck:client` | 客户端类型检查 |
-| `pnpm dev:reload` | 打本地 tgz 快照并装进开发 profile |
+| `pnpm deploy:dev` | 拉取 main、构建、测试，打本地 tgz 快照并装进开发 profile |
 | `pnpm deploy:web` | 拉取 main、构建、测试，打 tgz 快照并装进 web profile |
 | `pnpm run lint` | 没有 eslint 配置，不是门禁 |
 
