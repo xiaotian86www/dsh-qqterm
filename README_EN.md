@@ -227,6 +227,14 @@ Downloads land in `~/.dsh-qqterm/media` and are cleaned up by TTL. With `media.e
 
 Deliverables are declared by the agent via `present` and sent together at the end of the turn; any path is allowed, but only `access.owner` receives them. Inbound attachment downloads are controlled by `media`.
 
+### Change viewing
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `gitSummary.maxFiles` | number | `20` | Max files listed by `/diff` (values below 1 are treated as 1); the rest are summarized by count |
+
+`/diff` shows the working-tree changes of the current session; `/diff <path>` shows the uncommitted changes of one file; `/diff #<short id>` shows the working-tree changes of a given session. A session outside a Git repository, an unreadable workspace, no changes, or a missing git binary is reported as such. Every assistant message, the shortcut rows on receipts such as `/new`, and every `/sessions` row carry a "Diff" link.
+
 ### Command panel
 
 | Setting | Type | Default | Description |
@@ -301,6 +309,7 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 - Deliverables declared via `present` are sent at the end of the turn (`sendFile.sendPresentedFiles`, at most `maxFiles` per turn).
 - `/get` can send a file from any path; directories are rejected. `/ls` is for browsing and picking.
 - Local file links in assistant text are rewritten to `/get <absolute path>`, so opening one sends the file.
+- Assistant messages, the shortcut rows on receipts such as `/new` and `/to`, and `/sessions` rows carry a "Diff" link that fills `/diff #<short id>` for that session's working-tree changes; `/diff` with no argument shows the current session, and `/diff <path>` still shows a single file.
 - Deliverables and `/get` are sent only to `access.owner`.
 
 ### Questions, approvals, and retry
@@ -324,6 +333,7 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 | `/to` | Send a message to a given session (`/to <id> <text>` passes the body as one argument, quoted when it contains spaces; `/to <id> -- <text>` also works and sends everything after `--` verbatim; multiple unquoted words or a body starting with `-` are rejected as bad arguments, and a bare target means an empty body; reply links already carry `--`, so you only add the body); submits an answer when that session is waiting for one; a not-yet-open session is resumed first; replying to a message places its quote ahead of the body (except while the target awaits an answer) |
 | `/ls` | List subdirectories and files in the current directory (where the dsh process was started); click a directory to enter, a file to send; paths may be absolute or start with `~` |
 | `/get` | Send a file to the current chat (images / videos / voice by type); any path, relative ones resolved against the same base |
+| `/diff` | Show uncommitted changes: no argument lists the current session's working-tree changes, `/diff <path>` shows one file (tracked files compared with `HEAD`, including staged changes; untracked files shown as additions; relative paths resolved against the same base), `/diff #<short id>` lists a given session's working-tree changes |
 | `/run` | Run a local command in the current directory (shell is the OS one, configurable via `exec`); `--timeout <seconds>` changes the timeout (120 s by default, 600 s max) |
 | `/model` | View or switch the current session's model |
 | `/reasoning` (alias `/think`) | View or switch the current session's reasoning effort; `/reasoning default` returns to the model's own default |

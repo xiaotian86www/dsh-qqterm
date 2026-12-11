@@ -11,7 +11,7 @@ import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger, ReplyTarget } from '../types.ts';
 import type { QQPlatform } from './platform.ts';
 import { classifyDeliveryError, type Outbox } from './outbox.ts';
-import { fitFenceLanguages, fitInlineTags, longestInlineTag, splitForLimit } from './chunker.ts';
+import { fitInlineTags, longestInlineTag, splitForLimit } from './chunker.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 /**
@@ -83,7 +83,7 @@ export function createDelivery(platform: QQPlatform, options: DeliveryOptions): 
     const composed = sessionId !== undefined && decorate !== undefined
       ? decorate(sessionId, body)
       : body;
-    const pieces = splitForLimit(fitInlineTags(fitFenceLanguages(composed), limit), limit);
+    const pieces = splitForLimit(fitInlineTags(composed, limit), limit);
 
     // 没有会话就没有可保的序、也没有可入的队：逐片发，网络类失败重试一次
     if (outbox === undefined || sessionId === undefined) {
@@ -142,7 +142,7 @@ export function createDelivery(platform: QQPlatform, options: DeliveryOptions): 
     fallbackBody?: string,
   ): Promise<void> => {
     try {
-      await platform.sendKeyboard(target, fitInlineTags(fitFenceLanguages(body)), keys);
+      await platform.sendKeyboard(target, fitInlineTags(body), keys);
     } catch (err) {
       if (fallbackBody === undefined) throw err;
       // 键盘通道不可用时正文仍要有下一步（例如「发 /retry」），不能静默丢消息

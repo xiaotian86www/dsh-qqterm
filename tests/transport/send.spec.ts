@@ -84,13 +84,14 @@ describe('text：一次性消息', () => {
     expect(calls[0]?.body).toContain('`/get ');
   });
 
-  it('命令回复里的 diff 围栏在发送前换成 text', async () => {
+  it('命令回复里的围栏语言原样保留', async () => {
     const { sender, calls } = makeSender([], true, 4000);
-    await sender.text(TARGET, '📝 app.ts\n\n```diff\n-a\n+b\n```');
+    await sender.text(TARGET, '📝 app.ts\n\n```diff\n-a\n+b\n```\n\n```patch\n-x\n+y\n```');
 
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.body).toContain('```text');
-    expect(calls[0]?.body).not.toContain('```diff');
+    expect(calls[0]?.body).toContain('```diff');
+    expect(calls[0]?.body).toContain('```patch');
+    expect(calls[0]?.body).not.toContain('```text');
     expect(calls[0]?.body).toContain('+b');
   });
 

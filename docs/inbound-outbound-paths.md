@@ -43,7 +43,7 @@
 | O3 | 轮次失败与重试提示 | `turn/end`、`llm/retry` | 错误渲染、重试计数与提示（`outbound.ts:297`），其余同 O1 |
 | O4 | 交付物 | `deliverables/presented` → `deliverables.deliver`（`src/transport/deliverables.ts:47`） | 逐个文件发送、单轮数量上限、失败聚合、清单渲染；提示文本走 `sender.text`（分片 + transient 重试一次）并带署名，文件本身直发、不入队，轮末排在正文之后 |
 | O5 | 内嵌图片 | assistant 内容块 → `OutboundImages.send`（`src/transport/outbound-images.ts:156`） | 取宿主路径或读字节、逐张 `sendImage`、失败只记日志 |
-| O6 | 命令回复 | 12 个命令 handler → `sendMarkdownChunked`（`src/shared/send-helper.ts:12`）→ `sendChunkedText`（`src/transport/send.ts:73`） | 目标解析、标签规整、分片、transient 重试一次；没有署名、不入队 |
+| O6 | 命令回复 | 命令 handler → `sendMarkdownChunked`（`src/shared/send-helper.ts:12`）→ `sendChunkedText`（`src/transport/send.ts:73`） | 目标解析、标签规整、分片、transient 重试一次；没有署名、不入队 |
 | O7 | 提问卡 | `user-questions/request` → `sendQuestion`（`src/features/question-channel.ts:505`） | 题目与选项渲染、`sender.card` 带键盘（失败自动降级纯文本）、非当前会话首行、路由提示、超时通知（`sender.text`）、多题顺序、挂起后重发 |
 | O8 | 审批卡 | `approval/request` → `park`（`src/features/approval-channel.ts:250`） | 命令摘要与选项渲染、`sender.card` 带键盘（无纯文本兜底）、发送失败交回宿主答案者、点击校验 owner 与 nonce |
 | O9 | 重试卡与确认卡 | `retry-channel.offer`（`src/features/retry-channel.ts:83`）、`session-confirm.offer`（`src/features/session-confirm.ts:113`） | 重试卡 `sender.card` 带纯文本兜底、确认卡 `sender.card` 无兜底；回执 `sender.text`、超时定时器、nonce、署名（`sender.decorate`）；确认卡投递失败直接放弃动作 |

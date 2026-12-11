@@ -8,7 +8,6 @@ import type { QQBotSender } from '../../src/transport/outbound.ts';
 import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
 import type { QQTermConfig } from '../../src/config.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
-import type { GitRunner } from '../../src/shell/git.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -60,8 +59,6 @@ function setup(opts?: {
   onChannelBroken?: (reason: string) => void;
   /** 部署是否有 workspaceRegistry（决定尾部有没有归档入口） */
   archivable?: boolean;
-  /** 只读 git 执行器（轮末改动回执） */
-  git?: GitRunner;
 }) {
   const bot = createBot();
   const record = 'record' in (opts ?? {}) ? opts!.record : createRecord(c2cTarget);
@@ -76,16 +73,19 @@ function setup(opts?: {
   } as unknown as SessionManager;
   const outbound = createOutboundHandler(
     manager, bot, opts?.config ?? createConfig(), createLogger(), undefined, opts?.deliverer,
-    opts?.images as never, opts?.onChannelBroken, opts?.git,
+    opts?.images as never, opts?.onChannelBroken,
   );
   return { outbound, bot, record };
 }
+
+const diffLinkOf = (id: string): string => `<qqbot-cmd-input text="/diff #${id}" show="差异"/>`;
 
 describe('OutboundRouter: 多会话标记', () => {
   const sourceOf = (id: string, title = '未命名会话'): string => `> \`#${id}\` · ${title}`;
   const footerOf = (id: string): string =>
     `<qqbot-cmd-input text="/to #${id} -- " show="回复"/>`
     + ` · <qqbot-cmd-input text="/status #${id}" show="状态"/>`
+    + ` · ${diffLinkOf(id)}`
     + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="切换"/>`
     + ` · <qqbot-cmd-input text="/stop #${id}" show="停止"/>`;
 
@@ -164,7 +164,7 @@ describe('OutboundRouter: 多会话标记', () => {
     });
     await Promise.resolve();
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, 'hello');
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, 'hello\n\n<qqbot-cmd-input text="/diff #sess-qq" show="差异"/>');
   });
 });
 
@@ -468,7 +468,7 @@ describe('OutboundRouter assistant/message 图片', () => {
     // 发送链跨多个 async 层，等一个宏任务把排队的微任务全部跑完
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, '看图');
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `看图\n\n${diffLinkOf('sess-qq')}`);
     expect(images.send).toHaveBeenCalledTimes(1);
     expect(images.send.mock.calls[0]?.[1]).toEqual([{ attachmentId: 'a1', mediaType: 'image/png' }]);
     const sendOrder = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
@@ -502,7 +502,8 @@ describe('OutboundRouter assistant/message 图片', () => {
     for (let i = 0; i < 30; i++) await Promise.resolve();
 
     const markdown = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock;
-    expect(markdown.calls.map((call) => call[1])).toEqual(['先看图', '图后还有话']);
+    expect(markdown.calls.map((call) => call[1]))
+      .toEqual(['先看图', `图后还有话\n\n${diffLinkOf('sess-qq')}`]);
     expect(images.send).toHaveBeenCalledTimes(1);
     expect(images.send.mock.invocationCallOrder[0]).toBeGreaterThan(markdown.invocationCallOrder[0]!);
     expect(images.send.mock.invocationCallOrder[0]).toBeLessThan(markdown.invocationCallOrder[1]!);
@@ -566,99 +567,20 @@ describe('OutboundRouter 本地文件链接', () => {
     expect(images.sendPaths).toHaveBeenCalledTimes(1);
     expect(images.sendPaths.mock.calls[0]?.[1]).toEqual([join(dir, 'path.png')]);
     const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1] as string);
-    expect(sent.map((text) => text.trim())).toEqual(['图与数据', '后面还有话']);
+    expect(sent.map((text) => text.trim()))
+      .toEqual(['图与数据', `后面还有话\n\n${diffLinkOf('sess-qq')}`]);
     expect(sent.join('')).not.toContain('![');
   });
 });
-describe('OutboundRouter 轮末改动回执', () => {
-  beforeEach(() => { vi.useFakeTimers(); });
-  afterEach(() => { vi.useRealTimers(); });
+describe('OutboundRouter 轮末改动推送', () => {
+  it('turn/end 不再主动补改动清单', async () => {
+    const { outbound, bot } = setup();
 
-  // 绝对路径：readWorktreeState 会对仓库根做一次 resolve，POSIX 上相对路径会被拼到 cwd 后面
-  const dir = resolve('repo-for-git-summary');
-  const turnEnd = { type: 'turn/end', data: { reason: { kind: 'stop' } } };
-  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '', timedOut: false, failed: false });
-
-  function fakeGit(status: string) {
-    return vi.fn(async (args: readonly string[]) => {
-      if (args[0] === 'rev-parse') return ok(dir + '\n');
-      if (args[0] === 'status') return ok(status);
-      return ok('');
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+      type: 'turn/end',
+      data: { reason: { kind: 'stop' } },
     });
-  }
-
-  async function drain(): Promise<void> {
-    await vi.advanceTimersByTimeAsync(0);
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-  }
-
-  it('有改动时在轮末补一条回执，路径链到 /diff', async () => {
-    const { outbound, bot } = setup({
-      dir,
-      config: createConfig({ gitSummary: { enabled: true, maxFiles: 20 } }),
-      git: fakeGit(' M src/a.ts\0') as unknown as GitRunner,
-    });
-
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
-    await drain();
-
-    const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls
-      .map((call) => call[1] as string)
-      .join('\n');
-    expect(sent).toContain('📝 1 个文件有改动');
-    expect(sent).toContain('/diff ' + join(dir, 'src/a.ts'));
-  });
-
-  it('没有改动不发消息', async () => {
-    const { outbound, bot } = setup({
-      dir,
-      config: createConfig({ gitSummary: { enabled: true, maxFiles: 20 } }),
-      git: fakeGit('') as unknown as GitRunner,
-    });
-
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
-    await drain();
-
-    expect(bot.sendMarkdown).not.toHaveBeenCalled();
-  });
-
-  it('开关关闭时不发', async () => {
-    const { outbound, bot } = setup({
-      dir,
-      config: createConfig({ gitSummary: { enabled: false, maxFiles: 20 } }),
-      git: fakeGit(' M a.ts\0') as unknown as GitRunner,
-    });
-
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
-    await drain();
-
-    expect(bot.sendMarkdown).not.toHaveBeenCalled();
-  });
-
-  it('不是仓库时静默跳过', async () => {
-    const git = vi.fn(async () => ({ code: 128, stdout: '', stderr: 'no repo', timedOut: false, failed: false }));
-    const { outbound, bot } = setup({
-      dir,
-      config: createConfig({ gitSummary: { enabled: true, maxFiles: 20 } }),
-      git: git as unknown as GitRunner,
-    });
-
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
-    await drain();
-
-    expect(bot.sendMarkdown).not.toHaveBeenCalled();
-  });
-
-  it('git 抛错也不影响这一轮', async () => {
-    const git = vi.fn(async () => { throw new Error('boom'); });
-    const { outbound, bot } = setup({
-      dir,
-      config: createConfig({ gitSummary: { enabled: true, maxFiles: 20 } }),
-      git: git as unknown as GitRunner,
-    });
-
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
-    await drain();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
 
     expect(bot.sendMarkdown).not.toHaveBeenCalled();
   });
@@ -685,7 +607,8 @@ describe('OutboundRouter 投递失败', () => {
 
     expect(bot.sendMarkdown).toHaveBeenCalledTimes(2);
     expect(outbound.hasPendingDelivery()).toBe(false);
-    expect((bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls[1]?.[1]).toBe('你好');
+    expect((bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls[1]?.[1])
+      .toBe(`你好\n\n${diffLinkOf('sess-qq')}`);
   });
 
   it('两次都失败就整条挂起，网络恢复后 flush 补发', async () => {
@@ -703,7 +626,7 @@ describe('OutboundRouter 投递失败', () => {
     await outbound.flushPending();
 
     expect(outbound.hasPendingDelivery()).toBe(false);
-    expect(send.mock.calls.at(-1)?.[1]).toBe('你好');
+    expect(send.mock.calls.at(-1)?.[1]).toBe(`你好\n\n${diffLinkOf('sess-qq')}`);
   });
 
   it('分片后仍被判超长：换成提示语，不再对半重切', async () => {

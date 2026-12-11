@@ -11,6 +11,7 @@ import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
 import type { GitResult, GitRunner } from '../../src/shell/git.ts';
+import type { SessionManager, WorkspaceSession } from '../../src/session/index.ts';
 import { diffCommand } from '../../src/commands/diff.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -23,11 +24,41 @@ function config(): QQTermConfig {
   return ConfigSchema({ appId: 'app', appSecret: 'secret', access: { owner: 'user1' } } as QQTermConfig);
 }
 
-function ctx(raw: string): SlashCommandHandlerContext {
+function noSessionManager(): SessionManager {
+  return {
+    currentSessionId: vi.fn(() => undefined),
+    listWorkspaceGroups: vi.fn(async () => []),
+    listAcquiredSessions: vi.fn(() => []),
+    fillSessionTitles: vi.fn(async () => undefined),
+    sessionTitle: vi.fn(() => undefined),
+    directoryForSession: vi.fn(async () => undefined),
+  } as unknown as SessionManager;
+}
+
+function sessionRepoManager(id: string, dir: string): SessionManager {
+  const entry = { id, title: '修登录' } as WorkspaceSession;
+  return {
+    currentSessionId: vi.fn(() => id),
+    listWorkspaceGroups: vi.fn(async () => [{
+      id: 'ws', title: 'ws', path: dir, missing: false, sessions: [entry],
+    }]),
+    listAcquiredSessions: vi.fn(() => []),
+    fillSessionTitles: vi.fn(async () => undefined),
+    sessionTitle: vi.fn(() => '修登录'),
+    directoryForSession: vi.fn(async () => dir),
+  } as unknown as SessionManager;
+}
+
+function ctx(raw: string, sent: string[]): SlashCommandHandlerContext {
   return {
     message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
     command: { raw },
     replyTarget: { scope: 'c2c', targetId: 'user1' },
+    bot: {
+      sendMarkdown: vi.fn(async (_target: unknown, body: string) => {
+        sent.push(body);
+      }),
+    },
   } as unknown as SlashCommandHandlerContext;
 }
 
@@ -54,9 +85,11 @@ let other = '';
 let cwdSpy: ReturnType<typeof vi.spyOn>;
 let command: ReturnType<typeof diffCommand>;
 
-async function run(git: GitRunner, raw: string): Promise<string> {
-  command = diffCommand({ config: config(), logger, git });
-  return (await command.handler(ctx(raw))) as string;
+async function run(git: GitRunner, raw: string, manager = noSessionManager()): Promise<string> {
+  const sent: string[] = [];
+  command = diffCommand({ config: config(), logger, git, manager });
+  await command.handler(ctx(raw, sent));
+  return sent.join('');
 }
 
 beforeEach(() => {
@@ -90,11 +123,13 @@ describe('/diff', () => {
     const text = await run(git, 'app.ts');
     expect(text).toContain('📝 app.ts');
     expect(text).toContain('\u0060\u0060\u0060diff');
+    expect(text).not.toContain('\u0060\u0060\u0060text');
     expect(text).toContain('+b');
     expect(text).not.toContain('diff --git');
     expect(text).not.toContain('--- a/app.ts');
     expect(text).not.toContain('+++ b/app.ts');
     expect(text).not.toContain('index 1111111');
+    expect(text).not.toContain('@@');
   });
 
   it('未跟踪文件合成新增文件 diff', async () => {
@@ -104,6 +139,7 @@ describe('/diff', () => {
     expect(text).toContain('+hello');
     expect(text).toContain('+world');
     expect(text).not.toContain('diff --git');
+    expect(text).not.toContain('@@');
   });
 
   it('重命名把旧路径一起交给 git diff', async () => {
@@ -143,8 +179,9 @@ describe('/diff', () => {
     expect(text).toBe(`⚠️ 不是文件: \u0060${join(root, 'docs')}\u0060`);
   });
 
-  it('缺路径给用法', async () => {
-    expect(await run(fakeGit({ root, status: '' }), '   ')).toContain('缺少文件路径');
+  it('当前没有会话时给用法', async () => {
+    expect(await run(fakeGit({ root, status: '' }), '   '))
+      .toBe('⚠️ 当前没有会话');
   });
 
   it('没有改动不编 diff', async () => {
@@ -185,5 +222,59 @@ describe('/diff', () => {
     await run(git, 'app.ts');
     const diffCall = git.mock.calls.find((call) => call[0][0] === 'diff');
     expect(diffCall?.[0]).toContain('4b825dc642cb6eb9a060e54bf8d69288fbee4904');
+  });
+});
+
+describe('/diff #会话 / 当前会话', () => {
+  const id = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+
+  it('不带参数看当前会话', async () => {
+    writeFileSync(join(root, 'app.ts'), 'a\n');
+    const text = await run(
+      fakeGit({ root, status: ' M app.ts\0' }),
+      '',
+      sessionRepoManager(id, root),
+    );
+    expect(text).toContain('📝 「修登录」 · `#04de1556` · 1 个文件有改动');
+  });
+
+  it('列出指定会话工作区的全部改动，路径仍可点开 /diff 与 /get', async () => {
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src', 'a.ts'), 'a\n');
+    writeFileSync(join(root, 'src', 'b.ts'), 'b\n');
+    const text = await run(fakeGit({ root, status: ' M src/a.ts\0 M src/b.ts\0' }), '#04de1556', sessionRepoManager(id, root));
+
+    expect(text).toContain('📝 「修登录」 · `#04de1556` · 2 个文件有改动');
+    expect(text).toContain('/diff ' + join(root, 'src', 'a.ts'));
+    expect(text).toContain('/get ' + join(root, 'src', 'a.ts'));
+  });
+
+  it('会话工作区没有改动时如实说没有', async () => {
+    const text = await run(fakeGit({ root, status: '' }), '#04de1556', sessionRepoManager(id, root));
+    expect(text).toBe('✅ 该会话没有未提交的改动');
+  });
+
+  it('找不到会话时按匹配规则回绝', async () => {
+    const text = await run(fakeGit({ root, status: '' }), '#99999999', sessionRepoManager(id, root));
+    expect(text).toContain('⚠️ 没有匹配的会话');
+  });
+
+  it('读不到会话工作区时不编清单', async () => {
+    const text = await run(fakeGit({ root, status: '' }), '#04de1556', sessionRepoManager(id, join(root, 'gone')));
+    expect(text).toBe('⚠️ 读不到这个会话的工作区: 「修登录」 · `#04de1556`');
+  });
+
+  it('没装 git 与不在仓库分开报', async () => {
+    const noGit = vi.fn(async () => ({
+      code: null, stdout: '', stderr: '', timedOut: false, failed: true,
+    })) as unknown as GitRunner;
+    expect(await run(noGit, '#04de1556', sessionRepoManager(id, root)))
+      .toBe('❌ 无法执行 git（没找到可用的 git 命令）');
+
+    const notRepo = vi.fn(async () => ({
+      code: 128, stdout: '', stderr: 'not a git repository', timedOut: false, failed: false,
+    })) as unknown as GitRunner;
+    expect(await run(notRepo, '#04de1556', sessionRepoManager(id, root)))
+      .toBe('❌ 该会话的工作区不在 Git 仓库内');
   });
 });

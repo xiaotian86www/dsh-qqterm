@@ -16,7 +16,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Added
 
-- End-of-turn change receipt and `/diff`: when the session directory is a Git repository with uncommitted changes, a list follows the delivered files at the end of each turn. Each path opens `/diff`, and files that can be sent carry a "Full file" (`/get`) link beside them. The list is not limited to the turn, so it repeats the same full set each turn. `gitSummary.enabled` / `gitSummary.maxFiles` control the switch and the limit.
+- Changes are now checked on demand: the end-of-turn change list is no longer pushed automatically. `/diff` with no argument shows the current session's working-tree changes, `/diff #<short id>` shows those of a given session, and `/diff <path>` still shows a single file. Assistant messages, the shortcut rows on receipts such as `/new`, and `/sessions` rows gain a "Diff" link. `gitSummary.maxFiles` caps the list; diff bodies no longer show `@@` hunk headers, and fence languages are left as written.
 
 - `/sessions workspaces [page]`: list every workspace, including ones with no sessions, showing only names and paths with no session details; each path still opens a new session; 10 workspaces per page.
 

@@ -4,6 +4,7 @@ import {
   UNNAMED_SESSION_TITLE,
   decorateSessionMessage,
   sessionArchiveLink,
+  sessionDiffLink,
   sessionLinkRow,
   sessionReplyLink,
   sessionResumeLink,
@@ -87,9 +88,15 @@ describe('来源行与尾部动作', () => {
       .toBe('<qqbot-cmd-input text="/status #04de1556" show="状态"/>');
   });
 
-  it('没有归档能力时尾部行是回复 + 切换 + 停止', () => {
+  it('差异链接执行 /diff #短id，标签写差异', () => {
+    expect(sessionDiffLink('session-04de1556-8c54-4b78-93e1-5714e079fca6'))
+      .toBe('<qqbot-cmd-input text="/diff #04de1556" show="差异"/>');
+  });
+
+  it('没有归档能力时尾部行是回复 + 差异 + 切换 + 停止', () => {
     expect(sessionLinkRow('session-04de1556'))
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
+        + ' · <qqbot-cmd-input text="/diff #04de1556" show="差异"/>'
         + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop #04de1556" show="停止"/>');
   });
@@ -97,6 +104,7 @@ describe('来源行与尾部动作', () => {
   it('有归档能力时尾部行多一个归档链接，排在停止之后', () => {
     expect(sessionLinkRow('session-04de1556', true))
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
+        + ' · <qqbot-cmd-input text="/diff #04de1556" show="差异"/>'
         + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop #04de1556" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
@@ -107,6 +115,7 @@ describe('来源行与尾部动作', () => {
       .toBe('> `#04de1556` · 修登录\n\nhello\n\n'
         + '<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="/status #04de1556" show="状态"/>'
+        + ' · <qqbot-cmd-input text="/diff #04de1556" show="差异"/>'
         + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop #04de1556" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
