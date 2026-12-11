@@ -99,6 +99,7 @@ rg -n '注意|务必|强烈建议|建议您|也可以|另外' src/commands src/f
 - Node、TypeScript ESM、pnpm、vitest、tsdown；版本与宿主兼容性看 `package.json`。`pnpm build` 产出 `lib/index.js` 与 `lib/client.js`；只用 pnpm，不生成 `package-lock.json`；`lib/` 的 js 要提交（开箱即用），类型声明与 sourcemap 不入库。
 - 门禁：`pnpm build` + `pnpm test`；改客户端再加 `pnpm typecheck:client`。`pnpm run lint` 不是门禁（仓库没有 eslint 配置）。
 - 测试放顶层 `tests/`，按模块镜像 `src/`，文件名一律 `*.spec.ts`；不得访问真实 `~/.dsh`、真实凭据或外网，用临时目录，必要时 mock 文件系统与 logger。
+- 日志只写宿主 `logger`（`ctx.logger`）；不写 `console.*`。唯一例外是终端交互输出（扫码二维码、手动配置指引），它面向正在看终端的人，不是日志。
 - 相对导入必须带 `.ts` 后缀；不要改类型检查配置的 include / exclude 边界。
 - 版本：开发快照保持基线，只加 `-dev.N`（`0.0.1` → `0.0.1-dev.0`），不要抬成 `0.0.2`。发布：更新 `CHANGELOG.md` / `CHANGELOG_EN.md`（Keep a Changelog）→ 改版本号 → 构建 → 打包；发布钩子会再构建一次。
 - Profile：主 profile 禁止 `link:` 开发目录，只装已发布版本或 `file:` 冻结快照；开发用独立 profile（tgz 实体副本 + HMR 常开，快照不删不移），仓库改动不会自动进入 profile，应用改动用 `/plugins reload`（组合里没有 hmr 时才重启宿主，客户端改动另需刷新页面）；profile 的 pnpm 版本要匹配它的依赖目录，不匹配报 store 错误。

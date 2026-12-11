@@ -256,7 +256,7 @@ export async function bootstrapGateway(
 
   onGatewayConnected(bot, (event) => {
     gateway.markConnected();
-    console.log(`[qqterm] Bot ${event}! appId=${config.appId}`);
+    logger.info(`Bot ${event} appId=${config.appId}`);
 
     // 通道恢复：补发断线期间积压的消息（按会话、按原顺序）
     void outbound.flushPending();
