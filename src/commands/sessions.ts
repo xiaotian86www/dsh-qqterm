@@ -13,10 +13,12 @@
  *
  * 归档目标只收一段：多个会话用逗号写在同一个词里，或整段写到 `--` 之后。
  *
- * **句柄规则（唯一要记住的一条）**：所有目标一律用 8 位短 id（行首 `#` 后那串），
+ * **句柄规则（唯一要记住的一条）**：会话目标一律用 8 位短 id（行首 `#` 后那串），
  * 列表不编号——序号只适合单页列表，翻页、分组后容易和「第几条」对不上。
  *
- * 「目标」是 id 前缀（至少 4 位，8 位短 id 正好）或完整 id；多个目标用英文逗号
+ * 工作区目标只认完整路径：置顶入口里那个词就是列表展示的路径。
+ *
+ * 会话目标写 id 前缀（至少 4 位，8 位短 id 正好）或完整 id；多个目标用英文逗号
  * 分隔，一次最多 10 个，逐个执行、逐个报告，单个失败不影响其它。
  *
  * 输出统一走 sendMarkdownChunked（与 /model、/preset 一致）：普通字符串回复
@@ -84,8 +86,8 @@ function usageFor(archivable: boolean): string {
     ...(archivable ? ['`/sessions archived [页码]` 已归档会话'] : []),
     '`/sessions resume <id>` 切换到指定会话',
     '`/sessions rename <id> <新标题>` 重命名会话',
-    '`/sessions pin <工作区>` 置顶工作区',
-    '`/sessions unpin <工作区>` 取消置顶',
+    '`/sessions pin <路径>` 置顶工作区',
+    '`/sessions unpin <路径>` 取消置顶',
     ...(archivable
       ? [
           '`/sessions archive <id>[,…]` 归档会话',
@@ -93,7 +95,7 @@ function usageFor(archivable: boolean): string {
         ]
       : []),
     '',
-    '目标用 8 位短 id（行首 `#` 后那串）；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
+    '会话目标用 8 位短 id（行首 `#` 后那串）；工作区目标用完整路径；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
   ].join('\n');
 }
 
@@ -169,28 +171,24 @@ function foldWorkspacePath(path: string): string {
 /**
  * 把用户输入解析成一个工作区。
  *
- * 认三种写法：工作区 id、完整路径、显示标题。路径按平台口径比较；标题重名时
- * 不猜，让用户改用路径。未分组没有路径，不参与置顶。
+ * 只认完整路径：置顶入口显示的就是列表里的路径，用户照着打或直接点。路径按平台
+ * 口径比较（Windows 大小写与斜杠不敏感、忽略末尾分隔符）。不认名字与 id——名字
+ * 允许重名，id 是 36 位 uuid、没人愿意对着数位数。未分组没有路径，不参与置顶。
  */
 export function resolveWorkspaceTarget(
   groups: readonly WorkspaceGroup[],
   raw: string,
 ): WorkspaceTargetResult {
-  const arg = raw.trim().replace(/^#/, '');
-  const printable = safeArg(raw.trim());
-  if (arg === '') return { ok: false, error: '缺少目标（工作区名或路径）' };
-  const candidates = groups.filter((group) => group.path !== '');
-  const byId = candidates.find((group) => group.id === arg);
-  if (byId !== undefined) return { ok: true, group: byId };
+  const arg = raw.trim();
+  const printable = safeArg(arg);
+  if (arg === '') return { ok: false, error: '缺少目标（工作区路径）' };
   const folded = foldWorkspacePath(arg);
-  const matches = candidates.filter((group) => group.title.trim() === arg
-    || foldWorkspacePath(group.path) === folded);
-  if (matches.length === 0) return { ok: false, error: `没有匹配的工作区: ${printable}` };
-  if (matches.length > 1) {
-    return { ok: false, error: `匹配到 ${matches.length} 个工作区，用完整路径再试` };
-  }
-  const group = matches[0];
-  return group !== undefined ? { ok: true, group } : { ok: false, error: `没有匹配的工作区: ${printable}` };
+  const group = groups.find(
+    (item) => item.path !== '' && foldWorkspacePath(item.path) === folded,
+  );
+  return group === undefined
+    ? { ok: false, error: `没有匹配的工作区: ${printable}` }
+    : { ok: true, group };
 }
 
 /**
@@ -308,16 +306,16 @@ function workspaceLink(path: string): string | undefined {
 /**
  * 工作区标题旁的置顶快捷入口。
  *
- * 用工作区 id 寻址：标题可能重名，路径可能带引号。未分组没有工作区身份，
- * 不给入口；id 无法安全放进命令时也不编一条点了会出错的命令。
+ * 用完整路径寻址：名字允许重名，id 太长。路径放不进命令（同时含两种引号）或
+ * 未分组时不给入口，不编一条点了会出错的命令。
  */
 function workspacePinLink(group: WorkspaceGroup): string | undefined {
   if (group.path === '') return undefined;
-  const id = quoteArg(group.id);
-  if (id === undefined || id === '') return undefined;
+  const path = quoteArg(group.path);
+  if (path === undefined) return undefined;
   return group.pinned
-    ? commandLink(`/sessions unpin ${id}`, '取消置顶')
-    : commandLink(`/sessions pin ${id}`, '置顶');
+    ? commandLink(`/sessions unpin ${path}`, '取消置顶')
+    : commandLink(`/sessions pin ${path}`, '置顶');
 }
 
 /**
