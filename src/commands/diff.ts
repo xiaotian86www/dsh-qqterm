@@ -15,7 +15,7 @@ import { execRoot } from '../shell/local-exec.ts';
 import { runGit, type GitRunner } from '../shell/git.ts';
 import { findRepoRoot, readWorktreeStateFrom, type WorktreeState } from '../shell/git-status.ts';
 import { fileDiff } from '../transport/file-diff.ts';
-import { renderGitSummary } from '../transport/git-summary.ts';
+import { renderChangeLine, renderGitSummary } from '../transport/git-summary.ts';
 import { sessionTargetLabel } from '../transport/session-source.ts';
 import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
 import { errorMessage } from '../shared/utils.ts';
@@ -34,16 +34,17 @@ const USAGE = [
 ].join('\n');
 
 /**
- * 把 diff 结果包成消息：标题 + 代码块（内容行都带 +/-/空格 前缀，不会截断围栏）。
- * hunk 头（`@@ -44,6 +44,7 @@`）只是行号定位，消息里不需要，去掉。
- * 围栏语言写 `diff`：命令回复走 markdown 发送层，围栏语言原样保留。
+ * 把 diff 结果包成消息：头部与改动清单同形（`📝 1 个文件有改动` + 一行改动），
+ * 后面跟代码块（内容行都带 +/-/空格 前缀，不会截断围栏）。hunk 头
+ * （`@@ -44,6 +44,7 @@`）只是行号定位，消息里不需要，去掉。围栏语言写 `diff`：
+ * 命令回复走 markdown 发送层，围栏语言原样保留。
  */
-function renderDiff(path: string, text: string): string {
+function renderDiff(line: string, text: string): string {
   const body = text
     .split('\n')
-    .filter((line) => !line.startsWith('@@'))
+    .filter((row) => !row.startsWith('@@'))
     .join('\n');
-  return `📝 ${path}\n\n\`\`\`diff\n${body}\n\`\`\``;
+  return `📝 1 个文件有改动\n${line}\n\n\`\`\`diff\n${body}\n\`\`\``;
 }
 
 /**
@@ -187,8 +188,15 @@ export function diffCommand({ manager, config, logger, git }: CommandDeps): Slas
 
       const result = await fileDiff(runner, target, execRoot());
       switch (result.kind) {
-        case 'diff':
-          return reply(renderDiff(result.path, result.text));
+        case 'diff': {
+          const line = renderChangeLine({
+            path: result.path,
+            absolute: result.absolute,
+            kind: result.change,
+            from: result.from,
+          });
+          return reply(renderDiff(line, result.text));
+        }
         case 'unchanged':
           return reply('✅ 该文件没有未提交的改动');
         case 'missing':

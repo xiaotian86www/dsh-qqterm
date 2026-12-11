@@ -6,9 +6,14 @@
  * 结果按行数 / 字节截断，避免一条消息超过平台上限。
  */
 import { readFileSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { GitRunner } from '../shell/git.ts';
-import { findRepoRoot, readWorktreeState } from '../shell/git-status.ts';
+import {
+  changeKind,
+  findRepoRoot,
+  readWorktreeState,
+  type ChangeKind,
+} from '../shell/git-status.ts';
 
 /** 一条 diff 最多显示多少行 */
 export const DIFF_MAX_LINES = 300;
@@ -20,7 +25,7 @@ const UNTRACKED_MAX_BYTES = 1_000_000;
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 export type FileDiffResult =
-  | { kind: 'diff'; path: string; text: string }
+  | { kind: 'diff'; path: string; absolute: string; text: string; change: ChangeKind; from?: string }
   | { kind: 'unchanged' }
   | { kind: 'missing' }
   | { kind: 'no-git' }
@@ -132,7 +137,13 @@ export async function fileDiff(
   // 文件不在、git 也不认为它删过：没有可讲的东西，命令层报「文件不存在」
   if (entry === undefined && !existsAsFile(target)) return { kind: 'missing' };
   if (entry?.untracked === true) {
-    return { kind: 'diff', path, text: addedFileDiff(target, path) };
+    return {
+      kind: 'diff',
+      path,
+      absolute: join(root, path),
+      text: addedFileDiff(target, path),
+      change: 'added',
+    };
   }
 
   const head = await git(['rev-parse', '--verify', 'HEAD'], root);
@@ -147,5 +158,12 @@ export async function fileDiff(
   }
   const text = stripFileHeaders(result.stdout);
   if (text.trim() === '') return { kind: 'unchanged' };
-  return { kind: 'diff', path, text: truncateDiff(text) };
+  return {
+    kind: 'diff',
+    path,
+    absolute: join(root, path),
+    text: truncateDiff(text),
+    change: entry === undefined ? 'modified' : changeKind(entry),
+    from: entry?.from,
+  };
 }

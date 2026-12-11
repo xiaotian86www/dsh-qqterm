@@ -21,24 +21,33 @@ describe('renderGitSummary', () => {
     expect(render([])).toBeUndefined();
   });
 
-  it('路径链到 /diff，可发送的文件旁再加「完整文件」', () => {
+  it('行首字母标变化类型，路径链到 /diff，可发送的文件旁再加「完整文件」', () => {
     const text = render([file('src/transport/outbound.ts')]) ?? '';
     expect(text).toContain('📝 1 个文件有改动');
-    expect(text).toContain('· ');
+    expect(text).toMatch(/^M <qqbot-cmd-input/m);
     expect(text).toContain('show="src/transport/outbound.ts"');
     expect(text).toContain(`text="/diff ${join(root, 'src/transport/outbound.ts')}"`);
     expect(text).toContain('show="完整文件"');
     expect(text).toContain(`text="/get ${join(root, 'src/transport/outbound.ts')}"`);
   });
 
-  it('删除的文件只给 /diff，不给 /get', () => {
+  it('新增的文件行首是 A', () => {
+    const text = render([file('new.ts', { untracked: true, index: '?', worktree: '?' })]) ?? '';
+    expect(text).toMatch(/^A <qqbot-cmd-input/m);
+    expect(text).toContain('new.ts');
+    expect(text).toContain('完整文件');
+  });
+
+  it('删除的文件行首是 D，只给 /diff，不给 /get', () => {
     const text = render([file('docs/old.md', { deleted: true, worktree: 'D' })]) ?? '';
-    expect(text).toContain('（已删除）');
+    expect(text).toMatch(/^D <qqbot-cmd-input/m);
+    expect(text).toContain('show="docs/old.md"');
     expect(text).not.toContain('完整文件');
   });
 
-  it('重命名只列新路径并注明原路径', () => {
+  it('重命名行首是 R，只列新路径并注明原路径', () => {
     const text = render([file('new.ts', { from: 'old.ts', index: 'R' })]) ?? '';
+    expect(text).toMatch(/^R <qqbot-cmd-input/m);
     expect(text).toContain('（原 old.ts）');
     expect(text).not.toContain('· old.ts');
   });

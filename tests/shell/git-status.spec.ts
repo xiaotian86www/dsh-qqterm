@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resolve } from 'node:path';
 import {
+  changeKind,
   findRepoRoot,
   parsePorcelainZ,
   readWorktreeState,
@@ -42,6 +43,26 @@ describe('parsePorcelainZ', () => {
 
   it('路径里的空格原样保留（不 trim）', () => {
     expect(parsePorcelainZ(' M a b.ts \0')[0]?.path).toBe('a b.ts ');
+  });
+});
+
+describe('changeKind', () => {
+  const kind = (entry: string): string => changeKind(parsePorcelainZ(entry)[0]!);
+
+  it('未跟踪与索引新增都算新增', () => {
+    expect(kind('?? note.md\0')).toBe('added');
+    expect(kind('A  app.ts\0')).toBe('added');
+  });
+
+  it('删除按两列的 D', () => {
+    expect(kind(' D gone.ts\0')).toBe('deleted');
+    expect(kind('D  gone.ts\0')).toBe('deleted');
+  });
+
+  it('重命名与内容修改分开', () => {
+    expect(kind('R  new.ts\0old.ts\0')).toBe('renamed');
+    expect(kind(' M app.ts\0')).toBe('modified');
+    expect(kind('MM app.ts\0')).toBe('modified');
   });
 });
 

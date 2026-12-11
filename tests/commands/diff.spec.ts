@@ -105,7 +105,7 @@ afterEach(() => {
 });
 
 describe('/diff', () => {
-  it('已跟踪文件给标题与 diff 内容，去掉只重复路径的文件头', async () => {
+  it('已跟踪文件给同形的改动行与 diff 内容，去掉只重复路径的文件头', async () => {
     writeFileSync(join(root, 'app.ts'), 'b\n');
     const git = fakeGit({
       root,
@@ -121,7 +121,10 @@ describe('/diff', () => {
       ].join('\n'),
     });
     const text = await run(git, 'app.ts');
-    expect(text).toContain('📝 app.ts');
+    expect(text).toContain('📝 1 个文件有改动');
+    expect(text).toMatch(/^M <qqbot-cmd-input/m);
+    expect(text).toContain(`text="/diff ${join(root, 'app.ts')}"`);
+    expect(text).toContain('show="app.ts"');
     expect(text).toContain('\u0060\u0060\u0060diff');
     expect(text).not.toContain('\u0060\u0060\u0060text');
     expect(text).toContain('+b');
@@ -135,6 +138,8 @@ describe('/diff', () => {
   it('未跟踪文件合成新增文件 diff', async () => {
     writeFileSync(join(root, 'note.md'), 'hello\nworld\n');
     const text = await run(fakeGit({ root, status: '?? note.md\0' }), 'note.md');
+    expect(text).toMatch(/^A <qqbot-cmd-input/m);
+    expect(text).toContain('show="note.md"');
     expect(text).toContain('new file mode 100644');
     expect(text).toContain('+hello');
     expect(text).toContain('+world');
@@ -150,7 +155,8 @@ describe('/diff', () => {
       diff: 'diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n',
     });
     const text = await run(git, 'new.ts');
-    expect(text).toContain('📝 new.ts');
+    expect(text).toMatch(/^R <qqbot-cmd-input/m);
+    expect(text).toContain('show="new.ts（原 old.ts）"');
     const diffCall = git.mock.calls.find((call) => call[0][0] === 'diff');
     expect(diffCall?.[0]).toContain('new.ts');
     expect(diffCall?.[0]).toContain('old.ts');
@@ -163,7 +169,9 @@ describe('/diff', () => {
       diff: 'diff --git a/gone.ts b/gone.ts\n--- a/gone.ts\n+++ /dev/null\n-old\n',
     });
     const text = await run(git, 'gone.ts');
-    expect(text).toContain('📝 gone.ts');
+    expect(text).toMatch(/^D <qqbot-cmd-input/m);
+    expect(text).toContain('show="gone.ts"');
+    expect(text).not.toContain('完整文件');
     expect(text).toContain('-old');
     expect(text).not.toContain('文件不存在');
   });

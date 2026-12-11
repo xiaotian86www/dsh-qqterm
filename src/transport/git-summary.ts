@@ -7,7 +7,7 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandLinkRaw } from '../shared/inline.ts';
-import type { ChangedFile, WorktreeState } from '../shell/git-status.ts';
+import { changeKind, type ChangeKind, type ChangedFile, type WorktreeState } from '../shell/git-status.ts';
 
 export interface GitSummaryOptions {
   /** 最多列多少个文件（小于 1 按 1 处理） */
@@ -27,19 +27,47 @@ function isRegularFile(absolute: string): boolean {
   }
 }
 
-/** 一行：路径指向 `/diff`，存在且是普通文件时再加一个 `/get` 链接 */
-function renderLine(root: string, file: ChangedFile, isFile: (absolute: string) => boolean): string {
-  const absolute = join(root, file.path);
-  const label = file.deleted
-    ? `${file.path}（已删除）`
-    : file.from === undefined
-      ? file.path
-      : `${file.path}（原 ${file.from}）`;
-  const parts = [commandLinkRaw(`/diff ${absolute}`, label)];
-  if (!file.deleted && isFile(absolute)) {
-    parts.push(commandLinkRaw(`/get ${absolute}`, '完整文件'));
+/** 行首标明变化类型的单字母，与 git 的 A/M/D/R 同一套 */
+const CHANGE_LETTER: Record<ChangeKind, string> = {
+  added: 'A',
+  deleted: 'D',
+  renamed: 'R',
+  modified: 'M',
+};
+
+/** 一条改动：展示用路径、`/diff` 链接里填的绝对路径、变化类型；重命名再带原路径 */
+export interface ChangeLine {
+  path: string;
+  absolute: string;
+  kind: ChangeKind;
+  from?: string;
+}
+
+/**
+ * 一行改动：行首单字母标明变化类型，路径链到 `/diff`，存在且是普通文件时再加
+ * `/get`。单文件回执与改动清单共用这一行，两处不各写一套。
+ */
+export function renderChangeLine(
+  line: ChangeLine,
+  isFile: (absolute: string) => boolean = isRegularFile,
+): string {
+  const label = line.kind === 'renamed' && line.from !== undefined
+    ? `${line.path}（原 ${line.from}）`
+    : line.path;
+  const parts = [commandLinkRaw(`/diff ${line.absolute}`, label)];
+  if (line.kind !== 'deleted' && isFile(line.absolute)) {
+    parts.push(commandLinkRaw(`/get ${line.absolute}`, '完整文件'));
   }
-  return `· ${parts.join('  ')}`;
+  return `${CHANGE_LETTER[line.kind]} ${parts.join('  ')}`;
+}
+
+function renderLine(root: string, file: ChangedFile, isFile: (absolute: string) => boolean): string {
+  return renderChangeLine({
+    path: file.path,
+    absolute: join(root, file.path),
+    kind: changeKind(file),
+    from: file.from,
+  }, isFile);
 }
 
 /**
