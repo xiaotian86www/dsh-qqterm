@@ -8,7 +8,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
-- `/diff` receipts now label each file as added, deleted, modified, or renamed; session change lists show the same label on every row.
+- `/diff` receipts now prefix each file with a letter for its change type (A added, M modified, D deleted, R renamed), note the original path on renames, and render single files the same way as session change lists.
 
 - In `/sessions`, each session's quick actions now sit on their own indented line (two half-width spaces), so their position no longer shifts with title length.
 
