@@ -86,6 +86,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - Long messages are now split on structure: a fenced code block or GFM table that fits in one message stays whole, and only a block larger than the limit is split, with each piece keeping paired fences or a repeated table header. Once the number of messages is fixed, lengths are evened out across them, so a trailing message no longer shrinks to a few dozen characters; when a structural block blocks the way, a code block or table is no longer torn open just to give a trailing link some visible text.
 
+- The per-message length limit is no longer configurable: the send layer always splits at 16,000 characters (no official cap; a 20,000-character message was delivered in full in testing), `textChunkLimit` is removed from the config, and a leftover key in an old profile is ignored. A full `/sessions` receipt therefore fits in a single message again.
+
 ### Fixed
 
 - `/diff` no longer repeats the file header: `diff --git`, `---`, and `+++` only restate the path already in the title, so they are dropped and the body starts with the change itself; `diff` / `patch` fences are sent as `text`, so QQ no longer renders the language marker as body text.

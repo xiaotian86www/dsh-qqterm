@@ -63,7 +63,7 @@ function indexLine(cmd: SlashCommand): string {
 
 /** /help — 按指令目录查看所有指令 */
 export function helpCommand(
-  { config }: CommandDeps,
+  _deps: CommandDeps,
   allCommands: () => SlashCommand[],
 ): SlashCommand {
   return {
@@ -99,7 +99,7 @@ export function helpCommand(
           return buildUnknownCommandReply(candidate, suggestion, { context: 'help' }).markdown;
         }
 
-        await sendMarkdownChunked(cmdCtx, usagePage(target), config.textChunkLimit);
+        await sendMarkdownChunked(cmdCtx, usagePage(target));
         return { kind: 'noop' as const };
       }
 
@@ -120,7 +120,7 @@ export function helpCommand(
       const rest = commands.filter((cmd) => !listed.has(primaryName(cmd)));
       if (rest.length > 0) lines.push('', ...rest.map(indexLine));
 
-      await sendMarkdownChunked(cmdCtx, lines.join('\n'), config.textChunkLimit);
+      await sendMarkdownChunked(cmdCtx, lines.join('\n'));
       return { kind: 'noop' as const };
     },
   };

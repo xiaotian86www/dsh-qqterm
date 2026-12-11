@@ -7,7 +7,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSender, sendChunkedText, type QQBotSender, type SendText } from '../../src/transport/send.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
-import type { QQTermConfig } from '../../src/config.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -41,11 +40,10 @@ function view(current = true): { isCurrent: (id: string) => boolean; titleOf: ()
   return { isCurrent: () => current, titleOf: () => '标题', canArchive: () => true };
 }
 
-function makeSender(script: Array<Error | undefined> = [], current = true, textChunkLimit = 20) {
+function makeSender(script: Array<Error | undefined> = [], current = true, limit = 20) {
   const { bot, calls } = makeBot(script);
   const outbox = new Outbox({ logger });
-  const config = { textChunkLimit } as unknown as QQTermConfig;
-  const sender = createSender({ bot, config, logger, sessions: view(current), outbox });
+  const sender = createSender({ bot, limit, logger, sessions: view(current), outbox });
   return { sender, calls, outbox };
 }
 

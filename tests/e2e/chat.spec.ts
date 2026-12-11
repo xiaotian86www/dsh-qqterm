@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { TEXT_CHUNK_LIMIT } from '../../src/transport/delivery.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -126,22 +127,23 @@ describe('QQ 消息全链路', () => {
     expect(bot.sent[0]!.target).toEqual({ scope: 'c2c', targetId: OWNER });
   });
 
-  it('长回复按 textChunkLimit 分片，内容不丢', async () => {
+  it('长回复按上限分片，内容不丢', async () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '讲个长故事');
     const agent = manager.getSessionRecord('c2c', OWNER)!.agent as Agent;
 
-    const text = `${'A'.repeat(4500)}\n${'B'.repeat(1000)}`;
+    const limit = TEXT_CHUNK_LIMIT;
+    const text = `${'A'.repeat(limit)}\n${'B'.repeat(1000)}`;
     host.sessionEvent(agent, assistant(text));
     host.sessionEvent(agent, TURN_END);
     await settle();
 
     const texts = bot.texts();
     expect(texts.length).toBeGreaterThan(1);
-    for (const chunk of texts) expect(chunk.length).toBeLessThanOrEqual(host.config.textChunkLimit);
+    for (const chunk of texts) expect(chunk.length).toBeLessThanOrEqual(limit);
 
     const joined = texts.join('');
-    expect([...joined].filter(char => char === 'A')).toHaveLength(4500);
+    expect([...joined].filter(char => char === 'A')).toHaveLength(limit);
     expect([...joined].filter(char => char === 'B')).toHaveLength(1000);
   });
 

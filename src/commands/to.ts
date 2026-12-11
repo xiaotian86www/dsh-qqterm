@@ -188,7 +188,7 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
                 manager.canMutateQueue(),
               )
               : steeredPromptReceipt(sessionId, title, current);
-            await sendMarkdownChunked(cmdCtx, body, config.textChunkLimit);
+            await sendMarkdownChunked(cmdCtx, body);
             return { kind: 'noop' as const };
           }
           case 'answered':
@@ -208,7 +208,7 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
             sessionStopLink(sessionId),
           ].join(' · ')
           : sessionLinkRow(sessionId, false, true, referenceable);
-        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
+        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`);
         return { kind: 'noop' as const };
       }
 

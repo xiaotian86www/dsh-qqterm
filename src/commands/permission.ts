@@ -93,7 +93,7 @@ export function permissionCommand({ manager, config, logger }: CommandDeps): Sla
           lines.push(commandLinkRaw(`/permission ${entry.id}`, `/permission ${label}${suffix}`));
         }
 
-        await sendMarkdownChunked(cmdCtx, lines.join('\n'), config.textChunkLimit);
+        await sendMarkdownChunked(cmdCtx, lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

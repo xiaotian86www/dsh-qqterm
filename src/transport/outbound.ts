@@ -460,7 +460,6 @@ export function createOutboundHandler(
     ? sender
     : createSender({
       bot: sender,
-      config,
       logger,
       sessions: sessionViewOf(manager),
       outbox: new Outbox({ logger, ...(onChannelBroken === undefined ? {} : { onChannelBroken }) }),

@@ -35,7 +35,7 @@ const SHARED_PATCH = [
   '    enabled: false',
   '- id: qqterm',
   '  config:',
-  '    textChunkLimit: 4500',
+  '    maxQueue: 20',
   '- id: llm-deepseek',
   '  config:',
   '    baseURL: https://example.com/v1',

@@ -75,7 +75,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           if (installer === undefined) return '⚠️ 当前 profile 没有插件管理能力';
           const raw = sub === 'list' ? (words[1] ?? '1') : sub === '' ? '1' : sub;
           const page = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : 1;
-          return await listPage(cmdCtx, installer, page, config.textChunkLimit);
+          return await listPage(cmdCtx, installer, page);
         }
 
         if (sub === 'check') {
@@ -90,7 +90,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           }
           // SDK 只把 handler 的返回值按纯文本发；命令链接必须走 markdown 发送路径，
           // 否则会退化成裸标签（与列表视图同一条路）
-          await sendMarkdownChunked(cmdCtx, text, config.textChunkLimit);
+          await sendMarkdownChunked(cmdCtx, text);
           return { kind: 'noop' as const };
         }
 
@@ -124,7 +124,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           const ack = sub === 'install'
             ? `🔄 正在安装 ${target}…`
             : version === undefined ? `🔄 正在更新 ${target}…` : `🔄 正在更新 ${target} → ${version}…`;
-          await sendMarkdownChunked(cmdCtx, ack, config.textChunkLimit);
+          await sendMarkdownChunked(cmdCtx, ack);
 
           installer.run({
             action: sub,
@@ -156,7 +156,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           const running = installer.pending();
           if (running !== undefined) return `⚠️ 上一个插件操作还没结束: ${running.target}`;
 
-          await sendMarkdownChunked(cmdCtx, `🔄 正在${enabled ? '启用' : '停用'} ${target}…`, config.textChunkLimit);
+          await sendMarkdownChunked(cmdCtx, `🔄 正在${enabled ? '启用' : '停用'} ${target}…`);
           installer.run({ action: sub, target, ...(notify === undefined ? {} : { notify }) }, bot);
           return { kind: 'noop' as const };
         }
@@ -171,7 +171,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           if (optionValue<boolean>(parsed, 'force') !== true) {
             const busy = manager.busySessions();
             if (busy.length > 0) {
-              await sendMarkdownChunked(cmdCtx, busyReloadText(busy), config.textChunkLimit);
+              await sendMarkdownChunked(cmdCtx, busyReloadText(busy));
               return { kind: 'noop' as const };
             }
           }
@@ -181,7 +181,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           if (bot !== undefined) await reloader.announce(bot);
 
           // 先回复再调度：重载会 dispose 当前 fiber，回复必须在此之前送出
-          await sendMarkdownChunked(cmdCtx, '🔄 正在应用插件变更…', config.textChunkLimit);
+          await sendMarkdownChunked(cmdCtx, '🔄 正在应用插件变更…');
           reloader.run(notify, bot);
           return { kind: 'noop' as const };
         }
@@ -213,12 +213,11 @@ async function listPage(
   cmdCtx: SlashCommandHandlerContext,
   installer: PluginInstaller,
   page: number,
-  chunkLimit: number,
 ): Promise<{ kind: 'noop' }> {
   const bundles = await installer.list();
   // 版本箭头来自后台检查的缓存，这里不为了列表去查 registry
   const cached = installer.updates();
   // 页码越界由渲染层夹到有效范围，这里不做二次判断
-  await sendMarkdownChunked(cmdCtx, renderPluginList(bundles, page, cached?.versions), chunkLimit);
+  await sendMarkdownChunked(cmdCtx, renderPluginList(bundles, page, cached?.versions));
   return { kind: 'noop' as const };
 }

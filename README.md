@@ -203,7 +203,6 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 |---|---|---|---|
 | `appId` | string | `""` | QQ Bot AppID；留空时启动扫码绑定 |
 | `appSecret` | string | `""` | QQ Bot AppSecret |
-| `textChunkLimit` | number | `4500` | 单条消息最大字符数，超出按此分片（QQ 上限约 5000） |
 | `maxQueue` | number | `20` | 并发队列最大长度 |
 | `askTimeoutMs` | number | `300000` | 待答问题超时（毫秒），超时自动拒绝并提示；`0` 为不超时 |
 | `retryOffer.enabled` | boolean | `true` | 轮次失败后是否用「重发 / 放弃」卡片询问 |

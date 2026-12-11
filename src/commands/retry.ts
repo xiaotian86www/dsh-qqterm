@@ -16,7 +16,7 @@ import { sendMarkdownChunked } from '../shared/send-helper.ts';
 /** 新会话没有上一条可重发 */
 const NO_PROMPT = '⚠️ 没有可重发的消息';
 
-export function retryCommand({ manager, config }: CommandDeps): SlashCommand {
+export function retryCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'retry',
     scope: 'all',
@@ -38,7 +38,7 @@ export function retryCommand({ manager, config }: CommandDeps): SlashCommand {
             manager.canMutateQueue(),
           )
           : steeredPromptReceipt(outcome.sessionId, title, current);
-        await sendMarkdownChunked(cmdCtx, text, config.textChunkLimit);
+        await sendMarkdownChunked(cmdCtx, text);
         return { kind: 'noop' as const };
       }
       if (outcome.reason === 'no-session' || outcome.reason === 'no-prompt') return NO_PROMPT;

@@ -13,9 +13,8 @@ import { sendChunkedText, type QQBotSender } from '../transport/send.ts';
 export async function sendMarkdownChunked(
   cmdCtx: SlashCommandHandlerContext,
   content: string,
-  chunkLimit: number,
 ): Promise<void> {
   const bot = (cmdCtx as unknown as Record<string, unknown>).bot as QQBotSender;
   const replyTarget = (cmdCtx as unknown as Record<string, unknown>).replyTarget;
-  await sendChunkedText(bot, replyTarget as never, content, chunkLimit);
+  await sendChunkedText(bot, replyTarget as never, content);
 }

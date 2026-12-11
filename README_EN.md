@@ -193,7 +193,6 @@ Configuration lives in the profile's plugin config; `appId` / `appSecret` can al
 |---|---|---|---|
 | `appId` | string | `""` | QQ Bot AppID; leave empty to bind by QR at startup |
 | `appSecret` | string | `""` | QQ Bot AppSecret |
-| `textChunkLimit` | number | `4500` | Max characters per message; longer output is split at this limit (QQ caps at about 5000) |
 | `maxQueue` | number | `20` | Max length of the concurrency queue |
 | `askTimeoutMs` | number | `300000` | Timeout for an unanswered question (ms); auto-rejects with a notice; `0` disables |
 | `retryOffer.enabled` | boolean | `true` | After a failed turn, ask with a "Resend / Give up" card |

@@ -156,7 +156,7 @@ function resolveQueuedTarget(
  * 只改落点，不中止当前生成、不写当前指针。消息 id 由排队回执带过来，
  * 手输时省略则取该会话最近一条排队消息。
  */
-export function steerCommand({ manager, config }: CommandDeps): SlashCommand {
+export function steerCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'steer',
     scope: 'all',
@@ -223,7 +223,7 @@ export function steerCommand({ manager, config }: CommandDeps): SlashCommand {
         );
         // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown
         if (manager.isCurrentSession(record.sessionId)) return text;
-        await sendMarkdownChunked(cmdCtx, text, config.textChunkLimit);
+        await sendMarkdownChunked(cmdCtx, text);
         return { kind: 'noop' as const };
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';
@@ -241,7 +241,7 @@ export function steerCommand({ manager, config }: CommandDeps): SlashCommand {
  * 只删这一条，不中止当前生成、不写当前指针。消息 id 由排队回执带过来；
  * 手输时省略则取消该会话最近一条排队消息。
  */
-export function unqueueCommand({ manager, config }: CommandDeps): SlashCommand {
+export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'unqueue',
     scope: 'all',
@@ -304,7 +304,7 @@ export function unqueueCommand({ manager, config }: CommandDeps): SlashCommand {
         );
         // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown
         if (manager.isCurrentSession(record.sessionId)) return text;
-        await sendMarkdownChunked(cmdCtx, text, config.textChunkLimit);
+        await sendMarkdownChunked(cmdCtx, text);
         return { kind: 'noop' as const };
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';
