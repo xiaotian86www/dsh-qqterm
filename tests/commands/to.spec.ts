@@ -242,6 +242,7 @@ describe('/to', () => {
 
     expect(text).toBe(
       '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
+        + '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/> · '
         + '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/> · '
         + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
     );
@@ -255,6 +256,7 @@ describe('/to', () => {
 
     expect(text).toBe(
       '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
+        + '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/> · '
         + '<qqbot-cmd-input text="@session:#3f2a9b1c " show="引用"/> · '
         + '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/> · '
         + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',

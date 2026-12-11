@@ -23,11 +23,11 @@ const config = ConfigSchema({
   access: { owner: 'user1' },
 } as QQTermConfig);
 
-// 回执底部的入口按场景拼：前台给状态、差异与停止，后台给回复、状态、差异、切换与停止；
+// 回执底部的入口按场景拼：前台给回复、状态、差异与停止，后台再加切换；
 // 停止入口恒定给，点开由 /stop 自己回答有没有在进行中的活；
 // 前台入口带新会话短 id，旧回执点开仍作用于那个会话。
 const foregroundLinks = (sessionId: string): string =>
-  `${sessionStatusLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)}`;
+  `${sessionReplyLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)}`;
 const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionDiffLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
 
 function makeManager() {

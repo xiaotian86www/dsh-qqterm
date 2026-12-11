@@ -224,7 +224,7 @@ describe('/sessions 列表', () => {
     expect(passed).toHaveLength(10);
   });
 
-  it('当前行在本页时只在行尾标 ✅，不再给回复入口', async () => {
+  it('当前行在本页时只在行尾标 ✅，同样给回复入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 'session-aaaa1111', title: '当前的', current: true }),
@@ -242,7 +242,7 @@ describe('/sessions 列表', () => {
 
     expect(lineOf('#aaaa1111')).toContain('show="#aaaa1111 · 当前的 · ');
     expect(lineOf('#aaaa1111')).toContain('✅"/>');
-    expect(nextLineOf('#aaaa1111')).not.toContain('show="回复"');
+    expect(nextLineOf('#aaaa1111')).toContain('text="/to #aaaa1111 -- " show="回复"');
     expect(nextLineOf('#bbbb2222')).toContain('text="/to #bbbb2222 -- " show="回复"');
     expect(lineOf('#bbbb2222')).not.toContain('✅');
     // 有当前行时不再另起一行写当前
@@ -304,8 +304,8 @@ describe('/sessions 列表', () => {
     };
 
     expect(nextLineOf('#aaaa1111')).toContain('text="@session:#aaaa1111 " show="引用"');
-    // 引用不按当前会话区分；回复仍然只给非当前行
-    expect(nextLineOf('#aaaa1111')).not.toContain('show="回复"');
+    // 引用与回复都不按当前会话区分
+    expect(nextLineOf('#aaaa1111')).toContain('text="/to #aaaa1111 -- " show="回复"');
     expect(nextLineOf('#bbbb2222')).toContain('text="@session:#bbbb2222 " show="引用"');
   });
 

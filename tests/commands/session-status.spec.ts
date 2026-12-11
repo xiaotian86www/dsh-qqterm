@@ -408,11 +408,11 @@ describe('/status <会话 id>', () => {
     expect(text).toContain('<qqbot-cmd-input text="@session:#9d2c4410 " show="引用"/>');
   });
 
-  it('目标是当前会话时只给状态与 /stop，不重复回复与切换', async () => {
+  it('目标是当前会话时给回复与状态，不给切换', async () => {
     const text = await run(makeManager({ agentStatus: 'running' }), config, '#9d2c4410');
+    expect(text).toContain('<qqbot-cmd-input text="/to #9d2c4410 -- " show="回复"/>');
     expect(text).toContain('<qqbot-cmd-input text="/status #9d2c4410" show="状态"/>');
     expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
-    expect(text).not.toContain('show="回复"');
     expect(text).not.toContain('show="切换"');
   });
 

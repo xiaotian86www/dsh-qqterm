@@ -418,9 +418,8 @@ function renderLine(entry: WorkspaceSession, label: string): string {
 /**
  * 会话行尾的快捷操作：不改当前指针的几个动作，按行给。
  *
- * - `回复`：把 `/to #短id -- ` 填进输入框，给这个会话发消息。当前会话本来就在跟它
- *   说话，不给；其余一律给——列表不区分会话是否已打开，不给入口等于把「冷会话」
- *   这个概念漏到界面上（会话还没打开时 `/to` 会先把它接回来）。
+ * - `回复`：把 `/to #短id -- ` 填进输入框，给这个会话发消息。列表不区分是不是
+ *   当前会话、也不区分是否已打开，一律给——会话还没打开时 `/to` 会先把它接回来。
  * - `引用`：把 `@session:#短id ` 填进输入框，让模型引用这个会话的内容；当前会话也给，
  *   入口不按是否为当前会话区分，是否引用得成由宿主判定。
  * - `回放`：`/pull #短id`，把这个会话最近一条到达 QQ 的内容再收回一遍；
@@ -437,8 +436,7 @@ function renderLine(entry: WorkspaceSession, label: string): string {
  * 位置不随标题长短移动。
  */
 function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable: boolean): string {
-  const links: string[] = [];
-  if (!entry.current) links.push(sessionReplyLink(entry.id));
+  const links: string[] = [sessionReplyLink(entry.id)];
   // 引用只在部署有跨会话引用时给：没有该服务时 mention 只是普通文本。当前会话也给，
   // 入口本身不区分是不是当前会话。
   if (referenceable) links.push(sessionReferenceLink(entry.id));

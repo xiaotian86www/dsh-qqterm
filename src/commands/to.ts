@@ -20,6 +20,7 @@ import {
   sessionDiffLink,
   sessionLinkRow,
   sessionReferenceLink,
+  sessionReplyLink,
   sessionStopLink,
   sessionTargetLabel,
   sessionTitleOf,
@@ -200,11 +201,12 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
             break;
         }
         // 消息已经交给目标会话：下一步无非是再发一条、切过去看，或停下来。
-        // 目标是当前会话时，回复与切换都在原地打转，只留引用与停止。命令返回字符串按
-        // 纯文本发送、标签不渲染，所以带链接的回执必须走 markdown。
+        // 目标是当前会话时只省掉「切换」（resume 会回「已是当前会话」），回复照给。
+        // 命令返回字符串按纯文本发送、标签不渲染，所以带链接的回执必须走 markdown。
         const referenceable = manager.sessionReferencesAvailable();
         const links = manager.isCurrentSession(sessionId)
           ? [
+            sessionReplyLink(sessionId),
             ...(referenceable ? [sessionReferenceLink(sessionId)] : []),
             sessionDiffLink(sessionId),
             sessionStopLink(sessionId),

@@ -81,7 +81,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const q2 = (id = 'q'): UserQuestion => ({ id, question: '选哪个？', options: [{ label: 'A' }, { label: 'B' }] });
 
 describe('formatQuestion', () => {
-  it('renders numbered options with description and text hint', () => {
+  it('renders numbered options with description, no hint', () => {
     const q: UserQuestion = {
       id: 'q',
       question: '选哪个？',
@@ -91,8 +91,9 @@ describe('formatQuestion', () => {
     expect(text.startsWith('**❓ 需要你的回答**\n\n选哪个？')).toBe(true);
     expect(text).toContain('1. A · 描述A');
     expect(text).toContain('2. B');
-    expect(text).toContain('> 💡 回复编号选择');
-    expect(text).toContain('直接输入你的想法');
+    // 没有按钮也不写提示，只留一个「回答」入口（需要 sessionId 才能拼链接）
+    expect(text).not.toContain('💡');
+    expect(text).not.toContain('回答编号');
   });
 
   it('有 header 时用它当标题，问题开头的空行被去掉', () => {
@@ -103,15 +104,22 @@ describe('formatQuestion', () => {
     expect(text).not.toContain('**登录方式**');
   });
 
-  it('uses button hint with emoji when withButtons', () => {
+  it('有按钮时提示点按钮并给「直接回复」入口，当前会话同样给', () => {
+    const text = formatQuestion(q2(), true, { sessionId: 'session-04de1556', isCurrent: true });
+    expect(text).toContain('👇 点击下方按钮选择 · 或者');
+    expect(text).toContain('show="直接回复"');
+    expect(text).not.toContain('show="切换"');
+  });
+
+  it('没有会话上下文时只留纯文本的按钮提示', () => {
     expect(formatQuestion(q2(), true)).toContain('> 👇 点击下方按钮选择 · 或者直接回复');
   });
 
-  it('prefixes multi-select marker and multi-pick hint', () => {
+  it('多选只标可多选，不给提示', () => {
     const q: UserQuestion = { id: 'q', question: '选哪些？', options: [{ label: 'A' }, { label: 'B' }], multiSelect: true };
-    const text = formatQuestion(q, false);
+    const text = formatQuestion(q, false, { sessionId: 'session-04de1556', isCurrent: true });
     expect(text).toContain('选哪些？（可多选）');
-    expect(text).toContain('> 💡 回复多个编号即可多选（如 1,3）');
+    expect(text).not.toContain('💡');
   });
 
   it('非当前会话：首行标来源（id + 标题），不再塞 [#id]', () => {
@@ -123,7 +131,7 @@ describe('formatQuestion', () => {
     expect(text.startsWith('> `#04de1556` · 修登录\n\n**❓ 需要你的回答**\n\n')).toBe(true);
     expect(text).not.toContain('[#');
     expect(text).toContain('show="回答"');
-    expect(text).toContain('show="切换"');
+    expect(text).not.toContain('show="切换"');
     expect(text).toContain('\n\n<qqbot-cmd-input');
     expect(text).not.toContain('> <qqbot-cmd-input');
   });
@@ -134,20 +142,24 @@ describe('formatQuestion', () => {
     expect(text).toContain('👇 点击下方按钮选择');
     expect(text).not.toContain('> 👇 点击下方按钮选择');
     expect(text).toContain('show="直接回复"');
+    expect(text).not.toContain('show="直接回答"');
+    expect(text).not.toContain('show="切换"');
   });
 
-  it('非当前会话多选：先说明编号格式，再给回答入口', () => {
+  it('非当前会话多选：只给回答入口，不写提示', () => {
     const q: UserQuestion = { id: 'q', question: '选哪些？', options: [{ label: 'A' }], multiSelect: true };
-    const text = formatQuestion(q, true, { sessionId: 'session-04de1556', isCurrent: false });
-    expect(text).toContain('> 💡 多个编号用逗号分隔（如 1,3）');
+    const text = formatQuestion(q, false, { sessionId: 'session-04de1556', isCurrent: false });
     expect(text).toContain('show="回答"');
-    expect(text).not.toContain('> <qqbot-cmd-input');
+    expect(text).not.toContain('💡');
+    expect(text).not.toContain('show="切换"');
   });
 
-  it('当前会话不标来源行', () => {
+  it('当前会话不标来源行，无按钮时同样给回答入口', () => {
     const text = formatQuestion(q2(), false, { sessionId: 'session-04de1556', isCurrent: true });
     expect(text.startsWith('> `#')).toBe(false);
     expect(text).not.toContain('[#');
+    expect(text).toContain('show="回答"');
+    expect(text).not.toContain('show="切换"');
   });
 });
 
@@ -270,7 +282,7 @@ describe('QuestionChannel.askViaQQ', () => {
     await sleep(20);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.opts).toBeUndefined();
-    expect(sent[0]?.text).toContain('回复编号选择');
+    expect(sent[0]?.text).toContain('show="回答"');
     ch.tryAnswer('c2c', 'U1', '1');
     await p;
   });
