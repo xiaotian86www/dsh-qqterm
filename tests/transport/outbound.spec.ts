@@ -466,7 +466,8 @@ describe('OutboundRouter assistant/message 图片', () => {
     ]);
 
     outbound.routeSessionEvent(session, event);
-    for (let i = 0; i < 6; i++) await Promise.resolve();
+    // 发送链跨多个 async 层，等一个宏任务把排队的微任务全部跑完
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, '看图');
     expect(images.send).toHaveBeenCalledTimes(1);
@@ -706,7 +707,7 @@ describe('OutboundRouter 投递失败', () => {
     expect(send.mock.calls.at(-1)?.[1]).toBe('你好');
   });
 
-  it('超长按一半重切，切到能发为止', async () => {
+  it('分片后仍被判超长：换成提示语，不再对半重切', async () => {
     const { outbound, bot } = setup();
     const send = bot.sendMarkdown as ReturnType<typeof vi.fn>;
     send.mockImplementation(async (_target: unknown, text: string) => {
@@ -720,13 +721,14 @@ describe('OutboundRouter 投递失败', () => {
     await drain();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const lengths = send.mock.calls.map((call) => String(call[1]).length);
-    expect(lengths.some((len) => len > 1200)).toBe(true);
-    expect(lengths.filter((len) => len <= 1200).length).toBeGreaterThan(0);
-    expect(send.mock.calls.every((call) => !String(call[1]).includes('拦截'))).toBe(true);
+    const bodies = send.mock.calls.map((call) => String(call[1]));
+    // 原分片确实超过平台上限；替代消息只发一条，不把正文切碎了再试
+    expect(bodies.some((body) => body.length > 1200)).toBe(true);
+    expect(bodies.filter((body) => body.length <= 1200)).toEqual(['❌ 上一条消息超过长度上限，未送达。']);
+    expect(bodies.every((body) => !body.includes('拦截'))).toBe(true);
   });
 
-  it('非当前会话超长重切：来源头只出现一次，正文不重发', async () => {
+  it('非当前会话分片后被判超长：只补一条提示语，不把正文重发一遍', async () => {
     const { outbound, bot } = setup({ current: false });
     const accepted: string[] = [];
     (bot.sendMarkdown as ReturnType<typeof vi.fn>).mockImplementation(async (_target: unknown, text: string) => {
@@ -742,20 +744,10 @@ describe('OutboundRouter 投递失败', () => {
     await drain();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(accepted.length).toBeGreaterThan(1);
-    for (const text of accepted) {
-      expect(text.length).toBeLessThanOrEqual(4000);
-      // 同一片里出现两次来源头，就是「对已装饰文本再切」的老 bug
-      expect(text.split('> `#sess-qq` · 未命名会话').length - 1).toBeLessThanOrEqual(1);
-    }
-    const joined = accepted.join('\n');
-    for (let i = 0; i < 200; i++) {
-      expect(joined.split(`段落 ${i} 内容`).length - 1).toBe(1);
-    }
-    expect(joined.split('show="切换"').length - 1).toBe(1);
+    expect(accepted).toEqual(['❌ 上一条消息超过长度上限，未送达。']);
   });
 
-  it('单行超长正文按字符重切：装饰只加一次，正文不丢', async () => {
+  it('单行超长正文被拒：只提示一次，不重发正文也不重复署名', async () => {
     const { outbound, bot } = setup({ current: false });
     const accepted: string[] = [];
     (bot.sendMarkdown as ReturnType<typeof vi.fn>).mockImplementation(async (_target: unknown, text: string) => {
@@ -770,11 +762,9 @@ describe('OutboundRouter 投递失败', () => {
     await drain();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(accepted.length).toBeGreaterThan(1);
-    for (const text of accepted) expect(text.length).toBeLessThanOrEqual(1200);
-    // 只数正文里的 a：尾部状态链接的 `/status` 也含 a，不能算进正文
-    expect(accepted.join('').split('<qqbot-cmd-input')[0].split('a').length - 1).toBe(9000);
-    expect(accepted.join('\n').split('> `#sess-qq` · 未命名会话').length - 1).toBe(1);
+    // 正文没有再被切碎了重发：提示语在最后，9000 个 a 一个都没出去
+    expect(accepted.at(-1)).toBe('❌ 上一条消息超过长度上限，未送达。');
+    expect(accepted.filter((text) => text.includes('aaaa'))).toEqual([]);
   });
 
   it('被风控拦截时只补一条替代消息', async () => {

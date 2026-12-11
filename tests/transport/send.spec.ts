@@ -77,6 +77,15 @@ describe('text：一次性消息', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('命令回复里的超限标签在切分前规整，不交给平台拒', async () => {
+    const { sender, calls } = makeSender([], true, 4000);
+    const tag = '<qqbot-cmd-input text="/get ' + 'b'.repeat(120) + '" show="文件"/>';
+    await sender.text(TARGET, '下载 ' + tag);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).not.toContain('qqbot-cmd-input');
+    expect(calls[0]?.body).toContain('`/get ');
+  });
+
   it('内容类失败不重试，直接抛给调用方', async () => {
     const { sender, calls } = makeSender([apiError(40054007)]);
     await expect(sender.text(TARGET, 'hello')).rejects.toThrow('biz 40054007');
@@ -114,30 +123,36 @@ describe('session：会话输出', () => {
     }
   });
 
-  it('超长被平台拒绝：折半重切后继续发完', async () => {
+  it('分片后仍被判超长：记日志并换提示语，不再折半重切', async () => {
     const { sender, calls } = makeSender([apiError(40054007)], true, 400);
     const body = 'A'.repeat(800);
+
     await sender.session('sess-1', TARGET, body, 'assistant');
-    expect(calls.length).toBeGreaterThan(1);
-    expect(calls.every(call => call.body.length <= 400)).toBe(true);
-    expect(calls.map(call => call.body).join('').length).toBeGreaterThanOrEqual(800);
+
+    // 第一片被拒后换成提示语：这是拆分漏了限制的证据，不是靠对半切能解决的。
+    // 切分假设已失效，剩余分片不再发（否则尾巴会单独甩出去）
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，未送达。');
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('piece 400 chars, limit 400'));
   });
 
-  it('切到下限仍被拒：告知超长，不再一路对半', async () => {
+  it('整条按上限放得下仍被拒：换成提示语，不把正文对半切开', async () => {
     const { sender, calls } = makeSender([apiError(40054007)], true, 4000);
     await sender.session('sess-1', TARGET, 'A'.repeat(150), 'assistant');
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，切到最小分片仍被拒，未送达。');
+    expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，未送达。');
   });
 
-  it('标签属性超限被拒：降级成纯文本重发，不把标签切坏', async () => {
-    const { sender, calls } = makeSender([apiError(40054018)], true, 4000);
-    const tag = `<qqbot-cmd-input text="/get ${'C:\\a'.repeat(40)}" show="文件"/>`;
-    await sender.session('sess-1', TARGET, `下载 ${tag}`, 'assistant');
+  it('超限标签在切分前就退成可复制原文，不进平台', async () => {
+    const { sender, calls } = makeSender([], true, 4000);
+    const tag = '<qqbot-cmd-input text="/get ' + 'a'.repeat(120) + '" show="文件"/>';
+    await sender.session('sess-1', TARGET, '下载 ' + tag, 'assistant');
+
+    // 平台属性上限由 chunker.ts 的 fitInlineTags 在切分前处理：发送路径不依赖平台拒绝后再改
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.body).not.toContain('qqbot-cmd-input');
     expect(calls[0]?.body).toContain('下载');
-    expect(calls[0]?.body).toContain('/get');
+    expect(calls[0]?.body).not.toContain('qqbot-cmd-input');
+    expect(calls[0]?.body).toContain('`/get ');
   });
 
   it('两次网络失败：入队并停发后续分片，恢复后按序补发', async () => {
@@ -169,7 +184,7 @@ describe('session：会话输出', () => {
     const { sender, calls } = makeSender([apiError(40054007)]);
     await sender.session('sess-1', TARGET, 'A', 'assistant');
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，切到最小分片仍被拒，未送达。');
+    expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，未送达。');
   });
 
   it('空正文不发', async () => {
@@ -206,7 +221,7 @@ describe('card：交互卡片', () => {
 
 describe('decorate 与 sendChunkedText', () => {
   it('非当前会话的署名尾部恒定带停止入口', async () => {
-    const { sender, calls } = makeSender([], false);
+    const { sender, calls } = makeSender([], false, 4500);
     await sender.session('abcd1234-xyz', TARGET, '正文', 'assistant');
     expect(calls.map(call => call.body).join('')).toContain('show="停止"');
   });

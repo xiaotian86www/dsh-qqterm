@@ -28,7 +28,7 @@
 <text x="64" y="332" font-size="14" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">② OutboundRouter.route —— 归一化后按事件类型分发</text>
 <text x="64" y="356" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">parseEvent → manager.findBySessionId → SessionRecord（replyTarget / agent / sessionId）</text>
 <text x="64" y="375" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">每会话状态：toolCalls · presentedFiles / presentedCalls · pendingText · sendChains</text>
-<text x="64" y="394" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">文本先 compose：rewriteLocalFileLinks(本地路径 → /get)；路由只管顺序，署名 / 分片 / 重试都在发送端口</text>
+<text x="64" y="394" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">文本先 compose：rewriteLocalFileLinks(本地路径 → /get)；拼装不看平台上限，标签规整 → 分片 / 重试都在发送端口</text>
 <rect x="48" y="446" width="488" height="104" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
 <text x="64" y="472" font-size="14" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">③a 文本路径 —— sender.session</text>
 <text x="64" y="496" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">来源：assistant 文本段 / tool/result / llm/retry 提示 / turn/end 文字兜底</text>
@@ -38,7 +38,7 @@
 <text x="584" y="496" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">enqueue{ await pendingText → reportFailure → deliverer.deliver(files) }</text>
 <text x="584" y="515" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">可重试错误先挂「重发 / 放弃」卡；失败轮的文件照样投递</text>
 <rect x="48" y="582" width="1008" height="110" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.3"/>
-<text x="64" y="608" font-size="14" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">④ Sender.session —— 署名 → 分片 → 逐片投递（send.ts:127）</text>
+<text x="64" y="608" font-size="14" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">④ Sender.session —— 署名 → 标签规整 → 分片 → 逐片投递（send.ts:127）</text>
 <text x="64" y="632" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">decorate：非当前会话加首行「&gt; #短id · 标题」+ 尾行 回复 / 状态 / 切换 [/ 停止] [/ 归档]</text>
 <text x="64" y="651" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">splitForLimit(body, 4500)：按行 / 表格 / 代码块切；硬切点落进标签就退到标签开头</text>
 <text x="64" y="670" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">逐片 await outbox.deliver(...)；队列已有积压 → 后续分片直接 enqueue（queued 后停发）</text>
@@ -51,10 +51,10 @@
 <text x="64" y="894" font-size="11" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">后续分片全部入队</text>
 <text x="64" y="912" font-size="11" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">停发，等 flush 按序补发</text>
 <rect x="304" y="826" width="240" height="120" rx="10" fill="#fffbeb" stroke="#fbbf24" stroke-width="1.3"/>
-<text x="320" y="852" font-size="13" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">too-long → 减半重切</text>
-<text x="320" y="876" font-size="11" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">splitForLimit(part, ⌊len/2⌋)</text>
-<text x="320" y="894" font-size="11" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">切得动：插回队首继续发</text>
-<text x="320" y="912" font-size="11" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">切不动：提示「超过长度上限」</text>
+<text x="320" y="852" font-size="13" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">too-long → 记日志并提示</text>
+<text x="320" y="876" font-size="11" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">按上限切过仍被拒：记录片长与上限</text>
+<text x="320" y="894" font-size="11" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">换成「超过长度上限，未送达」</text>
+<text x="320" y="912" font-size="11" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">不对半重切、不猜着再切</text>
 <rect x="560" y="826" width="240" height="120" rx="10" fill="#fff1f2" stroke="#fb7185" stroke-width="1.3"/>
 <text x="576" y="852" font-size="13" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">blocked → 替代文案</text>
 <text x="576" y="876" font-size="11" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">发 1 次 BLOCKED_NOTICE</text>

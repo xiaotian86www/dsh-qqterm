@@ -48,6 +48,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- A piece still rejected as too long no longer triggers repeated halving: that means the split is missing a limit (such as link length), so it now logs one line (piece length, limit, remaining pieces, longest inline tag and link) and replaces that piece with "over the length limit, not delivered" while dropping the remaining pieces; the sender no longer rewrites content in response to a failure. Outbound has two layers: links, signatures and bodies are assembled without consulting platform limits, and the platform layer turns oversized or truncated inline tags into copyable plain text before splitting, then splits, classifies failures, queues, and carries `msg_id` credentials.
+
 - `/model`, `/reasoning`, `/permission`, and `/preset` now separate the current value from the default: without `--default` only the current value changes (for a new session when none exists), while `--default` also updates the deployment default; inspection shows both lines, and changing only the current value offers a "set as default" link. `/preset` can no longer change the current value of an existing session, and `auto` cannot be set as the default permission preset.
 
 - `/plugins reload` no longer interrupts sessions that are still working by default: when a session is generating or owns background jobs, it only reports why and offers a "force" link; `--force` (`-f`) skips the check and reloads immediately.
@@ -83,6 +85,12 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - Long messages are now split on structure: a fenced code block or GFM table that fits in one message stays whole, and only a block larger than the limit is split, with each piece keeping paired fences or a repeated table header. Once the number of messages is fixed, lengths are evened out across them, so a trailing message no longer shrinks to a few dozen characters; when a structural block blocks the way, a code block or table is no longer torn open just to give a trailing link some visible text.
 
 ### Fixed
+
+- Splitting no longer cuts an inline command tag in half: a cut that would land inside a tag moves to the tag boundary, and a tag longer than one piece or missing its `/>` is degraded to plain text or copyable command text before splitting instead of being patched at send time.
+
+- Long messages no longer treat the whole body as one indivisible block: a line that does not fit is cut at a sentence end, so a cross-session signature header and trailing link row no longer each get a message of their own. Fenced code blocks, tables, and the halve-and-resplit path for over-long pieces are unchanged.
+
+- A fenced block that is itself longer than the limit no longer fails to split: once the fence opening has been cut away, the remainder is split as body text, so the whole message is no longer lost.
 
 - `/run` strips ANSI escapes from output before clipping, so colour codes no longer eat into the visible text.
 
