@@ -753,7 +753,8 @@ describe('/sessions pin', () => {
     expect(text.startsWith('### 🗂 全部会话（2 个工作区 · 1 个会话）')).toBe(true);
     expect(text).toContain('📌 **空项目** · <qqbot-cmd-input text="/new --dir /empty -- " show="/empty"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions unpin ws-empty" show="取消置顶"/>');
-    expect(text).toContain('（暂无会话）');
+    expect(text).not.toContain('（暂无会话）');
+    expect(text).toContain('show="取消置顶"/>\n\n**最近的**');
     expect(text.indexOf('📌 **空项目**')).toBeLessThan(text.indexOf('**最近的**'));
   });
 
@@ -782,7 +783,7 @@ describe('/sessions pin', () => {
 
     expect(text.startsWith('### 🗂 全部会话（2 个工作区 · 1 个会话）')).toBe(true);
     expect(text).toContain('📌 **旧项目**');
-    expect(text).toContain('（暂无会话）');
+    expect(text).not.toContain('（暂无会话）');
     expect(text.endsWith('show="已归档"/>')).toBe(true);
   });
 
