@@ -182,13 +182,13 @@ describe('/run 执行', () => {
     expect(text).toContain('（没有输出）');
   });
 
-  it('超长输出只显示末尾 3000 字符并标明截断', async () => {
+  it('超长输出只显示末尾 3000 字符，截断处在正文里内联省略号', async () => {
     spawn.mockResolvedValue(resultOf({ stdout: { text: 'a'.repeat(4_000), truncated: false } }));
     const { text } = await run('"true"');
 
-    expect(text).toContain('…（已截断 · 只显示末尾）');
+    expect(text).toContain('…' + 'a'.repeat(3_000));
     expect(text).not.toContain('a'.repeat(4_001));
-    expect(text).toContain('a'.repeat(3_000));
+    expect(text).not.toContain('已截断');
   });
 
   it('输出里的 ANSI 转义在显示前去掉', async () => {
@@ -199,11 +199,12 @@ describe('/run 执行', () => {
     expect(text).not.toContain('\u001B');
   });
 
-  it('执行面先截断时说明只留了末尾', async () => {
+  it('执行面先截断时同样只在正文里内联省略号', async () => {
     spawn.mockResolvedValue(resultOf({ stdout: { text: 'tail', truncated: true } }));
     const { text } = await run('"true"');
 
-    expect(text).toContain('> 💡 只保留了输出末尾');
+    expect(text).toContain('…tail');
+    expect(text).not.toContain('只保留了输出末尾');
   });
 
   it('起不了进程时如实说失败并 warn', async () => {
