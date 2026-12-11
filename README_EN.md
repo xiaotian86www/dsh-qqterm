@@ -94,15 +94,15 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 | `/sessions` | List all sessions (including other projects), grouped by workspace, 10 per page; each workspace heading can be pinned or unpinned directly |
 | `/sessions <page>` | Page through |
 | `/sessions workspaces [page]` | List every workspace (including ones with no sessions), showing only names and paths with no session details; each path opens a new session |
-| `/sessions pin <workspace>` | Pin a workspace: it sorts first in both the session and workspace views; a pinned workspace keeps its heading even with nothing to show |
-| `/sessions unpin <workspace>` | Unpin a workspace |
+| `/sessions pin <workspace>` | Pin a workspace: it sorts first in both the session and workspace views; a pinned workspace keeps its heading even with nothing to show. Target the workspace by its full path |
+| `/sessions unpin <workspace>` | Unpin a workspace; targets follow the same rule |
 | `/sessions resume <id>` | Open a session (an archived one is unarchived first); failure never creates one |
 | `/sessions rename <id> <title>` | Rename an opened session; resume a cold one first; quote a title with spaces, or put it after `--` |
 | `/sessions archive <id>[,<id>…]` | Archive one or more (at most 10); targets are one word, or everything after `--` |
 | `/sessions archived` | List archived sessions |
 | `/sessions unarchive <id>[,<id>…]` | Unarchive; targets follow the same rule as archive |
 
-- Only a generating session carries `⚡` at the start of its row; idle rows have no state word, and the trailing `✅` (current) is a marker that may share a row with `⚡`.
+- A generating session carries `⚡` on its "状态" (status) shortcut; an idle session holding background jobs carries `⏳` there instead (mutually exclusive), and an idle one just says "状态". The trailing `✅` (current) is a marker that may share the row with either shortcut.
 - Pinned workspaces sort before all others; the rest sort by most recent human message, descending, with ties by id ascending. The current session is not additionally pinned and is marked only by `✅`. A pinned workspace keeps its heading when it has nothing to show, with `(no sessions)` beneath it.
 - The paging footer is `Previous · Page 1/2 · Next`, omitting whichever side is missing.
 - A view footer offers sibling entries: the session list always links to "All workspaces" (including the empty state), plus "Archived" when archived sessions exist.

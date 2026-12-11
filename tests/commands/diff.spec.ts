@@ -72,7 +72,7 @@ afterEach(() => {
 });
 
 describe('/diff', () => {
-  it('已跟踪文件给标题与 diff 代码块，去掉 index 行', async () => {
+  it('已跟踪文件给标题与 diff 内容，去掉只重复路径的文件头', async () => {
     writeFileSync(join(root, 'app.ts'), 'b\n');
     const git = fakeGit({
       root,
@@ -91,6 +91,9 @@ describe('/diff', () => {
     expect(text).toContain('📝 app.ts');
     expect(text).toContain('\u0060\u0060\u0060diff');
     expect(text).toContain('+b');
+    expect(text).not.toContain('diff --git');
+    expect(text).not.toContain('--- a/app.ts');
+    expect(text).not.toContain('+++ b/app.ts');
     expect(text).not.toContain('index 1111111');
   });
 
@@ -100,6 +103,7 @@ describe('/diff', () => {
     expect(text).toContain('new file mode 100644');
     expect(text).toContain('+hello');
     expect(text).toContain('+world');
+    expect(text).not.toContain('diff --git');
   });
 
   it('重命名把旧路径一起交给 git diff', async () => {
@@ -107,7 +111,7 @@ describe('/diff', () => {
     const git = fakeGit({
       root,
       status: 'R  new.ts\0old.ts\0',
-      diff: 'diff --git a/old.ts b/new.ts\n--- a/old.ts\n+++ b/new.ts\n',
+      diff: 'diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n',
     });
     const text = await run(git, 'new.ts');
     expect(text).toContain('📝 new.ts');

@@ -2,7 +2,7 @@
  * 会话管理命令：/sessions（别名 /session）
  *
  * 子命令：
- *   /sessions                     按工作区分组列出全部会话（行尾 ✅ 标当前，生成中行首 ⚡，
+ *   /sessions                     按工作区分组列出全部会话（行尾 ✅ 标当前，生成中「⚡ 状态」，
  *                                 带工作树的会话在短 id 后标 🌳）
  *   /sessions <页码>              列表的下一页（超过一页时才用）
  *   /sessions workspaces [页码]   列出全部工作区（含没有会话的，路径可直接开新会话）
@@ -13,10 +13,12 @@
  *
  * 归档目标只收一段：多个会话用逗号写在同一个词里，或整段写到 `--` 之后。
  *
- * **句柄规则（唯一要记住的一条）**：所有目标一律用 8 位短 id（行首 `#` 后那串），
+ * **句柄规则（唯一要记住的一条）**：会话目标一律用 8 位短 id（行首 `#` 后那串），
  * 列表不编号——序号只适合单页列表，翻页、分组后容易和「第几条」对不上。
  *
- * 「目标」是 id 前缀（至少 4 位，8 位短 id 正好）或完整 id；多个目标用英文逗号
+ * 工作区目标只认完整路径：置顶入口里那个词就是列表展示的路径。
+ *
+ * 会话目标写 id 前缀（至少 4 位，8 位短 id 正好）或完整 id；多个目标用英文逗号
  * 分隔，一次最多 10 个，逐个执行、逐个报告，单个失败不影响其它。
  *
  * 输出统一走 sendMarkdownChunked（与 /model、/preset 一致）：普通字符串回复
@@ -84,8 +86,8 @@ function usageFor(archivable: boolean): string {
     ...(archivable ? ['`/sessions archived [页码]` 已归档会话'] : []),
     '`/sessions resume <id>` 切换到指定会话',
     '`/sessions rename <id> <新标题>` 重命名会话',
-    '`/sessions pin <工作区>` 置顶工作区',
-    '`/sessions unpin <工作区>` 取消置顶',
+    '`/sessions pin <路径>` 置顶工作区',
+    '`/sessions unpin <路径>` 取消置顶',
     ...(archivable
       ? [
           '`/sessions archive <id>[,…]` 归档会话',
@@ -93,7 +95,7 @@ function usageFor(archivable: boolean): string {
         ]
       : []),
     '',
-    '目标用 8 位短 id（行首 `#` 后那串）；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
+    '会话目标用 8 位短 id（行首 `#` 后那串）；工作区目标用完整路径；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
   ].join('\n');
 }
 
@@ -169,28 +171,24 @@ function foldWorkspacePath(path: string): string {
 /**
  * 把用户输入解析成一个工作区。
  *
- * 认三种写法：工作区 id、完整路径、显示标题。路径按平台口径比较；标题重名时
- * 不猜，让用户改用路径。未分组没有路径，不参与置顶。
+ * 只认完整路径：置顶入口显示的就是列表里的路径，用户照着打或直接点。路径按平台
+ * 口径比较（Windows 大小写与斜杠不敏感、忽略末尾分隔符）。不认名字与 id——名字
+ * 允许重名，id 是 36 位 uuid、没人愿意对着数位数。未分组没有路径，不参与置顶。
  */
 export function resolveWorkspaceTarget(
   groups: readonly WorkspaceGroup[],
   raw: string,
 ): WorkspaceTargetResult {
-  const arg = raw.trim().replace(/^#/, '');
-  const printable = safeArg(raw.trim());
-  if (arg === '') return { ok: false, error: '缺少目标（工作区名或路径）' };
-  const candidates = groups.filter((group) => group.path !== '');
-  const byId = candidates.find((group) => group.id === arg);
-  if (byId !== undefined) return { ok: true, group: byId };
+  const arg = raw.trim();
+  const printable = safeArg(arg);
+  if (arg === '') return { ok: false, error: '缺少目标（工作区路径）' };
   const folded = foldWorkspacePath(arg);
-  const matches = candidates.filter((group) => group.title.trim() === arg
-    || foldWorkspacePath(group.path) === folded);
-  if (matches.length === 0) return { ok: false, error: `没有匹配的工作区: ${printable}` };
-  if (matches.length > 1) {
-    return { ok: false, error: `匹配到 ${matches.length} 个工作区，用完整路径再试` };
-  }
-  const group = matches[0];
-  return group !== undefined ? { ok: true, group } : { ok: false, error: `没有匹配的工作区: ${printable}` };
+  const group = groups.find(
+    (item) => item.path !== '' && foldWorkspacePath(item.path) === folded,
+  );
+  return group === undefined
+    ? { ok: false, error: `没有匹配的工作区: ${printable}` }
+    : { ok: true, group };
 }
 
 /**
@@ -308,16 +306,16 @@ function workspaceLink(path: string): string | undefined {
 /**
  * 工作区标题旁的置顶快捷入口。
  *
- * 用工作区 id 寻址：标题可能重名，路径可能带引号。未分组没有工作区身份，
- * 不给入口；id 无法安全放进命令时也不编一条点了会出错的命令。
+ * 用完整路径寻址：名字允许重名，id 太长。路径放不进命令（同时含两种引号）或
+ * 未分组时不给入口，不编一条点了会出错的命令。
  */
 function workspacePinLink(group: WorkspaceGroup): string | undefined {
   if (group.path === '') return undefined;
-  const id = quoteArg(group.id);
-  if (id === undefined || id === '') return undefined;
+  const path = quoteArg(group.path);
+  if (path === undefined) return undefined;
   return group.pinned
-    ? commandLink(`/sessions unpin ${id}`, '取消置顶')
-    : commandLink(`/sessions pin ${id}`, '置顶');
+    ? commandLink(`/sessions unpin ${path}`, '取消置顶')
+    : commandLink(`/sessions pin ${path}`, '置顶');
 }
 
 /**
@@ -354,13 +352,13 @@ function workspaceHeader(
   return lines;
 }
 
-/** 生成中的行首标记 */
+/** 生成中的状态标记：跟在「状态」入口前 */
 export const RUNNING_MARK = '⚡';
 
-/** 等后台任务结束的行首标记；与 ⚡ 互斥，生成优先 */
+/** 等后台任务结束的状态标记；与 ⚡ 互斥，生成优先 */
 export const WAITING_MARK = '⏳';
 
-/** 带工作树的会话标记：跟在短 id 后，不占行首（行首留给 ⚡ / ⏳） */
+/** 带工作树的会话标记：跟在短 id 后，不占行首 */
 export const WORKTREE_MARK = '🌳';
 
 /** 会话展示状态：生成中 > 等后台任务 > 空闲 */
@@ -377,14 +375,14 @@ export function sessionActivity(running: boolean, liveJobs: number): SessionActi
   return liveJobs > 0 ? 'waiting' : 'idle';
 }
 
-/** 行首状态标记（带尾随空格）；空闲不占位置 */
+/** 状态标记（带尾随空格）：拼在「状态」入口前；空闲不占位置 */
 export function sessionMark(activity: SessionActivity): string {
   if (activity === 'running') return `${RUNNING_MARK} `;
   if (activity === 'waiting') return `${WAITING_MARK} `;
   return '';
 }
 
-/** 一行会话的展示文本：`⚡ #9d2c4410 · 标题 · 3d 前 ✅`（空闲行没有标记，等任务用 ⏳） */
+/** 一行会话的展示文本：`#9d2c4410 · 标题 · 3d 前 ✅`（运行状态由行尾「⚡ 状态」入口说） */
 interface RowOptions {
   /** 展示当前项 `✅`（当前行在本页时开） */
   showCurrent?: boolean;
@@ -399,9 +397,7 @@ function renderRow(entry: WorkspaceSession, options: RowOptions = {}): string {
   if (time !== '—') body.push(time);
   // 当前项标记放行尾，与 /model、/preset 的按钮标签一致
   const tail = options.showCurrent && entry.current ? ' ✅' : '';
-  // 状态图标放行首、标记放行尾：生成中 / 等后台任务的行分别以 ⚡ / ⏳ 开头
-  const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs));
-  return `${mark}${body.join(' · ')}${tail}`;
+  return `${body.join(' · ')}${tail}`;
 }
 
 /**
@@ -426,13 +422,14 @@ function renderLine(entry: WorkspaceSession, label: string, extra = ''): string 
  *   入口不按是否为当前会话区分，是否引用得成由宿主判定。
  * - `回放`：`/pull #短id`，把这个会话最近一条到达 QQ 的内容再收回一遍；
  *   当前会话也给，不必先切过去。
- * - `状态` / `停止`：`/status #短id` 与 `/stop #短id`，恒定给出，不按这一行此刻是否在
- *   生成换样子；空闲时点开由 `/stop` 自己回答「没有进行中的生成」。
+ * - `状态` / `停止`：`/status #短id` 与 `/stop #短id`，恒定给出，不按这一行是否在生成
+ *   决定给不给；运行状态由「状态」入口上的 ⚡ / ⏳ 说，空闲时点开由 `/stop` 自己回答
+ *   「没有进行中的生成」。
  * - `归档`：`/sessions archive #短id`，从列表与 Web 侧栏收走（日志保留，可取消归档）。
  *   部署没有 `workspaceRegistry` 时这条命令按未知子命令处理，所以也不给入口。
  *
  * 只有未归档、当页可见的会话才走到这里：列表滤掉了已归档的行（它们在 `/sessions archived`
- * 里各有「取消归档」入口，已归档的也拉不出来）。与行首的整行切换入口同处一行，用 ` · ` 分隔。
+ * 里各有「取消归档」入口，已归档的也拉不出来）。与整行切换入口同处一行，用 ` · ` 分隔。
  */
 function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable: boolean): string {
   const links: string[] = [];
@@ -441,8 +438,10 @@ function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable:
   // 入口本身不区分是不是当前会话。
   if (referenceable) links.push(sessionReferenceLink(entry.id));
   links.push(commandLink(`/pull ${displayId(entry.id)}`, '回放'));
-  // 状态与停止恒定给出：行内链接是固定入口，这一行是否在生成由行首的 ⚡ / ⏳ 说
-  links.push(sessionStatusLink(entry.id));
+  // 状态与停止恒定给出：生成中 / 等后台任务的标记跟「状态」入口放在一起，
+  // 点开就是进度与模型；停止紧跟其后，看到标记就知道该点哪里。
+  const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs));
+  links.push(sessionStatusLink(entry.id, `${mark}状态`));
   links.push(commandLink(`/stop ${displayId(entry.id)}`, '停止'));
   if (archivable) links.push(commandLink(`/sessions archive ${displayId(entry.id)}`, '归档'));
   return links.join(' · ');
@@ -900,7 +899,7 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
 /**
  * 渲染全部会话的分组列表（`/sessions`，按会话分页）。
  *
- * 每行只给 8 位短 id，不编号；生成中的行首标 ⚡、等后台任务的标 ⏳，当前项
+ * 每行只给 8 位短 id，不编号；生成中的「状态」入口标 ⚡、等后台任务的标 ⏳，当前项
  * 在本页时行尾标 ✅。当前项在别的页时，标题下单独写一行 `**当前**:`，
  * 翻页后也知道当前是哪个；清单里没有当前行就什么都不写。
  *
@@ -958,6 +957,7 @@ function renderGroups(
   const onPage = new Set(
     shown.flatMap((row) => (row.entry === undefined ? [] : [row.entry.id])),
   );
+  // 当前项不在本页时仍把运行状态标在 id 前：这里没有「状态」入口可挂，值首标记是唯一提示
   const fields = current !== undefined && !onPage.has(current.id)
     ? [`**当前**: ${sessionMark(sessionActivity(current.running, current.liveJobs))}${displayId(current.id)}`]
     : [];

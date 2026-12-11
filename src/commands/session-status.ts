@@ -57,7 +57,7 @@ function formatDuration(ms: number): string {
  * 生成状态：先给步数与累计时长（看出跑了多久、是否在动），最后说现在在做什么；
  * 「生成中」与「正在 read」是同一件事，不重复写。
  *
- * `⚡` 与 /sessions 行首标记是同一个符号，值的第一个 token 就是它，后面才是现场：
+ * `⚡` 与 /sessions「状态」入口上的标记是同一个符号，值的第一个 token 就是它，后面才是现场：
  * 同一个状态不因入口不同长出两种长相。
  */
 function renderState(progress: SessionTurnProgress | undefined): string {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitInlineTags, longestInlineTag, splitForLimit } from '../../src/transport/chunker.ts';
+import { fitFenceLanguages, fitInlineTags, longestInlineTag, splitForLimit } from '../../src/transport/chunker.ts';
 import { decorateSessionMessage } from '../../src/transport/session-source.ts';
 
 describe('splitForLimit（带署名头尾的整条消息）', () => {
@@ -53,6 +53,24 @@ describe('longestInlineTag', () => {
     const tag = '<qqbot-cmd-input text="/get 报告.md" show="报告.md"/>';
     expect(longestInlineTag(`前文${tag}后文`)).toBe(tag.length);
     expect(longestInlineTag('没有标签')).toBe(0);
+  });
+});
+
+describe('fitFenceLanguages', () => {
+  it('diff / patch 围栏换成 text，内容与原围栏结构不动', () => {
+    const body = ['📝 a.ts', '```diff', '-a', '+b', '```'].join('\n');
+    expect(fitFenceLanguages(body)).toBe(['📝 a.ts', '```text', '-a', '+b', '```'].join('\n'));
+    expect(fitFenceLanguages('```patch\n-x\n+y\n```')).toBe('```text\n-x\n+y\n```');
+  });
+
+  it('其它语言与裸围栏原样保留', () => {
+    const body = ['```ts', 'const a = 1;', '```', '~~~', 'diff', '~~~'].join('\n');
+    expect(fitFenceLanguages(body)).toBe(body);
+  });
+
+  it('写在其它围栏里的 ```diff 是内容，不改', () => {
+    const body = ['~~~md', '```diff', '-a', '```', '~~~'].join('\n');
+    expect(fitFenceLanguages(body)).toBe(body);
   });
 });
 
