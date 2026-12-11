@@ -137,12 +137,19 @@ describe('BindingService', () => {
   it('空凭据：软失败终结（不进入无限 refresh 循环）', async () => {
     const fake = new FakeConnect();
     const { service } = createService(fake);
-    const promise = service.start();
-    await flush();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const promise = service.start();
+      await flush();
 
-    fake.latest.callbacks.onSuccess([]);
-    await expect(promise).resolves.toBeNull();
-    expect(service.wireState()).toEqual({ phase: 'failed', reason: '扫码未返回有效凭据' });
+      fake.latest.callbacks.onSuccess([]);
+      await expect(promise).resolves.toBeNull();
+      expect(service.wireState()).toEqual({ phase: 'failed', reason: '扫码未返回有效凭据' });
+      // 失败必须打到 stderr：这是终端用户唯一能立刻看到原因的地方
+      expect(errorSpy).toHaveBeenCalledWith('[qqterm] 扫码绑定失败: 扫码未返回有效凭据');
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('dispose：静默退出，start() 解析 null 且不再重建任务', async () => {

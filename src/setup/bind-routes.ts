@@ -162,12 +162,12 @@ export function registerBindRoutes(
     webServer.register({
       kind: 'exact',
       path: BIND_UNBIND_PATH,
-      handler: (req, res) => handleUnbind(req, res, options),
+      handler: (req, res) => handleUnbind(req, res, options, logger),
     }),
     webServer.register({
       kind: 'exact',
       path: BIND_CONFIG_PATH,
-      handler: (req, res) => handleConfig(req, res, options),
+      handler: (req, res) => handleConfig(req, res, options, logger),
     }),
   ];
   logger.info(`qqterm: 端内绑定页已就绪: ${BIND_STATE_PATH}`);
@@ -324,7 +324,7 @@ async function handleManual(
 }
 
 /** 解绑：仅已绑定态可执行；移除 profile patch 中的凭据并触发 HMR 重载 */
-function handleUnbind(req: IncomingMessage, res: ServerResponse, options: BindRoutesOptions): void {
+function handleUnbind(req: IncomingMessage, res: ServerResponse, options: BindRoutesOptions, logger: Logger): void {
   if (!trusted(req)) {
     sendJson(res, 403, { error: 'forbidden' });
     return;
@@ -340,7 +340,7 @@ function handleUnbind(req: IncomingMessage, res: ServerResponse, options: BindRo
   }
   const result: UnbindResult = options.onUnbind === undefined
     ? (() => {
-        const removed = removeCredentialsFromProfile(getProfileDir() ?? undefined, undefined);
+        const removed = removeCredentialsFromProfile(getProfileDir() ?? undefined, logger);
         if (removed) {
           // 清除进程内的环境变量凭据：凭据可能来自 QQBOT_APPID / QQBOT_SECRET，
           // 不清则重载后的新 fiber 仍从 env 读到凭据，解绑不生效
@@ -365,7 +365,7 @@ function handleUnbind(req: IncomingMessage, res: ServerResponse, options: BindRo
  * - GET：回显当前生效配置（appSecret 剔除，cwd 等只读字段正常返回）
  * - POST：白名单 + 子 Schema 校验 → 最小写入 profile patch → HMR 重载
  */
-async function handleConfig(req: IncomingMessage, res: ServerResponse, options: BindRoutesOptions): Promise<void> {
+async function handleConfig(req: IncomingMessage, res: ServerResponse, options: BindRoutesOptions, logger: Logger): Promise<void> {
   if (!trusted(req)) {
     sendJson(res, 403, { error: 'forbidden' });
     return;
@@ -422,7 +422,7 @@ async function handleConfig(req: IncomingMessage, res: ServerResponse, options: 
   }
 
   const persisted = options.onUpdateConfig === undefined
-    ? updateProfileConfig(validated, getProfileDir() ?? undefined, undefined)
+    ? updateProfileConfig(validated, getProfileDir() ?? undefined, logger)
     : options.onUpdateConfig(validated);
   if (!persisted) {
     sendJson(res, 500, { ok: false, error: '无法定位 profile 目录或写入失败' });
