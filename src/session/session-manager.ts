@@ -2880,6 +2880,11 @@ export class SessionManager {
     return resolved;
   }
 
+  /** 置顶 / 取消置顶一个工作区；置顶顺序由 listWorkspaceGroups 带入展示 */
+  setWorkspacePinned(workspaceId: string, pinned: boolean): void {
+    this.modelResolver.setWorkspacePinned(workspaceId, pinned);
+  }
+
   /**
    * 按宿主的 workspace 分组列出全部会话（`/sessions`）。
    *
@@ -2895,6 +2900,18 @@ export class SessionManager {
     const currentId = this.currentSessionId(key);
     const archived = this.host.archivedSessionIds();
     const pinned = this.host.pinnedSessionIds();
+    const workspacePinList = this.modelResolver.getWorkspacePins();
+    const workspacePins = new Set(workspacePinList);
+    const pinRank = new Map(workspacePinList.map((id, index) => [id, index] as const));
+    /** 置顶组按置顶先后（最近置顶在前）排，其余保持宿主顺序 */
+    const withPinsFirst = (list: WorkspaceGroup[]): WorkspaceGroup[] => list
+      .map((group, index) => ({ group, index }))
+      .sort((left, right) => {
+        const leftRank = left.group.pinned ? pinRank.get(left.group.id) ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
+        const rightRank = right.group.pinned ? pinRank.get(right.group.id) ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
+        return (leftRank - rightRank) || (left.index - right.index);
+      })
+      .map(({ group }) => group);
 
     const all = await this.host.listSessions();
     const sessions = all
@@ -2935,13 +2952,13 @@ export class SessionManager {
         if (group === undefined) {
           group = dir === ''
             ? { id: 'ungrouped', title: '未分组', path: '', missing: false, sessions: [] }
-            : { id: key, title: '', path: dir, missing: !isDirectory(dir), sessions: [] };
+            : { id: key, title: '', path: dir, missing: !isDirectory(dir), sessions: [], pinned: workspacePins.has(key) };
           byPath.set(key, group);
           groups.push(group);
         }
         group.sessions.push(asEntry(session, group.title));
       }
-      return groups;
+      return withPinsFirst(groups);
     }
 
     const byId = new Map(sessions.map((session) => [session.id, session]));
@@ -2976,6 +2993,7 @@ export class SessionManager {
         path: workspace.path,
         missing: !isDirectory(workspace.path),
         sessions: merged.map((session) => asEntry(session, workspace.title)),
+        pinned: workspacePins.has(workspace.id),
       });
     }
 
@@ -2990,7 +3008,7 @@ export class SessionManager {
       });
     }
 
-    return groups;
+    return withPinsFirst(groups);
   }
 
   /**

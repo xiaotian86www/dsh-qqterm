@@ -656,6 +656,8 @@ export interface WorkspaceGroup {
   missing: boolean;
   /** 组内会话（先置顶、再按记账/创建时间顺序） */
   sessions: WorkspaceSession[];
+  /** 是否被用户置顶（/sessions pin）；置顶工作区在全部会话里始终展示 */
+  pinned?: boolean;
 }
 /** 把一条排队消息改成插话的结果（错误码已归一，不区分宿主服务缺失） */
 export type SteerQueuedOutcome =

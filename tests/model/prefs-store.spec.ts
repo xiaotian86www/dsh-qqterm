@@ -164,6 +164,49 @@ describe('PrefsStore 聊天工作目录', () => {
   });
 });
 
+describe('PrefsStore 工作区置顶', () => {
+  it('最近置顶在前，重启后顺序不变', () => {
+    const a = store();
+    a.setWorkspacePinned('ws-1', true);
+    a.setWorkspacePinned('ws-2', true);
+
+    expect(a.getWorkspacePins()).toEqual(['ws-2', 'ws-1']);
+    expect(store().getWorkspacePins()).toEqual(['ws-2', 'ws-1']);
+  });
+
+  it('取消置顶后并发写盘的旧值不复活', () => {
+    const a = store();
+    a.setWorkspacePinned('ws-1', true);
+
+    // 外部写者把旧值又写回磁盘
+    const external = JSON.parse(readFileSync(path, 'utf8'));
+    external.workspacePins = ['ws-1'];
+    writeFileSync(path, JSON.stringify(external), 'utf8');
+
+    a.setWorkspacePinned('ws-1', false);
+
+    expect(JSON.parse(readFileSync(path, 'utf8')).workspacePins).toEqual([]);
+    expect(store().getWorkspacePins()).toEqual([]);
+  });
+
+  it('状态没变时不写盘；磁盘独有的置顶条目接在后面', () => {
+    const a = store();
+    a.setWorkspacePinned('ws-1', true);
+
+    const writes = vi.spyOn(PrefsStore.prototype as unknown as { write: () => void }, 'write');
+    a.setWorkspacePinned('ws-1', true);
+    expect(writes).not.toHaveBeenCalled();
+
+    const external = JSON.parse(readFileSync(path, 'utf8'));
+    external.workspacePins = ['ws-1', 'ws-2'];
+    writeFileSync(path, JSON.stringify(external), 'utf8');
+
+    a.setWorkspacePinned('ws-3', true);
+    writes.mockRestore();
+    expect(JSON.parse(readFileSync(path, 'utf8')).workspacePins).toEqual(['ws-3', 'ws-1', 'ws-2']);
+  });
+});
+
 describe('PrefsStore 会话名册', () => {
   it('盘上的 held 段不读，下一次写盘后消失', () => {
     writeFileSync(path, JSON.stringify({
