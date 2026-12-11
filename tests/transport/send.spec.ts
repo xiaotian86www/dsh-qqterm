@@ -86,6 +86,16 @@ describe('text：一次性消息', () => {
     expect(calls[0]?.body).toContain('`/get ');
   });
 
+  it('命令回复里的 diff 围栏在发送前换成 text', async () => {
+    const { sender, calls } = makeSender([], true, 4000);
+    await sender.text(TARGET, '📝 app.ts\n\n```diff\n-a\n+b\n```');
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toContain('```text');
+    expect(calls[0]?.body).not.toContain('```diff');
+    expect(calls[0]?.body).toContain('+b');
+  });
+
   it('内容类失败不重试，直接抛给调用方', async () => {
     const { sender, calls } = makeSender([apiError(40054007)]);
     await expect(sender.text(TARGET, 'hello')).rejects.toThrow('biz 40054007');
