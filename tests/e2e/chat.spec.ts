@@ -30,6 +30,7 @@ vi.mock('../../src/model/settings-reader.ts', () => ({
 const { SessionManager } = await import('../../src/session/session-manager.ts');
 const { handleInbound } = await import('../../src/transport/inbound.ts');
 const { createOutboundHandler } = await import('../../src/transport/outbound.ts');
+const { sessionDiffLink } = await import('../../src/transport/session-source.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
 const { fakeQQBot } = await import('../fixtures/qq.ts');
 
@@ -122,7 +123,7 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(agent, TURN_END);
     await settle();
 
-    expect(bot.texts()).toEqual(['你好，我是助手']);
+    expect(bot.texts()).toEqual([`你好，我是助手\n\n${sessionDiffLink(record!.sessionId)}`]);
     // 发给说话的人，且当前会话不加来源头
     expect(bot.sent[0]!.target).toEqual({ scope: 'c2c', targetId: OWNER });
   });
@@ -182,13 +183,16 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(agent, assistant('第一条重试后送达'));
     await settle();
 
-    expect(bot.texts()).toEqual(['第一条重试后送达']);
+    expect(bot.texts()).toEqual([`第一条重试后送达\n\n${sessionDiffLink(record.sessionId)}`]);
 
     host.sessionEvent(agent, assistant('第二条正常'));
     host.sessionEvent(agent, TURN_END);
     await settle();
 
-    expect(bot.texts()).toEqual(['第一条重试后送达', '第二条正常']);
+    expect(bot.texts()).toEqual([
+      `第一条重试后送达\n\n${sessionDiffLink(record.sessionId)}`,
+      `第二条正常\n\n${sessionDiffLink(record.sessionId)}`,
+    ]);
     expect(manager.currentSessionId()).toBe(record.sessionId);
     host.dispose();
   });

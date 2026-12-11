@@ -49,11 +49,9 @@ export interface MenuConfig {
   autoSync: boolean;
 }
 
-/** 轮末改动回执配置（当前工作区的 git 改动清单） */
+/** 改动清单配置（`/diff #<会话>` 列文件用） */
 export interface GitSummaryConfig {
-  /** 每轮结束时把工作区的改动清单发到聊天（非仓库 / 无改动不发） */
-  enabled: boolean;
-  /** 单条回执最多列出的文件数（小于 1 按 1 处理） */
+  /** 单条清单最多列出的文件数（小于 1 按 1 处理） */
   maxFiles: number;
 }
 
@@ -126,7 +124,7 @@ export interface QQTermConfig {
   menu: MenuConfig;
   /** 本地命令执行（`/run` 的 shell；根目录固定为宿主进程当前目录） */
   exec: ExecConfig;
-  /** 轮末改动回执（当前工作区的 git 改动清单） */
+  /** 改动清单（`/diff #<会话>` 列文件用） */
   gitSummary: GitSummaryConfig;
 }
 
@@ -175,7 +173,6 @@ export const ConfigSchema: Schema<QQTermConfig> = Schema.object({
       .description('shell 参数模板，{command} 原位展开成整条命令；默认按平台（cmd: /d /s /c，其它: -c），改成别的才按字面用'),
   }).description('本地命令执行配置'),
   gitSummary: Schema.object({
-    enabled: Schema.boolean().default(true).description('每轮结束时把当前 git 工作区的改动清单发到聊天（非仓库 / 无改动不发）'),
-    maxFiles: Schema.number().default(20).description('单条回执最多列出的文件数（小于 1 按 1 处理）'),
-  }).description('轮末改动回执配置'),
+    maxFiles: Schema.number().default(20).description('单条改动清单最多列出的文件数（小于 1 按 1 处理）'),
+  }).description('改动清单配置'),
 });

@@ -1,8 +1,8 @@
 /**
- * 轮末改动回执 —— 当前工作区有哪些改动，每个文件给 `/diff`，能发的再给 `/get`。
+ * 改动清单 —— 当前工作区有哪些改动，每个文件给 `/diff`，能发的再给 `/get`。
  *
  * 只做渲染：读取与解析在 shell/git-status.ts，git 只读执行在 shell/git.ts。
- * 清单是「当前全部改动」，不是本轮增量——每轮重发同一份。
+ * 清单是工作区「此刻」的全部改动，不是某轮增量。
  */
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,6 +12,8 @@ import type { ChangedFile, WorktreeState } from '../shell/git-status.ts';
 export interface GitSummaryOptions {
   /** 最多列多少个文件（小于 1 按 1 处理） */
   maxFiles: number;
+  /** 首行标题；缺省是「📝 N 个文件有改动」 */
+  header?: string;
   /** 该绝对路径是不是可发送的普通文件；默认查文件系统 */
   isFile?(absolute: string): boolean;
 }
@@ -41,7 +43,7 @@ function renderLine(root: string, file: ChangedFile, isFile: (absolute: string) 
 }
 
 /**
- * 渲染回执；没有改动返回 undefined（调用方据此不发消息）。
+ * 渲染清单；没有改动返回 undefined（调用方据此不发消息）。
  *
  * 路径按仓库相对展示，点链接填的是绝对路径——与 `/ls` 的条目同一约定，点进
  * 任何一层都稳。
@@ -55,7 +57,7 @@ export function renderGitSummary(
 
   const limit = Math.max(1, Math.floor(options.maxFiles));
   const isFile = options.isFile ?? isRegularFile;
-  const lines = [`📝 ${files.length} 个文件有改动`];
+  const lines = [options.header ?? `📝 ${files.length} 个文件有改动`];
   for (const file of files.slice(0, limit)) {
     lines.push(renderLine(state.root, file, isFile));
   }

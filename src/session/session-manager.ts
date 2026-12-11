@@ -2742,6 +2742,19 @@ export class SessionManager {
     return this.host.sessionDirectory(record.agent.session);
   }
 
+  /**
+   * 某个会话的工作目录（`/diff #<会话>` 的仓库查找起点）。
+   *
+   * 已获取的会话按记录取运行目录，工作树里的会话拿到的是树路径；冷会话只能按
+   * 宿主会话摘要的 `cwd`（创建时的工作区），不凭空猜树。
+   */
+  async directoryForSession(sessionId: string): Promise<string | undefined> {
+    const record = this.findBySessionId(sessionId);
+    if (record !== undefined) return this.host.sessionDirectory(record.agent.session);
+    const sessions = await this.host.listSessions();
+    return sessions.find((session) => session.id === sessionId)?.cwd;
+  }
+
   // ── 会话管理（列表 / 恢复 / 归档 / 取消归档，/sessions 命令用） ──
 
 

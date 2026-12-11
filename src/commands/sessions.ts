@@ -44,6 +44,7 @@ import type { CommandArgs } from './args.ts';
 import { getScopePeer, formatRelativeTime, sendMarkdownChunked, shortSessionId } from '../shared/index.ts';
 import { cleanInline, clip, commandLink, commandLinkRaw } from '../shared/inline.ts';
 import {
+  sessionDiffLink,
   sessionReferenceLink,
   sessionReplyLink,
   sessionResumeLink,
@@ -424,6 +425,7 @@ function renderLine(entry: WorkspaceSession, label: string): string {
  *   入口不按是否为当前会话区分，是否引用得成由宿主判定。
  * - `回放`：`/pull #短id`，把这个会话最近一条到达 QQ 的内容再收回一遍；
  *   当前会话也给，不必先切过去。
+ * - `差异`：`/diff #短id`，看这个会话工作区的未提交改动；当前会话也给，不必切过去。
  * - `状态` / `停止`：`/status #短id` 与 `/stop #短id`，恒定给出，不按这一行是否在生成
  *   决定给不给；运行状态由「状态」入口上的 ⚡ / ⏳ 说，空闲时点开由 `/stop` 自己回答
  *   「没有进行中的生成」。
@@ -441,6 +443,7 @@ function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable:
   // 入口本身不区分是不是当前会话。
   if (referenceable) links.push(sessionReferenceLink(entry.id));
   links.push(commandLink(`/pull ${displayId(entry.id)}`, '回放'));
+  links.push(sessionDiffLink(entry.id));
   // 状态与停止恒定给出：生成中 / 等后台任务的标记跟「状态」入口放在一起，
   // 点开就是进度与模型；停止紧跟其后，看到标记就知道该点哪里。
   const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs));
@@ -1187,6 +1190,7 @@ function renderUnarchive(
   if (referenceable) links.push(sessionReferenceLink(entry.id));
   links.push(
     commandLink(`/pull ${displayId(entry.id)}`, '回放'),
+    sessionDiffLink(entry.id),
     sessionResumeLink(entry.id),
   );
   return [

@@ -17,6 +17,7 @@ import type { CommandArgs, CommandSpec } from './args.ts';
 import { getScopePeer, shortSessionId } from '../shared/index.ts';
 import {
   queuedPromptReceipt,
+  sessionDiffLink,
   sessionLinkRow,
   sessionReferenceLink,
   sessionStopLink,
@@ -205,6 +206,7 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
         const links = manager.isCurrentSession(sessionId)
           ? [
             ...(referenceable ? [sessionReferenceLink(sessionId)] : []),
+            sessionDiffLink(sessionId),
             sessionStopLink(sessionId),
           ].join(' · ')
           : sessionLinkRow(sessionId, false, true, referenceable);

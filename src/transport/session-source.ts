@@ -2,12 +2,12 @@
  * 非当前会话消息的来源标注与快捷回复入口。
  *
  * 多个已获取会话的输出都回同一个 QQ 聊天：正文前标会话（短 id + 标题），
- * 正文后空一行给「回复」「切换」「停止」「归档」四个行内指令链接。来源行
+ * 正文后空一行给「回复」「状态」「差异」「切换」「停止」「归档」等行内指令链接。来源行
  * 独占一行、与正文之间空一行——不能把标记直接拼在正文前面，否则会和
  * markdown 标题、列表、代码块粘成一段。
  *
- * `回复` 把 `/to #短id -- ` 填进输入框，`切换` 直接切走当前指针，`停止` 中止这个
- * 后台会话的生成与名下后台任务，`归档` 把这个后台会话从列表里收走。四者独占一行、
+ * `回复` 把 `/to #短id -- ` 填进输入框，`差异` 看这个会话工作区的改动，`切换` 直接切走当前指针，`停止` 中止这个
+ * 后台会话的生成与名下后台任务，`归档` 把这个后台会话从列表里收走。入口独占一行、
  * 正文之后空一行，位置固定好找；停止恒定给出——QQ 消息发出去就改不了，按发送那一刻
  * 的状态决定，用户点开时这个结论早就过期了；归档只在部署有 workspaceRegistry 时
  * 出现（没有对应能力时不给点了没用的入口）。
@@ -86,6 +86,11 @@ export function sessionResumeLink(sessionId: string, label = '切换'): string {
 /** 状态链接：按短 id 查看这个会话的进度、模型与上下文（/status <id>） */
 export function sessionStatusLink(sessionId: string, label = '状态'): string {
   return commandLink(`/status #${shortSessionId(sessionId)}`, label);
+}
+
+/** 差异链接：按短 id 查看这个会话工作区的未提交改动（/diff #<id>） */
+export function sessionDiffLink(sessionId: string, label = '差异'): string {
+  return commandLink(`/diff #${shortSessionId(sessionId)}`, label);
 }
 
 /**
@@ -167,7 +172,7 @@ export function unqueuedPromptReceipt(
     : `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}`;
 }
 
-/** 尾部链接行（正文下方独占一行）：回复 + [引用] + 状态 + 切换 + 停止 [+ 归档] */
+/** 尾部链接行（正文下方独占一行）：回复 + [引用] + 状态 + 差异 + 切换 + 停止 [+ 归档] */
 export function sessionLinkRow(
   sessionId: string,
   archivable = false,
@@ -177,6 +182,7 @@ export function sessionLinkRow(
   const links = [sessionReplyLink(sessionId)];
   if (referenceable) links.push(sessionReferenceLink(sessionId));
   if (inspectable) links.push(sessionStatusLink(sessionId));
+  links.push(sessionDiffLink(sessionId));
   links.push(sessionResumeLink(sessionId), sessionStopLink(sessionId));
   if (archivable) links.push(sessionArchiveLink(sessionId));
   return links.join(' · ');

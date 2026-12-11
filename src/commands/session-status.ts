@@ -14,6 +14,7 @@ import type { ChatScope } from '../types.ts';
 import { getScopePeer, num, sendMarkdownChunked } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
 import {
+  sessionDiffLink,
   sessionLinkRow,
   sessionReferenceLink,
   sessionStatusLink,
@@ -196,6 +197,7 @@ async function renderStatus(
       links.push(sessionReferenceLink(displaySessionId));
     }
     links.push(statusLink);
+    if (displaySessionId !== undefined) links.push(sessionDiffLink(displaySessionId));
     if (displaySessionId !== undefined) links.push(sessionStopLink(displaySessionId));
     lines.push('', links.join(' · '));
   } else {

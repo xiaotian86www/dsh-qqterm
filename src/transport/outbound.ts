@@ -5,9 +5,10 @@
  * 事件解析归一化在 events.ts，路由按事件类型分发到私有方法。
  */
 import type { SessionManager, SessionRecord } from '../session/index.ts';
-import type { GitSummaryConfig, QQTermConfig } from '../config.ts';
+import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { createSender, type QQBotSender, type Sender, type SessionView } from './send.ts';
+import { sessionDiffLink } from './session-source.ts';
 import { Outbox } from './outbox.ts';
 import { formatToolResult, type ToolsRegistryLike, type ToolResultData } from './tool-presenter.ts';
 import type { DeliverablesDelivererLike } from './deliverables.ts';
@@ -39,9 +40,6 @@ import {
   type RetryEvent,
 } from './events.ts';
 import { errorMessage } from '../shared/utils.ts';
-import { runGit, type GitRunner } from '../shell/git.ts';
-import { readWorktreeState } from '../shell/git-status.ts';
-import { renderGitSummary } from './git-summary.ts';
 
 export type { ToolsRegistryLike } from './tool-presenter.ts';
 
@@ -108,8 +106,6 @@ class OutboundRouter {
   private readonly deliverer: DeliverablesDelivererLike | undefined;
   /** assistant/message 里的 image 块 → QQ 图片；未注入时不发图 */
   private readonly images: OutboundImages | undefined;
-  /** 只读 git 执行器：轮末改动回执用；默认走真实 git，单测注入假实现 */
-  private readonly git: GitRunner;
 
   public constructor(
     manager: SessionManager,
@@ -119,7 +115,6 @@ class OutboundRouter {
     toolsRegistry: ToolsRegistryLike | undefined,
     deliverer?: DeliverablesDelivererLike,
     images?: OutboundImages,
-    git?: GitRunner,
   ) {
     this.manager = manager;
     this.sender = sender;
@@ -128,7 +123,6 @@ class OutboundRouter {
     this.toolsRegistry = toolsRegistry;
     this.deliverer = deliverer;
     this.images = images;
-    this.git = git ?? runGit;
   }
 
   /** 事件分发入口 */
@@ -205,7 +199,12 @@ class OutboundRouter {
 
   /** 按顺序把片段排进发送链：文本段各发一条，图片组交给图片转发器 */
   private queueSegments(sessionId: string, record: SessionRecord, segments: readonly MessageSegment[]): void {
-    for (const segment of segments) {
+    // 差异入口只挂在整条消息的最末一段正文，图片分隔出的多个文本段不各挂一遍
+    const lastText = segments.reduce(
+      (last, segment, index) => (segment.kind === 'text' && segment.text.trim() !== '' ? index : last),
+      -1,
+    );
+    for (const [index, segment] of segments.entries()) {
       if (segment.kind === 'image') {
         this.queueImages(sessionId, record, segment.refs);
         continue;
@@ -220,7 +219,7 @@ class OutboundRouter {
         this.enqueue(sessionId, () => this.sender.session(
           sessionId,
           record.replyTarget,
-          this.compose(record, segment.text),
+          this.replyBody(record, segment.text, index === lastText),
           'sendMarkdown',
         )),
       );
@@ -309,34 +308,8 @@ class OutboundRouter {
       if (files.length > 0 && this.deliverer !== undefined) {
         await this.deliverer.deliver(record, files);
       }
-      // 交付文件之后补一条改动回执：路径链到 /diff，能取回整份文件的行再加 /get
-      const changes = await this.readGitSummary(record);
-      if (changes !== undefined) {
-        await this.sender.session(sessionId, record.replyTarget, changes, 'sendGitSummary');
-      }
       this.logger.debug(`qqterm: turn/end sessionId=${sessionId}`);
     });
-  }
-
-  /**
-   * 轮末改动回执：当前工作区「此刻」的全部改动（不是本轮增量）。
-   *
-   * 非仓库、git 不可用、读失败、没有改动都返回 undefined——回执是附赠信息，
-   * 不能因为它让这一轮的回复变成失败。
-   */
-  private async readGitSummary(record: SessionRecord): Promise<string | undefined> {
-    const options = this.config.gitSummary as GitSummaryConfig | undefined;
-    if (options !== undefined && options.enabled === false) return undefined;
-    const directory = this.manager.directoryForAgent(record.agent);
-    if (directory === undefined) return undefined;
-    try {
-      const state = await readWorktreeState(this.git, directory);
-      if (state === undefined) return undefined;
-      return renderGitSummary(state, { maxFiles: options?.maxFiles ?? 20 });
-    } catch (err) {
-      this.logger.debug(`qqterm: git summary skipped: ${errorMessage(err)}`);
-      return undefined;
-    }
   }
 
   /**
@@ -386,6 +359,17 @@ class OutboundRouter {
    */
   private compose(record: SessionRecord, text: string): string {
     return rewriteLocalFileLinks(text, this.manager.directoryForAgent(record.agent));
+  }
+
+  /**
+   * assistant 正文：当前会话的尾部补「差异」入口，别的会话的完整动作行由发送层统一加。
+   *
+   * 只给正文路径，工具结果与失败提示不挂：那里没有「这一轮的代码改动」这个语境。
+   */
+  private replyBody(record: SessionRecord, text: string, withFooter: boolean): string {
+    const body = this.compose(record, text);
+    if (!withFooter || !this.manager.isCurrentSession(record.sessionId)) return body;
+    return `${body}\n\n${sessionDiffLink(record.sessionId)}`;
   }
 
   /** 统一发送：入队 → 组装 → 交给发送端口（署名 / 分片 / 入队重试都在端口里） */
@@ -453,7 +437,6 @@ export function createOutboundHandler(
   deliverer?: DeliverablesDelivererLike,
   images?: OutboundImages,
   onChannelBroken?: (reason: string) => void,
-  git?: GitRunner,
 ): OutboundHandlers {
   // 只给 bot 时：内部自建端口与队列，鉴权失败仍能通过 onChannelBroken 上报
   const port = isSender(sender)
@@ -472,7 +455,6 @@ export function createOutboundHandler(
     toolsRegistry,
     deliverer,
     images,
-    git,
   );
   return {
     routeSessionEvent: (session, event) => router.route(session, event),

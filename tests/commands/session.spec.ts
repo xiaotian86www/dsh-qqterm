@@ -11,7 +11,7 @@ import { WorktreeError, type SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import type { CommandDeps } from '../../src/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../src/commands/session.ts';
-import { sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../src/transport/session-source.ts';
+import { sessionDiffLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../src/transport/session-source.ts';
 import type { SessionConfirmRequest } from '../../src/features/session-confirm.ts';
 import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
 
@@ -23,12 +23,12 @@ const config = ConfigSchema({
   access: { owner: 'user1' },
 } as QQTermConfig);
 
-// 回执底部的入口按场景拼：前台给状态与停止，后台给回复、切换与停止；
+// 回执底部的入口按场景拼：前台给状态、差异与停止，后台给回复、状态、差异、切换与停止；
 // 停止入口恒定给，点开由 /stop 自己回答有没有在进行中的活；
 // 前台入口带新会话短 id，旧回执点开仍作用于那个会话。
 const foregroundLinks = (sessionId: string): string =>
-  `${sessionStatusLink(sessionId)} · ${sessionStopLink(sessionId)}`;
-const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
+  `${sessionStatusLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)}`;
+const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionDiffLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
 
 function makeManager() {
   return {
