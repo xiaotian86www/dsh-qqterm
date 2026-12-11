@@ -14,8 +14,14 @@ import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
 
-/** 每路输出最多收集多少字节（只留末尾：几万字符在手机上翻不完） */
+/** 每路输出最多收集多少字节：头尾各留一段，中间扣掉（几万字符在手机上翻不完） */
 const MAX_STREAM_BYTES = 64 * 1024;
+/** 头部预算：只够看出这段输出是什么，其余给尾部（结论与报错通常在末尾） */
+const HEAD_STREAM_BYTES = Math.floor(MAX_STREAM_BYTES / 3);
+/** 尾部预算 */
+const TAIL_STREAM_BYTES = MAX_STREAM_BYTES - HEAD_STREAM_BYTES;
+/** 中间被扣掉时补的标记：单独占一行，不和正文粘在一起 */
+const ELISION_LINE = '\n…\n';
 
 /** 一路输出 */
 export interface LocalExecStream {
@@ -160,34 +166,84 @@ function killTree(pid: number | undefined): void {
   }
 }
 
-/** 收集一路输出：只留末尾 MAX_STREAM_BYTES 字节 */
+/**
+ * 收集一路输出：头尾各留一段，中间超出预算就扣掉并补一行省略号。
+ *
+ * 拼出来的文本仍是真实输出的片段：头段与尾段之间用 `\n…\n` 明确标出，不把两段直接
+ * 粘成一句读不懂的内容。切口可能落在多字节字符中间，解码前先退到完整字符。
+ */
 function createStream(): { push(chunk: Buffer): void; read(): LocalExecStream } {
-  const chunks: Buffer[] = [];
-  let size = 0;
+  const head: Buffer[] = [];
+  let headSize = 0;
+  const tail: Buffer[] = [];
+  let tailSize = 0;
   let truncated = false;
 
   return {
     push(chunk) {
-      chunks.push(chunk);
-      size += chunk.length;
-      while (size > MAX_STREAM_BYTES && chunks.length > 0) {
-        const head = chunks[0];
-        if (head === undefined) break;
-        const excess = size - MAX_STREAM_BYTES;
-        if (head.length <= excess) {
-          chunks.shift();
-          size -= head.length;
+      let rest = chunk;
+      if (headSize < HEAD_STREAM_BYTES) {
+        const take = Math.min(HEAD_STREAM_BYTES - headSize, rest.length);
+        head.push(rest.subarray(0, take));
+        headSize += take;
+        rest = rest.subarray(take);
+      }
+      if (rest.length === 0) return;
+
+      tail.push(rest);
+      tailSize += rest.length;
+      // 尾段超预算时从最前面丢：丢掉的那段就是中间被省略的部分
+      while (tailSize > TAIL_STREAM_BYTES && tail.length > 0) {
+        const first = tail[0];
+        if (first === undefined) break;
+        const excess = tailSize - TAIL_STREAM_BYTES;
+        if (first.length <= excess) {
+          tail.shift();
+          tailSize -= first.length;
         } else {
-          chunks[0] = head.subarray(excess);
-          size -= excess;
+          tail[0] = first.subarray(excess);
+          tailSize -= excess;
         }
         truncated = true;
       }
     },
     read() {
-      return { text: decodeOutput(Buffer.concat(chunks)), truncated };
+      if (!truncated) {
+        return { text: decodeOutput(Buffer.concat([...head, ...tail])), truncated: false };
+      }
+      const cut = trimCutEdges(Buffer.concat(head), Buffer.concat(tail));
+      return {
+        text: `${decodeOutput(cut.head)}${ELISION_LINE}${decodeOutput(cut.tail)}`,
+        truncated: true,
+      };
     },
   };
+}
+
+/** 切口落在多字节字符中间时，让出头段末尾、尾段开头的半个字符，避免解码出替换字符 */
+function trimCutEdges(head: Buffer, tail: Buffer): { head: Buffer; tail: Buffer } {
+  let headEnd = head.length;
+  let back = 0;
+  // 末尾是 UTF-8 续字节，或在回看范围内没凑齐的引导序列，就让出这半个字符
+  while (headEnd > 0 && back < 3) {
+    const byte = head[headEnd - 1 - back];
+    if (byte === undefined) break;
+    if ((byte & 0xc0) === 0x80) {
+      back += 1;
+      continue;
+    }
+    const width = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+    if (width > back + 1) headEnd -= back + 1;
+    break;
+  }
+
+  let tailStart = 0;
+  while (tailStart < 3 && tailStart < tail.length) {
+    const byte = tail[tailStart];
+    if (byte === undefined || (byte & 0xc0) !== 0x80) break;
+    tailStart += 1;
+  }
+  return { head: head.subarray(0, headEnd), tail: tail.subarray(tailStart) };
 }
 
 /**
