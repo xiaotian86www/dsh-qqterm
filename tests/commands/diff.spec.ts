@@ -121,7 +121,7 @@ describe('/diff', () => {
       ].join('\n'),
     });
     const text = await run(git, 'app.ts');
-    expect(text).toContain('📝 app.ts');
+    expect(text).toContain('📝 app.ts（修改）');
     expect(text).toContain('\u0060\u0060\u0060diff');
     expect(text).not.toContain('\u0060\u0060\u0060text');
     expect(text).toContain('+b');
@@ -135,6 +135,7 @@ describe('/diff', () => {
   it('未跟踪文件合成新增文件 diff', async () => {
     writeFileSync(join(root, 'note.md'), 'hello\nworld\n');
     const text = await run(fakeGit({ root, status: '?? note.md\0' }), 'note.md');
+    expect(text).toContain('📝 note.md（新增）');
     expect(text).toContain('new file mode 100644');
     expect(text).toContain('+hello');
     expect(text).toContain('+world');
@@ -150,7 +151,7 @@ describe('/diff', () => {
       diff: 'diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n',
     });
     const text = await run(git, 'new.ts');
-    expect(text).toContain('📝 new.ts');
+    expect(text).toContain('📝 new.ts（重命名）');
     const diffCall = git.mock.calls.find((call) => call[0][0] === 'diff');
     expect(diffCall?.[0]).toContain('new.ts');
     expect(diffCall?.[0]).toContain('old.ts');
@@ -163,7 +164,7 @@ describe('/diff', () => {
       diff: 'diff --git a/gone.ts b/gone.ts\n--- a/gone.ts\n+++ /dev/null\n-old\n',
     });
     const text = await run(git, 'gone.ts');
-    expect(text).toContain('📝 gone.ts');
+    expect(text).toContain('📝 gone.ts（已删除）');
     expect(text).toContain('-old');
     expect(text).not.toContain('文件不存在');
   });

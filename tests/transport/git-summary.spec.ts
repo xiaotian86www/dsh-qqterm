@@ -24,11 +24,18 @@ describe('renderGitSummary', () => {
   it('路径链到 /diff，可发送的文件旁再加「完整文件」', () => {
     const text = render([file('src/transport/outbound.ts')]) ?? '';
     expect(text).toContain('📝 1 个文件有改动');
+    expect(text).toContain('src/transport/outbound.ts（修改）');
     expect(text).toContain('· ');
-    expect(text).toContain('show="src/transport/outbound.ts"');
+    expect(text).toContain('show="src/transport/outbound.ts（修改）"');
     expect(text).toContain(`text="/diff ${join(root, 'src/transport/outbound.ts')}"`);
     expect(text).toContain('show="完整文件"');
     expect(text).toContain(`text="/get ${join(root, 'src/transport/outbound.ts')}"`);
+  });
+
+  it('新增的文件注明新增', () => {
+    const text = render([file('new.ts', { untracked: true, index: '?', worktree: '?' })]) ?? '';
+    expect(text).toContain('new.ts（新增）');
+    expect(text).toContain('完整文件');
   });
 
   it('删除的文件只给 /diff，不给 /get', () => {

@@ -13,7 +13,12 @@ import { matchSessionTarget, sessionAdminAuth } from './sessions.ts';
 import { resolveLsTarget } from './ls.ts';
 import { execRoot } from '../shell/local-exec.ts';
 import { runGit, type GitRunner } from '../shell/git.ts';
-import { findRepoRoot, readWorktreeStateFrom, type WorktreeState } from '../shell/git-status.ts';
+import {
+  findRepoRoot,
+  readWorktreeStateFrom,
+  type ChangeKind,
+  type WorktreeState,
+} from '../shell/git-status.ts';
 import { fileDiff } from '../transport/file-diff.ts';
 import { renderGitSummary } from '../transport/git-summary.ts';
 import { sessionTargetLabel } from '../transport/session-source.ts';
@@ -33,17 +38,25 @@ const USAGE = [
   '会话按该会话自己的工作区；路径相对当前目录（dsh 进程启动时所在的位置），也可用绝对路径或 `~`；未跟踪文件按新增文件展示',
 ].join('\n');
 
+/** 变化类型在标题里的写法；与改动清单同一套词 */
+const CHANGE_LABEL: Record<ChangeKind, string> = {
+  added: '新增',
+  deleted: '已删除',
+  renamed: '重命名',
+  modified: '修改',
+};
+
 /**
- * 把 diff 结果包成消息：标题 + 代码块（内容行都带 +/-/空格 前缀，不会截断围栏）。
- * hunk 头（`@@ -44,6 +44,7 @@`）只是行号定位，消息里不需要，去掉。
+ * 把 diff 结果包成消息：标题写明变化类型，后面跟代码块（内容行都带 +/-/空格 前缀，
+ * 不会截断围栏）。hunk 头（`@@ -44,6 +44,7 @@`）只是行号定位，消息里不需要，去掉。
  * 围栏语言写 `diff`：命令回复走 markdown 发送层，围栏语言原样保留。
  */
-function renderDiff(path: string, text: string): string {
+function renderDiff(path: string, text: string, change: ChangeKind): string {
   const body = text
     .split('\n')
     .filter((line) => !line.startsWith('@@'))
     .join('\n');
-  return `📝 ${path}\n\n\`\`\`diff\n${body}\n\`\`\``;
+  return `📝 ${path}（${CHANGE_LABEL[change]}）\n\n\`\`\`diff\n${body}\n\`\`\``;
 }
 
 /**
@@ -188,7 +201,7 @@ export function diffCommand({ manager, config, logger, git }: CommandDeps): Slas
       const result = await fileDiff(runner, target, execRoot());
       switch (result.kind) {
         case 'diff':
-          return reply(renderDiff(result.path, result.text));
+          return reply(renderDiff(result.path, result.text, result.change));
         case 'unchanged':
           return reply('✅ 该文件没有未提交的改动');
         case 'missing':

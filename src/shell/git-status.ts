@@ -23,6 +23,22 @@ export interface ChangedFile {
   worktree: string;
 }
 
+/** 一个改动文件对用户呈现的变化类型 */
+export type ChangeKind = 'added' | 'deleted' | 'renamed' | 'modified';
+
+/**
+ * 判定一个改动属于新增 / 删除 / 重命名 / 修改。
+ *
+ * 未跟踪与索引里的新增（`A`）、复制（`C`）都算新增；删除按两列里的 `D`；重命名
+ * 按索引里的 `R`；其余（含内容修改）算修改。判定只在这里做，渲染层不再自己拼。
+ */
+export function changeKind(file: ChangedFile): ChangeKind {
+  if (file.untracked || file.index === 'A' || file.index === 'C') return 'added';
+  if (file.deleted) return 'deleted';
+  if (file.index === 'R' || file.from !== undefined) return 'renamed';
+  return 'modified';
+}
+
 /** 一次工作区读取的结果 */
 export interface WorktreeState {
   /** 仓库根（绝对路径） */

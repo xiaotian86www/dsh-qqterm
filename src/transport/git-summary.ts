@@ -7,7 +7,7 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandLinkRaw } from '../shared/inline.ts';
-import type { ChangedFile, WorktreeState } from '../shell/git-status.ts';
+import { changeKind, type ChangeKind, type ChangedFile, type WorktreeState } from '../shell/git-status.ts';
 
 export interface GitSummaryOptions {
   /** 最多列多少个文件（小于 1 按 1 处理） */
@@ -27,16 +27,23 @@ function isRegularFile(absolute: string): boolean {
   }
 }
 
-/** 一行：路径指向 `/diff`，存在且是普通文件时再加一个 `/get` 链接 */
+/** 变化类型在清单里的写法；与单文件 diff 标题同一套词 */
+const CHANGE_LABEL: Record<ChangeKind, string> = {
+  added: '新增',
+  deleted: '已删除',
+  renamed: '重命名',
+  modified: '修改',
+};
+
+/** 一行：路径带变化类型并指向 `/diff`，存在且是普通文件时再加一个 `/get` 链接 */
 function renderLine(root: string, file: ChangedFile, isFile: (absolute: string) => boolean): string {
   const absolute = join(root, file.path);
-  const label = file.deleted
-    ? `${file.path}（已删除）`
-    : file.from === undefined
-      ? file.path
-      : `${file.path}（原 ${file.from}）`;
+  const kind = changeKind(file);
+  const label = kind === 'renamed' && file.from !== undefined
+    ? `${file.path}（原 ${file.from}）`
+    : `${file.path}（${CHANGE_LABEL[kind]}）`;
   const parts = [commandLinkRaw(`/diff ${absolute}`, label)];
-  if (!file.deleted && isFile(absolute)) {
+  if (kind !== 'deleted' && isFile(absolute)) {
     parts.push(commandLinkRaw(`/get ${absolute}`, '完整文件'));
   }
   return `· ${parts.join('  ')}`;
