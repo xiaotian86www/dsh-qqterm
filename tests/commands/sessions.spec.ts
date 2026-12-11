@@ -160,7 +160,7 @@ describe('resolveSessionTarget', () => {
 });
 
 describe('/sessions 列表', () => {
-  it('按工作区分组列出全部会话，行首标生成中与等任务', async () => {
+  it('按工作区分组列出全部会话，状态入口标生成中与等任务', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 'session-aaaa1111', title: '生成中的', running: true, live: true }),
@@ -174,9 +174,12 @@ describe('/sessions 列表', () => {
     expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 3 个会话）')).toBe(true);
     expect(text).toContain('**repo** · <qqbot-cmd-input text="/new --dir /repo -- " show="/repo"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions pin ws-1" show="置顶"/>');
-    expect(text).toContain('show="⚡ #aaaa1111 · 生成中的 · ');
-    expect(text).toContain('show="⏳ #bbbb2222 · 等任务的 · ');
+    expect(text).toContain('show="#aaaa1111 · 生成中的 · ');
+    expect(text).toContain('text="/status #aaaa1111" show="⚡ 状态"');
+    expect(text).toContain('show="#bbbb2222 · 等任务的 · ');
+    expect(text).toContain('text="/status #bbbb2222" show="⏳ 状态"');
     expect(text).toContain('show="#cccc3333 · 空闲的 · ');
+    expect(text).toContain('text="/status #cccc3333" show="状态"');
     expect(text).not.toContain('📌');
     expect(text).not.toContain('持有');
     // 页脚常给「全部工作区」入口；没有归档会话就不给归档页入口
@@ -252,11 +255,11 @@ describe('/sessions 列表', () => {
     const text = await run(manager, '');
     const lineOf = (id: string): string => text.split('\n').find((line) => line.includes(id)) ?? '';
 
-    expect(lineOf('#aaaa1111')).toContain('show="⚡ #aaaa1111 · ');
+    expect(lineOf('#aaaa1111')).toContain('show="#aaaa1111 · ');
     expect(lineOf('#aaaa1111')).toContain(
       '<qqbot-cmd-input text="/to #aaaa1111 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="/pull #aaaa1111" show="回放"/>'
-        + ' · <qqbot-cmd-input text="/status #aaaa1111" show="状态"/>'
+        + ' · <qqbot-cmd-input text="/status #aaaa1111" show="⚡ 状态"/>'
         + ' · <qqbot-cmd-input text="/stop #aaaa1111" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #aaaa1111" show="归档"/>',
     );
@@ -286,7 +289,7 @@ describe('/sessions 列表', () => {
     expect(lineOf('#bbbb2222')).toContain('text="@session:#bbbb2222 " show="引用"');
   });
 
-  it('空闲但名下有后台任务的会话在行首标 ⏳', async () => {
+  it('空闲但名下有后台任务的会话在状态入口标 ⏳', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 'session-aaaa1111', title: '等任务', liveJobs: 1 }),
@@ -296,8 +299,10 @@ describe('/sessions 列表', () => {
 
     const text = await run(manager, '');
 
-    expect(text).toContain('show="⏳ #aaaa1111 · 等任务 · ');
-    expect(text).toContain('show="⏳ #bbbb2222 · 也在等 · ');
+    expect(text).toContain('show="#aaaa1111 · 等任务 · ');
+    expect(text).toContain('text="/status #aaaa1111" show="⏳ 状态"');
+    expect(text).toContain('show="#bbbb2222 · 也在等 · ');
+    expect(text).toContain('text="/status #bbbb2222" show="⏳ 状态"');
     expect(text).toContain('text="/stop #aaaa1111" show="停止"');
     expect(text).not.toContain('⚡');
   });
@@ -1623,7 +1628,8 @@ describe('没有 workspaceRegistry 的部署', () => {
 
     expect(text).toContain('### 🗂 全部会话（1 个工作区 · 2 个会话）');
     expect(text).toContain('show="/repo"');
-    expect(text).toContain('⚡ #aaaa0001 · 当前的');
+    expect(text).toContain('show="#aaaa0001 · 当前的');
+    expect(text).toContain('text="/status #aaaa0001" show="⚡ 状态"');
     expect(text).not.toContain('**repo**');
     expect(text).not.toContain('show="归档"');
     expect(text).not.toContain('/sessions archived');

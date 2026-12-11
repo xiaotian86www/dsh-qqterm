@@ -102,7 +102,7 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 | `/sessions archived` | List archived sessions |
 | `/sessions unarchive <id>[,<id>…]` | Unarchive; targets follow the same rule as archive |
 
-- Only a generating session carries `⚡` at the start of its row; idle rows have no state word, and the trailing `✅` (current) is a marker that may share a row with `⚡`.
+- A generating session carries `⚡` on its "状态" (status) shortcut; an idle session holding background jobs carries `⏳` there instead (mutually exclusive), and an idle one just says "状态". The trailing `✅` (current) is a marker that may share the row with either shortcut.
 - Pinned workspaces sort before all others; the rest sort by most recent human message, descending, with ties by id ascending. The current session is not additionally pinned and is marked only by `✅`. A pinned workspace keeps its heading when it has nothing to show, with `(no sessions)` beneath it.
 - The paging footer is `Previous · Page 1/2 · Next`, omitting whichever side is missing.
 - A view footer offers sibling entries: the session list always links to "All workspaces" (including the empty state), plus "Archived" when archived sessions exist.
