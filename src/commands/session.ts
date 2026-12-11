@@ -110,13 +110,18 @@ function withSettingFailure(head: string, settingWarning: string | undefined): s
  */
 
 /**
- * 前台回执：新会话已经接上，给状态与停止。
+ * 前台回执：新会话已经接上，给回复、状态、差异与停止。
  *
  * 两个入口都带这个新会话的短 id：回执说的就是它，之后指针换到别的会话，点开旧回执
  * 仍然作用于这里，不会变成看 / 停当前那个。
  */
 function foregroundNewLinks(sessionId: string): string {
-  return [sessionStatusLink(sessionId), sessionDiffLink(sessionId), sessionStopLink(sessionId)].join(' · ');
+  return [
+    sessionReplyLink(sessionId),
+    sessionStatusLink(sessionId),
+    sessionDiffLink(sessionId),
+    sessionStopLink(sessionId),
+  ].join(' · ');
 }
 
 /** 后台回执：会话不切走当前指针，给回复、状态、差异、切换与停止 */

@@ -5,10 +5,10 @@
  */
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { UserQuestion } from './question-channel.ts';
-import { sessionReplyLink, sessionResumeLink, sessionSourceHeader } from '../transport/session-source.ts';
+import { sessionReplyLink, sessionSourceHeader } from '../transport/session-source.ts';
 import { BUTTONS_PER_ROW, callbackButton } from './button-utils.ts';
 
-/** 渲染上下文：非当前会话加来源行（id + 标题），无按钮时给回答 / 切换链接 */
+/** 渲染上下文：非当前会话加来源行（id + 标题），底部给「回答 / 直接回复」入口 */
 export interface QuestionRenderContext {
   sessionId?: string;
   isCurrent?: boolean;
@@ -83,34 +83,18 @@ export function formatQuestion(
     lines.push(`${i + 1}. ${o.label}${o.description ? ` · ${o.description}` : ''}`);
   });
 
-  // 底部引导：需要说明时用引用块（>）与正文区分；可点的「回答 / 切换」入口
-  // 另起一行平铺，不放进引用。卡片里已经有选项按钮，行内链接只补兜底入口，
-  // 不再套消息那套尾部链接行（那是给正文回复用的）。
-  if (nonCurrent && context.sessionId !== undefined) {
-    // 多选没有选项按钮，先说明编号格式，再给「回答 / 切换」入口
-    if (multi) {
-      lines.push('', '> 💡 多个编号用逗号分隔（如 1,3）');
-      lines.push(
-        '',
-        `${sessionReplyLink(context.sessionId, '回答')} · ${sessionResumeLink(context.sessionId)}`,
-      );
-    } else if (withButtons) {
-      lines.push('', `👇 点击下方按钮选择 · 或者${sessionReplyLink(context.sessionId, '直接回复')}`);
-    } else {
-      lines.push(
-        '',
-        `${sessionReplyLink(context.sessionId, '回答')} · ${sessionResumeLink(context.sessionId)}`,
-      );
-    }
-  } else if (opts.length > 0) {
-    lines.push('');
-    if (withButtons) {
-      lines.push('> 👇 点击下方按钮选择 · 或者直接回复');
-    } else if (multi) {
-      lines.push('> 💡 回复多个编号即可多选（如 1,3），或直接输入你的想法');
-    } else {
-      lines.push('> 💡 回复编号选择，或直接输入你的想法');
-    }
+  // 底部动作：有按钮时提示点按钮，并给「直接回复」入口；没有按钮时只给「回答」入口，
+  // 不写提示。入口不区分是否当前会话；提问卡始终不给「切换」——答案走 /to 直达会话。
+  // 卡片里已经有选项按钮，行内链接只补兜底入口，不套消息那套尾部链接行。
+  if (withButtons) {
+    const link = context.sessionId === undefined
+      ? undefined
+      : sessionReplyLink(context.sessionId, '直接回复');
+    lines.push('', link === undefined
+      ? '> 👇 点击下方按钮选择 · 或者直接回复'
+      : `👇 点击下方按钮选择 · 或者${link}`);
+  } else if (context.sessionId !== undefined) {
+    lines.push('', sessionReplyLink(context.sessionId, '回答'));
   }
 
   return lines.join('\n');

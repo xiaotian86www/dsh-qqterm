@@ -502,8 +502,8 @@ export class QuestionChannel {
     const sessionId = record.sessionId;
     const isCurrent = this.manager.isCurrentSession?.(sessionId) ?? true;
     const context = { sessionId, isCurrent, title: this.manager.sessionTitle?.(sessionId) };
-    // 非当前会话的兜底入口写在正文引用行里（回答 / 切换），键盘只放选项按钮；
-    // 当前会话的回复入口就是输入框，连链接都不需要。
+    // 提问卡不给「切换」：答案走 /to 直达会话，与是否当前无关。键盘只放选项按钮，
+    // 没有按钮时正文只给一个「回答」入口；有按钮时给「直接回复」入口。
     const keyboard = buildKeyboard(question, sessionId);
     try {
       if (keyboard) {

@@ -17,6 +17,7 @@ import {
   sessionDiffLink,
   sessionLinkRow,
   sessionReferenceLink,
+  sessionReplyLink,
   sessionStatusLink,
   sessionStopLink,
   sessionTargetLabel,
@@ -183,9 +184,9 @@ async function renderStatus(
     if (contextLine) lines.push(`**上下文**: ${contextLine}`);
   }
 
-  // 底部动作行：「状态」与「停止」入口始终在——看状态往往连着看好几次，点一下就能
-  // 重看同一张卡；停止不按此刻是否在生成决定（QQ 不能编辑消息，点开时那个结论早就
-  // 过期了），写「停止」：/stop 停的就是这个会话的前后台，不按当前在跑什么改说法。
+  // 底部动作行：「回复」「状态」与「停止」入口始终在——看状态往往连着看好几次，
+  // 点一下就能重看同一张卡；停止不按此刻是否在生成决定（QQ 不能编辑消息，点开时那个
+  // 结论早就过期了），写「停止」：/stop 停的就是这个会话的前后台，不按当前在跑什么改说法。
   // 链接都带会话 id：这张卡是哪个会话的现场，点开就还回到那个会话，之后指针换了
   // 也不受影响。引用入口不按是否为当前会话区分：能在别的会话里引用它，就给它这个入口。
   if (sessionId === undefined || manager.isCurrentSession(sessionId)) {
@@ -193,6 +194,7 @@ async function renderStatus(
       ? commandLink('/status', '状态')
       : sessionStatusLink(displaySessionId);
     const links: string[] = [];
+    if (displaySessionId !== undefined) links.push(sessionReplyLink(displaySessionId));
     if (displaySessionId !== undefined && manager.sessionReferencesAvailable()) {
       links.push(sessionReferenceLink(displaySessionId));
     }
