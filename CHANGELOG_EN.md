@@ -6,6 +6,10 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- In `/sessions`, each session's quick actions now sit on their own indented line (two half-width spaces), so their position no longer shifts with title length.
+
 ### Removed
 
 - Removed `/rename`: renaming a session now goes through `/sessions rename <id> <title>`, which opens a cold session first.

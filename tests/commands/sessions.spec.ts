@@ -234,11 +234,16 @@ describe('/sessions 列表', () => {
 
     const text = await run(manager, '');
     const lineOf = (id: string): string => text.split('\n').find((line) => line.includes(id)) ?? '';
+    const nextLineOf = (id: string): string => {
+      const lines = text.split('\n');
+      const index = lines.findIndex((line) => line.includes(id));
+      return index >= 0 ? lines[index + 1] ?? '' : '';
+    };
 
     expect(lineOf('#aaaa1111')).toContain('show="#aaaa1111 · 当前的 · ');
     expect(lineOf('#aaaa1111')).toContain('✅"/>');
-    expect(lineOf('#aaaa1111')).not.toContain('show="回复"');
-    expect(lineOf('#bbbb2222')).toContain('text="/to #bbbb2222 -- " show="回复"');
+    expect(nextLineOf('#aaaa1111')).not.toContain('show="回复"');
+    expect(nextLineOf('#bbbb2222')).toContain('text="/to #bbbb2222 -- " show="回复"');
     expect(lineOf('#bbbb2222')).not.toContain('✅');
     // 有当前行时不再另起一行写当前
     expect(text).not.toContain('**当前**');
@@ -254,9 +259,15 @@ describe('/sessions 列表', () => {
 
     const text = await run(manager, '');
     const lineOf = (id: string): string => text.split('\n').find((line) => line.includes(id)) ?? '';
+    const nextLineOf = (id: string): string => {
+      const lines = text.split('\n');
+      const index = lines.findIndex((line) => line.includes(id));
+      return index >= 0 ? lines[index + 1] ?? '' : '';
+    };
 
+    // 快捷动作另起一行并缩进两个空格，位置不随标题长短移动
     expect(lineOf('#aaaa1111')).toContain('show="#aaaa1111 · ');
-    expect(lineOf('#aaaa1111')).toContain(
+    expect(nextLineOf('#aaaa1111')).toContain(
       '<qqbot-cmd-input text="/to #aaaa1111 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="/pull #aaaa1111" show="回放"/>'
         + ' · <qqbot-cmd-input text="/status #aaaa1111" show="⚡ 状态"/>'
@@ -264,11 +275,13 @@ describe('/sessions 列表', () => {
         + ' · <qqbot-cmd-input text="/sessions archive #aaaa1111" show="归档"/>',
     );
     // 还没打开的会话也照给，列表不区分打开与否；状态与停止恒定给出，不按是否在生成
-    expect(lineOf('#bbbb2222')).toContain('text="/to #bbbb2222 -- " show="回复"');
-    expect(lineOf('#bbbb2222')).toContain('text="/pull #bbbb2222" show="回放"');
-    expect(lineOf('#bbbb2222')).toContain('text="/status #bbbb2222" show="状态"');
-    expect(lineOf('#bbbb2222')).toContain('text="/stop #bbbb2222" show="停止"');
-    expect(lineOf('#bbbb2222')).toContain('text="/sessions archive #bbbb2222" show="归档"');
+    expect(text).toContain('\n  <qqbot-cmd-input text="/to #bbbb2222 -- " show="回复"');
+    expect(lineOf('#bbbb2222')).not.toContain('show="回复"');
+    expect(nextLineOf('#bbbb2222')).toContain('text="/to #bbbb2222 -- " show="回复"');
+    expect(nextLineOf('#bbbb2222')).toContain('text="/pull #bbbb2222" show="回放"');
+    expect(nextLineOf('#bbbb2222')).toContain('text="/status #bbbb2222" show="状态"');
+    expect(nextLineOf('#bbbb2222')).toContain('text="/stop #bbbb2222" show="停止"');
+    expect(nextLineOf('#bbbb2222')).toContain('text="/sessions archive #bbbb2222" show="归档"');
   });
 
   it('有跨会话引用服务时每行都给引用入口，当前行同样给', async () => {
@@ -282,11 +295,16 @@ describe('/sessions 列表', () => {
 
     const text = await run(manager, '');
     const lineOf = (id: string): string => text.split('\n').find((line) => line.includes(id)) ?? '';
+    const nextLineOf = (id: string): string => {
+      const lines = text.split('\n');
+      const index = lines.findIndex((line) => line.includes(id));
+      return index >= 0 ? lines[index + 1] ?? '' : '';
+    };
 
-    expect(lineOf('#aaaa1111')).toContain('text="@session:#aaaa1111 " show="引用"');
+    expect(nextLineOf('#aaaa1111')).toContain('text="@session:#aaaa1111 " show="引用"');
     // 引用不按当前会话区分；回复仍然只给非当前行
-    expect(lineOf('#aaaa1111')).not.toContain('show="回复"');
-    expect(lineOf('#bbbb2222')).toContain('text="@session:#bbbb2222 " show="引用"');
+    expect(nextLineOf('#aaaa1111')).not.toContain('show="回复"');
+    expect(nextLineOf('#bbbb2222')).toContain('text="@session:#bbbb2222 " show="引用"');
   });
 
   it('空闲但名下有后台任务的会话在状态入口标 ⏳', async () => {
@@ -300,7 +318,7 @@ describe('/sessions 列表', () => {
     const text = await run(manager, '');
 
     expect(text).toContain('show="#aaaa1111 · 等任务 · ');
-    expect(text).toContain('text="/status #aaaa1111" show="⏳ 状态"');
+    expect(text).toContain('\n  <qqbot-cmd-input text="/to #aaaa1111 -- " show="回复"');
     expect(text).toContain('show="#bbbb2222 · 也在等 · ');
     expect(text).toContain('text="/status #bbbb2222" show="⏳ 状态"');
     expect(text).toContain('text="/stop #aaaa1111" show="停止"');
@@ -1652,7 +1670,7 @@ describe('没有 workspaceRegistry 的部署', () => {
     expect(text).not.toContain('/sessions archived');
   });
 
-  it('行尾仍给回复入口，但不给归档（命令不可用）', async () => {
+  it('下一行仍给回复入口，但不给归档（命令不可用）', async () => {
     const text = await run(pathOnlyManager(), '');
 
     expect(text).toContain('text="/to #aaaa0002 -- " show="回复"');
