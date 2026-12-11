@@ -123,6 +123,27 @@ function parseBlocks(lines: readonly string[]): Block[] {
 }
 
 /**
+ * 给停在未闭合围栏里的正文补一条收尾围栏。
+ *
+ * 模型正文末尾若留着未闭合的围栏，之后拼进来的入口、署名与分片都会被吞进代码块；
+ * 进入发送链前先封口。只追加一行同字符、同长度的闭合标记，不改动已有行，
+ * 已闭合的文本原样返回。
+ */
+export function closeOpenFence(text: string): string {
+  const lines = text.split('\n');
+  let open: string | null = null;
+  for (const line of lines) {
+    if (open === null) {
+      open = fenceMark(line);
+      continue;
+    }
+    if (isFenceClose(line, open)) open = null;
+  }
+  if (open === null) return text;
+  return `${text}${text.endsWith('\n') ? '' : '\n'}${open}`;
+}
+
+/**
  * 一行按上限切；尖括号片段不切开。
  *
  * 切点落进片段就退到片段开头；片段从行首开始时整条留在这一片——

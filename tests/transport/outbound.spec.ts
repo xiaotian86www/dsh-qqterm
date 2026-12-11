@@ -79,15 +79,15 @@ function setup(opts?: {
 }
 
 const diffLinkOf = (id: string): string => `<qqbot-cmd-input text="/diff #${id}" show="差异"/>`;
+const sourceOf = (id: string, title = '未命名会话'): string => `> \`#${id}\` · ${title}`;
+const footerOf = (id: string): string =>
+  `<qqbot-cmd-input text="/to #${id} -- " show="回复"/>`
+  + ` · <qqbot-cmd-input text="/status #${id}" show="状态"/>`
+  + ` · ${diffLinkOf(id)}`
+  + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="切换"/>`
+  + ` · <qqbot-cmd-input text="/stop #${id}" show="停止"/>`;
 
 describe('OutboundRouter: 多会话标记', () => {
-  const sourceOf = (id: string, title = '未命名会话'): string => `> \`#${id}\` · ${title}`;
-  const footerOf = (id: string): string =>
-    `<qqbot-cmd-input text="/to #${id} -- " show="回复"/>`
-    + ` · <qqbot-cmd-input text="/status #${id}" show="状态"/>`
-    + ` · ${diffLinkOf(id)}`
-    + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="切换"/>`
-    + ` · <qqbot-cmd-input text="/stop #${id}" show="停止"/>`;
 
   it('非当前会话：来源头 + 正文 + 动作链接行', async () => {
     const { outbound, bot } = setup({ current: false });
@@ -165,6 +165,37 @@ describe('OutboundRouter: 多会话标记', () => {
     await Promise.resolve();
 
     expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, 'hello\n\n<qqbot-cmd-input text="/diff #sess-qq" show="差异"/>');
+  });
+});
+
+describe('OutboundRouter: 围栏完整性', () => {
+  it('未闭合围栏先补收尾，来源与动作行留在围栏外', async () => {
+    const { outbound, bot } = setup({ current: false });
+    const body = ['📝 1 个文件有改动', '', '```diff', '+ 新增'].join('\n');
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: body }] } },
+    });
+    await Promise.resolve();
+
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(
+      c2cTarget,
+      `${sourceOf('sess-qq')}\n\n${body}\n\`\`\`\n\n${footerOf('sess-qq')}`,
+    );
+  });
+
+  it('当前会话的差异入口也落在围栏外', async () => {
+    const { outbound, bot } = setup({ current: true });
+    const body = ['```diff', '+ 新增'].join('\n');
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: body }] } },
+    });
+    await Promise.resolve();
+
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `${body}\n\`\`\`\n\n${diffLinkOf('sess-qq')}`);
   });
 });
 
