@@ -94,8 +94,8 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 | `/sessions` | List all sessions (including other projects), grouped by workspace, 10 per page; each workspace heading can be pinned or unpinned directly |
 | `/sessions <page>` | Page through |
 | `/sessions workspaces [page]` | List every workspace (including ones with no sessions), showing only names and paths with no session details; each path opens a new session |
-| `/sessions pin <workspace>` | Pin a workspace: it sorts first in both the session and workspace views; a pinned workspace keeps its heading even with nothing to show |
-| `/sessions unpin <workspace>` | Unpin a workspace |
+| `/sessions pin <workspace>` | Pin a workspace: it sorts first in both the session and workspace views; a pinned workspace keeps its heading even with nothing to show. Target the workspace by its full path |
+| `/sessions unpin <workspace>` | Unpin a workspace; targets follow the same rule |
 | `/sessions resume <id>` | Open a session (an archived one is unarchived first); failure never creates one |
 | `/sessions rename <id> <title>` | Rename an opened session; resume a cold one first; quote a title with spaces, or put it after `--` |
 | `/sessions archive <id>[,<id>…]` | Archive one or more (at most 10); targets are one word, or everything after `--` |
