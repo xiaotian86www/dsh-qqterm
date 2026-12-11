@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { defuseDanglingTag, longestInlineTag, splitForLimit } from '../../src/transport/chunker.ts';
+import { fitInlineTags, longestInlineTag, splitForLimit } from '../../src/transport/chunker.ts';
 import { decorateSessionMessage } from '../../src/transport/session-source.ts';
 
-describe('splitForLimit', () => {
+describe('splitForLimit（带署名头尾的整条消息）', () => {
   const id = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
   const body = Array.from({ length: 30 }, (_, i) => `第 ${i} 行：内容内容内容内容`).join('\n');
 
@@ -34,102 +34,69 @@ describe('splitForLimit', () => {
     }
   });
 
-  it('放得下的代码块整块留在同一片', () => {
-    const text = ['前文', '\`\`\`ts', 'const a = 1;', 'const b = 2;', '\`\`\`', '后文'].join('\n');
-    const chunks = splitForLimit(text, 40);
-
-    expect(chunks.length).toBe(2);
-    for (const chunk of chunks) {
-      expect(chunk.length).toBeLessThanOrEqual(40);
-      expect((chunk.match(/^\`\`\`/gm) ?? []).length % 2).toBe(0);
-    }
-  });
-
-  it('超长代码块拆开后每片围栏成对', () => {
-    const text = ['\`\`\`ts', ...Array.from({ length: 30 }, (_, i) => `const v${i} = ${i};`), '\`\`\`'].join('\n');
-    const chunks = splitForLimit(text, 200);
+  it('正文接近上限时，署名头与尾行跟着正文走，不各占一片', () => {
+    const lines = Array.from({ length: 12 }, () => 'y'.repeat(20)).join('\n');
+    const text = decorateSessionMessage(lines, id, '修登录', true);
+    const chunks = splitForLimit(text, 270);
 
     expect(chunks.length).toBeGreaterThan(1);
-    for (const chunk of chunks) {
-      expect(chunk.length).toBeLessThanOrEqual(200);
-      expect((chunk.match(/^\`\`\`/gm) ?? []).length % 2).toBe(0);
-    }
+    expect(chunks[0]!.startsWith('> `#04de1556` · 修登录')).toBe(true);
+    // 头片必须带着正文一起走，不能只剩署名头
+    expect(chunks[0]!).toContain('yyyyyyyyyyyyyyyyy');
+    expect(chunks[chunks.length - 1]!).toContain('show="归档"');
+    expect(chunks.join('').replace(/\s+/g, '')).toBe(text.replace(/\s+/g, ''));
   });
+});
 
-  it('超长表格拆开后每片都带表头与分隔行', () => {
-    const text = ['| 列一 | 列二 |', '| --- | --- |', ...Array.from({ length: 30 }, (_, i) => `| 第 ${i} 行 | 内容${i} |`)].join('\n');
-    const chunks = splitForLimit(text, 160);
-
-    expect(chunks.length).toBeGreaterThan(1);
-    for (const chunk of chunks) {
-      expect(chunk.length).toBeLessThanOrEqual(160);
-      expect(chunk.split('\n')[0]).toBe('| 列一 | 列二 |');
-      expect(chunk.split('\n')[1]).toBe('| --- | --- |');
-    }
-  });
-
-  it('单行超长时按字符硬切，不切断行内标签', () => {
-    const tag = '<qqbot-cmd-input text="/get 报告.md" show="报告.md"/>';
-    const text = `${'a'.repeat(180)}${tag}${'b'.repeat(120)}`;
-    const chunks = splitForLimit(text, 200);
-
-    expect(chunks.length).toBeGreaterThan(1);
-    expect(chunks.join('')).toBe(text);
-    for (const chunk of chunks) {
-      expect(chunk.length).toBeLessThanOrEqual(200);
-      expect((chunk.match(/</g) ?? []).length).toBe((chunk.match(/>/g) ?? []).length);
-    }
-  });
-
-  it('标签从片首开始时整条留在同一片，上限比标签还短也不切', () => {
-    const tag = '<qqbot-cmd-input text="/get D:\\thirdparty\\dsh-qqbot\\.agents\\worktrees\\dsh-4c90913f-ce8f\\tests\\session\\session-manager.spec.ts" show="tests/session/session-manag…"/>';
-    const text = `${tag}：submitPrompt 三种 placement、sendTo queued/steered、settings 缺失回退、`;
-    const chunks = splitForLimit(text, 113);
-
-    expect(chunks.length).toBeGreaterThan(1);
-    expect(chunks[0]).toBe(tag);
-    expect(chunks.join('')).toBe(text);
-    for (const chunk of chunks) {
-      expect((chunk.match(/<qqbot-cmd-input/g) ?? []).length).toBe((chunk.match(/\/>/g) ?? []).length);
-    }
-  });
-
-  it('减半重切时切点不短于最长标签', () => {
+describe('longestInlineTag', () => {
+  it('最长行内标签按整条标签计', () => {
     const tag = '<qqbot-cmd-input text="/get 报告.md" show="报告.md"/>';
     expect(longestInlineTag(`前文${tag}后文`)).toBe(tag.length);
     expect(longestInlineTag('没有标签')).toBe(0);
   });
+});
 
-  it('以普通尖括号开头的长行照旧按字符硬切', () => {
-    const text = `<注意：这一行不是指令标签${'a'.repeat(300)}`;
-    const chunks = splitForLimit(text, 100);
-
-    expect(chunks.length).toBeGreaterThan(1);
-    expect(chunks.join('')).toBe(text);
-    for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(100);
+describe('fitInlineTags', () => {
+  it('合规标签原样保留', () => {
+    const tag = '<qqbot-cmd-input text="/stop" show="停止"/>';
+    expect(fitInlineTags(`正文 ${tag}`)).toBe(`正文 ${tag}`);
   });
 
-  it('片数定下后把各片长度摊平，不留下一条短尾巴', () => {
-    const chunks = splitForLimit('a'.repeat(4100), 4000);
-
-    expect(chunks.length).toBe(2);
-    expect(chunks[0]!.length).toBe(2050);
-    expect(chunks[1]!.length).toBe(2050);
+  it('text 超过平台属性上限：退成可复制的命令原文', () => {
+    const out = fitInlineTags(`下载 <qqbot-cmd-input text="/get ${'a'.repeat(120)}" show="文件"/>`);
+    expect(out).not.toContain('qqbot-cmd-input');
+    expect(out).toBe(`下载 \`/get ${'a'.repeat(120)}\``);
   });
 
-  it('多片时长短也摊平，每片都接近平均长度', () => {
-    const text = Array.from({ length: 900 }, (_, i) => `第 ${i} 行--------`).join('\n');
-    const chunks = splitForLimit(text, 4000);
-
-    expect(chunks.length).toBe(4);
-    const sizes = chunks.map((chunk) => chunk.length);
-    expect(Math.min(...sizes)).toBeGreaterThan(2500);
-    expect(Math.max(...sizes)).toBeLessThanOrEqual(4000);
+  it('属性里的实体还原成原文，用户能照着重新输入', () => {
+    const command = `/ls "${'x'.repeat(120)}"`;
+    const attr = command.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    expect(fitInlineTags(`见 <qqbot-cmd-input text="${attr}" show="目录"/>`)).toBe(`见 \`${command}\``);
   });
 
-  it('半截标签降级成纯文本，内容一个字不丢', () => {
-    const text = '看这个 <qqbot-cmd-input text="/get 报告.md" show="报告.md"/> 和 <qqbot-cmd-input text="/get 半截';
-    expect(defuseDanglingTag(text)).toBe('看这个 <qqbot-cmd-input text="/get 报告.md" show="报告.md"/> 和 qqbot-cmd-input text="/get 半截');
-    expect(defuseDanglingTag('完整 <qqbot-cmd-input text="/get a" show="a"/>')).toBe('完整 <qqbot-cmd-input text="/get a" show="a"/>');
+  it('缺 text 的标签直接去掉，句子其余部分不动', () => {
+    expect(fitInlineTags('前<qqbot-cmd-input show="文件"/>后')).toBe('前后');
+  });
+
+  it('show 超过上限也退成纯文本', () => {
+    expect(fitInlineTags(`<qqbot-cmd-input text="/get x" show="${'p'.repeat(120)}"/>`)).toBe('`/get x`');
+  });
+
+  it('正好 100 字符的 text 算合规', () => {
+    const tag = `<qqbot-cmd-input text="${'a'.repeat(100)}" show="文件"/>`;
+    expect(fitInlineTags(tag)).toBe(tag);
+  });
+
+  it('没有标签的正文原样返回', () => {
+    expect(fitInlineTags('普通正文 < 与 > 都不是标签')).toBe('普通正文 < 与 > 都不是标签');
+  });
+
+  it('标签本身长过一片的上限：切分前退成命令原文', () => {
+    expect(fitInlineTags('看 <qqbot-cmd-input text="/get 报告.md" show="报告.md"/>', 60)).toBe('看 `/get 报告.md`');
+  });
+
+  it('没有收尾的残片退成纯文本，不留给发送端补救', () => {
+    expect(fitInlineTags('看 <qqbot-cmd-input text="/get 报告')).toBe('看 qqbot-cmd-input text="/get 报告');
+    expect(fitInlineTags('完整 <qqbot-cmd-input text="/get a" show="a"/>')).toBe('完整 <qqbot-cmd-input text="/get a" show="a"/>');
   });
 });

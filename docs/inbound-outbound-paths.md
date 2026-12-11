@@ -16,7 +16,7 @@
 |---|---|---|
 | 被动回复凭证 | 只能回复最近一条用户消息或交互；5 分钟内有效；每条消息最多回 4 条；过期报 40034005 | `src/transport/reply-store.ts`、`src/transport/reply-bot.ts:41` |
 | 单条长度 | 平台上限约 5000 字符，配置 `textChunkLimit` 默认 4500；超长报 40054007 / 40054018 | `src/transport/chunker.ts:333` |
-| 失败要分类 | 网络类可重试、超长要重切、风控与鉴权重试无用 | `src/transport/outbox.ts` 的 `classifyDeliveryError` |
+| 失败要分类 | 网络类可重试、超长记日志并提示、风控与鉴权重试无用 | `src/transport/outbox.ts` 的 `classifyDeliveryError` |
 | 单窗口多会话 | 所有会话的输出都回到同一个 QQ 窗口，必须靠署名区分 | `src/transport/session-source.ts` |
 
 ## 3. 入站路径
@@ -32,16 +32,18 @@
 
 ## 4. 出站路径
 
-> 流程图：[outbound-flow.svg](./outbound-flow.svg)。① 事件入口 → ② 路由 → ③a/③b 分支 → ④ `Sender.session`（署名 / 分片 / 逐片投递）→ ⑤ `Outbox.deliver`（失败判定与队列）→ ⑥ `reply-bot` 凭证层；右侧是不经 Outbox 的旁路出口。
+> 流程图：[outbound-flow.svg](./outbound-flow.svg)。① 事件入口 → ② 路由 → ③a/③b 分支 → ④ `Sender.session`（署名 / 标签规整 / 分片 / 逐片投递）→ ⑤ `Outbox.deliver`（失败判定与队列）→ ⑥ `reply-bot` 凭证层；右侧是不经 Outbox 的旁路出口。
+>
+> 出站分两层：拼装（链接、署名头尾、正文，只表达内容，不看平台属性上限）→ 平台（`src/transport/chunker.ts` 在切分前规整行内标签，再分片；失败分类与入队、`msg_id` 凭证）。
 
 | # | 路径 | 触发与入口 | 要做的事 |
 |---|---|---|---|
-| O1 | assistant 正文 | `session/event` 的 `assistant/message` → `outbound.route`（`src/transport/outbound.ts:125`） | 事件解析、文本与内嵌图片分段、非当前会话署名、本地文件链接改写、按 `textChunkLimit` 分片、按会话串行、失败分类、transient 重试一次、断网入队补发、超长减半重切、被拦截时提示 |
+| O1 | assistant 正文 | `session/event` 的 `assistant/message` → `outbound.route`（`src/transport/outbound.ts:125`） | 事件解析、文本与内嵌图片分段、非当前会话署名、本地文件链接改写、标签规整、按 `textChunkLimit` 分片、按会话串行、失败分类、transient 重试一次、断网入队补发、超长记日志并提示、被拦截时提示 |
 | O2 | 工具结果 | `tool/result`，仅 `showToolResults` 打开时 | 结果格式化（成功 / 失败 / 带视图），其余同 O1 |
 | O3 | 轮次失败与重试提示 | `turn/end`、`llm/retry` | 错误渲染、重试计数与提示（`outbound.ts:297`），其余同 O1 |
 | O4 | 交付物 | `deliverables/presented` → `deliverables.deliver`（`src/transport/deliverables.ts:47`） | 逐个文件发送、单轮数量上限、失败聚合、清单渲染；提示文本走 `sender.text`（分片 + transient 重试一次）并带署名，文件本身直发、不入队，轮末排在正文之后 |
 | O5 | 内嵌图片 | assistant 内容块 → `OutboundImages.send`（`src/transport/outbound-images.ts:156`） | 取宿主路径或读字节、逐张 `sendImage`、失败只记日志 |
-| O6 | 命令回复 | 12 个命令 handler → `sendMarkdownChunked`（`src/shared/send-helper.ts:12`）→ `sendChunkedText`（`src/transport/send.ts:73`） | 目标解析、分片、transient 重试一次；没有署名、不入队 |
+| O6 | 命令回复 | 12 个命令 handler → `sendMarkdownChunked`（`src/shared/send-helper.ts:12`）→ `sendChunkedText`（`src/transport/send.ts:73`） | 目标解析、标签规整、分片、transient 重试一次；没有署名、不入队 |
 | O7 | 提问卡 | `user-questions/request` → `sendQuestion`（`src/features/question-channel.ts:505`） | 题目与选项渲染、`sender.card` 带键盘（失败自动降级纯文本）、非当前会话首行、路由提示、超时通知（`sender.text`）、多题顺序、挂起后重发 |
 | O8 | 审批卡 | `approval/request` → `park`（`src/features/approval-channel.ts:250`） | 命令摘要与选项渲染、`sender.card` 带键盘（无纯文本兜底）、发送失败交回宿主答案者、点击校验 owner 与 nonce |
 | O9 | 重试卡与确认卡 | `retry-channel.offer`（`src/features/retry-channel.ts:83`）、`session-confirm.offer`（`src/features/session-confirm.ts:113`） | 重试卡 `sender.card` 带纯文本兜底、确认卡 `sender.card` 无兜底；回执 `sender.text`、超时定时器、nonce、署名（`sender.decorate`）；确认卡投递失败直接放弃动作 |
@@ -134,9 +136,13 @@
 | 入站 | 按钮 | `src/gateway/bootstrap.ts:194` |
 | 入站 | 中间件顺序 | `src/gateway/middleware-setup.ts:33` |
 | 出站 | 事件路由 | `src/transport/outbound.ts:125` |
-| 出站 | 统一发送层 | `src/transport/send.ts:95` 的 `createSender`（`text` / `card` / `session` / `decorate`）、`sendChunkedText`（`:73`）、`SendText` 类型（`:61`） |
-| 出站 | 发送与入队 | `src/transport/send.ts` 的 `session`（分片 → Outbox → 超长减半 → 拦截提示） |
+| 出站 | 平台层接口 | `src/transport/platform.ts` 的 `sendMarkdown` / `sendKeyboard`（只调 bot，不切分、不改写、不重试） |
+| 出站 | 发送层 | `src/transport/delivery.ts` 的 `createDelivery`（规整标签 → 分片 → 逐片交平台；有会话时署名并过 Outbox） |
+| 出站 | 发送端口 | `src/transport/send.ts` 的 `createSender`（`text` / `card` / `session` / `decorate`）、`sendChunkedText`、`SendText` 类型 |
+| 出站 | 平台层规整标签 | `src/transport/chunker.ts` 的 `fitInlineTags`（超限或残缺的行内标签退成可复制原文，早于分片） |
+| 出站 | 发送与入队 | `src/transport/send.ts` 的 `session`（规整 → 分片 → Outbox → 超长告警 → 拦截提示） |
 | 出站 | 凭证 | `src/transport/reply-bot.ts:41`、`src/transport/reply-store.ts` |
-| 出站 | 分片 | `src/transport/chunker.ts:333` |
+| 出站 | 切分算法 | `src/shared/markdown-chunk.ts` 的 `chunkMarkdownText` / `splitForLimit`（只认文本与长度，尖括号片段不可切） |
+| 出站 | QQ 标签处理 | `src/transport/chunker.ts` 的 `fitInlineTags`（切分前降级超限 / 残缺标签）与 `longestInlineTag` |
 | 出站 | 失败分类 | `src/transport/outbox.ts` 的 `classifyDeliveryError` |
 | 出站 | 署名 | `src/transport/session-source.ts` |
