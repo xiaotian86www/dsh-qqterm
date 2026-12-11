@@ -13,10 +13,9 @@
  * 切分与失败处理都在它上面的发送层（delivery.ts），这里只做装配。
  */
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
-import type { QQTermConfig } from '../config.ts';
 import type { Logger, ReplyTarget } from '../types.ts';
 import { createPlatform, type QQBotSender } from './platform.ts';
-import { createDelivery } from './delivery.ts';
+import { createDelivery, TEXT_CHUNK_LIMIT } from './delivery.ts';
 import { Outbox } from './outbox.ts';
 import { decorateSessionMessage } from './session-source.ts';
 
@@ -66,7 +65,7 @@ export async function sendChunkedText(
   bot: QQBotSender,
   target: ReplyTarget,
   body: string,
-  limit: number,
+  limit: number = TEXT_CHUNK_LIMIT,
 ): Promise<void> {
   if (body === '') return;
   await createDelivery(createPlatform(bot), { limit }).markdown(target, body);
@@ -74,7 +73,8 @@ export async function sendChunkedText(
 
 export interface CreateSenderOptions {
   bot: QQBotSender;
-  config: QQTermConfig;
+  /** 分片上限；生产不传，测试注入小值 */
+  limit?: number;
   logger: Logger;
   sessions: SessionView;
   /** 失败队列：bootstrap 创建（渠道失效回调要同时释放会话），测试可自建 */
@@ -83,7 +83,8 @@ export interface CreateSenderOptions {
 
 /** 组装发送端口：持有平台层、切分上限、会话视图与失败队列 */
 export function createSender(options: CreateSenderOptions): Sender {
-  const { bot, config, logger, sessions, outbox } = options;
+  const { bot, logger, sessions, outbox } = options;
+  const limit = options.limit ?? TEXT_CHUNK_LIMIT;
 
   const decorate = (sessionId: string, body: string): string => (sessions.isCurrent(sessionId)
     ? body
@@ -96,7 +97,7 @@ export function createSender(options: CreateSenderOptions): Sender {
     ));
 
   const delivery = createDelivery(createPlatform(bot), {
-    limit: config.textChunkLimit,
+    limit,
     logger,
     outbox,
     decorate,

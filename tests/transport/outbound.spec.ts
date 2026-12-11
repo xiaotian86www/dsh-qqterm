@@ -40,7 +40,6 @@ function createRecord(
 
 function createConfig(overrides?: Partial<QQTermConfig>): QQTermConfig {
   return {
-    textChunkLimit: 4500,
     showToolResults: false,
     ...overrides,
   } as unknown as QQTermConfig;

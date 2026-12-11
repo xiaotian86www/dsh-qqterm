@@ -15,7 +15,7 @@
 | 约束 | 表现 | 实现位置 |
 |---|---|---|
 | 被动回复凭证 | 只能回复最近一条用户消息或交互；5 分钟内有效；每条消息最多回 4 条；过期报 40034005 | `src/transport/reply-store.ts`、`src/transport/reply-bot.ts:41` |
-| 单条长度 | 平台上限约 5000 字符，配置 `textChunkLimit` 默认 4500；超长报 40054007 / 40054018 | `src/transport/chunker.ts:333` |
+| 单条长度 | 官方未公布字数上限，实测 20000 字符可完整送达；发送层固定按 16000 分片；超长报 40054007 / 40054018 | `src/transport/delivery.ts:80`、`src/transport/outbox.ts:53` |
 | 失败要分类 | 网络类可重试、超长记日志并提示、风控与鉴权重试无用 | `src/transport/outbox.ts` 的 `classifyDeliveryError` |
 | 单窗口多会话 | 所有会话的输出都回到同一个 QQ 窗口，必须靠署名区分 | `src/transport/session-source.ts` |
 
@@ -38,7 +38,7 @@
 
 | # | 路径 | 触发与入口 | 要做的事 |
 |---|---|---|---|
-| O1 | assistant 正文 | `session/event` 的 `assistant/message` → `outbound.route`（`src/transport/outbound.ts:125`） | 事件解析、文本与内嵌图片分段、非当前会话署名、本地文件链接改写、标签规整、按 `textChunkLimit` 分片、按会话串行、失败分类、transient 重试一次、断网入队补发、超长记日志并提示、被拦截时提示 |
+| O1 | assistant 正文 | `session/event` 的 `assistant/message` → `outbound.route`（`src/transport/outbound.ts:125`） | 事件解析、文本与内嵌图片分段、非当前会话署名、本地文件链接改写、标签规整、按上限分片、按会话串行、失败分类、transient 重试一次、断网入队补发、超长记日志并提示、被拦截时提示 |
 | O2 | 工具结果 | `tool/result`，仅 `showToolResults` 打开时 | 结果格式化（成功 / 失败 / 带视图），其余同 O1 |
 | O3 | 轮次失败与重试提示 | `turn/end`、`llm/retry` | 错误渲染、重试计数与提示（`outbound.ts:297`），其余同 O1 |
 | O4 | 交付物 | `deliverables/presented` → `deliverables.deliver`（`src/transport/deliverables.ts:47`） | 逐个文件发送、单轮数量上限、失败聚合、清单渲染；提示文本走 `sender.text`（分片 + transient 重试一次）并带署名，文件本身直发、不入队，轮末排在正文之后 |
@@ -111,7 +111,7 @@
 | 目标解析 | 全部聊天发送 |
 | 非当前会话署名 | O1–O4、O7–O9（统一实现：`send.ts` 的 `decorate`） |
 | 本地链接改写 | O1–O4 |
-| 按 4500 分片 | O1–O4、O6–O9、O11（O4 仅提示文本，O10 仅恢复失败通知） |
+| 按上限分片 | O1–O4、O6–O9、O11（O4 仅提示文本，O10 仅恢复失败通知） |
 | 按会话串行 | O1–O5 |
 | 失败分类与后续动作 | O1–O4 入队；O6–O9、O11 网络类重试一次；O10 恢复失败与公告都重试一次 |
 | 键盘与纯文本降级 | O7–O9 |

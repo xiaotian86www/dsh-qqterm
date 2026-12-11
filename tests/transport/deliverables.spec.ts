@@ -29,7 +29,6 @@ function createMediaBot(): MediaSenderLike {
 
 function createConfig(): QQTermConfig {
   return {
-    textChunkLimit: 4500,
     sendFile: { sendPresentedFiles: true, maxFiles: 4 },
   } as unknown as QQTermConfig;
 }

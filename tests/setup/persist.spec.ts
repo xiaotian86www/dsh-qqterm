@@ -192,10 +192,10 @@ describe('updateProfileConfig', () => {
   it('最小写入：只合并提交键，不触碰凭据字段', () => {
     writeFileSync(patchPath, SHARED_PATCH, 'utf8');
 
-    expect(updateProfileConfig({ textChunkLimit: 3200, access: { owner: 'u1' } }, dir, log)).toBe(true);
+    expect(updateProfileConfig({ maxQueue: 3200, access: { owner: 'u1' } }, dir, log)).toBe(true);
 
     const after = readFileSync(patchPath, 'utf8');
-    expect(after).toContain('textChunkLimit: 3200');
+    expect(after).toContain('maxQueue: 3200');
     expect(after).toContain('owner: u1');
     expect(after).toContain('appId: old-app');
     expect(entryIds(after)).toEqual(['insert', 'ui-settings', 'qqterm', 'llm-deepseek']);

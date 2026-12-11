@@ -13,7 +13,7 @@ import { getScopePeer, num, sendMarkdownChunked } from '../shared/index.ts';
 /** 新会话与零调用是同一件事：都还没有模型调用 */
 const NO_USAGE = '⚠️ 本会话还没有模型调用';
 
-export function costCommand({ manager, config }: CommandDeps): SlashCommand {
+export function costCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'cost',
     scope: 'all',
@@ -40,7 +40,7 @@ export function costCommand({ manager, config }: CommandDeps): SlashCommand {
         if (stats.cacheWrite > 0) lines.push(`缓存写 ${num(stats.cacheWrite)}`);
       }
 
-      await sendMarkdownChunked(cmdCtx, lines.join('\n'), config.textChunkLimit);
+      await sendMarkdownChunked(cmdCtx, lines.join('\n'));
       return { kind: 'noop' as const };
     },
   };

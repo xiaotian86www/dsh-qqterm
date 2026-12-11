@@ -126,7 +126,6 @@ export async function bootstrapGateway(
   });
   const sender: Sender = createSender({
     bot,
-    config,
     logger,
     sessions: {
       isCurrent: (sessionId) => manager.isCurrentSession(sessionId),

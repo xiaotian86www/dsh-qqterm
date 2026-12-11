@@ -40,7 +40,7 @@
 <rect x="48" y="582" width="1008" height="110" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.3"/>
 <text x="64" y="608" font-size="14" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">④ Sender.session —— 署名 → 标签规整 → 分片 → 逐片投递（send.ts:127）</text>
 <text x="64" y="632" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">decorate：非当前会话加首行「&gt; #短id · 标题」+ 尾行 回复 / 状态 / 切换 [/ 停止] [/ 归档]</text>
-<text x="64" y="651" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">splitForLimit(body, 4500)：按行 / 表格 / 代码块切；硬切点落进标签就退到标签开头</text>
+<text x="64" y="651" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">splitForLimit(body, 16000)：按行 / 表格 / 代码块切；硬切点落进标签就退到标签开头</text>
 <text x="64" y="670" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">逐片 await outbox.deliver(...)；队列已有积压 → 后续分片直接 enqueue（queued 后停发）</text>
 <rect x="48" y="726" width="1008" height="72" rx="10" fill="#fff7ed" stroke="#fdba74" stroke-width="1.3"/>
 <text x="64" y="752" font-size="14" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">⑤ Outbox.deliver —— 一次发送的判定（outbox.ts:182）</text>
@@ -85,7 +85,7 @@
 <text x="64" y="1225" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">40034005 / 304103 / 40034026 / 40034128 → store.forget(target) 并抛出 → 外层重试时已无凭证 → 自动降级主动推送</text>
 <text x="64" y="1244" font-size="12" fill="#334155" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">sendImage / sendFile / sendVideo / sendVoice 统一在 sendMedia 层补 target，便利方法不重复解析（否则一次发送记两次用量）</text>
 <rect x="48" y="1296" width="1504" height="56" rx="10" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.3"/>
-<text x="800" y="1330" text-anchor="middle" font-size="13" fill="#0c4a6e">QQ 开放平台 · 单聊（C2C）—— 单条约 5000 字符 · 被动窗口 5 分钟 · 每条消息最多回 4 条</text>
+<text x="800" y="1330" text-anchor="middle" font-size="13" fill="#0c4a6e">QQ 开放平台 · 单聊（C2C）—— 单条实测 ≥20000 字符 · 被动窗口 5 分钟 · 每条消息最多回 4 条</text>
 <text x="1088" y="150" font-size="13" font-weight="600" fill="#334155">旁路出口 —— 不走 Outbox</text>
 <rect x="1088" y="166" width="464" height="146" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
 <text x="1104" y="192" font-size="13" font-weight="600" fill="#0f172a" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">Sender.text（SendText）—— 单条提示</text>

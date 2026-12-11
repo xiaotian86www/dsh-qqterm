@@ -212,7 +212,7 @@ async function renderStatus(
 }
 
 /** /status — 查看当前或指定会话的完整状态 */
-export function sessionStatusCommand({ manager, config, logger }: CommandDeps): SlashCommand {
+export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCommand {
   return {
     name: 'status',
     scope: 'all',
@@ -226,14 +226,13 @@ export function sessionStatusCommand({ manager, config, logger }: CommandDeps): 
         parsed = parseArgs((cmdCtx.command?.raw ?? '').trim(), { command: 'status' });
       } catch (error) {
         if (!(error instanceof ArgError)) throw error;
-        await sendMarkdownChunked(cmdCtx, error.message, config.textChunkLimit);
+        await sendMarkdownChunked(cmdCtx, error.message);
         return { kind: 'noop' as const };
       }
       if (parsed.words.length > 1) {
         await sendMarkdownChunked(
           cmdCtx,
           '⚠️ 只能看一个会话 · 用法: /help status',
-          config.textChunkLimit,
         );
         return { kind: 'noop' as const };
       }
@@ -248,7 +247,7 @@ export function sessionStatusCommand({ manager, config, logger }: CommandDeps): 
         }));
         const target = matchSessionTarget(candidates, targetArg);
         if (!target.ok) {
-          await sendMarkdownChunked(cmdCtx, `⚠️ ${target.error}`, config.textChunkLimit);
+          await sendMarkdownChunked(cmdCtx, `⚠️ ${target.error}`);
           return { kind: 'noop' as const };
         }
         sessionId = target.entry.record.sessionId;
@@ -256,7 +255,6 @@ export function sessionStatusCommand({ manager, config, logger }: CommandDeps): 
           await sendMarkdownChunked(
             cmdCtx,
             `⚠️ 没有这个会话: ${sessionTargetLabel(sessionId)}`,
-            config.textChunkLimit,
           );
           return { kind: 'noop' as const };
         }
@@ -272,7 +270,7 @@ export function sessionStatusCommand({ manager, config, logger }: CommandDeps): 
       }
 
       // 统一走 markdown 通道：否则 `###` 与 `**` 会成为字面文本
-      await sendMarkdownChunked(cmdCtx, text, config.textChunkLimit);
+      await sendMarkdownChunked(cmdCtx, text);
       return { kind: 'noop' as const };
     },
   };

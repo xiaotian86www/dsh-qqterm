@@ -332,7 +332,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           started.promptError,
         );
         const links = backgroundNewLinks(started.sessionId);
-        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
+        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`);
         return { kind: 'noop' as const };
       }
 
@@ -407,7 +407,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           started.promptError,
         );
         const links = foregroundNewLinks(started.sessionId);
-        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
+        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`);
         return { kind: 'noop' as const };
       }
 
