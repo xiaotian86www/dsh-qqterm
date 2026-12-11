@@ -40,6 +40,7 @@ import {
   type RetryEvent,
 } from './events.ts';
 import { errorMessage } from '../shared/utils.ts';
+import { closeOpenFence } from '../shared/markdown-chunk.ts';
 
 export type { ToolsRegistryLike } from './tool-presenter.ts';
 
@@ -171,9 +172,15 @@ class OutboundRouter {
   private onMessage(record: SessionRecord, event: MessageEvent): void {
     // 正文里的 ![alt](本地图片) 是模型直接写的 markdown，QQ 不渲染，换成真图片消息
     const cwd = this.manager.directoryForAgent(record.agent);
-    const segments = segmentMessageContent(event.content).flatMap((segment) =>
-      segment.kind === 'text' ? splitMarkdownImages(segment.text, cwd) : [segment],
-    );
+    const segments = segmentMessageContent(event.content)
+      .flatMap((segment) => (segment.kind === 'text' ? splitMarkdownImages(segment.text, cwd) : [segment]))
+      .map((segment) => {
+        if (segment.kind !== 'text') return segment;
+        const text = closeOpenFence(segment.text);
+        if (text === segment.text) return segment;
+        this.logger.warn(`qqterm: 模型正文的围栏没有闭合，已补上收尾（会话 ${record.sessionId}）`);
+        return { ...segment, text };
+      });
     this.queueSegments(record.sessionId, record, segments);
   }
 
