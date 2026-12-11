@@ -87,42 +87,23 @@ describe('来源行与尾部动作', () => {
       .toBe('<qqbot-cmd-input text="/status #04de1556" show="状态"/>');
   });
 
-  it('没有归档能力时尾部行只有回复 + 切换', () => {
+  it('没有归档能力时尾部行是回复 + 切换 + 停止', () => {
     expect(sessionLinkRow('session-04de1556'))
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>');
-  });
-
-  it('有归档能力时尾部行多一个归档链接，排在最后', () => {
-    expect(sessionLinkRow('session-04de1556', true))
-      .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
-        + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
+        + ' · <qqbot-cmd-input text="/stop #04de1556" show="停止"/>');
   });
 
-  it('会话正在生成时尾部行多一个停止链接，排在归档前', () => {
-    expect(sessionLinkRow('session-04de1556', true, true))
+  it('有归档能力时尾部行多一个归档链接，排在停止之后', () => {
+    expect(sessionLinkRow('session-04de1556', true))
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop #04de1556" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });
 
-  it('空闲会话即使有归档能力也不给停止入口', () => {
-    expect(sessionLinkRow('session-04de1556', true)).not.toContain('show="停止"');
-  });
-
-  it('整段装饰：来源头 + 正文 + 链接行（含归档）', () => {
+  it('整段装饰：来源头 + 正文 + 链接行（含停止与归档）', () => {
     expect(decorateSessionMessage('hello', 'session-04de1556', '修登录', true))
-      .toBe('> `#04de1556` · 修登录\n\nhello\n\n'
-        + '<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/status #04de1556" show="状态"/>'
-        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
-        + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
-  });
-
-  it('整段装饰可以同时带上停止与归档入口', () => {
-    expect(decorateSessionMessage('hello', 'session-04de1556', '修登录', true, true))
       .toBe('> `#04de1556` · 修登录\n\nhello\n\n'
         + '<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="/status #04de1556" show="状态"/>'

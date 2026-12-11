@@ -23,10 +23,11 @@ const config = ConfigSchema({
   access: { owner: 'user1' },
 } as QQTermConfig);
 
-// 回执底部的入口按场景拼：前台给状态（生成中加停止），后台给回复、切换（生成中加停止）；
+// 回执底部的入口按场景拼：前台给状态与停止，后台给回复、切换与停止；
+// 停止入口恒定给，点开由 /stop 自己回答有没有在进行中的活；
 // 前台入口带新会话短 id，旧回执点开仍作用于那个会话。
-const foregroundLinks = (sessionId: string, generating = true): string =>
-  generating ? `${sessionStatusLink(sessionId)} · ${sessionStopLink(sessionId)}` : sessionStatusLink(sessionId);
+const foregroundLinks = (sessionId: string): string =>
+  `${sessionStatusLink(sessionId)} · ${sessionStopLink(sessionId)}`;
 const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
 
 function makeManager() {
@@ -583,7 +584,7 @@ describe('/new <提示词>', () => {
       promptNewSession: vi.fn(async () => ({ sessionId: 's1', promptError: 'boom' })),
     };
 
-    expect(await run(manager, '修一下')).toBe(`✅ 已开启新会话\n⚠️ 提示词没能发出: boom\n\n${foregroundLinks('s1', false)}`);
+    expect(await run(manager, '修一下')).toBe(`✅ 已开启新会话\n⚠️ 提示词没能发出: boom\n\n${foregroundLinks('s1')}`);
   });
 
   it('待定设置没落成时随回执说明，不留给下一条消息', async () => {
@@ -862,7 +863,7 @@ describe('/new --background', () => {
     };
 
     expect(await run(manager, '-b 修一下')).toBe(
-      `✅ 已在后台开启会话\n⚠️ 提示词没能发出: boom\n\n${sessionReplyLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')}`,
+      `✅ 已在后台开启会话\n⚠️ 提示词没能发出: boom\n\n${BACKGROUND_LINKS}`,
     );
   });
 

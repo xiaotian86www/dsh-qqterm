@@ -109,25 +109,22 @@ function withSettingFailure(head: string, settingWarning: string | undefined): s
  */
 
 /**
- * 前台回执：新会话已经接上，给状态；提示词确实发出、正在生成时再加停止。
+ * 前台回执：新会话已经接上，给状态与停止。
  *
  * 两个入口都带这个新会话的短 id：回执说的就是它，之后指针换到别的会话，点开旧回执
  * 仍然作用于这里，不会变成看 / 停当前那个。
  */
-function foregroundNewLinks(sessionId: string, generating: boolean): string {
-  return [
-    sessionStatusLink(sessionId),
-    ...(generating ? [sessionStopLink(sessionId)] : []),
-  ].join(' · ');
+function foregroundNewLinks(sessionId: string): string {
+  return [sessionStatusLink(sessionId), sessionStopLink(sessionId)].join(' · ');
 }
 
-/** 后台回执：会话不切走当前指针，给回复、切换、状态，生成中再加单独停止 */
-function backgroundNewLinks(sessionId: string, generating: boolean): string {
+/** 后台回执：会话不切走当前指针，给回复、切换、状态与停止 */
+function backgroundNewLinks(sessionId: string): string {
   return [
     sessionReplyLink(sessionId),
     sessionResumeLink(sessionId),
     sessionStatusLink(sessionId),
-    ...(generating ? [sessionStopLink(sessionId)] : []),
+    sessionStopLink(sessionId),
   ].join(' · ');
 }
 
@@ -334,7 +331,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           withSettingFailure(withTeamFailure(head, started.teamError), started.settingWarning),
           started.promptError,
         );
-        const links = backgroundNewLinks(started.sessionId, started.promptError === undefined);
+        const links = backgroundNewLinks(started.sessionId);
         await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
         return { kind: 'noop' as const };
       }
@@ -409,7 +406,7 @@ export function newCommand({ manager, config, logger }: CommandDeps): SlashComma
           withSettingFailure(withTeamFailure(head, started.teamError), started.settingWarning),
           started.promptError,
         );
-        const links = foregroundNewLinks(started.sessionId, started.promptError === undefined);
+        const links = foregroundNewLinks(started.sessionId);
         await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
         return { kind: 'noop' as const };
       }

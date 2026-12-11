@@ -58,6 +58,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - The stop link at the bottom of `/status` now always reads "停止" (stop): a generating session and one with background jobs no longer get different labels.
 - `/to` receipts for a successful send or answer now end with that session's "回复" (reply), "状态" (status), "切换" (switch), and "停止" (stop) links; when the target is the current session, only "停止" is shown.
+- The "停止" (stop) link is now always present: `/sessions`, `/status`, `/new` receipts, and non-current-session footers no longer check whether the session is still running. A sent message cannot be edited, so tapping the link lets `/stop` report whether anything is in flight.
 - A successful unarchive receipt now ends with that session's "回复" (reply), "回放" (replay), and "切换" (switch) shortcuts on one line instead of only "继续会话" (resume).
 - `/new` receipts now offer the relevant next-step links at the bottom: a foreground prompt or reference adds "状态" (status), plus "停止" (stop) once the prompt was actually sent; `--background` adds that session's "状态" (status) and "切换" (switch), plus "停止" (stop) once the prompt was actually sent; a bare `/new` without a prompt adds no links.
 - Session shortcut links now say "切换" (switch): the footer of messages from other sessions, question prompts, and `/new --background` receipts change from "恢复" (resume) to "切换", and `/sessions resume` receipts, failure text, and usage follow the same wording; startup recovery still says "重试恢复" (retry recovery).

@@ -207,7 +207,7 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
             ...(referenceable ? [sessionReferenceLink(sessionId)] : []),
             sessionStopLink(sessionId),
           ].join(' · ')
-          : sessionLinkRow(sessionId, false, true, true, referenceable);
+          : sessionLinkRow(sessionId, false, true, referenceable);
         await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`, config.textChunkLimit);
         return { kind: 'noop' as const };
       }

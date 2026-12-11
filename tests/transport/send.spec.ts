@@ -205,6 +205,12 @@ describe('card：交互卡片', () => {
 });
 
 describe('decorate 与 sendChunkedText', () => {
+  it('非当前会话的署名尾部恒定带停止入口', async () => {
+    const { sender, calls } = makeSender([], false);
+    await sender.session('abcd1234-xyz', TARGET, '正文', 'assistant');
+    expect(calls.map(call => call.body).join('')).toContain('show="停止"');
+  });
+
   it('decorate 只给非当前会话加署名', async () => {
     const current = makeSender([], true).sender;
     expect(current.decorate('sess-1', '正文')).toBe('正文');

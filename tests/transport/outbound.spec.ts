@@ -73,9 +73,6 @@ function setup(opts?: {
     workspaceRegistryAvailable: vi.fn(() => opts?.archivable ?? false),
     // 真实 SessionManager 的标题来自会话日志；假 manager 也按同一来源给
     sessionTitle: vi.fn((id: string) => (id === 'sess-qq' ? sessionTitleOf(record) : undefined)),
-    // 停止入口只在会话正在生成时给
-    isRunningSession: vi.fn((id: string) => id === 'sess-qq'
-      && (record.agent as unknown as { status?: string }).status === 'running'),
     ...(opts?.retryChannel !== undefined ? { retryChannel: opts.retryChannel } : {}),
   } as unknown as SessionManager;
   const outbound = createOutboundHandler(
@@ -90,7 +87,8 @@ describe('OutboundRouter: 多会话标记', () => {
   const footerOf = (id: string): string =>
     `<qqbot-cmd-input text="/to #${id} -- " show="回复"/>`
     + ` · <qqbot-cmd-input text="/status #${id}" show="状态"/>`
-    + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="切换"/>`;
+    + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="切换"/>`
+    + ` · <qqbot-cmd-input text="/stop #${id}" show="停止"/>`;
 
   it('非当前会话：来源头 + 正文 + 动作链接行', async () => {
     const { outbound, bot } = setup({ current: false });
@@ -123,10 +121,9 @@ describe('OutboundRouter: 多会话标记', () => {
     );
   });
 
-  it('会话正在生成时尾部多一个停止入口', async () => {
-    const record = createRecord(c2cTarget);
-    (record.agent as unknown as { status: string }).status = 'running';
-    const { outbound, bot } = setup({ current: false, record });
+  it('空闲会话也照给停止入口：尾巴不按此刻是否在生成换样子', async () => {
+    // QQ 消息发出去就改不了，发送那一刻的状态到用户点开时早已过期
+    const { outbound, bot } = setup({ current: false });
 
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
       type: 'assistant/message',
@@ -134,11 +131,9 @@ describe('OutboundRouter: 多会话标记', () => {
     });
     await Promise.resolve();
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(
-      c2cTarget,
-      `${sourceOf('sess-qq')}\n\nhello\n\n${footerOf('sess-qq')}`
-        + ' · <qqbot-cmd-input text="/stop #sess-qq" show="停止"/>',
-    );
+    const body = String((bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]);
+    expect(body).toBe(`${sourceOf('sess-qq')}\n\nhello\n\n${footerOf('sess-qq')}`);
+    expect(body).toContain('show="停止"');
   });
 
   it('来源头带会话标题（取日志里最新的 session/title）', async () => {

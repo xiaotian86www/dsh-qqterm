@@ -133,7 +133,6 @@ export async function bootstrapGateway(
       titleOf: (sessionId) => manager.sessionTitle(sessionId),
       canArchive: () => manager.workspaceRegistryAvailable(),
       canReference: () => manager.sessionReferencesAvailable(),
-      isRunning: (sessionId) => manager.isRunningSession(sessionId),
     },
     outbox,
   });

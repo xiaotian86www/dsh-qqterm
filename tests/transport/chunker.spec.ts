@@ -21,7 +21,8 @@ describe('splitForLimit', () => {
   it('切完拼回原文，一个字都不丢', () => {
     const text = decorateSessionMessage(body, id, '修登录', true);
 
-    expect(splitForLimit(text, 260).join('\n')).toBe(text);
+    // 尾部行带 5 个入口约 345 字符，260 装不下整行；这里只验切分本身无损
+    expect(splitForLimit(text, 460).join('\n')).toBe(text);
   });
 
   it('每片都不超过上限（带归档入口时也一样）', () => {
