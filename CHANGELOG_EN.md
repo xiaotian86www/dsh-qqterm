@@ -86,6 +86,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Fixed
 
+- `/diff` no longer repeats the file header: `diff --git`, `---`, and `+++` only restate the path already in the title, so they are dropped and the body starts with the change itself; `diff` / `patch` fences are sent as `text`, so QQ no longer renders the language marker as body text.
+
 - Splitting no longer cuts an inline command tag in half: a cut that would land inside a tag moves to the tag boundary, and a tag longer than one piece or missing its `/>` is degraded to plain text or copyable command text before splitting instead of being patched at send time.
 
 - Long messages no longer treat the whole body as one indivisible block: a line that does not fit is cut at a sentence end, so a cross-session signature header and trailing link row no longer each get a message of their own. Fenced code blocks, tables, and the halve-and-resplit path for over-long pieces are unchanged.

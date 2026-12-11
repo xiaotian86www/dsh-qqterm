@@ -1,7 +1,7 @@
 /**
  * 发送层：把「一条要发的内容」变成平台上的一条或几条 markdown。
  *
- * 顺序固定：规整行内标签 → 按上限分片 → 逐片交给平台层。上层只声明
+ * 顺序固定：规整围栏语言与行内标签 → 按上限分片 → 逐片交给平台层。上层只声明
  * 「发给谁、要不要署名、算哪个标签」，不关心切在哪、某片失败怎么办。
  *
  * 有会话（sessionId）时：先署名，再逐片过 Outbox（同会话保序、瞬时失败入队）；
@@ -11,7 +11,7 @@ import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger, ReplyTarget } from '../types.ts';
 import type { QQPlatform } from './platform.ts';
 import { classifyDeliveryError, type Outbox } from './outbox.ts';
-import { fitInlineTags, longestInlineTag, splitForLimit } from './chunker.ts';
+import { fitFenceLanguages, fitInlineTags, longestInlineTag, splitForLimit } from './chunker.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 /** 风控拦截后的替代文案（只发一次）：只写事实，不把 Web 会话当兜底 */
@@ -77,7 +77,7 @@ export function createDelivery(platform: QQPlatform, options: DeliveryOptions): 
     const composed = sessionId !== undefined && decorate !== undefined
       ? decorate(sessionId, body)
       : body;
-    const pieces = splitForLimit(fitInlineTags(composed, limit), limit);
+    const pieces = splitForLimit(fitInlineTags(fitFenceLanguages(composed), limit), limit);
 
     // 没有会话就没有可保的序、也没有可入的队：逐片发，网络类失败重试一次
     if (outbox === undefined || sessionId === undefined) {
@@ -136,7 +136,7 @@ export function createDelivery(platform: QQPlatform, options: DeliveryOptions): 
     fallbackBody?: string,
   ): Promise<void> => {
     try {
-      await platform.sendKeyboard(target, fitInlineTags(body), keys);
+      await platform.sendKeyboard(target, fitInlineTags(fitFenceLanguages(body)), keys);
     } catch (err) {
       if (fallbackBody === undefined) throw err;
       // 键盘通道不可用时正文仍要有下一步（例如「发 /retry」），不能静默丢消息
