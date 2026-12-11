@@ -164,15 +164,37 @@ describe('runLocalCommand（真起进程）', () => {
     expect(result.exitCode === null || result.exitCode !== 0).toBe(true);
   });
 
-  it('超过上限只留末尾并标注截断', async () => {
+  it('超过上限只扣中间：头尾各留一段，尾部更多，省略号单独占一行', async () => {
     const result = await runLocalCommand(nodeShell, {
       command: "process.stdout.write('x'.repeat(100_000))",
       cwd: process.cwd(),
       timeoutMs: 20_000,
     });
     expect(result.stdout.truncated).toBe(true);
-    expect(result.stdout.text.length).toBeLessThanOrEqual(64 * 1024);
-    expect(result.stdout.text).toMatch(/^x+$/);
+
+    const parts = result.stdout.text.split('\n…\n');
+    expect(parts).toHaveLength(2);
+    const [head, tail] = parts;
+    expect(head).toMatch(/^x+$/);
+    expect(tail).toMatch(/^x+$/);
+    expect(tail?.length).toBeGreaterThan(head?.length ?? 0);
+    expect(result.stdout.text.length).toBeLessThanOrEqual(64 * 1024 + '\n…\n'.length);
+  });
+
+  it('切口落在多字节字符中间时不留替换字符', async () => {
+    const result = await runLocalCommand(nodeShell, {
+      command: "process.stdout.write('中'.repeat(30_000))",
+      cwd: process.cwd(),
+      timeoutMs: 20_000,
+    });
+    expect(result.stdout.truncated).toBe(true);
+    expect(result.stdout.text).toContain('\n…\n');
+    expect(result.stdout.text).not.toContain('\uFFFD');
+
+    const parts = result.stdout.text.split('\n…\n');
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toMatch(/^中+$/);
+    expect(parts[1]).toMatch(/^中+$/);
   });
 
   it('shell 没配置时直接报错，不猜一个默认 shell 出来', async () => {
