@@ -91,9 +91,11 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 
 | Form | Effect |
 |---|---|
-| `/sessions` | List all sessions (including other projects), grouped by workspace, 10 per page |
+| `/sessions` | List all sessions (including other projects), grouped by workspace, 10 per page; each workspace heading can be pinned or unpinned directly |
 | `/sessions <page>` | Page through |
 | `/sessions workspaces [page]` | List every workspace (including ones with no sessions), showing only names and paths with no session details; each path opens a new session |
+| `/sessions pin <workspace>` | Pin a workspace: it sorts first in both the session and workspace views; a pinned workspace keeps its heading even with nothing to show |
+| `/sessions unpin <workspace>` | Unpin a workspace |
 | `/sessions resume <id>` | Open a session (an archived one is unarchived first); failure never creates one |
 | `/sessions rename <id> <title>` | Rename an opened session; resume a cold one first; quote a title with spaces, or put it after `--` |
 | `/sessions archive <id>[,<id>…]` | Archive one or more (at most 10); targets are one word, or everything after `--` |
@@ -101,7 +103,7 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 | `/sessions unarchive <id>[,<id>…]` | Unarchive; targets follow the same rule as archive |
 
 - Only a generating session carries `⚡` at the start of its row; idle rows have no state word, and the trailing `✅` (current) is a marker that may share a row with `⚡`.
-- Sorting is by most recent human message, descending, with ties by id ascending; the current session is not pinned and is marked only by `✅`.
+- Pinned workspaces sort before all others; the rest sort by most recent human message, descending, with ties by id ascending. The current session is not additionally pinned and is marked only by `✅`. A pinned workspace keeps its heading when it has nothing to show, with `(no sessions)` beneath it.
 - The paging footer is `Previous · Page 1/2 · Next`, omitting whichever side is missing.
 - A view footer offers sibling entries: the session list always links to "All workspaces" (including the empty state), plus "Archived" when archived sessions exist.
 - Available only in C2C private chat and when the sender equals `access.owner`.
@@ -273,7 +275,7 @@ So this feature fits "one person, one own computer, a QQ account only they log i
 
 ### Workspaces
 
-Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no directory list of its own.
+Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no directory list of its own. Pinning is a QQ-side display preference: it stores workspace ids and sorts pinned workspaces first in the session and workspace views without changing the host's workspace order.
 
 - There is no `cwd` setting. A new session lands in the host's default workspace (`Documents/deepseek-harness/default-workspace`), or the dsh launch directory when the host cannot read it.
 - A workspace follows its session: `/sessions resume` runs in the session's own workspace, with no directory switch first; resuming across workspaces works the same way.
@@ -319,7 +321,7 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 | `/clear` (alias `/reset`) | Stop the current session; the next message opens a new one in the original workspace; `/clear all` stops every acquired session; a 5-minute confirmation card comes first |
 | `/compact` | Compact session history (summaries replace older records); the reply includes the host command's result |
 | `/goal` | Set or view the current session's long-term goal; `/goal <goal>` sets it, `edit` / `pause` / `resume` / `clear` manage it |
-| `/sessions` (alias `/session`) | Session management: lists all sessions (including cold sessions not yet opened after a restart), grouped by workspace, 10 per page; `archived` shows archived sessions and `workspaces` lists all workspaces (including empty ones); addressing, quick actions, and archive semantics live in "Multi-session management" |
+| `/sessions` (alias `/session`) | Session management: lists all sessions (including cold sessions not yet opened after a restart), grouped by workspace, 10 per page, with pin / unpin links beside each workspace heading; `archived` shows archived sessions and `workspaces` lists all workspaces (including empty ones); addressing, quick actions, and archive semantics live in "Multi-session management" |
 | `/to` | Send a message to a given session (`/to <id> <text>` passes the body as one argument, quoted when it contains spaces; `/to <id> -- <text>` also works and sends everything after `--` verbatim; multiple unquoted words or a body starting with `-` are rejected as bad arguments, and a bare target means an empty body; reply links already carry `--`, so you only add the body); submits an answer when that session is waiting for one; a not-yet-open session is resumed first; replying to a message places its quote ahead of the body (except while the target awaits an answer) |
 | `/ls` | List subdirectories and files in the current directory (where the dsh process was started); click a directory to enter, a file to send; paths may be absolute or start with `~` |
 | `/get` | Send a file to the current chat (images / videos / voice by type); any path, relative ones resolved against the same base |

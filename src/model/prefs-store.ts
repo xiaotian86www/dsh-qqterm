@@ -1,5 +1,5 @@
 /**
- * PrefsStore — 会话偏好持久化（会话映射 + 工作目录 + 回复目标）
+ * PrefsStore — 会话偏好持久化（会话映射 + 工作目录 + 回复目标 + 工作区置顶）
  *
  * 隔离文件 I/O 操作，便于单元测试时 mock。
  * 存储路径：~/.dsh-qqterm/model-prefs.json（全局共享，多实例/多进程共存）。
@@ -28,12 +28,15 @@ interface PrefsFile {
   dirs: Record<string, string>;
   /** sessionKey → 上次和这个聊天交互的 QQ 用户 openid（重启后主动推送用） */
   targets: Record<string, string>;
+  /** 工作区 id，置顶顺序（与宿主 registry 的侧栏顺序无关） */
+  workspacePins: string[];
 }
 
 /** 各段的删除墓碑（key 集合），合并时用于压住磁盘上的旧值 */
 interface Tombstones {
   sessionIds: Set<string>;
   targets: Set<string>;
+  workspacePins: Set<string>;
 }
 
 export class PrefsStore {
@@ -43,10 +46,13 @@ export class PrefsStore {
   private dirs = new Map<string, string>();
   /** per-peer 上次交互的用户 openid（内存态） */
   private targets = new Map<string, string>();
+  /** 工作区置顶（内存态，按置顶先后排列） */
+  private workspacePins: string[] = [];
   /** 本进程显式删除的 key（防止并发合并把删除复活） */
   private deleted: Tombstones = {
     sessionIds: new Set(),
     targets: new Set(),
+    workspacePins: new Set(),
   };
   /** 隔离偏好文件路径 */
   private readonly prefsPath: string;
@@ -100,6 +106,29 @@ export class PrefsStore {
     this.write();
   }
 
+  // ── 工作区置顶 ──
+
+  /** 置顶的工作区 id，最近置顶的在前 */
+  getWorkspacePins(): string[] {
+    return [...this.workspacePins];
+  }
+
+  /** 置顶 / 取消置顶一个工作区（状态没变时不写盘） */
+  setWorkspacePinned(workspaceId: string, pinned: boolean): void {
+    const index = this.workspacePins.indexOf(workspaceId);
+    if (pinned) {
+      if (index === 0) return;
+      this.workspacePins = [workspaceId, ...this.workspacePins.filter((id) => id !== workspaceId)];
+      this.deleted.workspacePins.delete(workspaceId);
+      this.write();
+      return;
+    }
+    if (index === -1) return;
+    this.workspacePins = this.workspacePins.filter((id) => id !== workspaceId);
+    this.deleted.workspacePins.add(workspaceId);
+    this.write();
+  }
+
   // ── 回复目标操作 ──
 
   getTarget(sessionKey: string): string | undefined {
@@ -139,6 +168,11 @@ export class PrefsStore {
             this.dirs.set(key, directory);
           }
         }
+      }
+      if (Array.isArray(data.workspacePins)) {
+        this.workspacePins = data.workspacePins.filter(
+          (id): id is string => typeof id === 'string' && id !== '',
+        );
       }
       if (data.targets && typeof data.targets === 'object') {
         for (const [key, targetId] of Object.entries(data.targets)) {
@@ -207,11 +241,19 @@ export class PrefsStore {
       }
       return out;
     };
+    // 置顶是数组：内存顺序权威，磁盘独有的条目接在后面（墓碑里的除外）
+    const workspacePins = [...this.workspacePins];
+    for (const id of disk?.workspacePins ?? []) {
+      if (typeof id === 'string' && !workspacePins.includes(id) && !this.deleted.workspacePins.has(id)) {
+        workspacePins.push(id);
+      }
+    }
     return {
       sessionIds: pick(this.sessionIds, disk?.sessionIds, this.deleted.sessionIds),
       // dirs 只增不删，没有墓碑
       dirs: pick(this.dirs, disk?.dirs),
       targets: pick(this.targets, disk?.targets, this.deleted.targets),
+      workspacePins,
     };
   }
 

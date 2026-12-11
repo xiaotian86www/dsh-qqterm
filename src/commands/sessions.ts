@@ -84,6 +84,8 @@ function usageFor(archivable: boolean): string {
     ...(archivable ? ['`/sessions archived [页码]` 已归档会话'] : []),
     '`/sessions resume <id>` 切换到指定会话',
     '`/sessions rename <id> <新标题>` 重命名会话',
+    '`/sessions pin <工作区>` 置顶工作区',
+    '`/sessions unpin <工作区>` 取消置顶',
     ...(archivable
       ? [
           '`/sessions archive <id>[,…]` 归档会话',
@@ -146,6 +148,49 @@ export function resolveSessionTarget(
   raw: string,
 ): SessionTargetResult {
   return matchSessionTarget(entries, raw);
+}
+
+/** 工作区目标解析结果 */
+export type WorkspaceTargetResult =
+  | { ok: true; group: WorkspaceGroup }
+  | { ok: false; error: string };
+
+/** 工作区在文案里的名字：没有标题时落到路径 */
+function workspaceLabel(group: WorkspaceGroup): string {
+  return group.title.trim() !== '' ? group.title : group.path;
+}
+
+/** 路径比较口径：Windows 大小写与斜杠不敏感，末尾分隔符忽略 */
+function foldWorkspacePath(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? trimmed.replace(/\//g, '\\').toLowerCase() : trimmed;
+}
+
+/**
+ * 把用户输入解析成一个工作区。
+ *
+ * 认三种写法：工作区 id、完整路径、显示标题。路径按平台口径比较；标题重名时
+ * 不猜，让用户改用路径。未分组没有路径，不参与置顶。
+ */
+export function resolveWorkspaceTarget(
+  groups: readonly WorkspaceGroup[],
+  raw: string,
+): WorkspaceTargetResult {
+  const arg = raw.trim().replace(/^#/, '');
+  const printable = safeArg(raw.trim());
+  if (arg === '') return { ok: false, error: '缺少目标（工作区名或路径）' };
+  const candidates = groups.filter((group) => group.path !== '');
+  const byId = candidates.find((group) => group.id === arg);
+  if (byId !== undefined) return { ok: true, group: byId };
+  const folded = foldWorkspacePath(arg);
+  const matches = candidates.filter((group) => group.title.trim() === arg
+    || foldWorkspacePath(group.path) === folded);
+  if (matches.length === 0) return { ok: false, error: `没有匹配的工作区: ${printable}` };
+  if (matches.length > 1) {
+    return { ok: false, error: `匹配到 ${matches.length} 个工作区，用完整路径再试` };
+  }
+  const group = matches[0];
+  return group !== undefined ? { ok: true, group } : { ok: false, error: `没有匹配的工作区: ${printable}` };
 }
 
 /**
@@ -261,30 +306,50 @@ function workspaceLink(path: string): string | undefined {
 }
 
 /**
+ * 工作区标题旁的置顶快捷入口。
+ *
+ * 用工作区 id 寻址：标题可能重名，路径可能带引号。未分组没有工作区身份，
+ * 不给入口；id 无法安全放进命令时也不编一条点了会出错的命令。
+ */
+function workspacePinLink(group: WorkspaceGroup): string | undefined {
+  if (group.path === '') return undefined;
+  const id = quoteArg(group.id);
+  if (id === undefined || id === '') return undefined;
+  return group.pinned
+    ? commandLink(`/sessions unpin ${id}`, '取消置顶')
+    : commandLink(`/sessions pin ${id}`, '置顶');
+}
+
+/**
  * 工作区标题行。
  *
  * `linkable` 只在浏览视图里开：目录存在时把路径渲染成 `/new --dir <路径> -- ` 命令，
  * 工作区名保持纯文本。未分组、目录不存在、不是绝对路径时保持纯文本——
  * 点了也到不了那个目录。目录不存在时单独一行：状态图标只能放行首。
+ * `pinLink` 是工作区标题旁的置顶 / 取消置顶快捷入口，由调用方按 `group.pinned` 生成。
  */
 function workspaceHeader(
   title: string,
   path: string,
   missing: boolean,
   linkable = false,
+  pinned = false,
+  pinLink?: string,
 ): string[] {
   const name = clip(cleanInline(title), TITLE_MAX);
   if (path === '') {
     const label = name || '未分组';
     return missing ? [`**${label}**`, '⚠️ 目录不存在'] : [`**${label}**`];
   }
+  const pin = pinned ? '📌 ' : '';
   // 宿主的 workspace.path 都是绝对路径；相对路径交给 /new 会落到进程目录，
   // 不是用户点的那个工作区，所以不给入口
   const absolute = isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path);
   // 引号包不住的值（同时含两种引号）退回纯文本，不编一条执行不了的命令
   const target = (linkable && !missing && absolute ? workspaceLink(path) : undefined) ?? `\`${path}\``;
   // 没有 registry 的部署只有路径：不编造工作区名，整行就是入口
-  const lines = name === '' ? [target] : [`**${name}** · ${target}`];
+  const body = pinLink === undefined ? target : `${target} · ${pinLink}`;
+  const lines = name === '' ? [`${pin}${body}`] : [`${pin}**${name}** · ${body}`];
   if (missing) lines.push('⚠️ 目录不存在');
   return lines;
 }
@@ -480,9 +545,10 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
             const ordered = orderGroupsByRecency(groups);
             // 只为当前页的行读标题：列表不知道会翻到哪一页，不能一次全读
             const rows = pageSlice(groupRows(ordered), page).shown;
-            await manager.fillSessionTitles(rows.map((row) => row.entry));
+            const entries = rows.flatMap((row) => (row.entry === undefined ? [] : [row.entry]));
+            await manager.fillSessionTitles(entries);
             // 工作树同样只为当页的行读：冷会话要扫一次日志，翻页后再补下一页
-            await manager.fillSessionWorktrees(rows.map((row) => row.entry));
+            await manager.fillSessionWorktrees(entries);
             return renderGroups(ordered, page, archivable, manager.sessionReferencesAvailable());
           }
 
@@ -589,6 +655,39 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
               default:
                 return `❌ 改名失败: ${outcome.message ?? '未知错误'}`;
             }
+          }
+
+          case 'pin':
+          case 'unpin': {
+            const pinning = sub === 'pin';
+            // 目标只收一段：引号包起来的一段，或 `--` 之后的整段
+            const rawTarget = parsed.rest !== undefined
+              ? (rest.length > 1 ? undefined : parsed.rest)
+              : (rest.length > 1 ? undefined : rest[0] ?? '');
+            if (rawTarget === undefined) {
+              return '⚠️ 工作区只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help sessions';
+            }
+            if (rawTarget.trim() === '') {
+              return '⚠️ 缺少工作区 · 用法: /help sessions';
+            }
+
+            const groups = await loadGroups();
+            if (typeof groups === 'string') return groups;
+            const target = resolveWorkspaceTarget(groups, rawTarget);
+            if (!target.ok) {
+              return `⚠️ ${target.error} · ${commandLink('/sessions workspaces', '全部工作区')}`;
+            }
+            const label = clip(cleanInline(workspaceLabel(target.group)), TITLE_MAX);
+            if (pinning && target.group.pinned) {
+              return `✅ 已置顶: ${label}`;
+            }
+            if (!pinning && !target.group.pinned) {
+              return `✅ 这个工作区本来就没有置顶: ${label}`;
+            }
+            manager.setWorkspacePinned(target.group.id, pinning);
+            return pinning
+              ? `✅ 已置顶工作区「${label}」`
+              : `✅ 已取消置顶工作区「${label}」`;
           }
 
           case 'archive':
@@ -700,14 +799,22 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
  *
  * 渲染与补标题共用这一份顺序；组标题只在行跨组时重复。
  */
-function groupRows(
-  groups: readonly WorkspaceGroup[],
-): { group: WorkspaceGroup; entry: WorkspaceSession }[] {
-  const rows: { group: WorkspaceGroup; entry: WorkspaceSession }[] = [];
+interface GroupRow {
+  group: WorkspaceGroup;
+  /** 置顶工作区没有可展示会话时只有组标题，没有行 */
+  entry?: WorkspaceSession;
+}
+
+function groupRows(groups: readonly WorkspaceGroup[]): GroupRow[] {
+  const rows: GroupRow[] = [];
   for (const group of groups) {
-    for (const entry of group.sessions) {
-      if (!entry.archived) rows.push({ group, entry });
+    const visible = group.sessions.filter((entry) => !entry.archived);
+    if (visible.length === 0) {
+      // 置顶工作区即使没有未归档会话也占一行，保证它不会从全部会话里消失
+      if (group.pinned) rows.push({ group });
+      continue;
     }
+    for (const entry of visible) rows.push({ group, entry });
   }
   return rows;
 }
@@ -715,16 +822,20 @@ function groupRows(
 /**
  * `全部会话` 的工作区顺序：与 `/sessions` 同一口径。
  *
- * 先把可展示的行按最近人类消息时间倒序（同一时间按会话 id 升序），再按组内
- * 第一行出现的位置排组——组顺序就是组内最新会话的活跃顺序，不跟随侧栏顺序。
- * 没有可展示行的工作区（整组已归档、空工作区）沉底并保持传入顺序；渲染时
- * 只按有未归档会话的组出标题，这些组不会占位。
+ * 置顶工作区按传入顺序排在最前；其余工作区先把可展示的行按最近人类消息
+ * 时间倒序（同一时间按会话 id 升序），再按组内第一行出现的位置排组——组顺序
+ * 就是组内最新会话的活跃顺序，不跟随侧栏顺序。没有可展示行的工作区（整组
+ * 已归档、空工作区）沉底并保持传入顺序；未置顶的这类组渲染时不出标题。
  */
 function orderGroupsByRecency(groups: readonly WorkspaceGroup[]): WorkspaceGroup[] {
-  const rows = groupRows(groups).sort(
-    (left, right) => (right.entry.updatedAt - left.entry.updatedAt)
-      || (left.entry.id < right.entry.id ? -1 : 1),
-  );
+  const pinned = groups.filter((group) => group.pinned);
+  const rest = groups.filter((group) => !group.pinned);
+  const rows = groupRows(rest)
+    .filter((row): row is GroupRow & { entry: WorkspaceSession } => row.entry !== undefined)
+    .sort(
+      (left, right) => (right.entry.updatedAt - left.entry.updatedAt)
+        || (left.entry.id < right.entry.id ? -1 : 1),
+    );
   const ranked = new Set<string>();
   const ordered: WorkspaceGroup[] = [];
   for (const { group } of rows) {
@@ -732,7 +843,7 @@ function orderGroupsByRecency(groups: readonly WorkspaceGroup[]): WorkspaceGroup
     ranked.add(group.id);
     ordered.push(group);
   }
-  return [...ordered, ...groups.filter((group) => !ranked.has(group.id))];
+  return [...pinned, ...ordered, ...rest.filter((group) => !ranked.has(group.id))];
 }
 
 /**
@@ -746,7 +857,11 @@ function orderGroupsByRecency(groups: readonly WorkspaceGroup[]): WorkspaceGroup
  * @param page 页码（1 起）
  */
 function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
-  const workspaces = groups.filter((group) => group.path !== '');
+  // 置顶工作区排在前面，组内保持宿主返回的顺序
+  const workspaces = [
+    ...groups.filter((group) => group.path !== '' && group.pinned),
+    ...groups.filter((group) => group.path !== '' && !group.pinned),
+  ];
   const total = workspaces.length;
   if (total === 0) {
     return [
@@ -766,7 +881,14 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
     '',
   ];
   for (const group of pageSlice(workspaces, page).shown) {
-    lines.push(...workspaceHeader(group.title, group.path, group.missing, true));
+    lines.push(...workspaceHeader(
+      group.title,
+      group.path,
+      group.missing,
+      true,
+      group.pinned,
+      workspacePinLink(group),
+    ));
   }
 
   const nav = pageLinks(page, pages, (next) => `/sessions workspaces ${next}`);
@@ -783,10 +905,10 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
  * 翻页后也知道当前是哪个；清单里没有当前行就什么都不写。
  *
  * 一页 10 条会话，跨工作区连续；翻页后仍会重复当前页首条所属工作区的
- * 标题。没有未归档会话的工作区（空工作区、整组已归档）不占位、也不进
- * 工作区计数：挑会话只看还开着的；全部工作区走 `/sessions workspaces`，
- * 已归档的会话走 `/sessions archived`。页脚常给「全部工作区」，有归档会话
- * 时再加「已归档」。
+ * 标题。没有未归档会话的工作区（空工作区、整组已归档）默认不占位；置顶
+ * 工作区例外，始终保留标题行，没有可展示会话时写「（暂无会话）」。全部
+ * 工作区走 `/sessions workspaces`，已归档的会话走 `/sessions archived`。
+ * 页脚常给「全部工作区」，有归档会话时再加「已归档」。
  *
  * 组标题来自 registry 的工作区名；没有 registry 时只有目录路径。
  *
@@ -801,15 +923,19 @@ function renderGroups(
   referenceable = false,
 ): string {
   // 只列有未归档会话的工作区：空工作区、整组已归档的工作区都不在这里占位，
-  // 否则标题下没有一行会话（全部工作区看 workspaces，归档看 archived）
-  const displayable = groups.filter((group) => group.sessions.some((entry) => !entry.archived));
+  // 否则标题下没有一行会话（全部工作区看 workspaces，归档看 archived）。
+  // 置顶工作区例外：它必须始终出现，没有会话时只留标题与占位行。
+  const displayable = groups.filter(
+    (group) => group.pinned || group.sessions.some((entry) => !entry.archived),
+  );
   const rows = groupRows(displayable);
-  const total = rows.length;
+  // 占位行参与分页，但不是会话，不能算进标题的会话数
+  const totalSessions = rows.filter((row) => row.entry !== undefined).length;
   const archivedTotal = groups.reduce(
     (sum, group) => sum + group.sessions.filter((entry) => entry.archived).length,
     0,
   );
-  if (total === 0) {
+  if (rows.length === 0) {
     const lines = ['### 🗂 全部会话（0 个工作区 · 0 个会话）', ''];
     // 有归档会话时不能说「还没有任何会话」：有入口就把入口一起给出来
     if (archivedTotal > 0) {
@@ -821,21 +947,23 @@ function renderGroups(
     return lines.join('\n');
   }
 
-  const pages = pageCount(total);
+  const pages = pageCount(rows.length);
   if (page < 1 || page > pages) {
     return pageOutOfRange(page, pages, (next) => `/sessions ${next}`);
   }
 
   const shown = pageSlice(rows, page).shown;
   // 当前项只从可展示的行里找：指针指向的会话已不在清单里就不显示，不编死 id
-  const current = rows.find(({ entry }) => entry.current)?.entry;
-  const onPage = new Set(shown.map(({ entry }) => entry.id));
+  const current = rows.find((row) => row.entry?.current)?.entry;
+  const onPage = new Set(
+    shown.flatMap((row) => (row.entry === undefined ? [] : [row.entry.id])),
+  );
   const fields = current !== undefined && !onPage.has(current.id)
     ? [`**当前**: ${sessionMark(sessionActivity(current.running, current.liveJobs))}${displayId(current.id)}`]
     : [];
 
   const lines: string[] = [
-    `### 🗂 全部会话（${displayable.length} 个工作区 · ${total} 个会话）`,
+    `### 🗂 全部会话（${displayable.length} 个工作区 · ${totalSessions} 个会话）`,
     '',
     ...fields,
     ...(fields.length > 0 ? [''] : []),
@@ -845,8 +973,22 @@ function renderGroups(
   for (const { group, entry } of shown) {
     if (group.id !== lastGroupId) {
       if (lastGroupId !== undefined) lines.push('');
-      lines.push(...workspaceHeader(group.title, group.path, group.missing, true), '');
+      lines.push(
+        ...workspaceHeader(
+          group.title,
+          group.path,
+          group.missing,
+          true,
+          group.pinned,
+          workspacePinLink(group),
+        ),
+        '',
+      );
       lastGroupId = group.id;
+    }
+    if (entry === undefined) {
+      lines.push('（暂无会话）');
+      continue;
     }
     lines.push(renderLine(
       entry,

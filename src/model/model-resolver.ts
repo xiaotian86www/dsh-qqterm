@@ -118,6 +118,16 @@ export class ModelResolver {
     this.prefs.setTarget(sessionKey, targetId);
   }
 
+  /** 置顶的工作区 id，最近置顶的在前 */
+  getWorkspacePins(): string[] {
+    return this.prefs.getWorkspacePins();
+  }
+
+  /** 置顶 / 取消置顶一个工作区（状态没变时不写盘） */
+  setWorkspacePinned(workspaceId: string, pinned: boolean): void {
+    this.prefs.setWorkspacePinned(workspaceId, pinned);
+  }
+
   /**
    * 模型支持的思考强度档位
    *
