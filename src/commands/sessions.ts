@@ -49,8 +49,17 @@ import {
   sessionReplyLink,
   sessionResumeLink,
   sessionStatusLink,
+  sessionTargetLabel,
 } from '../transport/session-source.ts';
-import type { ArchiveSessionOutcome, WorkspaceGroup, WorkspaceSession } from '../session/index.ts';
+import type {
+  ArchiveSessionOutcome,
+  SessionManager,
+  SessionRecord,
+  SwitchSessionOutcome,
+  WorkspaceGroup,
+  WorkspaceSession,
+} from '../session/index.ts';
+import type { ChatScope, ReplyTarget } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { pageCount, pageLinks, pageOutOfRange, pageSlice } from '../shared/paging.ts';
 
@@ -151,6 +160,104 @@ export function resolveSessionTarget(
   raw: string,
 ): SessionTargetResult {
   return matchSessionTarget(entries, raw);
+}
+
+/** 同一会话可能出现在多个工作区分组里，只能算一次。 */
+export function flattenGroups(groups: readonly WorkspaceGroup[]): WorkspaceSession[] {
+  const seen = new Set<string>();
+  const out: WorkspaceSession[] = [];
+  for (const group of groups) {
+    for (const session of group.sessions) {
+      if (seen.has(session.id)) continue;
+      seen.add(session.id);
+      out.push(session);
+    }
+  }
+  return out;
+}
+
+/** 用户指名的会话；标题可能取不到 */
+export interface NamedSession {
+  id: string;
+  title?: string;
+}
+
+/**
+ * 按短 id 解析用户指名的会话。
+ *
+ * 「没获取」不等于「不存在」：只在列表里的会话也参与匹配，读现场前由
+ * openNamedSession 接回来。列举失败退回已获取集合，命令不能因此整个失效。
+ */
+export async function resolveNamedSession(
+  manager: SessionManager,
+  scope: ChatScope,
+  peerId: string,
+  raw: string,
+  logger?: { warn(message: string): void },
+): Promise<{ ok: true; entry: NamedSession } | { ok: false; text: string }> {
+  let entries: NamedSession[];
+  try {
+    entries = flattenGroups(await manager.listWorkspaceGroups(scope, peerId));
+  } catch (err) {
+    const message = errorMessage(err);
+    logger?.warn(`列举会话失败: ${message}`);
+    entries = manager.listAcquiredSessions().map((record) => ({ id: record.sessionId }));
+  }
+  const target = matchSessionTarget(entries, raw);
+  return target.ok ? { ok: true, entry: target.entry } : { ok: false, text: target.error };
+}
+
+/**
+ * 读会话现场前先接回来：没获取的接进已获取集合，不切当前指针；已归档的不接。
+ */
+export async function openNamedSession(
+  manager: SessionManager,
+  scope: ChatScope,
+  peerId: string,
+  senderId: string,
+  replyTarget: ReplyTarget,
+  entry: NamedSession,
+  verb: string,
+  logger?: { warn(message: string): void },
+): Promise<{ ok: true; record: SessionRecord } | { ok: false; text: string }> {
+  const label = sessionTargetLabel(entry.id, entry.title);
+  const existing = manager.getSessionRecord(scope, peerId, entry.id);
+  if (existing !== undefined) return { ok: true, record: existing };
+
+  let opened: SwitchSessionOutcome;
+  try {
+    opened = await manager.switchSession(scope, peerId, entry.id, senderId, replyTarget, {
+      openOnly: true,
+    });
+  } catch (err) {
+    const message = errorMessage(err);
+    logger?.warn(`${verb}接回会话失败 sessionId=${entry.id}: ${message}`);
+    return { ok: false, text: `❌ ${verb}失败: ${label}\n${message}` };
+  }
+  if (!opened.ok) return { ok: false, text: openSessionFailure(opened, entry.id, label, verb) };
+
+  const record = manager.getSessionRecord(scope, peerId, entry.id);
+  if (record === undefined) return { ok: false, text: `❌ ${verb}失败: ${label}\n会话没接回来` };
+  return { ok: true, record };
+}
+
+/** 接回失败时的话：只报哪件事没成与原因；已归档的给取消归档入口 */
+export function openSessionFailure(
+  outcome: SwitchSessionOutcome,
+  sessionId: string,
+  label: string,
+  verb: string,
+): string {
+  switch (outcome.reason) {
+    case 'not-found':
+      return `⚠️ 没有这个会话: ${label}`;
+    case 'locked':
+      return `⚠️ 这个会话正在别处使用: ${label}`;
+    case 'archived':
+      return `⚠️ 这个会话已归档 · ${commandLink(`/sessions unarchive #${shortId(sessionId)}`, '取消归档')}`;
+    default:
+      return `❌ ${verb}失败: ${label}\n${outcome.message ?? '未知错误'}`;
+  }
 }
 
 /** 工作区目标解析结果 */
@@ -504,20 +611,6 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
           logger?.warn(`/sessions 列举工作区失败: ${message}`);
           return `⚠️ 读取会话失败: ${message}`;
         }
-      };
-
-      /** 全量会话（跨工作区、按 id 去重），用于 id 前缀解析与归档页 */
-      const flattenGroups = (groups: readonly WorkspaceGroup[]): WorkspaceSession[] => {
-        const seen = new Set<string>();
-        const out: WorkspaceSession[] = [];
-        for (const group of groups) {
-          for (const session of group.sessions) {
-            if (seen.has(session.id)) continue;
-            seen.add(session.id);
-            out.push(session);
-          }
-        }
-        return out;
       };
 
       /**

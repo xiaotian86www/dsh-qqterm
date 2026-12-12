@@ -69,7 +69,7 @@ function makeManager(options: StubOptions = {}) {
     }
     : undefined;
 
-  return {
+  const manager = {
     sessionReferencesAvailable: vi.fn(() => options.referenceable ?? false),
     getStatus: vi.fn(() => ({
       active,
@@ -99,7 +99,25 @@ function makeManager(options: StubOptions = {}) {
     teamEnabled: vi.fn(() => options.team),
     pendingTeamEnabled: vi.fn(() => options.pendingTeam ?? false),
     pendingWorktreeEnabled: vi.fn(() => options.pendingWorktree ?? false),
+    // 列表清单与已获取集合同源：用例要造冷会话时覆写这两个替身
+    listWorkspaceGroups: vi.fn(async () => [{
+      id: 'ws',
+      title: 'repo',
+      path: 'D:\\repo',
+      missing: false,
+      sessions: (manager.listAcquiredSessions() as Array<{ sessionId: string; agent?: { status?: string } }>)
+        .map((acquired) => ({
+          id: acquired.sessionId,
+          createdAt: 0,
+          updatedAt: 0,
+          current: false,
+          live: true,
+          running: acquired.agent?.status === 'running',
+        })),
+    }]),
+    switchSession: vi.fn(async () => ({ ok: true })),
   } as unknown as SessionManager;
+  return manager;
 }
 
 function makeCtx(raw = ''): SlashCommandHandlerContext {
@@ -420,6 +438,106 @@ describe('/status <会话 id>', () => {
     const text = await run(makeManager(), config, '#deadbeef');
     expect(text).toContain('⚠️');
     expect(text).toContain('没有匹配的会话');
+    expect(text).not.toContain('### 📊 会话状态');
+  });
+
+  it('QQ 还没获取的会话先接回来再看状态，不切当前会话', async () => {
+    const manager = makeManager({ title: '修登录' });
+    const mock = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
+    mock(manager.listWorkspaceGroups).mockResolvedValue([{
+      id: 'ws',
+      title: 'repo',
+      path: 'D:\\repo',
+      missing: false,
+      sessions: [{
+        id: OTHER_ID,
+        title: '后台会话',
+        createdAt: 0,
+        updatedAt: 0,
+        current: false,
+        live: true,
+        running: true,
+      }],
+    }]);
+    const otherRecord = {
+      sessionId: OTHER_ID,
+      agent: {
+        status: 'running',
+        session: { snapshotEvents: () => [{ type: 'session/title', data: { title: '后台会话' } }] },
+      },
+    };
+    let opened = false;
+    mock(manager.getSessionRecord).mockImplementation(
+      (_scope: unknown, _peer: unknown, id?: string) => (opened && id === OTHER_ID ? otherRecord : undefined),
+    );
+    // 接回来不等于切过去：当前指针仍指向原来的会话
+    mock(manager.isCurrentSession).mockImplementation((id: string) => id === SESSION_ID);
+    const switchSession = mock(manager.switchSession);
+    switchSession.mockImplementation(async () => {
+      opened = true;
+      return { ok: true };
+    });
+
+    const text = await run(manager, config, '#11112222');
+
+    expect(switchSession).toHaveBeenCalledTimes(1);
+    expect(switchSession.mock.calls[0]?.[5]).toEqual({ openOnly: true });
+    expect(text).toContain('**会话**: 「后台会话」 · `#11112222`');
+    expect(text).toContain('**状态**: ⚡ 生成中');
+    expect(text).toContain('show="切换"');
+  });
+
+  it('已归档的会话不接回，回执给取消归档入口', async () => {
+    const manager = makeManager();
+    const mock = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
+    mock(manager.listWorkspaceGroups).mockResolvedValue([{
+      id: 'ws',
+      title: 'repo',
+      path: 'D:\\repo',
+      missing: false,
+      sessions: [{
+        id: OTHER_ID,
+        title: '旧会话',
+        createdAt: 0,
+        updatedAt: 0,
+        current: false,
+        live: false,
+        running: false,
+      }],
+    }]);
+    mock(manager.getSessionRecord).mockReturnValue(undefined);
+    mock(manager.switchSession).mockResolvedValue({ ok: false, reason: 'archived' });
+
+    const text = await run(manager, config, '#11112222');
+
+    expect(text).toContain('已归档');
+    expect(text).toContain('取消归档');
+    expect(text).not.toContain('### 📊 会话状态');
+  });
+
+  it('会话正被别处占用时如实回执', async () => {
+    const manager = makeManager();
+    const mock = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
+    mock(manager.listWorkspaceGroups).mockResolvedValue([{
+      id: 'ws',
+      title: 'repo',
+      path: 'D:\\repo',
+      missing: false,
+      sessions: [{
+        id: OTHER_ID,
+        createdAt: 0,
+        updatedAt: 0,
+        current: false,
+        live: false,
+        running: false,
+      }],
+    }]);
+    mock(manager.getSessionRecord).mockReturnValue(undefined);
+    mock(manager.switchSession).mockResolvedValue({ ok: false, reason: 'locked' });
+
+    const text = await run(manager, config, '#11112222');
+
+    expect(text).toContain('正在别处使用');
     expect(text).not.toContain('### 📊 会话状态');
   });
 

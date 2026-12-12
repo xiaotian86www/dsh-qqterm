@@ -58,14 +58,21 @@ function makeManager(over: {
   current?: SessionRecord;
   acquired?: SessionRecord[];
   steer?: SteerResult;
+  groups?: unknown[];
 } = {}) {
   return {
-    getSessionRecord: vi.fn(() => over.current),
+    getSessionRecord: vi.fn((_scope, _peer, sessionId?: string) => sessionId === undefined
+      ? over.current
+      : [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
+        .find((record) => record.sessionId === sessionId)),
     currentSessionId: vi.fn(() => over.current?.sessionId),
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
     steerQueued: vi.fn(async () => over.steer ?? { ok: true as const }),
     isCurrentSession: vi.fn((id: string) => over.current?.sessionId === id),
     canMutateQueue: vi.fn(() => true),
+    listWorkspaceGroups: vi.fn(async () => over.groups
+      ?? [{ sessions: (over.acquired ?? []).map((record) => ({ id: record.sessionId })) }]),
+    switchSession: vi.fn(async () => ({ ok: true as const })),
   } as unknown as SessionManager;
 }
 
@@ -202,6 +209,24 @@ describe('/steer 指定会话与消息', () => {
 
     expect(await run(manager, '#04de1556 m-9')).toBe('⚠️ 这条消息已不在队列');
     expect(manager.steerQueued).not.toHaveBeenCalled();
+  });
+
+  it('只在列表里、QQ 还没获取的会话先接回来再插话，不切指针', async () => {
+    const other = record(OTHER, { nextTurn: ['m-1'], title: '修登录' });
+    const over = {
+      acquired: [] as SessionRecord[],
+      groups: [{ sessions: [{ id: OTHER, title: '修登录' }] }],
+    };
+    const manager = makeManager(over);
+    (manager.switchSession as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      over.acquired.push(other);
+      return { ok: true };
+    });
+
+    expect(await run(manager, '04de1556')).toBe('✅ 已插话 · 「修登录」 · `#04de1556`');
+    const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
+    expect(switchCalls[0]?.[5]).toEqual({ openOnly: true });
+    expect(manager.steerQueued).toHaveBeenCalledWith(OTHER, 'm-1');
   });
 
   it('找不到目标时只回答原因', async () => {

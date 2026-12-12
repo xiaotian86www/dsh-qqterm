@@ -16,7 +16,7 @@ export {
   isOwner,
 } from './utils.ts';
 export { entryUids, changedEntries, entryReplaced, type LoaderLike } from './entries.ts';
-export { getScopePeer } from './scope.ts';
+export { getScopePeer, replyTargetOf } from './scope.ts';
 export { PLUGIN_HOME, resolveAgentCwd } from './dirs.ts';
 export { sendMarkdownChunked } from './send-helper.ts';
 export {
