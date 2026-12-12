@@ -98,7 +98,7 @@ describe('formatRetryOffer', () => {
 
 describe('buildRetryKeyboard', () => {
   it('一行两个按钮，label 与 visited_label 成对', () => {
-    const keyboard = buildRetryKeyboard('sess-1') as {
+    const keyboard = buildRetryKeyboard() as {
       content: { rows: Array<{ buttons: Array<Record<string, unknown>> }> };
     };
     const buttons = keyboard.content.rows[0]?.buttons ?? [];
@@ -108,15 +108,8 @@ describe('buildRetryKeyboard', () => {
 
     const resend = JSON.parse(String((buttons[0]?.action as { data: string }).data));
     const discard = JSON.parse(String((buttons[1]?.action as { data: string }).data));
-    expect(resend).toEqual({ t: 'retry', s: 'sess-1', d: 'resend' });
-    expect(discard).toEqual({ t: 'retry', s: 'sess-1', d: 'discard' });
-  });
-
-  it('没有会话 id 时不带 s', () => {
-    const keyboard = buildRetryKeyboard() as {
-      content: { rows: Array<{ buttons: Array<Record<string, unknown>> }> };
-    };
-    const data = (keyboard.content.rows[0]?.buttons[0]?.action as { data: string }).data;
-    expect(JSON.parse(String(data))).toEqual({ t: 'retry', d: 'resend' });
+    // 请求 id 由 Ask 在投递时注入，键盘本身只带判别字段
+    expect(resend).toEqual({ t: 'retry', d: 'resend' });
+    expect(discard).toEqual({ t: 'retry', d: 'discard' });
   });
 });

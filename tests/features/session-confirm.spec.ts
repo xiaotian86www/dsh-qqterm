@@ -5,7 +5,6 @@
  * 会话在点击前被换掉，都不能把动作跑掉。
  */
 import { describe, it, expect, vi } from 'vitest';
-import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import {
   SessionConfirmChannel,
   buildConfirmKeyboard,
@@ -14,6 +13,8 @@ import {
 import { decodeButtonData } from '../../src/features/button-utils.ts';
 import type { Logger } from '../../src/types.ts';
 import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
+import type { Ask } from '../../src/transport/ask.ts';
+import { createTestAsk } from './test-ask.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -24,7 +25,6 @@ interface SentMessage {
   opts?: { keyboard?: unknown };
 }
 
-/** 发送端口的最小替身：失败时如实返回「未送达」 */
 function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSender {
   return {
     send: vi.fn(async (_origin: Origin | undefined, content: Content) => {
@@ -42,12 +42,13 @@ function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSe
 function createChannel(
   sent: SentMessage[],
   opts?: { fail?: boolean; currentId?: string | undefined; logger?: Logger },
-) {
+): { channel: SessionConfirmChannel; ask: Ask; sender: ChannelSender; logger: Logger } {
   const sender = createSender(sent, { fail: opts?.fail });
   const manager = { currentSessionId: () => opts?.currentId };
   const logger = opts?.logger ?? createLogger();
-  const channel = new SessionConfirmChannel(manager, sender, { access: { owner: 'U1' } }, logger);
-  return { channel, sender, logger };
+  const ask = createTestAsk(sender, { owner: 'U1', logger });
+  const channel = new SessionConfirmChannel(manager, ask, sender, logger);
+  return { channel, ask, sender, logger };
 }
 
 function request(action: SessionConfirmRequest['action'] = 'reset', currentId?: string): SessionConfirmRequest {
@@ -56,16 +57,6 @@ function request(action: SessionConfirmRequest['action'] = 'reset', currentId?: 
     ...(currentId === undefined ? {} : { currentId }),
     run: vi.fn(async () => '✅ 已执行'),
   };
-}
-
-function makeEvent(data?: string, user: string | null | undefined = 'U1'): InteractionEvent {
-  return {
-    id: 'i1',
-    type: 1,
-    version: 1,
-    ...(user !== undefined && user !== null ? { user_openid: user } : {}),
-    data: { type: 1, resolved: { ...(data !== undefined ? { button_data: data } : {}) } },
-  } as InteractionEvent;
 }
 
 /** 从卡片上取某个按钮的 button_data */
@@ -79,12 +70,12 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 describe('buildConfirmKeyboard', () => {
   it('两个按钮都带 confirm 判别字段，确认是 primary、取消是 default', () => {
-    const keyboard = buildConfirmKeyboard('n1');
+    const keyboard = buildConfirmKeyboard();
     const yes = decodeButtonData(buttonDataOf(keyboard, 'yes'));
     const no = decodeButtonData(buttonDataOf(keyboard, 'no'));
 
-    expect(yes).toEqual({ t: 'confirm', n: 'n1', d: 'yes' });
-    expect(no).toEqual({ t: 'confirm', n: 'n1', d: 'no' });
+    expect(yes).toEqual({ t: 'confirm', d: 'yes' });
+    expect(no).toEqual({ t: 'confirm', d: 'no' });
 
     const buttons = keyboard.content.rows[0]!.buttons;
     expect(buttons[0]!.render_data.label).toBe('✅ 确认');
@@ -94,7 +85,7 @@ describe('buildConfirmKeyboard', () => {
   });
 
   it('按钮只写「确认」，重置范围由正文交代', () => {
-    expect(buildConfirmKeyboard('n2').content.rows[0]!.buttons[0]!.render_data.label).toBe('✅ 确认');
+    expect(buildConfirmKeyboard().content.rows[0]!.buttons[0]!.render_data.label).toBe('✅ 确认');
   });
 });
 
@@ -137,40 +128,40 @@ describe('SessionConfirmChannel.offer', () => {
     expect(logger.warn).toHaveBeenCalled();
   });
 
-  it('新卡片作废旧卡片：旧 nonce 点了没有反应', async () => {
+  it('新卡片作废旧卡片：旧请求 id 点了没有反应', async () => {
     const sent: SentMessage[] = [];
-    const { channel } = createChannel(sent);
+    const { channel, ask } = createChannel(sent);
 
     await channel.offer(request('reset'));
     const stale = buttonDataOf(sent[0]!.opts?.keyboard, 'yes');
     await channel.offer(request('reset'));
 
-    expect(channel.handleInteraction(makeEvent(stale))).toBe(false);
+    expect(ask.handleButton(stale, 'U1')).toBe(false);
     expect(sent).toHaveLength(2);
   });
 });
 
-describe('SessionConfirmChannel.handleInteraction', () => {
+describe('SessionConfirmChannel 按钮（经 Ask）', () => {
   it('非 owner 点击不执行闭包，缺身份同样拒绝', async () => {
     const sent: SentMessage[] = [];
-    const { channel } = createChannel(sent);
+    const { channel, ask } = createChannel(sent);
     const req = request('reset');
     await channel.offer(req);
     const yes = buttonDataOf(sent[0]!.opts?.keyboard, 'yes');
 
-    expect(channel.handleInteraction(makeEvent(yes, 'U2'))).toBe(false);
-    expect(channel.handleInteraction(makeEvent(yes, null))).toBe(false);
+    expect(ask.handleButton(yes, 'U2')).toBe(false);
+    expect(ask.handleButton(yes, undefined)).toBe(false);
     expect(req.run).not.toHaveBeenCalled();
   });
 
   it('点确认：执行闭包并把回执发回聊天', async () => {
     const sent: SentMessage[] = [];
-    const { channel } = createChannel(sent);
+    const { channel, ask } = createChannel(sent);
     const req = request('reset');
     await channel.offer(req);
 
-    expect(channel.handleInteraction(makeEvent(buttonDataOf(sent[0]!.opts?.keyboard, 'yes')))).toBe(true);
-    await sleep(0);
+    expect(ask.handleButton(buttonDataOf(sent[0]!.opts?.keyboard, 'yes'), 'U1')).toBe(true);
+    await sleep(10);
 
     expect(req.run).toHaveBeenCalledTimes(1);
     expect(sent[1]!.text).toBe('✅ 已执行');
@@ -178,12 +169,12 @@ describe('SessionConfirmChannel.handleInteraction', () => {
 
   it('点取消：只回「已取消」，不执行', async () => {
     const sent: SentMessage[] = [];
-    const { channel } = createChannel(sent);
+    const { channel, ask } = createChannel(sent);
     const req = request('reset');
     await channel.offer(req);
 
-    expect(channel.handleInteraction(makeEvent(buttonDataOf(sent[0]!.opts?.keyboard, 'no')))).toBe(true);
-    await sleep(0);
+    expect(ask.handleButton(buttonDataOf(sent[0]!.opts?.keyboard, 'no'), 'U1')).toBe(true);
+    await sleep(10);
 
     expect(req.run).not.toHaveBeenCalled();
     expect(sent[1]!.text).toBe('✅ 已取消');
@@ -191,12 +182,12 @@ describe('SessionConfirmChannel.handleInteraction', () => {
 
   it('卡片发出后会话被换掉：拒绝执行，提示重新发命令', async () => {
     const sent: SentMessage[] = [];
-    const { channel } = createChannel(sent, { currentId: 'sess-2' });
+    const { channel, ask } = createChannel(sent, { currentId: 'sess-2' });
     const req = request('reset', 'sess-1');
     await channel.offer(req);
 
-    channel.handleInteraction(makeEvent(buttonDataOf(sent[0]!.opts?.keyboard, 'yes')));
-    await sleep(0);
+    expect(ask.handleButton(buttonDataOf(sent[0]!.opts?.keyboard, 'yes'), 'U1')).toBe(true);
+    await sleep(10);
 
     expect(req.run).not.toHaveBeenCalled();
     expect(sent[1]!.text).toBe('⚠️ 当前会话已变化，重新发一次命令。');
@@ -204,7 +195,7 @@ describe('SessionConfirmChannel.handleInteraction', () => {
 
   it('执行抛错时回原因，不让异常冒到网关', async () => {
     const sent: SentMessage[] = [];
-    const { channel } = createChannel(sent);
+    const { channel, ask } = createChannel(sent);
     const req: SessionConfirmRequest = {
       action: 'reset',
       run: vi.fn(async () => {
@@ -213,26 +204,26 @@ describe('SessionConfirmChannel.handleInteraction', () => {
     };
     await channel.offer(req);
 
-    channel.handleInteraction(makeEvent(buttonDataOf(sent[0]!.opts?.keyboard, 'yes')));
-    await sleep(0);
+    expect(ask.handleButton(buttonDataOf(sent[0]!.opts?.keyboard, 'yes'), 'U1')).toBe(true);
+    await sleep(10);
 
     expect(sent[1]!.text).toBe('❌ 操作失败: db locked');
   });
 
-  it('不是 confirm 的按钮 / 没有 nonce 一律忽略', async () => {
-    const { channel } = createChannel([]);
-    expect(channel.handleInteraction(makeEvent(JSON.stringify({ t: 'retry', s: 'x', d: 'resend' })))).toBe(false);
-    expect(channel.handleInteraction(makeEvent())).toBe(false);
+  it('不是 confirm 的按钮 / 缺请求 id 一律忽略', async () => {
+    const { ask } = createChannel([]);
+    expect(ask.handleButton(JSON.stringify({ t: 'retry', d: 'resend' }), 'U1')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ t: 'confirm', d: 'yes' }), 'U1')).toBe(false);
   });
 
   it('cancelPending 之后卡片失效', async () => {
     const sent: SentMessage[] = [];
-    const { channel } = createChannel(sent);
+    const { channel, ask } = createChannel(sent);
     const req = request('reset');
     await channel.offer(req);
 
     channel.cancelPending();
-    expect(channel.handleInteraction(makeEvent(buttonDataOf(sent[0]!.opts?.keyboard, 'yes')))).toBe(false);
+    expect(ask.handleButton(buttonDataOf(sent[0]!.opts?.keyboard, 'yes'), 'U1')).toBe(false);
     expect(req.run).not.toHaveBeenCalled();
   });
 });

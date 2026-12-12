@@ -7,22 +7,19 @@
  *
  * 只在 turn/end 的失败可重试（RETRYABLE_FAILURE_CODES）且拿到原文时挂按钮；
  * 卡片不过期（重发的是上一条消息，什么时候点都成立），会话回收、用户点
- * 「放弃」会清掉待重发状态。
+ * 「放弃」会清掉待重发状态。按钮由 Ask 配对，这里只做重发与回执。
  */
-import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import type { ChatScope, Logger } from '../types.ts';
 import { createQQUserMessage } from '../session/user-message.ts';
-import { isOwner, errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../shared/utils.ts';
 import { originOf, type ChannelSender } from '../transport/send.ts';
+import type { Ask } from '../transport/ask.ts';
 import { buildRetryKeyboard, formatRetryOffer, type TurnFailureInfo } from './retry-renderer.ts';
-import { decodeButtonData } from './button-utils.ts';
 
 // ── 依赖接口（结构化，便于单测） ──
 
 export interface RetrySessionRecordLike {
   sessionId: string;
-  /** 该会话属于哪个 QQ 用户（按钮点击者校验用） */
-  peerId?: string;
   scope: ChatScope;
   /** 最近一条用户消息的原文；没有就不能重发 */
   lastPrompt?: string;
@@ -31,7 +28,6 @@ export interface RetrySessionRecordLike {
 
 export interface RetryChannelConfigLike {
   retryOffer: { enabled: boolean };
-  access: { owner: string };
 }
 
 interface PendingRetry {
@@ -43,14 +39,17 @@ export class RetryChannel {
   private readonly pending = new Map<string, PendingRetry>();
   /** 卡片 / 文本 + 非当前会话署名：署名规则只在发送端口里实现一次 */
   private readonly sender: ChannelSender;
+  private readonly ask: Ask;
   private readonly config: RetryChannelConfigLike;
   private readonly logger: Logger;
 
   public constructor(
+    ask: Ask,
     sender: ChannelSender,
     config: RetryChannelConfigLike,
     logger: Logger,
   ) {
+    this.ask = ask;
     this.sender = sender;
     this.config = config;
     this.logger = logger;
@@ -64,8 +63,8 @@ export class RetryChannel {
   /**
    * 询问是否重发上一条消息。
    *
-   * @returns true = 卡片（或降级文本）已送达；false = 没有可重发原文 / 未启用 / 发送失败，
-   *          调用方应改发普通失败文案。
+   * @returns true = 卡片已交给发送链（含排队）；false = 没有可重发原文 / 未启用 /
+   *          平台判死，调用方应改发普通失败文案。
    */
   public async offer(
     record: RetrySessionRecordLike,
@@ -80,60 +79,54 @@ export class RetryChannel {
     // 上一张卡还挂着：直接作废，避免两张卡都能点
     this.cancelPending(sessionId);
 
-    let delivered = false;
-    try {
-      // 带按钮的正文 + 无按钮兜底一起交给 sender：键盘不可用时正文仍有下一步（发 /retry）
-      const result = await this.sender.send(originOf(sessionId), {
+    const entry: PendingRetry = { record };
+    let settle!: (accepted: boolean) => void;
+    const dispatched = new Promise<boolean>((resolve) => {
+      settle = resolve;
+    });
+    void this.ask.ask({
+      kind: 'retry',
+      origin: originOf(sessionId),
+      content: {
         kind: 'card',
         markdown: formatRetryOffer(failure, retries),
-        keyboard: buildRetryKeyboard(sessionId),
-      });
-      // queued 也算已交给队列：卡会按顺序补发，按钮到达后仍要能点。
-      delivered = result.accepted;
-      if (result.accepted) this.pending.set(sessionId, { record });
-    } catch (err) {
-      this.logger.error(`qqterm: retry notice send failed: ${errorMessage(err)}`);
-    }
-    return delivered;
+        keyboard: buildRetryKeyboard(),
+      },
+      timeoutMs: 0,
+      onDispatch: (result) => {
+        if (result.accepted) {
+          this.pending.set(sessionId, entry);
+          settle(true);
+          return;
+        }
+        this.logger.warn(`qqterm: retry notice send failed sessionId=${sessionId}: undelivered (${result.reason})`);
+        settle(false);
+      },
+    }).then((response) => {
+      // 被新卡作废 / 会话回收 / 卸载：终态已由那条路径处理
+      if (this.pending.get(sessionId) !== entry) return;
+      this.pending.delete(sessionId);
+      if (response.state !== 'answered' || response.answer.kind !== 'retry') return;
+      if (response.answer.decision === 'discard') {
+        void this.send(sessionId, '✅ 已放弃重发');
+        return;
+      }
+      this.resend(entry.record, sessionId);
+    });
+    return dispatched;
   }
 
-  /** 按钮点击：按 button_data 的 `s` 找会话，过期卡片 / 别人的卡片忽略 */
-  public handleInteraction(event: InteractionEvent): boolean {
-    const peerId = event.user_openid;
-    if (!peerId) return false;
-    // 重发卡也只认绑定用户：会话记录缺 peerId 时同样不能放行
-    if (!isOwner(this.config.access.owner, peerId)) return false;
-
-    const raw = event.data?.resolved?.button_data;
-    if (!raw) return false;
-    const button = decodeButtonData(raw);
-    if (!button || button.t !== 'retry') return false;
-
-    const sessionId = button.s;
-    if (sessionId === undefined) return false;
-    const entry = this.pending.get(sessionId);
-    if (!entry) return false;
-    if (entry.record.peerId !== undefined && entry.record.peerId !== peerId) return false;
-
-    this.cancelPending(sessionId);
-    if (button.d === 'discard') {
-      void this.send(sessionId, '✅ 已放弃重发');
-      return true;
-    }
-    this.resend(entry.record, sessionId);
-    return true;
-  }
-
-  /** 会话回收 / 卸载时清掉待确认状态，避免 timer 与闭包泄漏 */
+  /** 会话回收 / 卸载时清掉待确认状态，避免闭包泄漏 */
   public cancelPending(sessionId: string): void {
-    const entry = this.pending.get(sessionId);
-    if (!entry) return;
+    if (!this.pending.has(sessionId)) return;
     this.pending.delete(sessionId);
+    this.ask.cancel(originOf(sessionId)!);
   }
 
   /** 卸载：清掉全部待确认状态 */
   public uninstall(): void {
-    for (const [sessionId] of this.pending) this.cancelPending(sessionId);
+    this.pending.clear();
+    this.ask.cancelKind('retry');
   }
 
   /** 重发原文：唯一的「开新一轮」入口 */

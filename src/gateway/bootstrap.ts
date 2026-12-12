@@ -22,7 +22,7 @@ import { QuestionChannel } from '../features/question-channel.ts';
 import { ApprovalChannel, type ApprovalChannelContext } from '../features/approval-channel.ts';
 import { RetryChannel } from '../features/retry-channel.ts';
 import { SessionConfirmChannel } from '../features/session-confirm.ts';
-import { decodeButtonData } from '../features/button-utils.ts';
+import { createAsk } from '../transport/ask.ts';
 import { buildUserAgent, isOwner, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
 import type { QQTermConfig } from '../config.ts';
@@ -41,23 +41,6 @@ import { createReloader } from '../reload/index.ts';
 import { createPluginInstaller } from '../plugins/index.ts';
 import { startUpdateCheck } from '../plugins/updater.ts';
 import { errorMessage } from '../shared/utils.ts';
-
-/**
- * interaction 统一分发器：按 button_data 的顶层 `t` 判别字段，路由到对应
- * channel（question / approval）。QQ 只有一个 interaction 入口，集中路由
- * 避免多通道各自 try 导致误判。
- */
-function dispatchInteraction(event: InteractionEvent, manager: SessionManager): boolean {
-  const raw = event.data?.resolved?.button_data;
-  if (!raw) return false;
-  const button = decodeButtonData(raw);
-  if (!button) return false;
-  if (button.t === 'question') return manager.questionChannel?.handleInteraction(event) ?? false;
-  if (button.t === 'approval') return manager.approvalChannel?.handleInteraction(event) ?? false;
-  if (button.t === 'retry') return manager.retryChannel?.handleInteraction(event) ?? false;
-  if (button.t === 'confirm') return manager.sessionConfirmChannel?.handleInteraction(event) ?? false;
-  return false;
-}
 
 /**
  * 网关「连接可用」回调：全新握手发 ready，续传（热重载 / 断线重连）只发 resumed，
@@ -136,6 +119,12 @@ export async function bootstrapGateway(
     outbox,
   });
   senderHolder.current = sender;
+  // 卡片的请求 id、点击配对、超时与终态都在 Ask 里；功能层不再各自解析按钮。
+  const ask = createAsk({
+    send: sender,
+    logger,
+    isOwner: (clicker) => isOwner(config.access.owner, clicker),
+  });
   // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：同一个 Send，
   // 不署名，进统一队列（无归属键）。
   const sendText: SendText = async (body, ttlMs) => {
@@ -216,22 +205,22 @@ export async function bootstrapGateway(
   }) as (...args: unknown[]) => void, { global: true });
 
   // ── 问答通道（ask_user_question → QQ 文本 + 按钮） ──
-  const questionChannel = new QuestionChannel(manager, sender, config, logger);
+  const questionChannel = new QuestionChannel(manager, ask, sender, config, logger);
   manager.questionChannel = questionChannel;
   questionChannel.install(ctx);
 
   // ── 审批通道（approval/request → QQ 两按钮审批） ──
-  const approvalChannel = new ApprovalChannel(manager, sender, config, logger);
+  const approvalChannel = new ApprovalChannel(manager, ask, logger);
   manager.approvalChannel = approvalChannel;
   approvalChannel.install(ctx as unknown as ApprovalChannelContext);
 
   // ── 重发通道（轮次失败 → 「重发 / 放弃」卡片） ──
   // 不 install：它不订阅宿主事件，只被 outbound 的失败告知与 interaction 分发调用
-  manager.retryChannel = new RetryChannel(sender, config, logger);
+  manager.retryChannel = new RetryChannel(ask, sender, config, logger);
 
   // ── 会话确认通道（/clear、/new 在会话还在时先问一次） ──
   // 同样不 install：只被命令层发起、被 interaction 分发调用
-  manager.sessionConfirmChannel = new SessionConfirmChannel(manager, sender, config, logger);
+  manager.sessionConfirmChannel = new SessionConfirmChannel(manager, ask, sender, logger);
 
   // ── 按钮点击回调（interaction）：统一分发到问答/审批通道 ──
   bot.on('interaction', async (_iCtx: unknown, event: InteractionEvent) => {
@@ -240,7 +229,8 @@ export async function bootstrapGateway(
     // 记录互动事件 id，作为后续被动回复候选（event_id，仅内存）
     replyStore.recordEvent('c2c', event.user_openid, event.id);
 
-    const matched = dispatchInteraction(event, manager);
+    const raw = event.data?.resolved?.button_data;
+    const matched = raw !== undefined && ask.handleButton(raw, event.user_openid);
     // ack 也是平台动作：与正文同一条队列（无会话队列），不绕过出站
     void sender.send(undefined, {
       kind: 'action',
