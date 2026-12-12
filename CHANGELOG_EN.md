@@ -8,6 +8,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- Button cards (questions, approvals, confirmations, resend prompts) no longer fall back to plain text when sending fails: network failures are queued for retry, content failures are reported as not delivered.
+
 - `/diff` receipts now prefix each file with a letter for its change type (A added, M modified, D deleted, R renamed), note the original path on renames, and render single files the same way as session change lists.
 - Media (images, files) now share the text failure policy: one retry on network errors, queuing while the channel is unavailable, and an honest result for content failures; retry and outcome live in one place in the delivery layer.
 

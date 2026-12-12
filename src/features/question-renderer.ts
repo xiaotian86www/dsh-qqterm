@@ -13,12 +13,10 @@ import { BUTTONS_PER_ROW, callbackButton } from './button-utils.ts';
  *
  * 每个选项独占一行：模型给的选项内容普遍较长，两列布局会把按钮文字压到看不清。
  *
- * button_data 编码 `{"t":"question","s":<会话id>,"q":<问题id>,"i":<选项下标>}`，
- * 由分发器解码。`s` 让非当前会话的按钮也能找回自己的 pending，不依赖 current。
- * `q` 关联「当前正在问的题」：逐题推进时旧题按钮在新题发出后被点击，其 q
- * 不等于当前题 id，可被识别并忽略。
+ * button_data 只编码 `{"t":"question","i":<选项下标>}`；请求 id 由 Ask 注入，
+ * 旧题按钮因请求已结束而自然失效，不需要再带会话与题号。
  */
-export function buildKeyboard(question: UserQuestion, sessionId: string): InlineKeyboard | undefined {
+export function buildKeyboard(question: UserQuestion): InlineKeyboard | undefined {
   const opts = question.options ?? [];
   const rows: InlineKeyboard['content']['rows'] = [];
   if (opts.length > 0 && !question.multiSelect) {
@@ -32,7 +30,7 @@ export function buildKeyboard(question: UserQuestion, sessionId: string): Inline
             id: `q-${question.id}-opt-${idx}`,
             label: o.label,
             visitedLabel: '✓ 已选',
-            data: { t: 'question', s: sessionId, q: question.id, i: idx },
+            data: { t: 'question', i: idx },
           });
         }),
       });

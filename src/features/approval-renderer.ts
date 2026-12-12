@@ -29,26 +29,24 @@ export function buildApprovalText(request: ApprovalRequest, command?: string): s
 }
 
 /**
- * 构建审批键盘：两按钮（允许一次 / 拒绝），button_data 携带本审批的 nonce
- * 与所属会话 id。
+ * 构建审批键盘：两按钮（允许一次 / 拒绝），button_data 只带决策。
  *
  * dsh 审批协议 outcome 是闭合集合（allowed-once/rejected/cancelled/unavailable），
- * 无 allow-always，因此只提供两个按钮。
- * nonce 与 pending 匹配，旧卡片/其它会话卡片点击不 settle。
+ * 无 allow-always，因此只提供两个按钮。请求 id 由 Ask 注入，旧卡片点击找不到请求。
  */
-export function buildApprovalKeyboard(nonce: string, sessionId: string): InlineKeyboard {
+export function buildApprovalKeyboard(): InlineKeyboard {
   const allow = callbackButton({
     id: 'approval-allow',
     label: '✅ 允许一次',
     visitedLabel: '✓ 已允许',
-    data: { t: 'approval', s: sessionId, d: 'allow', n: nonce },
+    data: { t: 'approval', d: 'allow' },
   });
   const deny = callbackButton({
     id: 'approval-deny',
     label: '❌ 拒绝',
     visitedLabel: '✓ 已拒绝',
     style: 0,
-    data: { t: 'approval', s: sessionId, d: 'deny', n: nonce },
+    data: { t: 'approval', d: 'deny' },
   });
   return { content: { rows: [{ buttons: [allow, deny] }] } };
 }

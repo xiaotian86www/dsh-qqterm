@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createOutboundHandler, sessionViewOf } from '../../src/transport/outbound.ts';
 import { sessionTitleOf } from '../../src/transport/session-source.ts';
-import type { QQBotSender } from '../../src/transport/send.ts';
+import type { QQBotSender } from '../../src/transport/chat-port.ts';
+import { createChatPort } from '../../src/transport/chat-port.ts';
 import { createOutbound } from '../../src/transport/send.ts';
+import { createSessionPresenter } from '../../src/transport/session-source.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
 import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
 import type { QQTermConfig } from '../../src/config.ts';
@@ -81,10 +83,9 @@ function setup(opts?: {
     ...(opts?.onChannelBroken === undefined ? {} : { onChannelBroken: opts.onChannelBroken }),
   });
   const sender = createOutbound({
-    bot,
-    peer: config.access.owner,
+    chat: createChatPort(bot, { owner: config.access.owner }),
     logger,
-    sessions: sessionViewOf(manager),
+    decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox,
   });
   const outbound = createOutboundHandler(
@@ -315,7 +316,7 @@ describe('OutboundRouter: deliverables/presented', () => {
 
     expect(deliver).toHaveBeenCalledTimes(1);
     expect(deliver).toHaveBeenCalledWith(record, [{ path: '/tmp/report.xlsx' }]);
-    // 顺序由会话队列保证（每个文件一项 sendMedia）；这里只确认正文与投递都发生了
+    // 顺序由会话队列保证（每个文件一项媒体内容）；这里只确认正文与投递都发生了
     expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
   });
 
@@ -352,10 +353,9 @@ describe('OutboundRouter: deliverables/presented', () => {
     const logger = createLogger();
     const config = createConfig();
     const sender = createOutbound({
-      bot,
-      peer: config.access.owner,
+      chat: createChatPort(bot, { owner: config.access.owner }),
       logger,
-      sessions: sessionViewOf(manager),
+      decorate: createSessionPresenter(sessionViewOf(manager)),
       outbox: new Outbox({ logger }),
     });
     const outbound = createOutboundHandler(manager, sender, config, logger, undefined, { deliver });
@@ -368,7 +368,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
     await Promise.resolve();
     await Promise.resolve();
-    // 投递器只管把每个文件交给 sendMedia；正文在途时文件任务在会话队列里排队
+    // 投递器只管把每个文件交给发送端口；正文在途时文件任务在会话队列里排队
     expect(deliver).toHaveBeenCalledTimes(1);
 
     resolveText?.();
@@ -556,7 +556,7 @@ describe('OutboundRouter assistant/message 图片', () => {
     for (let i = 0; i < 30; i++) await Promise.resolve();
 
     const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1]);
-    expect(sent).toContain('❌ 图片未送达（被 QQ 拦截）。');
+    expect(sent).toContain('❌ 图片 未送达（被 QQ 拦截）。');
   });
 
   it('文本与图片按内容块顺序交替发送', async () => {

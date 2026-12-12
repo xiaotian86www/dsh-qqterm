@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { TEXT_CHUNK_LIMIT } from '../../src/transport/channel.ts';
+import { TEXT_CHUNK_LIMIT } from '../../src/transport/chat-port.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,8 +31,9 @@ const { SessionManager } = await import('../../src/session/session-manager.ts');
 const { handleInbound } = await import('../../src/transport/inbound.ts');
 const { createOutboundHandler, sessionViewOf } = await import('../../src/transport/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
+const { createChatPort } = await import('../../src/transport/chat-port.ts');
 const { Outbox } = await import('../../src/transport/outbox.ts');
-const { sessionDiffLink } = await import('../../src/transport/session-source.ts');
+const { sessionDiffLink, createSessionPresenter } = await import('../../src/transport/session-source.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
 const { fakeQQBot } = await import('../fixtures/qq.ts');
 
@@ -53,10 +54,9 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const bot = fakeQQBot();
   const manager = new SessionManager(host.ctx, host.agents, host.config, host.logger);
   const sender = createOutbound({
-    bot,
-    peer: host.config.access.owner,
+    chat: createChatPort(bot, { owner: host.config.access.owner }),
     logger: host.logger,
-    sessions: sessionViewOf(manager),
+    decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox: new Outbox({ logger: host.logger }),
   });
   const outbound = createOutboundHandler(manager, sender, host.config, host.logger);

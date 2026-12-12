@@ -15,14 +15,16 @@ import { ReplyStore } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
 import type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
 import { createOutbound, type Outbound, type SendText } from '../transport/send.ts';
+import { createSessionPresenter } from '../transport/session-source.ts';
 import { installSendText } from '../shared/send-helper.ts';
 import { Outbox } from '../transport/outbox.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
 import { ApprovalChannel, type ApprovalChannelContext } from '../features/approval-channel.ts';
 import { RetryChannel } from '../features/retry-channel.ts';
 import { SessionConfirmChannel } from '../features/session-confirm.ts';
-import { decodeButtonData } from '../features/button-utils.ts';
-import { buildUserAgent, isOwner, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
+import { createAsk } from '../transport/ask.ts';
+import { createChatPort, type QQBotSender } from '../transport/chat-port.ts';
+import { buildUserAgent, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { SlashCommand } from '../commands/types.ts';
@@ -34,29 +36,12 @@ import { startMediaCleanup } from '../media/media-cleaner.ts';
 import { createMediaSender, type MediaSenderLike } from '../media/send-media.ts';
 import { OutboundImages, type AttachmentReaderLike, type ImageSenderLike } from '../transport/outbound-images.ts';
 import { DeliverablesDeliverer } from '../transport/deliverables.ts';
-import { formatPanelSummary, syncCommandPanels, type PanelSyncResult } from '../features/command-panel.ts';
-import { syncCommandMenu, type MenuSyncResult } from '../features/command-menu.ts';
+import { formatPanelSummary, syncCommandPanels } from '../features/command-panel.ts';
+import { syncCommandMenu } from '../features/command-menu.ts';
 import { createReloader } from '../reload/index.ts';
 import { createPluginInstaller } from '../plugins/index.ts';
 import { startUpdateCheck } from '../plugins/updater.ts';
 import { errorMessage } from '../shared/utils.ts';
-
-/**
- * interaction 统一分发器：按 button_data 的顶层 `t` 判别字段，路由到对应
- * channel（question / approval）。QQ 只有一个 interaction 入口，集中路由
- * 避免多通道各自 try 导致误判。
- */
-function dispatchInteraction(event: InteractionEvent, manager: SessionManager): boolean {
-  const raw = event.data?.resolved?.button_data;
-  if (!raw) return false;
-  const button = decodeButtonData(raw);
-  if (!button) return false;
-  if (button.t === 'question') return manager.questionChannel?.handleInteraction(event) ?? false;
-  if (button.t === 'approval') return manager.approvalChannel?.handleInteraction(event) ?? false;
-  if (button.t === 'retry') return manager.retryChannel?.handleInteraction(event) ?? false;
-  if (button.t === 'confirm') return manager.sessionConfirmChannel?.handleInteraction(event) ?? false;
-  return false;
-}
 
 /**
  * 网关「连接可用」回调：全新握手发 ready，续传（热重载 / 断线重连）只发 resumed，
@@ -125,19 +110,25 @@ export async function bootstrapGateway(
       manager.releaseAll(`auth: ${reason}`);
     },
   });
+  const chat = createChatPort(bot as unknown as QQBotSender, { owner: config.access.owner });
   const sender: Outbound = createOutbound({
-    bot,
-    // 整个插件只有一个聊天：投递目标在装配处绑定，调用点看不到它
-    peer: config.access.owner,
+    chat,
     logger,
-    sessions: sessionViewOf(manager),
+    // 非当前会话的署名由功能层提供，投递层只调用
+    decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox,
   });
   senderHolder.current = sender;
-  // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：与 Outbound 同一条
-  // content → channel → delivery，不署名，进统一队列（UNSCOPED_KEY）。
+  // 卡片的请求 id、点击配对、超时与终态都在 Ask 里；功能层不再各自解析按钮。
+  const ask = createAsk({
+    send: sender,
+    logger,
+    isOwner: (clicker) => chat.isOwner(clicker),
+  });
+  // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：同一个 Send，
+  // 不署名，进统一队列（无归属键）。
   const sendText: SendText = async (body, ttlMs) => {
-    await sender.sendText(body, ttlMs);
+    await sender.send(undefined, { kind: 'text', markdown: body }, ttlMs === undefined ? {} : { ttlMs });
   };
   // 命令层拿不到发送端口，装配时把同一条路径注册进去
   installSendText(sendText);
@@ -189,6 +180,7 @@ export async function bootstrapGateway(
     installer,
     replay: outbound,
     sendText,
+    send: sender.send,
   });
   options.onCommandsReady?.(commands);
 
@@ -213,32 +205,38 @@ export async function bootstrapGateway(
   }) as (...args: unknown[]) => void, { global: true });
 
   // ── 问答通道（ask_user_question → QQ 文本 + 按钮） ──
-  const questionChannel = new QuestionChannel(manager, sender, config, logger);
+  const questionChannel = new QuestionChannel(manager, ask, sender, config, logger);
   manager.questionChannel = questionChannel;
   questionChannel.install(ctx);
 
   // ── 审批通道（approval/request → QQ 两按钮审批） ──
-  const approvalChannel = new ApprovalChannel(manager, sender, config, logger);
+  const approvalChannel = new ApprovalChannel(manager, ask, logger);
   manager.approvalChannel = approvalChannel;
   approvalChannel.install(ctx as unknown as ApprovalChannelContext);
 
   // ── 重发通道（轮次失败 → 「重发 / 放弃」卡片） ──
   // 不 install：它不订阅宿主事件，只被 outbound 的失败告知与 interaction 分发调用
-  manager.retryChannel = new RetryChannel(sender, config, logger);
+  manager.retryChannel = new RetryChannel(ask, sender, config, logger);
 
   // ── 会话确认通道（/clear、/new 在会话还在时先问一次） ──
   // 同样不 install：只被命令层发起、被 interaction 分发调用
-  manager.sessionConfirmChannel = new SessionConfirmChannel(manager, sender, config, logger);
+  manager.sessionConfirmChannel = new SessionConfirmChannel(manager, ask, sender, logger);
 
   // ── 按钮点击回调（interaction）：统一分发到问答/审批通道 ──
   bot.on('interaction', async (_iCtx: unknown, event: InteractionEvent) => {
     // 按钮只认绑定用户：非 owner 的点击不登记凭证、不分发、不回 ack
-    if (!isOwner(config.access.owner, event.user_openid)) return;
+    if (!chat.isOwner(event.user_openid)) return;
     // 记录互动事件 id，作为后续被动回复候选（event_id，仅内存）
     replyStore.recordEvent('c2c', event.user_openid, event.id);
 
-    const matched = dispatchInteraction(event, manager);
-    await bot.acknowledgeInteraction(event.id, matched ? 0 : 3).catch(() => {});
+    const raw = event.data?.resolved?.button_data;
+    const matched = raw !== undefined && ask.handleButton(raw, event.user_openid);
+    // ack 也是平台动作：与正文同一条队列（无会话队列），不绕过出站
+    void sender.send(undefined, {
+      kind: 'action',
+      name: 'ack',
+      run: () => bot.acknowledgeInteraction(event.id, matched ? 0 : 3),
+    });
   });
 
   bot.on('error', (err: unknown) => {
@@ -297,27 +295,29 @@ export async function bootstrapGateway(
     // 指令面板：连上后把当前命令推到私聊全局面板。
     // 每次连接（含续传）都同步一次，面板被外部删掉也能自愈；总开关关闭或没选命令时
     // 删除归属面板，避免旧内容残留。失败只记 warn（OpenAPI 未开通时这里会拿到 4xx）。
-    void syncCommandPanels(bot.api, commands, {
-      enabled: config.panel.enabled,
-      shown: config.panel.commands,
-      logger,
-    })
-      .then((results: PanelSyncResult[]) => {
+    void sender.send(undefined, {
+      kind: 'action',
+      name: 'panel',
+      run: async () => {
+        const results = await syncCommandPanels(bot.api, commands, {
+          enabled: config.panel.enabled,
+          shown: config.panel.commands,
+          logger,
+        });
         logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
-      })
-      .catch((err: unknown) => {
-        logger.warn(`指令面板同步失败: ${errorMessage(err)}`);
-      });
+      },
+    });
 
     // 自定义菜单：单聊窗口底部的固定入口（四个按钮 + 权限 / 思考两个子菜单）
     if (config.menu.autoSync) {
-      void syncCommandMenu(bot.api, logger)
-        .then((result: MenuSyncResult) => {
+      void sender.send(undefined, {
+        kind: 'action',
+        name: 'menu',
+        run: async () => {
+          const result = await syncCommandMenu(bot.api, logger);
           logger.info(`自定义菜单已同步: ${result.count} 项`);
-        })
-        .catch((err: unknown) => {
-          logger.warn(`自定义菜单同步失败: ${errorMessage(err)}`);
-        });
+        },
+      });
     }
   });
 

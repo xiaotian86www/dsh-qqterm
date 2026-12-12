@@ -85,21 +85,17 @@ export function formatTurnFailure(failure: TurnFailureInfo, canRetry: boolean): 
  * `retries` 是宿主本轮实际重试次数（0 = 一次都没重试，如 Retry-After 超限直接放弃），
  * 不要写死配置里的配额。
  */
-export function formatRetryOffer(failure: TurnFailureInfo, retries: number, withButtons: boolean): string {
+export function formatRetryOffer(failure: TurnFailureInfo, retries: number): string {
   const title = retries > 0 ? `⚠️ 上游服务异常，重试 ${retries} 次未成功` : '⚠️ 上游服务异常';
-  const hint = withButtons
-    ? '> 👇 点「重发」重跑上一条消息'
-    : '> 💡 发送 `/retry` 重跑上一条消息';
-  return [title, formatReason(failure.code, failure.message), '', hint].join('\n');
+  return [title, formatReason(failure.code, failure.message), '', '> 👇 点「重发」重跑上一条消息'].join('\n');
 }
 
 /**
  * 「重发 / 放弃」键盘。
  *
- * button_data 编码 `{"t":"retry","s":<会话id>,"d":<resend|discard>}`：`s` 让多会话
- * 场景下的按钮找回自己的会话，不依赖 current。
+ * button_data 只编码决策；请求 id 由 Ask 注入并按会话配对。
  */
-export function buildRetryKeyboard(sessionId: string): InlineKeyboard {
+export function buildRetryKeyboard(): InlineKeyboard {
   const rows: KeyboardRows = [
     {
       buttons: [
@@ -107,13 +103,13 @@ export function buildRetryKeyboard(sessionId: string): InlineKeyboard {
           id: 'retry-resend',
           label: '🔁 重发',
           visitedLabel: '✓ 已重发',
-          data: { t: 'retry', s: sessionId, d: 'resend' },
+          data: { t: 'retry', d: 'resend' },
         }),
         callbackButton({
           id: 'retry-discard',
           label: '❌ 放弃',
           visitedLabel: '✓ 已放弃',
-          data: { t: 'retry', s: sessionId, d: 'discard' },
+          data: { t: 'retry', d: 'discard' },
         }),
       ],
     },

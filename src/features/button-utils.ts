@@ -2,8 +2,7 @@
  * 按钮渲染与 button_data 编码的共享工具（QuestionChannel / ApprovalChannel 共用）。
  *
  * 统一 button_data 编码：所有回调按钮的 data 都带顶层 `t` 判别字段，
- * 供 `dispatchInteraction` 分发器统一路由到对应 channel，避免多通道
- * 各自 try 导致误判。
+ * 请求 id（`a`）由 Ask 统一注入并配对；这里只负责渲染与编解码。
  */
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 
@@ -21,37 +20,32 @@ export function buttonLabel(text: string | undefined): string {
 
 // ── button_data 统一编码 ──
 
-/** 问答按钮：s=会话 id，q=问题 id，i=选项下标 */
+/** 问答按钮：i=选项下标；a=请求 id，由 Ask 注入并配对 */
 export interface QuestionButtonData {
   t: 'question';
-  /** 归属会话：多会话时按它找回 pending，不再依赖 current */
-  s: string;
-  q: string;
   i: number;
+  a?: string;
 }
 
-/** 审批按钮：s=会话 id，d=决策，n=本审批的 nonce（与 pending 匹配，防旧卡片混淆） */
+/** 审批按钮：d=决策 */
 export interface ApprovalButtonData {
   t: 'approval';
-  /** 归属会话：多会话时按它找回 pending */
-  s: string;
   d: 'allow' | 'deny';
-  n: string;
+  a?: string;
 }
 
-/** 轮次失败后的重发询问：s=会话 id，d=决策（重发 / 放弃） */
+/** 轮次失败后的重发询问：d=决策（重发 / 放弃） */
 export interface RetryButtonData {
   t: 'retry';
-  /** 归属会话：多会话时按它找回待重发的原文 */
-  s: string;
   d: 'resend' | 'discard';
+  a?: string;
 }
 
-/** 会话二次确认：n=本次确认的 nonce（旧卡片的点击不生效），d=决策 */
+/** 会话二次确认：d=决策 */
 export interface ConfirmButtonData {
   t: 'confirm';
-  n: string;
   d: 'yes' | 'no';
+  a?: string;
 }
 
 export type ButtonData = QuestionButtonData | ApprovalButtonData | RetryButtonData | ConfirmButtonData;

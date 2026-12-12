@@ -1,7 +1,8 @@
 /**
- * /get 命令：按扩展名发送文件与失败文案
+ * /get 命令：按扩展名发送文件与前置检查
  *
  * 用真实临时目录（不碰真实 ~/.dsh），根目录由 process.cwd() 决定，bot 只记录调用。
+ * 发送成败、排队与告知归 Send 端口；命令只负责「路径能不能发」与把文件交给端口。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,6 +12,8 @@ import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
 import { getCommand } from '../../src/commands/get.ts';
+import type { CommandDeps } from '../../src/commands/types.ts';
+import type { Content, SendResult } from '../../src/transport/send.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -44,14 +47,31 @@ function makeCtx(raw: string): SlashCommandHandlerContext {
   } as unknown as SlashCommandHandlerContext;
 }
 
+/** 发送端口替身：媒体内容当场执行，结局按平台是否抛错折算；真实分类与重试在 send.spec 覆盖 */
+function makeSend(): NonNullable<CommandDeps['send']> {
+  return vi.fn(async (_origin, content: Content): Promise<SendResult> => {
+    if (content.kind === 'media' || content.kind === 'action') {
+      try {
+        await content.run();
+        return { accepted: true, sent: true };
+      } catch {
+        return { accepted: false, reason: 'blocked' };
+      }
+    }
+    return { accepted: true, sent: true };
+  });
+}
+
 async function run(
   bot: ReturnType<typeof makeBot>,
   raw: string,
+  send: NonNullable<CommandDeps['send']> = makeSend(),
 ): Promise<string | { kind: 'noop' }> {
   const command = getCommand({
     config: makeConfig(),
     bot: bot as never,
     logger,
+    send,
   });
   return (await command.handler(makeCtx(raw))) as string | { kind: 'noop' };
 }
@@ -113,12 +133,32 @@ describe('/get', () => {
     expect(await run(makeBot(), 'docs')).toContain('⚠️ 不是文件');
   });
 
-  it('发送失败时给出原因', async () => {
+  it('交给端口的内容是媒体，名字就是文件名', async () => {
+    const send = makeSend();
+    await run(makeBot(), 'notes.md', send);
+    const call = (send as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(call?.[0]).toBeUndefined(); // 命令没有会话归属
+    expect(call?.[1]).toMatchObject({ kind: 'media', name: 'notes.md' });
+  });
+
+  it('发送失败由端口告知，命令不再追加一条', async () => {
     const bot = makeBot();
     bot.sendFile.mockRejectedValueOnce(new Error('upload denied'));
-    const text = await run(bot, 'notes.md');
-    expect(text.startsWith('❌ 发送失败')).toBe(true);
-    expect(text).toContain('upload denied');
+    const send = makeSend();
+    const text = await run(bot, 'notes.md', send);
+    expect(text).toEqual({ kind: 'noop' });
+    expect((send as ReturnType<typeof vi.fn>).mock.results.length).toBe(1);
+  });
+
+  it('声明后文件被删：如实说文件不存在', async () => {
+    const send: NonNullable<CommandDeps['send']> = vi.fn(async (_origin, content: Content) => {
+      // 声明到送达之间文件被删：媒体发送前的 stat 判 missing，命令据此回「不存在」
+      rmSync(join(root, 'notes.md'));
+      if (content.kind === 'media') await content.run();
+      return { accepted: true, sent: true } as const;
+    });
+    const text = await run(makeBot(), 'notes.md', send);
+    expect(text).toContain('⚠️ 文件不存在');
   });
 
   it('文件名带空格也能发', async () => {

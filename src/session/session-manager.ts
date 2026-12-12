@@ -36,20 +36,22 @@ import { SessionId } from '@deepseek-ai/dsh-session';
 import type { Context } from '@deepseek-ai/cordis';
 import {
   createHostAdapter,
+  type AgentDefaultModelLike,
+  type CommandsRegistryLike,
   type CreatedWorktreeLike,
   type HostAdapter,
+  type HostSelection,
   type HostSessionInfo,
+  type SessionProjectionsLike,
 } from '../host/adapter.ts';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { resolveAgentCwd } from '../shared/dirs.ts';
-import { optionalService } from '../shared/index.ts';
 import { sessionTitleOf } from '../transport/session-source.ts';
 import {
   applySessionMentions,
   collectSessionRefIds,
   sessionMentionMap,
-  type SessionReferenceResolverLike,
 } from '../transport/session-mentions.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
 import type { QQTermConfig } from '../config.ts';
@@ -168,36 +170,6 @@ interface WorktreeProjectionLike {
   created?: readonly WorktreeCreationLike[];
 }
 
-/** 宿主 sessionProjections 最小接口（按 key 读任一投影的状态） */
-interface SessionProjectionsLike {
-  stateOf(session: unknown, key: string): unknown;
-}
-
-/** 宿主命令登记簿最小接口（/compact 的判定与执行都走它） */
-interface CommandsRegistryLike {
-  find(agent: unknown, name: string): unknown;
-  execute(
-    agent: unknown,
-    line: string,
-    attachments: readonly unknown[],
-    signal: AbortSignal,
-  ): Promise<{ result: { kind: 'success' | 'error'; text?: string } } | undefined>;
-}
-
-/** 宿主 agentDefaultModel 最小接口 */
-interface AgentDefaultModelLike {
-  currentSelection(): HostSelection;
-  /** 写部署默认选择（没有活跃会话时 /model、/reasoning 用它） */
-  saveSelection(selection: HostSelection): Promise<void>;
-}
-
-/** 会话在一次请求/选择里用的模型与思考强度 */
-interface HostSelection {
-  provider: string;
-  model: string;
-  reasoningEffort?: string;
-}
-
 /** projection / 请求头产物统一成 HostSelection */
 function toHostSelection(input: {
   provider?: string;
@@ -271,7 +243,6 @@ export class SessionManager {
    */
   private pendingSession: PendingSession = { worktree: false, team: false };
   private readonly modelResolver: ModelResolver;
-  private readonly ctx: Context;
   private readonly host: HostAdapter;
   private readonly agents: DshAgentRegistry;
   private readonly config: QQTermConfig;
@@ -293,14 +264,13 @@ export class SessionManager {
     config: QQTermConfig,
     logger: Logger,
   ) {
-    this.ctx = ctx;
     this.agents = agents;
     this.config = config;
     this.logger = logger;
     this.host = createHostAdapter(ctx, logger);
     this.chatDir = this.host.defaultWorkspacePath() ?? resolveAgentCwd(undefined);
     this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
-    this.modelResolver = new ModelResolver(ctx, config, logger);
+    this.modelResolver = new ModelResolver(this.host, config, logger);
     // 启动时优先用上次记下的工作目录；目录已不存在才退回默认值。
     // 读回时归一到主仓库根（工作树路径也按同一规则处理）
     const savedDir = this.modelResolver.getDirectory(this.sessionKey());
@@ -321,9 +291,7 @@ export class SessionManager {
    * 事件按 agent 作用域派发，根作用域监听器必须带 `global` 才能收到。
    */
   private registerAgentDisposed(): void {
-    (this.ctx as unknown as {
-      on(event: string, handler: (...args: unknown[]) => void, options?: { global?: boolean }): void;
-    }).on('agent/disposed', (payload: unknown) => {
+    this.host.onHost('agent/disposed', (payload) => {
       const agent = (payload as { agent?: DshAgent } | null)?.agent;
       if (!agent) return;
       const record = this.records.get(agent.id);
@@ -332,7 +300,7 @@ export class SessionManager {
       this.selectionChains.delete(agent.id);
       this.cancelPendingFor(agent.id);
       this.logger.info(`acquired session disposed externally: sessionId=${agent.id}`);
-    }, { global: true });
+    });
   }
 
   /**
@@ -344,34 +312,32 @@ export class SessionManager {
    * 清理，agent 的 dispose 交给后台跑完，不占着队列等 I/O。
    */
   private registerSessionArchived(): void {
-    (this.ctx as unknown as {
-      on(event: string, handler: (...args: unknown[]) => void, options?: { global?: boolean }): void;
-    }).on('workspace/session-archived', (payload: unknown) => {
+    this.host.onHost('workspace/session-archived', (payload) => {
       const sessionId = (payload as { sessionId?: string } | null)?.sessionId;
       if (typeof sessionId !== 'string' || sessionId === '') return;
       void this.handleSessionArchived(sessionId).catch((err: unknown) => {
         this.logger.warn(`session archive follow-up failed: id=${sessionId} ${errorText(err)}`);
       });
-    }, { global: true });
+    });
   }
 
   /**
    * agentPresets 服务（可选，不在 inject 里）
    *
    * 部署里可能没有 agent-preset-registry（base / headless / 自组 profile）。
-   * 必须走 `ctx.get('agentPresets')`：不在 inject 里时属性访问会直接抛
+   * 由适配层走 `ctx.get` 软读：不在 inject 里时属性访问会直接抛
    * `cannot get property "agentPresets" without inject`，可选链兜不住。
    * 取不到时 /preset 整条不注册，新建 / 恢复的会话不挂 preset，走宿主默认组合。
    */
   private getPresetsService(): AgentPresetsLike | undefined {
-    return optionalService<AgentPresetsLike>(this.ctx, 'agentPresets');
+    return this.host.agentPresets();
   }
 
   /**
    * settings 服务（已加入 inject）：写核心默认 preset 的唯一入口
    */
   private getSettingsService(): SettingsLike {
-    return (this.ctx as unknown as { settings: SettingsLike }).settings;
+    return this.host.settings();
   }
 
   /**
@@ -1135,7 +1101,7 @@ export class SessionManager {
    * 它是「沙箱模式 + 审批策略」这一对旋钮的唯一写入口。
    */
   private getPermissionPresetsService(): PermissionPresetsLike {
-    return (this.ctx as unknown as { permissionPresets: PermissionPresetsLike }).permissionPresets;
+    return this.host.permissionPresets();
   }
 
   /**
@@ -1767,17 +1733,17 @@ export class SessionManager {
 
   /** 宿主命令登记簿（inject 保证存在） */
   private get commands(): CommandsRegistryLike {
-    return (this.ctx as unknown as { commands: CommandsRegistryLike }).commands;
+    return this.host.commands();
   }
 
   /** 宿主会话 projection 注册表（inject 保证存在） */
   private get sessionProjections(): SessionProjectionsLike {
-    return (this.ctx as unknown as { sessionProjections: SessionProjectionsLike }).sessionProjections;
+    return this.host.sessionProjections();
   }
 
   /** 宿主部署默认模型选择（inject 保证存在） */
   private get agentDefaultModel(): AgentDefaultModelLike {
-    return (this.ctx as unknown as { agentDefaultModel: AgentDefaultModelLike }).agentDefaultModel;
+    return this.host.agentDefaultModel();
   }
 
   /** 把当前会话 id 落盘，后续（重启、切换、并发调用）一律以 prefs 为准 */
@@ -2408,7 +2374,7 @@ export class SessionManager {
 
   /** 部署是否有跨会话引用（宿主 sessionReferenceResolver）：三处「引用」入口都先问它 */
   public sessionReferencesAvailable(): boolean {
-    return optionalService<SessionReferenceResolverLike>(this.ctx, 'sessionReferenceResolver') !== undefined;
+    return this.host.sessionReferenceResolver() !== undefined;
   }
 
   /**
@@ -2419,7 +2385,7 @@ export class SessionManager {
    */
   private async translateSessionMentions(record: SessionRecord, text: string): Promise<string> {
     if (collectSessionRefIds(text).length === 0) return text;
-    const resolver = optionalService<SessionReferenceResolverLike>(this.ctx, 'sessionReferenceResolver');
+    const resolver = this.host.sessionReferenceResolver();
     if (resolver?.remoteExportCandidates === undefined) return text;
     try {
       const candidates = await resolver.remoteExportCandidates(record.agent, '', new AbortController().signal);

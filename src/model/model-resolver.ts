@@ -14,46 +14,26 @@
  * 模型选择本身由宿主记录在会话里（`model/selection`），插件不另存一份，
  * 新会话自然走上面的默认链。
  */
-import type { Context } from '@deepseek-ai/cordis';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import type { ModelRoute, ModelEntry, EffortOption, ReasoningInfo } from './types.ts';
 import { PrefsStore } from './prefs-store.ts';
 import { SettingsReader } from './settings-reader.ts';
 import { errorMessage } from '../shared/utils.ts';
-
-/** ctx.llm 服务的最小接口（listProviders 同步，listModels / resolveModelInfo 异步） */
-interface LlmServiceLike {
-  listProviders(): readonly { id: string; name: string }[];
-  listModels(providerId: string): Promise<readonly { id: string; name?: string }[]>;
-  /**
-   * 精确模型元数据（catalog 只是 advisory）。
-   *
-   * 思考强度只在 `reasoning` 段里，`listModels` 拿不到；宿主没挂 llm 服务或
-   * 该 provider 不提供元数据时为 undefined——此时按「不支持思考强度」处理。
-   */
-  resolveModelInfo?(providerId: string, model: string, signal?: AbortSignal): Promise<{
-    reasoning?: { efforts?: readonly EffortOption[]; defaultEffort?: string };
-  }>;
-}
-
-/** ctx.agentDefaultModel 的最小接口 */
-interface AgentDefaultModelLike {
-  currentSelection(): { provider: string; model: string; reasoningEffort?: string };
-}
+import type { AgentDefaultModelLike, HostAdapter, LlmServiceLike } from '../host/adapter.ts';
 
 export class ModelResolver {
   private readonly prefs: PrefsStore;
   private readonly settings: SettingsReader;
-  private readonly ctx: Context;
+  private readonly host: HostAdapter;
   private readonly logger?: Logger;
 
   constructor(
-    ctx: Context,
+    host: HostAdapter,
     config: QQTermConfig,
     logger?: Logger,
   ) {
-    this.ctx = ctx;
+    this.host = host;
     this.logger = logger;
     this.prefs = new PrefsStore(
       config.debug ? (msg) => this.logger?.debug(msg) : undefined,
@@ -245,12 +225,12 @@ export class ModelResolver {
     return undefined;
   }
 
-  /** ctx.llm 服务（inject 保证存在） */
+  /** llm 服务（inject 保证存在） */
   private get llm(): LlmServiceLike {
-    return (this.ctx as unknown as { llm: LlmServiceLike }).llm;
+    return this.host.llm();
   }
 
   private get agentDefaultModel(): AgentDefaultModelLike {
-    return (this.ctx as unknown as { agentDefaultModel: AgentDefaultModelLike }).agentDefaultModel;
+    return this.host.agentDefaultModel();
   }
 }

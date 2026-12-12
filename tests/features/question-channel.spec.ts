@@ -1,5 +1,4 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import {
   QuestionChannel,
   type UserQuestion,
@@ -9,8 +8,10 @@ import {
 } from '../../src/features/question-channel.ts';
 import { buildKeyboard, formatQuestion } from '../../src/features/question-renderer.ts';
 import { parseAnswer } from '../../src/features/answer-parser.ts';
-import type { ChatScope, Logger, ReplyTarget } from '../../src/types.ts';
-import type { ChannelSender } from '../../src/transport/send.ts';
+import type { ChatScope, Logger } from '../../src/types.ts';
+import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
+import type { Ask } from '../../src/transport/ask.ts';
+import { createTestAsk } from './test-ask.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -22,27 +23,19 @@ interface SentMessage {
   session?: string;
 }
 
-/** 发送端口的最小替身：键盘被拒时按端口约定改发兜底正文 */
-function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean }): ChannelSender {
+/** 发送端口的最小替身：键盘被拒就是没送到，端口不改发别的 */
+function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queued?: boolean }): ChannelSender {
   return {
-    sendText: vi.fn(async (text: string, _ttlMs?: number, session?: string) => {
-      sent.push({ text, session });
-      return { state: 'delivered' as const };
-    }),
-    sendCard: vi.fn(async (
-      text: string,
-      keyboard: Parameters<ChannelSender['sendCard']>[1],
-      _ttlMs?: number,
-      session?: string,
-      fallback?: string,
-    ) => {
-      if (opts?.failKeyboard) {
-        if (fallback === undefined) return { state: 'undelivered' as const, reason: 'blocked' as const };
-        sent.push({ text: fallback, opts: undefined, session });
-        return { state: 'delivered' as const, degraded: 'keyboard' as const };
+    send: vi.fn(async (origin: Origin | undefined, content: Content) => {
+      if (opts?.queued) return { accepted: true as const, sent: false as const };
+      const session = origin?.key;
+      if (content.kind === 'card') {
+        if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
+        sent.push({ text: content.markdown, opts: { keyboard: content.keyboard }, session });
+        return { accepted: true as const, sent: true as const };
       }
-      sent.push({ text, opts: { keyboard }, session });
-      return { state: 'delivered' as const };
+      sent.push({ text: content.kind === 'media' ? content.name : content.markdown, session });
+      return { accepted: true as const, sent: true as const };
     }),
   };
 }
@@ -61,11 +54,31 @@ function createManager(opts?: {
 }) {
   return {
     findBySessionId: opts?.findBySessionId ?? (() => undefined),
-    // 默认按 scope+peerId 派生会话 id 反查，与 startAsk 的 key 生成保持一致
     getSessionRecord: opts?.getSessionRecord ?? ((scope: ChatScope, peerId: string) => makeRecord(sessionKey(scope, peerId), scope)),
     isCurrentSession: opts?.isCurrentSession ?? (() => true),
     sessionTitle: opts?.sessionTitle ?? (() => undefined),
   };
+}
+
+interface Harness {
+  ch: QuestionChannel;
+  ask: Ask;
+  sent: SentMessage[];
+  logger: Logger;
+}
+
+function setup(opts?: {
+  manager?: ReturnType<typeof createManager>;
+  sender?: ChannelSender;
+  askTimeoutMs?: number;
+  logger?: Logger;
+}): Harness {
+  const sent: SentMessage[] = [];
+  const logger = opts?.logger ?? createLogger();
+  const sender = opts?.sender ?? createSender(sent);
+  const ask = createTestAsk(sender, { owner: 'U1', logger });
+  const ch = new QuestionChannel(opts?.manager ?? createManager(), ask, sender, { askTimeoutMs: opts?.askTimeoutMs ?? 60_000 }, logger);
+  return { ch, ask, sent, logger };
 }
 
 function startAsk(
@@ -78,6 +91,12 @@ function startAsk(
   const key = sessionKey(scope, peerId);
   const request: UserQuestionRequest = { questions, ...(signal ? { signal } : {}) };
   return ch.askViaQQ(makeRecord(key, scope), request);
+}
+
+/** 取第 n 条已发卡片上第 row 行按钮的 button_data */
+function buttonDataOf(sent: SentMessage[], n = sent.length - 1, row = 0): string {
+  const kb = sent[n]?.opts?.keyboard as { content: { rows: Array<{ buttons: Array<{ action: { data: string } }> }> } };
+  return kb.content.rows[row]!.buttons[0]!.action.data;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -95,7 +114,6 @@ describe('formatQuestion', () => {
     expect(text.startsWith('**❓ 需要你的回答**\n\n选哪个？')).toBe(true);
     expect(text).toContain('1. A · 描述A');
     expect(text).toContain('2. B');
-    // 没有按钮也不写提示，只留一个「回答」入口（需要 sessionId 才能拼链接）
     expect(text).not.toContain('💡');
     expect(text).not.toContain('回答编号');
   });
@@ -103,7 +121,6 @@ describe('formatQuestion', () => {
   it('有 header 时用它当标题，问题开头的空行被去掉', () => {
     const q: UserQuestion = { id: 'q', header: '登录方式', question: '\n\n用哪个账号？', options: [{ label: 'A' }] };
     const text = formatQuestion(q, true);
-
     expect(text.startsWith('**❓ 登录方式**\n\n用哪个账号？')).toBe(true);
     expect(text).not.toContain('**登录方式**');
   });
@@ -162,39 +179,31 @@ describe('formatQuestion', () => {
 
 describe('buildKeyboard', () => {
   it('lays out each option on its own row', () => {
-    const kb = buildKeyboard(q2(), 'sess-qq');
+    const kb = buildKeyboard(q2());
     expect(kb?.content.rows).toHaveLength(2);
     expect(kb?.content.rows[0]?.buttons).toHaveLength(1);
     expect(kb?.content.rows[1]?.buttons).toHaveLength(1);
     const btn = kb?.content.rows[0]?.buttons[0];
     expect(btn?.action.type).toBe(1);
     expect(btn?.action.permission.type).toBe(2);
-    // 保留 click_limit=1（每人限点一次，与 openclaw 对齐）
     expect(btn?.action.click_limit).toBe(1);
     expect(btn?.render_data.label).toBe('A');
     expect(btn?.render_data.visited_label).toBe('✓ 已选');
-    // button_data 同时编码 question.id 与选项下标，供 handleInteraction 校验归属题
     expect(btn?.id).toBe('q-q-opt-0');
-    expect(JSON.parse(btn!.action.data)).toEqual({ t: 'question', s: 'sess-qq', q: 'q', i: 0 });
+    expect(JSON.parse(btn!.action.data)).toEqual({ t: 'question', i: 0 });
   });
 
   it('puts every option on its own row', () => {
     const opts = [{ label: 'A' }, { label: 'B' }, { label: 'C' }, { label: 'D' }, { label: 'E' }];
-    const kb = buildKeyboard({ id: 'q', question: 't', options: opts }, 'sess-qq');
+    const kb = buildKeyboard({ id: 'q', question: 't', options: opts });
     expect(kb?.content.rows).toHaveLength(5);
     expect(kb?.content.rows.every((row) => row.buttons.length === 1)).toBe(true);
-    expect(JSON.parse(kb!.content.rows[4]!.buttons[0]!.action.data)).toEqual({ t: 'question', s: 'sess-qq', q: 'q', i: 4 });
+    expect(JSON.parse(kb!.content.rows[4]!.buttons[0]!.action.data)).toEqual({ t: 'question', i: 4 });
   });
 
   it('returns undefined for multi-select or no-options', () => {
-    expect(buildKeyboard({ ...q2(), multiSelect: true }, 'sess-qq')).toBeUndefined();
-    expect(buildKeyboard({ id: 'q', question: 't' }, 'sess-qq')).toBeUndefined();
-  });
-
-  it('非当前会话也只在键盘里放选项，不另加动作行', () => {
-    const kb = buildKeyboard(q2(), 'session-04de1556');
-    expect(kb?.content.rows).toHaveLength(2);
-    expect(kb?.content.rows.every((row) => row.buttons.every((b) => b.action.type === 1))).toBe(true);
+    expect(buildKeyboard({ ...q2(), multiSelect: true })).toBeUndefined();
+    expect(buildKeyboard({ id: 'q', question: 't' })).toBeUndefined();
   });
 });
 
@@ -220,8 +229,7 @@ describe('parseAnswer', () => {
 
 describe('QuestionChannel.tryAnswer', () => {
   it('resolves single-question and consumes the message', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch } = setup();
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
     expect(ch.tryAnswer('c2c', 'U1', '2')).toBe(true);
@@ -229,8 +237,7 @@ describe('QuestionChannel.tryAnswer', () => {
   });
 
   it('advances multi-question one by one', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch, sent } = setup();
     const q1: UserQuestion = { id: 'a', question: '问题1', options: [{ label: 'A1' }, { label: 'B1' }] };
     const q2b: UserQuestion = { id: 'b', question: '问题2', options: [{ label: 'A2' }, { label: 'B2' }] };
     const p = startAsk(ch, 'c2c', 'U1', [q1, q2b]);
@@ -248,8 +255,7 @@ describe('QuestionChannel.tryAnswer', () => {
   });
 
   it('ignores empty text and returns false when no pending question', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch } = setup();
     expect(ch.tryAnswer('c2c', 'nobody', '1')).toBe(false);
 
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
@@ -262,8 +268,7 @@ describe('QuestionChannel.tryAnswer', () => {
 
 describe('QuestionChannel.askViaQQ', () => {
   it('attaches keyboard for single-select', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch, sent } = setup();
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
     expect(sent[0]?.opts?.keyboard).toBeDefined();
@@ -272,29 +277,18 @@ describe('QuestionChannel.askViaQQ', () => {
     await p;
   });
 
-  it('falls back to plain text when keyboard send fails', async () => {
+  it('键盘送不到就是没送到：不改发纯文本，提问按未送达拒绝', async () => {
     const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent, { failKeyboard: true }), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch } = setup({ sender: createSender(sent, { failKeyboard: true }) });
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
-    await sleep(20);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.opts).toBeUndefined();
-    expect(sent[0]?.text).toContain('show="回答"');
-    ch.tryAnswer('c2c', 'U1', '1');
-    await p;
+    await expect(p).rejects.toThrow('could not be delivered (blocked)');
+    expect(sent).toHaveLength(0);
+    expect(ch.tryAnswer('c2c', 'U1', '1')).toBe(false);
   });
 
   it('网络失败交给队列：提问保持待答，不 reject', async () => {
     const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(
-      createManager(),
-      {
-        sendText: vi.fn(async () => ({ state: 'queued' as const })),
-        sendCard: vi.fn(async () => ({ state: 'queued' as const })),
-      },
-      { askTimeoutMs: 60_000, access: { owner: 'U1' } },
-      createLogger(),
-    );
+    const { ch } = setup({ sender: createSender(sent, { queued: true }) });
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
     expect(sent).toHaveLength(0);
@@ -304,8 +298,7 @@ describe('QuestionChannel.askViaQQ', () => {
   });
 
   it('rejects on abort signal', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch } = setup();
     const ac = new AbortController();
     const p = startAsk(ch, 'c2c', 'U1', [q2()], ac.signal);
     await sleep(20);
@@ -314,8 +307,7 @@ describe('QuestionChannel.askViaQQ', () => {
   });
 
   it('supersedes a previous pending question for the same session', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch } = setup();
     const p1 = startAsk(ch, 'c2c', 'U1', [q2()]);
     p1.catch(() => {});
     await sleep(20);
@@ -327,18 +319,16 @@ describe('QuestionChannel.askViaQQ', () => {
   });
 
   it('times out and rejects when the user never answers', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 20, access: { owner: 'U1' } }, createLogger());
+    const { ch, sent } = setup({ askTimeoutMs: 20 });
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
-    p.catch(() => {}); // 抑制超时 reject 早于断言挂 handler 的 unhandled rejection
+    p.catch(() => {});
     await sleep(80);
     await expect(p).rejects.toThrow('timed out');
     expect(sent.some((s) => s.text.includes('超时'))).toBe(true);
   });
 
   it('askTimeoutMs=0 不自动超时', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 0, access: { owner: 'U1' } }, createLogger());
+    const { ch, sent } = setup({ askTimeoutMs: 0 });
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     const settled = p.then(() => 'resolved', () => 'rejected');
     const raced = await Promise.race([settled, sleep(80).then(() => 'pending')]);
@@ -347,76 +337,57 @@ describe('QuestionChannel.askViaQQ', () => {
   });
 });
 
-describe('QuestionChannel.handleInteraction', () => {
-  function makeEvent(data: string | undefined, peer: { user?: string }): InteractionEvent {
-    return {
-      id: 'i1',
-      type: 1,
-      version: 1,
-      ...(peer.user ? { user_openid: peer.user } : {}),
-      data: { type: 1, resolved: { ...(data !== undefined ? { button_data: data } : {}) } },
-    } as InteractionEvent;
-  }
-
+describe('QuestionChannel buttons（经 Ask）', () => {
   it('answers a c2c question by button click', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch, ask, sent } = setup();
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
-    expect(ch.handleInteraction(makeEvent(JSON.stringify({ t: 'question', s: sessionKey('c2c', 'U1'), q: 'q', i: 1 }), { user: 'U1' }))).toBe(true);
+    expect(ask.handleButton(buttonDataOf(sent, 0, 1), 'U1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['B'] }] });
   });
 
   it('ignores clicks without user_openid', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch, ask, sent } = setup();
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
-    expect(ch.handleInteraction(makeEvent(JSON.stringify({ t: 'question', s: sessionKey('c2c', 'U1'), q: 'q', i: 0 }), {}))).toBe(false);
+    expect(ask.handleButton(buttonDataOf(sent, 0, 0), undefined)).toBe(false);
     ch.tryAnswer('c2c', 'U1', '1');
     await p;
   });
 
   it('resolves with the full original label for truncated buttons', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch, ask, sent } = setup();
     const long = '这是一个非常非常长的选项标签超过十八个字符的限制了吧';
     const p = startAsk(ch, 'c2c', 'U1', [{ id: 'q', question: 't', options: [{ label: long }] }]);
     await sleep(20);
-    expect(ch.handleInteraction(makeEvent(JSON.stringify({ t: 'question', s: sessionKey('c2c', 'U1'), q: 'q', i: 0 }), { user: 'U1' }))).toBe(true);
+    expect(ask.handleButton(buttonDataOf(sent), 'U1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: [long] }] });
   });
 
   it('rejects malformed or stale clicks without consuming the question', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch, ask, sent } = setup();
     const p = startAsk(ch, 'c2c', 'U2', [q2()]);
     await sleep(20);
-    expect(ch.handleInteraction(makeEvent('not-json', { user: 'U2' }))).toBe(false);
-    expect(ch.handleInteraction(makeEvent(JSON.stringify({ t: 'question', s: sessionKey('c2c', 'U2'), q: 'q', i: 9 }), { user: 'U2' }))).toBe(false);
-    // 旧题按钮：q 不等于当前题 id，忽略
-    expect(ch.handleInteraction(makeEvent(JSON.stringify({ t: 'question', s: sessionKey('c2c', 'U2'), q: 'other', i: 0 }), { user: 'U2' }))).toBe(false);
-    expect(ch.handleInteraction(makeEvent(JSON.stringify({ t: 'question', s: sessionKey('c2c', 'U2'), q: 'q', i: 0 }), { user: 'nobody' }))).toBe(false);
-    expect(ch.handleInteraction(makeEvent(undefined, { user: 'U2' }))).toBe(false);
+    expect(ask.handleButton('not-json', 'U2')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ t: 'question', i: 9 }), 'U2')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ t: 'question', i: 0 }), 'nobody')).toBe(false);
+    expect(ask.handleButton(buttonDataOf(sent), 'forwarded')).toBe(false);
     ch.tryAnswer('c2c', 'U2', '1');
     await p;
   });
 
   it('ignores a stale click from a previous question after advancing', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch, ask, sent } = setup();
     const q1: UserQuestion = { id: 'a', question: '问题1', options: [{ label: 'A1' }, { label: 'B1' }] };
     const q2b: UserQuestion = { id: 'b', question: '问题2', options: [{ label: 'A2' }, { label: 'B2' }] };
     const p = startAsk(ch, 'c2c', 'U1', [q1, q2b]);
     await sleep(20);
-    // 答第一题（按钮点击），推进到第二题
-    expect(ch.handleInteraction(makeEvent(JSON.stringify({ t: 'question', s: sessionKey('c2c', 'U1'), q: 'a', i: 0 }), { user: 'U1' }))).toBe(true);
+    const stale = buttonDataOf(sent, 0, 1);
+    expect(ask.handleButton(buttonDataOf(sent, 0, 0), 'U1')).toBe(true);
     await sleep(20);
-    expect(sent).toHaveLength(2); // 第二题已发出
-    // 旧题（q=a）按钮在新题发出后被点击 → 忽略，不消费当前题
-    expect(ch.handleInteraction(makeEvent(JSON.stringify({ t: 'question', s: sessionKey('c2c', 'U1'), q: 'a', i: 1 }), { user: 'U1' }))).toBe(false);
-    // 当前题（q=b）仍可正常作答
-    expect(ch.handleInteraction(makeEvent(JSON.stringify({ t: 'question', s: sessionKey('c2c', 'U1'), q: 'b', i: 1 }), { user: 'U1' }))).toBe(true);
+    expect(sent).toHaveLength(2);
+    expect(ask.handleButton(stale, 'U1')).toBe(false);
+    expect(ask.handleButton(buttonDataOf(sent, 1, 1), 'U1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'a', selected: ['A1'] }, { id: 'b', selected: ['B2'] }] });
   });
 });
@@ -427,8 +398,7 @@ describe('QuestionChannel: 多会话 routing', () => {
   }
 
   it('answer(sessionId, text) 不依赖 current', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch } = setup();
     const p = ch.askViaQQ(recordFor('sess-a', 'U1'), { questions: [q2()] });
     await sleep(20);
 
@@ -437,53 +407,31 @@ describe('QuestionChannel: 多会话 routing', () => {
   });
 
   it('beginAnswerMode：下一条普通文本作为该会话答案，整组结束后退出', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch } = setup();
     const p = ch.askViaQQ(recordFor('sess-a', 'U1'), { questions: [q2()] });
     await sleep(20);
 
     ch.beginAnswerMode('U1', 'sess-a');
     expect(ch.tryAnswer('c2c', 'U1', '2')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['B'] }] });
-    // 组已结束：模式自动退出，下一条消息照常走普通流程
     expect(ch.tryAnswer('c2c', 'U1', '随便聊聊')).toBe(false);
   });
 
-  it('按钮 button_data 带 s；非当前会话点击按 s 找回 pending', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+  it('非当前会话点击按请求 id 找回 pending', async () => {
+    const { ch, ask, sent } = setup();
     const p = ch.askViaQQ(recordFor('sess-a', 'U1'), { questions: [q2()] });
     await sleep(20);
 
-    const kb = sent[0]?.opts?.keyboard as { content: { rows: Array<{ buttons: Array<{ action: { data: string } }> }> } };
-    const data = JSON.parse(kb.content.rows[1]!.buttons[0]!.action.data) as { s?: string; q: string; i: number };
-    expect(data).toMatchObject({ s: 'sess-a', q: 'q', i: 1 });
-
-    const event = {
-      id: 'i1',
-      type: 1,
-      version: 1,
-      user_openid: 'U1',
-      data: { type: 1, resolved: { button_data: JSON.stringify({ t: 'question', s: 'sess-a', q: 'q', i: 1 }) } },
-    } as InteractionEvent;
-    expect(ch.handleInteraction(event)).toBe(true);
+    expect(ask.handleButton(buttonDataOf(sent, 0, 1), 'U1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['B'] }] });
   });
 
-  it('点击者不是会话所属用户时忽略', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+  it('点击者不是 owner 时忽略', async () => {
+    const { ch, ask, sent } = setup();
     const p = ch.askViaQQ(recordFor('sess-a', 'U1'), { questions: [q2()] });
     await sleep(20);
 
-    const event = {
-      id: 'i1',
-      type: 1,
-      version: 1,
-      user_openid: 'U2',
-      data: { type: 1, resolved: { button_data: JSON.stringify({ t: 'question', s: 'sess-a', q: 'q', i: 0 }) } },
-    } as InteractionEvent;
-    expect(ch.handleInteraction(event)).toBe(false);
+    expect(ask.handleButton(buttonDataOf(sent), 'U2')).toBe(false);
     expect(ch.answer('sess-a', '1')).toBe(true);
     await p;
   });
@@ -491,8 +439,7 @@ describe('QuestionChannel: 多会话 routing', () => {
 
 describe('QuestionChannel.cancelPending', () => {
   it('rejects pending question when the session is evicted', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch } = setup();
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
     ch.cancelPending(sessionKey('c2c', 'U1'));
@@ -523,22 +470,25 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     return { ctx, handler: listener.handler, options: listener.options };
   }
 
-  it('registers a global, prepended waterfall listener', () => {
-    const ch = new QuestionChannel(createManager(), createSender([]), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
-    const { options } = installChannel(ch);
-    // 不带 global 会被 agent 作用域过滤；不带 prepend 会输给 Web 端 answerer
-    expect(options).toEqual({ global: true, prepend: true });
-  });
-
-  it('routes QQ sessions to QQ and delegates others', async () => {
-    const sent: SentMessage[] = [];
+  function routedSetup() {
     const record = makeRecord(sessionKey('c2c', 'u9'));
     (record as { sessionId?: string }).sessionId = 'sess-qq';
     const manager = createManager({
       findBySessionId: (id) => (id === 'sess-qq' ? record : undefined),
       getSessionRecord: () => record,
     });
-    const ch = new QuestionChannel(manager, createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    return { record, manager };
+  }
+
+  it('registers a global, prepended waterfall listener', () => {
+    const { ch } = setup();
+    const { options } = installChannel(ch);
+    expect(options).toEqual({ global: true, prepend: true });
+  });
+
+  it('routes QQ sessions to QQ and delegates others', async () => {
+    const { manager } = routedSetup();
+    const { ch, sent } = setup({ manager });
     const { handler } = installChannel(ch);
 
     const next = vi.fn(async () => ({ answers: [] }));
@@ -550,27 +500,13 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     expect(sent).toHaveLength(1);
     expect(ch.tryAnswer('c2c', 'u9', '1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
-    expect(next).toHaveBeenCalledTimes(1); // QQ 路径不再委托
+    expect(next).toHaveBeenCalledTimes(1);
   });
 
   it('投递进了队列也留在待答队列，可正常作答，不退回宿主', async () => {
     const sent: SentMessage[] = [];
-    const record = makeRecord(sessionKey('c2c', 'u9'));
-    (record as { sessionId?: string }).sessionId = 'sess-qq';
-    const manager = createManager({
-      findBySessionId: (id) => (id === 'sess-qq' ? record : undefined),
-      getSessionRecord: () => record,
-    });
-    const logger = createLogger();
-    const ch = new QuestionChannel(
-      manager,
-      {
-        sendText: vi.fn(async () => ({ state: 'queued' as const })),
-        sendCard: vi.fn(async () => ({ state: 'queued' as const })),
-      },
-      { askTimeoutMs: 60_000, access: { owner: 'U1' } },
-      logger,
-    );
+    const { manager } = routedSetup();
+    const { ch, logger } = setup({ manager, sender: createSender(sent, { queued: true }) });
     const { handler } = installChannel(ch);
 
     const next = vi.fn(async () => ({ answers: [{ id: 'q', selected: ['web'] }] }));
@@ -586,14 +522,8 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
   });
 
   it('handoffPending 把挂起的提问交还宿主，不判成中止', async () => {
-    const sent: SentMessage[] = [];
-    const record = makeRecord(sessionKey('c2c', 'u9'));
-    (record as { sessionId?: string }).sessionId = 'sess-qq';
-    const manager = createManager({
-      findBySessionId: (id) => (id === 'sess-qq' ? record : undefined),
-      getSessionRecord: () => record,
-    });
-    const ch = new QuestionChannel(manager, createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { manager } = routedSetup();
+    const { ch, sent } = setup({ manager });
     const { handler } = installChannel(ch);
 
     const next = vi.fn(async () => ({ answers: [{ id: 'q', selected: ['web'] }] }));
@@ -610,30 +540,20 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
   it('下一题投递失败也不结束整组：补发后继续在 QQ 作答', async () => {
     const sent: SentMessage[] = [];
     let down = false;
-    const record = makeRecord(sessionKey('c2c', 'u9'));
-    (record as { sessionId?: string }).sessionId = 'sess-qq';
-    const manager = createManager({
-      findBySessionId: (id) => (id === 'sess-qq' ? record : undefined),
-      getSessionRecord: () => record,
-    });
+    const { manager } = routedSetup();
     const logger = createLogger();
-    const ch = new QuestionChannel(
+    const { ch } = setup({
       manager,
-      {
-        sendText: vi.fn(async () => ({ state: 'delivered' as const })),
-        sendCard: vi.fn(async (
-          text: string,
-          keyboard: Parameters<ChannelSender['sendCard']>[1],
-          options?: { session?: string },
-        ) => {
-          if (down) return { state: 'queued' as const };
-          sent.push({ text, opts: { keyboard }, session: options?.session });
-          return { state: 'delivered' as const };
+      logger,
+      sender: {
+        send: vi.fn(async (origin: Origin | undefined, content: Content) => {
+          if (content.kind !== 'card') return { accepted: true as const, sent: true as const };
+          if (down) return { accepted: true as const, sent: false as const };
+          sent.push({ text: content.markdown, opts: { keyboard: content.keyboard }, session: origin?.key });
+          return { accepted: true as const, sent: true as const };
         }),
       },
-      { askTimeoutMs: 60_000, access: { owner: 'U1' } },
-      logger,
-    );
+    });
     const { handler } = installChannel(ch);
 
     const next = vi.fn(async () => ({ answers: [
@@ -647,7 +567,6 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
 
     await sleep(10);
     down = true;
-    // 首题在 QQ 答完，第二题投递失败 → 整组继续等，不退回宿主
     expect(ch.tryAnswer('c2c', 'u9', '1')).toBe(true);
     await sleep(10);
     expect(sent).toHaveLength(1);
@@ -663,8 +582,7 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
   });
 
   it('uninstall 只清理 pending，不再改写服务方法', async () => {
-    const sent: SentMessage[] = [];
-    const ch = new QuestionChannel(createManager(), createSender(sent), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
+    const { ch } = setup();
     installChannel(ch);
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(10);
@@ -677,12 +595,11 @@ describe('来源行', () => {
   it('提问与超时提示都带上会话 id，署名统一交给发送端口', async () => {
     const sent: SentMessage[] = [];
     const record = makeRecord('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
-    const ch = new QuestionChannel(
-      createManager({ findBySessionId: () => record }),
-      createSender(sent),
-      { askTimeoutMs: 30, access: { owner: 'U1' } },
-      createLogger(),
-    );
+    const { ch } = setup({
+      manager: createManager({ findBySessionId: () => record }),
+      sender: createSender(sent),
+      askTimeoutMs: 30,
+    });
 
     const p = ch.askViaQQ(record, { questions: [q2()] });
     await expect(p).rejects.toThrow('timed out');

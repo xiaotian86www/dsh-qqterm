@@ -52,7 +52,7 @@ export async function handleInbound(
   ctx: MiddlewareContext,
   manager: SessionManager,
   logger: Logger,
-  /** 发提示文本用的函数（bootstrap 注入发送端口（Outbound.sendText）：分片 + 网络类重试） */
+  /** 发提示文本用的函数（bootstrap 注入 Send 的无归属路径：分片 + 排队 + 重试） */
   sendText: SendText,
 ): Promise<void> {
   const msg = ctx.message as unknown as ProcessedMessage;

@@ -1,8 +1,9 @@
-// 通道层：唯一直接调用 QQ bot、也是唯一知道通道怎么了的地方；分类与措辞是纯函数，不切分、不改写、不重试、不判成败。
+// ChatPort：唯一直接调用 QQ bot 的地方；目标在创建时绑定，调用点只交一帧。
+// 平台层只发帧、只翻译异常，不切分、不改写、不重试、不判成败；身份校验也收在这里。
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { ReplyTarget } from '../types.ts';
+import { errorMessage, isOwner } from '../shared/utils.ts';
 import type { Frame } from './content.ts';
-import { errorMessage } from '../shared/utils.ts';
 
 export interface QQBotSender {
   sendMarkdown(target: ReplyTarget, content: string, opts?: { keyboard?: InlineKeyboard }): Promise<unknown>;
@@ -44,25 +45,32 @@ export function imageNotice(reason: string): string | undefined {
   return IMAGE_NOTICES[reason];
 }
 
-export interface Channel {
+/** 帧里没有目标：发给谁由适配器在创建时绑定。 */
+export interface ChatPort {
   readonly capacity: number;
-  send(target: ReplyTarget, frame: Frame): Promise<void>;
+  send(frame: Frame): Promise<void>;
+  /** 点击者校验：只有绑定用户能驱动交互 */
+  isOwner(clicker: string | undefined): boolean;
 }
 
-export interface ChannelOptions {
+export interface ChatPortOptions {
+  /** 唯一绑定用户；群消息在接入层拦掉，这里只发 C2C */
+  owner: string;
   limit?: number;
 }
 
-export function createChannel(bot: QQBotSender, options: ChannelOptions = {}): Channel {
+export function createChatPort(bot: QQBotSender, options: ChatPortOptions): ChatPort {
+  const target: ReplyTarget = { scope: 'c2c', targetId: options.owner };
   return {
     capacity: options.limit ?? TEXT_CHUNK_LIMIT,
-    async send(target, frame) {
+    async send(frame) {
       if (frame.keyboard === undefined) {
         await bot.sendMarkdown(target, frame.markdown);
         return;
       }
       await bot.sendMarkdown(target, frame.markdown, { keyboard: frame.keyboard });
     },
+    isOwner: (clicker) => isOwner(options.owner, clicker),
   };
 }
 
