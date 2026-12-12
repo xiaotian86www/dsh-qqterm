@@ -185,8 +185,9 @@ class OutboundRouter {
     const sender = this.images;
     if (sender === undefined) return;
     for (const ref of refs) {
-      this.trackImageSend(record, this.sender.sendMedia(
+      this.trackImageSend(record, this.sender.sendTask(
         record.sessionId,
+        'image',
         () => sender.send(ref),
         (fault) => this.announceImageDrop(record, fault),
       ));
@@ -197,8 +198,9 @@ class OutboundRouter {
     const sender = this.images;
     if (sender === undefined) return;
     for (const path of paths) {
-      this.trackImageSend(record, this.sender.sendMedia(
+      this.trackImageSend(record, this.sender.sendTask(
         record.sessionId,
+        'image',
         () => sender.sendPath(path),
         (fault) => this.announceImageDrop(record, fault),
       ));

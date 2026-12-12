@@ -10,6 +10,7 @@ import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
 import type { OutboundHandlers } from '../transport/outbound.ts';
+import type { Outbound } from '../transport/send.ts';
 import type { GitRunner } from '../shell/git.ts';
 
 export interface CommandDeps {
@@ -24,6 +25,8 @@ export interface CommandDeps {
   installer?: PluginInstaller;
   /** 出站重发入口（\/pull 用）：网关注入真实出站链，单测可缺省 */
   replay?: Pick<OutboundHandlers, 'replayDelivery'>;
+  /** 平台动作入口（\/get 的文件）：与正文共用同一条队列，单测可缺省 */
+  sendTask?: Outbound['sendTask'];
   /** 只读 git 执行器：/diff 用；缺省走真实 git，单测注入假实现 */
   git?: GitRunner;
 }

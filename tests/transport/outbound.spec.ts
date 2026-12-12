@@ -315,7 +315,7 @@ describe('OutboundRouter: deliverables/presented', () => {
 
     expect(deliver).toHaveBeenCalledTimes(1);
     expect(deliver).toHaveBeenCalledWith(record, [{ path: '/tmp/report.xlsx' }]);
-    // 顺序由会话队列保证（每个文件一项 sendMedia）；这里只确认正文与投递都发生了
+    // 顺序由会话队列保证（每个文件一项 sendTask）；这里只确认正文与投递都发生了
     expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
   });
 
@@ -368,7 +368,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
     await Promise.resolve();
     await Promise.resolve();
-    // 投递器只管把每个文件交给 sendMedia；正文在途时文件任务在会话队列里排队
+    // 投递器只管把每个文件交给 sendTask；正文在途时文件任务在会话队列里排队
     expect(deliver).toHaveBeenCalledTimes(1);
 
     resolveText?.();

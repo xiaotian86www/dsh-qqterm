@@ -11,6 +11,7 @@ import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
 import { getCommand } from '../../src/commands/get.ts';
+import type { CommandDeps } from '../../src/commands/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -44,14 +45,28 @@ function makeCtx(raw: string): SlashCommandHandlerContext {
   } as unknown as SlashCommandHandlerContext;
 }
 
+/** 队列替身：执行任务，失败按内容类失败返回；真实分类与重试在 send.spec 覆盖 */
+function makeSendTask(): NonNullable<CommandDeps['sendTask']> {
+  return vi.fn(async (_sessionId, _label, task) => {
+    try {
+      await task();
+      return { state: 'delivered' as const };
+    } catch {
+      return { state: 'undelivered' as const, reason: 'blocked' as const };
+    }
+  });
+}
+
 async function run(
   bot: ReturnType<typeof makeBot>,
   raw: string,
+  sendTask: NonNullable<CommandDeps['sendTask']> = makeSendTask(),
 ): Promise<string | { kind: 'noop' }> {
   const command = getCommand({
     config: makeConfig(),
     bot: bot as never,
     logger,
+    sendTask,
   });
   return (await command.handler(makeCtx(raw))) as string | { kind: 'noop' };
 }
@@ -119,6 +134,26 @@ describe('/get', () => {
     const text = await run(bot, 'notes.md');
     expect(text.startsWith('❌ 发送失败')).toBe(true);
     expect(text).toContain('upload denied');
+  });
+
+  it('队列直接判失败时给中文原因', async () => {
+    const bot = makeBot();
+    const sendTask: NonNullable<CommandDeps['sendTask']> = vi.fn(async () => (
+      { state: 'undelivered' as const, reason: 'oversize' as const }
+    ));
+    const text = await run(bot, 'notes.md', sendTask);
+    expect(text).toBe('❌ 发送失败: notes.md\n超过平台上限');
+    expect(bot.sendFile).not.toHaveBeenCalled();
+  });
+
+  it('排队等待时如实说还没发出，不自己补发', async () => {
+    const bot = makeBot();
+    const sendTask: NonNullable<CommandDeps['sendTask']> = vi.fn(async () => (
+      { state: 'queued' as const }
+    ));
+    const text = await run(bot, 'notes.md', sendTask);
+    expect(text).toContain('还没发出');
+    expect(bot.sendFile).not.toHaveBeenCalled();
   });
 
   it('文件名带空格也能发', async () => {

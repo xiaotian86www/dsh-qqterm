@@ -50,10 +50,12 @@ export interface MiddlewareSetupOptions {
   sendText: UnknownCommandSend;
   /** 出站重发入口（/pull 用，bootstrap 注入出站链） */
   replay?: CommandDeps['replay'];
+  /** 平台动作入口（/get 的文件，bootstrap 注入出站链） */
+  sendTask?: CommandDeps['sendTask'];
 }
 
 export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[] {
-  const { bot, config, manager, logger, replyStore, reloader, installer, sendText, replay } = options;
+  const { bot, config, manager, logger, replyStore, reloader, installer, sendText, replay, sendTask } = options;
   // 1. 错误兜底（最外层洋葱皮）
   bot.use(errorHandler());
 
@@ -107,7 +109,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[
   // 6. 斜杠命令（在 concurrencyGuard 之前，命令匹配后不排队直接响应）
   // 命令 handler 执行前把换行占位符还原（见 middleware/multiline-command.ts）
   const commandList = restoreMultilineCommands(
-    buildCommandList({ manager, config, logger, bot, reloader, installer, replay }),
+    buildCommandList({ manager, config, logger, bot, reloader, installer, replay, sendTask }),
   );
   const commandNames = collectCommandNames(commandList);
   // 守卫白名单现取可见命令：命令表是注册期快照，能力晚到/卸载都要立刻反映。

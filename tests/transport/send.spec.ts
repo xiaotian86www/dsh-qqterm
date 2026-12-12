@@ -356,12 +356,12 @@ describe('sendCard：交互', () => {
   });
 });
 
-describe('sendMedia：与正文同一套失败策略', () => {
+describe('sendTask：与正文同一套失败策略（媒体 / ack / 面板共用）', () => {
   it('成功送达一次', async () => {
     const { sender } = makeOutbound();
     const task = vi.fn(async () => {});
 
-    const fate = await sender.sendMedia('sess-1', task);
+    const fate = await sender.sendTask('sess-1', 'image', task);
 
     expect(fate).toEqual({ state: 'delivered' });
     expect(task).toHaveBeenCalledTimes(1);
@@ -373,7 +373,7 @@ describe('sendMedia：与正文同一套失败策略', () => {
       .mockRejectedValueOnce(netError('ECONNRESET'))
       .mockResolvedValueOnce(undefined);
 
-    const fate = await sender.sendMedia('sess-1', task);
+    const fate = await sender.sendTask('sess-1', 'image', task);
 
     expect(fate).toEqual({ state: 'delivered' });
     expect(task).toHaveBeenCalledTimes(2);
@@ -383,7 +383,7 @@ describe('sendMedia：与正文同一套失败策略', () => {
     const { sender, calls } = makeOutbound();
     const task = vi.fn(async () => { throw apiError(40034006); });
 
-    const fate = await sender.sendMedia('sess-1', task);
+    const fate = await sender.sendTask('sess-1', 'image', task);
 
     expect(fate).toEqual({ state: 'undelivered', reason: 'blocked' });
     expect(task).toHaveBeenCalledTimes(1);
@@ -398,7 +398,7 @@ describe('sendMedia：与正文同一套失败策略', () => {
       .mockRejectedValueOnce(netError('ECONNRESET'))
       .mockResolvedValueOnce(undefined);
 
-    const fate = await sender.sendMedia('sess-1', task);
+    const fate = await sender.sendTask('sess-1', 'image', task);
 
     expect(fate).toEqual({ state: 'queued' });
     expect(outbox.pendingCount('sess-1')).toBe(1);
@@ -417,7 +417,7 @@ describe('sendMedia：与正文同一套失败策略', () => {
       .mockRejectedValueOnce(apiError(40034006));
     const onDrop = vi.fn();
 
-    const fate = await sender.sendMedia('sess-1', task, onDrop);
+    const fate = await sender.sendTask('sess-1', 'image', task, onDrop);
     expect(fate).toEqual({ state: 'queued' });
 
     await sender.flush();

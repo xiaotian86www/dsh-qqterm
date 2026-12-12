@@ -27,10 +27,11 @@ export type DeliveryRequest =
     readonly ttlMs?: number;
   }
   | {
-    readonly kind: 'media';
+    readonly kind: 'task';
     readonly target: ReplyTarget;
+    readonly label: string;
     readonly task: () => Promise<unknown>;
-    readonly sessionId: string;
+    readonly sessionId?: string;
     readonly onDiscard?: DiscardNotice;
   };
 
@@ -57,8 +58,9 @@ function longestLink(text: string): number {
 }
 
 function labelOf(request: DeliveryRequest): string {
-  if (request.sessionId === undefined) return request.kind;
-  return `${request.kind} ${request.sessionId.slice(0, 8)}`;
+  const name = request.kind === 'task' ? request.label : request.kind;
+  if (request.sessionId === undefined) return name;
+  return `${name} ${request.sessionId.slice(0, 8)}`;
 }
 
 export function createDelivery(options: DeliveryOptions): Delivery {
@@ -174,18 +176,23 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     return outcomeFate(outcome);
   };
 
-  const sendMedia = async (request: DeliveryRequest & { kind: 'media' }): Promise<Fate> => {
+  const sendTask = async (request: DeliveryRequest & { kind: 'task' }): Promise<Fate> => {
     const label = labelOf(request);
-    const outcome = await outbox.deliver(request.sessionId, label, () => retryOnce(request.task, label), {
-      ...(request.onDiscard === undefined ? {} : { onDiscard: request.onDiscard }),
-    });
+    const outcome = await outbox.deliver(
+      request.sessionId ?? UNSCOPED_KEY,
+      label,
+      () => retryOnce(request.task, label),
+      {
+        ...(request.onDiscard === undefined ? {} : { onDiscard: request.onDiscard }),
+      },
+    );
     return outcomeFate(outcome);
   };
 
   return {
     deliver: async (request) => {
       if (request.kind === 'card') return sendCard(request);
-      if (request.kind === 'media') return sendMedia(request);
+      if (request.kind === 'task') return sendTask(request);
       return sendText(request);
     },
   };

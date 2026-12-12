@@ -34,8 +34,8 @@ import { startMediaCleanup } from '../media/media-cleaner.ts';
 import { createMediaSender, type MediaSenderLike } from '../media/send-media.ts';
 import { OutboundImages, type AttachmentReaderLike, type ImageSenderLike } from '../transport/outbound-images.ts';
 import { DeliverablesDeliverer } from '../transport/deliverables.ts';
-import { formatPanelSummary, syncCommandPanels, type PanelSyncResult } from '../features/command-panel.ts';
-import { syncCommandMenu, type MenuSyncResult } from '../features/command-menu.ts';
+import { formatPanelSummary, syncCommandPanels } from '../features/command-panel.ts';
+import { syncCommandMenu } from '../features/command-menu.ts';
 import { createReloader } from '../reload/index.ts';
 import { createPluginInstaller } from '../plugins/index.ts';
 import { startUpdateCheck } from '../plugins/updater.ts';
@@ -189,6 +189,7 @@ export async function bootstrapGateway(
     installer,
     replay: outbound,
     sendText,
+    sendTask: sender.sendTask,
   });
   options.onCommandsReady?.(commands);
 
@@ -238,7 +239,8 @@ export async function bootstrapGateway(
     replyStore.recordEvent('c2c', event.user_openid, event.id);
 
     const matched = dispatchInteraction(event, manager);
-    await bot.acknowledgeInteraction(event.id, matched ? 0 : 3).catch(() => {});
+    // ack 也是平台动作：与正文同一条队列（无会话队列），不绕过出站
+    void sender.sendTask(undefined, 'ack', () => bot.acknowledgeInteraction(event.id, matched ? 0 : 3));
   });
 
   bot.on('error', (err: unknown) => {
@@ -297,27 +299,21 @@ export async function bootstrapGateway(
     // 指令面板：连上后把当前命令推到私聊全局面板。
     // 每次连接（含续传）都同步一次，面板被外部删掉也能自愈；总开关关闭或没选命令时
     // 删除归属面板，避免旧内容残留。失败只记 warn（OpenAPI 未开通时这里会拿到 4xx）。
-    void syncCommandPanels(bot.api, commands, {
-      enabled: config.panel.enabled,
-      shown: config.panel.commands,
-      logger,
-    })
-      .then((results: PanelSyncResult[]) => {
-        logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
-      })
-      .catch((err: unknown) => {
-        logger.warn(`指令面板同步失败: ${errorMessage(err)}`);
+    void sender.sendTask(undefined, 'panel', async () => {
+      const results = await syncCommandPanels(bot.api, commands, {
+        enabled: config.panel.enabled,
+        shown: config.panel.commands,
+        logger,
       });
+      logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
+    });
 
     // 自定义菜单：单聊窗口底部的固定入口（四个按钮 + 权限 / 思考两个子菜单）
     if (config.menu.autoSync) {
-      void syncCommandMenu(bot.api, logger)
-        .then((result: MenuSyncResult) => {
-          logger.info(`自定义菜单已同步: ${result.count} 项`);
-        })
-        .catch((err: unknown) => {
-          logger.warn(`自定义菜单同步失败: ${errorMessage(err)}`);
-        });
+      void sender.sendTask(undefined, 'menu', async () => {
+        const result = await syncCommandMenu(bot.api, logger);
+        logger.info(`自定义菜单已同步: ${result.count} 项`);
+      });
     }
   });
 

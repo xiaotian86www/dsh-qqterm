@@ -33,7 +33,13 @@ export interface Outbound {
     fallback?: string,
   ): Promise<Fate>;
   flush(): Promise<void>;
-  sendMedia(sessionId: string, task: () => Promise<unknown>, onDiscard?: DiscardNotice): Promise<Fate>;
+  /** 平台动作（媒体、ack、面板…）也走同一条队列：label 只进日志，sessionId 决定排哪条队。 */
+  sendTask(
+    sessionId: string | undefined,
+    label: string,
+    task: () => Promise<unknown>,
+    onDiscard?: DiscardNotice,
+  ): Promise<Fate>;
   drop(): void;
 }
 
@@ -85,11 +91,12 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
       ...(fallback === undefined ? {} : { fallback: present(fallback, session, false) }),
       ...(ttlMs >= 0 ? { ttlMs } : {}),
     }),
-    sendMedia: (sessionId, task, onDiscard) => delivery.deliver({
+    sendTask: (sessionId, label, task, onDiscard) => delivery.deliver({
       target,
-      kind: 'media',
-      sessionId,
+      kind: 'task',
+      label,
       task,
+      ...(sessionId === undefined ? {} : { sessionId }),
       ...(onDiscard === undefined ? {} : { onDiscard }),
     }),
     flush: async () => {

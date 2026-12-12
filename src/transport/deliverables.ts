@@ -8,7 +8,7 @@ import { ChannelError } from './channel.ts';
 import type { PresentedFileRef } from './events.ts';
 import { NO_TTL, type Outbound } from './send.ts';
 
-export type DeliverablesSender = Pick<Outbound, 'sendText' | 'sendMedia'>;
+export type DeliverablesSender = Pick<Outbound, 'sendText' | 'sendTask'>;
 
 export interface DeliverablesDelivererLike {
   deliver(record: SessionRecord, files: PresentedFileRef[]): Promise<void>;
@@ -46,8 +46,9 @@ export class DeliverablesDeliverer implements DeliverablesDelivererLike {
         missed.push(`${display}（超出单轮投递上限，未发送）`);
         continue;
       }
-      const fate = await this.sender.sendMedia(
+      const fate = await this.sender.sendTask(
         record.sessionId,
+        `file ${display}`,
         async () => {
           const result = await this.media.send(file.path);
           if (result.outcome === 'missing') {
