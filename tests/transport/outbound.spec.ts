@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createOutboundHandler, sessionViewOf } from '../../src/transport/outbound.ts';
 import { sessionTitleOf } from '../../src/transport/session-source.ts';
-import type { QQBotSender } from '../../src/transport/send.ts';
+import type { QQBotSender } from '../../src/transport/chat-port.ts';
+import { createChatPort } from '../../src/transport/chat-port.ts';
 import { createOutbound } from '../../src/transport/send.ts';
 import { createSessionPresenter } from '../../src/transport/session-source.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
@@ -82,8 +83,7 @@ function setup(opts?: {
     ...(opts?.onChannelBroken === undefined ? {} : { onChannelBroken: opts.onChannelBroken }),
   });
   const sender = createOutbound({
-    bot,
-    peer: config.access.owner,
+    chat: createChatPort(bot, { owner: config.access.owner }),
     logger,
     decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox,
@@ -353,8 +353,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     const logger = createLogger();
     const config = createConfig();
     const sender = createOutbound({
-      bot,
-      peer: config.access.owner,
+      chat: createChatPort(bot, { owner: config.access.owner }),
       logger,
       decorate: createSessionPresenter(sessionViewOf(manager)),
       outbox: new Outbox({ logger }),

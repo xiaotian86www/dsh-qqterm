@@ -1,18 +1,18 @@
 /**
- * 通道层：只转发、只分类、只提供措辞，不切分、不改写、不重试。
+ * ChatPort：唯一直接调用 QQ bot 的地方。
  *
- * 容量、异常翻译、内容类失败的文案都是通道事实，上层不该各写一遍；分类与措辞是
- * 纯函数，不挂在连接对象上。
+ * 目标在创建时绑定，调用点只交一帧；身份校验也收在这里。分类与措辞是纯函数，
+ * 不挂在连接对象上。
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
   ChannelError,
   classifyDeliveryError,
-  createChannel,
+  createChatPort,
   noticeFor,
   TEXT_CHUNK_LIMIT,
   type QQBotSender,
-} from '../../src/transport/channel.ts';
+} from '../../src/transport/chat-port.ts';
 import type { ReplyTarget } from '../../src/types.ts';
 
 const TARGET: ReplyTarget = { scope: 'c2c', targetId: 'u1' };
@@ -25,13 +25,13 @@ function apiError(bizCode: number): Error {
   return Object.assign(new Error('biz ' + bizCode), { bizCode });
 }
 
-describe('通道接口', () => {
-  it('不带键盘：只转发，不改写内容', async () => {
+describe('ChatPort 接口', () => {
+  it('不带键盘：只转发，目标在创建时绑定', async () => {
     const sendMarkdown = vi.fn(async () => ({}));
-    const channel = createChannel(fakeBot(sendMarkdown));
+    const chat = createChatPort(fakeBot(sendMarkdown), { owner: 'u1' });
     const tag = '<qqbot-cmd-input text="/stop" show="停止"/>';
 
-    await channel.send(TARGET, { markdown: tag });
+    await chat.send({ markdown: tag });
 
     expect(sendMarkdown).toHaveBeenCalledTimes(1);
     expect(sendMarkdown).toHaveBeenCalledWith(TARGET, tag);
@@ -39,28 +39,36 @@ describe('通道接口', () => {
 
   it('带键盘：键盘原样交给 bot', async () => {
     const sendMarkdown = vi.fn(async () => ({}));
-    const channel = createChannel(fakeBot(sendMarkdown));
+    const chat = createChatPort(fakeBot(sendMarkdown), { owner: 'u1' });
     const keyboard = { content: { rows: [] } } as never;
 
-    await channel.send(TARGET, { markdown: '卡片', keyboard });
+    await chat.send({ markdown: '卡片', keyboard });
 
     expect(sendMarkdown).toHaveBeenCalledWith(TARGET, '卡片', { keyboard });
   });
 
   it('容量默认是通道上限，可注入更小的值', () => {
-    expect(createChannel(fakeBot(async () => ({}))).capacity).toBe(TEXT_CHUNK_LIMIT);
-    expect(createChannel(fakeBot(async () => ({})), { limit: 20 }).capacity).toBe(20);
+    expect(createChatPort(fakeBot(async () => ({})), { owner: 'u1' }).capacity).toBe(TEXT_CHUNK_LIMIT);
+    expect(createChatPort(fakeBot(async () => ({})), { owner: 'u1', limit: 20 }).capacity).toBe(20);
   });
 
   it('失败原样抛出：不吞、不重试', async () => {
     let calls = 0;
-    const channel = createChannel(fakeBot(async () => {
+    const chat = createChatPort(fakeBot(async () => {
       calls += 1;
       throw new Error('boom');
-    }));
+    }), { owner: 'u1' });
 
-    await expect(channel.send(TARGET, { markdown: 'x' })).rejects.toThrow('boom');
+    await expect(chat.send({ markdown: 'x' })).rejects.toThrow('boom');
     expect(calls).toBe(1);
+  });
+
+  it('只认绑定用户：空 owner 谁都不认', () => {
+    const chat = createChatPort(fakeBot(async () => ({})), { owner: 'u1' });
+    expect(chat.isOwner('u1')).toBe(true);
+    expect(chat.isOwner('u2')).toBe(false);
+    expect(chat.isOwner(undefined)).toBe(false);
+    expect(createChatPort(fakeBot(async () => ({})), { owner: '' }).isOwner('u1')).toBe(false);
   });
 });
 

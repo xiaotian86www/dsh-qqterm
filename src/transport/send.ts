@@ -1,12 +1,12 @@
 // 发送端口：出站唯一对外的门；发给谁在装配处绑定，调用点看不到。
 // 内容只回答「说什么」，队列键只回答「算到哪条会话」；署名在调用之前由功能层成形（装配时注入 decorate）。
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
-import type { Logger, ReplyTarget } from '../types.ts';
-import { createChannel, type QQBotSender } from './channel.ts';
+import type { Logger } from '../types.ts';
+import type { ChatPort } from './chat-port.ts';
 import { createDelivery, type SendResult } from './delivery.ts';
 import type { Outbox } from './outbox.ts';
 
-export type { QQBotSender } from './channel.ts';
+export type { QQBotSender } from './chat-port.ts';
 export type { SendResult, DropReason } from './delivery.ts';
 
 export interface SessionView {
@@ -64,9 +64,7 @@ export interface Outbound extends Send {
 }
 
 export interface CreateOutboundOptions {
-  bot: QQBotSender;
-  peer: string;
-  limit?: number;
+  chat: ChatPort;
   logger?: Logger;
   outbox: Outbox;
   /** 非当前会话的来源行与尾部动作：由功能层提供，投递层只调用，不判会话状态。 */
@@ -74,21 +72,18 @@ export interface CreateOutboundOptions {
 }
 
 export function createOutbound(options: CreateOutboundOptions): Outbound {
-  const { bot, peer, logger, outbox, decorate } = options;
-  const channel = createChannel(bot, options.limit === undefined ? {} : { limit: options.limit });
+  const { chat, logger, outbox, decorate } = options;
   const delivery = createDelivery({
-    channel,
+    chat,
     outbox,
     ...(logger === undefined ? {} : { logger }),
   });
-  const target: ReplyTarget = { scope: 'c2c', targetId: peer };
 
   return {
     send: async (origin, content, sendOptions) => {
       const shown = origin !== undefined && decorate !== undefined ? decorate(origin, content) : content;
       const ttlMs = sendOptions?.ttlMs;
       return delivery.deliver({
-        target,
         content: shown,
         ...(origin === undefined ? {} : { origin }),
         ...(ttlMs === undefined || ttlMs < 0 ? {} : { ttlMs }),

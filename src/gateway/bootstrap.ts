@@ -23,7 +23,8 @@ import { ApprovalChannel, type ApprovalChannelContext } from '../features/approv
 import { RetryChannel } from '../features/retry-channel.ts';
 import { SessionConfirmChannel } from '../features/session-confirm.ts';
 import { createAsk } from '../transport/ask.ts';
-import { buildUserAgent, isOwner, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
+import { createChatPort, type QQBotSender } from '../transport/chat-port.ts';
+import { buildUserAgent, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { SlashCommand } from '../commands/types.ts';
@@ -109,10 +110,9 @@ export async function bootstrapGateway(
       manager.releaseAll(`auth: ${reason}`);
     },
   });
+  const chat = createChatPort(bot as unknown as QQBotSender, { owner: config.access.owner });
   const sender: Outbound = createOutbound({
-    bot,
-    // 整个插件只有一个聊天：投递目标在装配处绑定，调用点看不到它
-    peer: config.access.owner,
+    chat,
     logger,
     // 非当前会话的署名由功能层提供，投递层只调用
     decorate: createSessionPresenter(sessionViewOf(manager)),
@@ -123,7 +123,7 @@ export async function bootstrapGateway(
   const ask = createAsk({
     send: sender,
     logger,
-    isOwner: (clicker) => isOwner(config.access.owner, clicker),
+    isOwner: (clicker) => chat.isOwner(clicker),
   });
   // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：同一个 Send，
   // 不署名，进统一队列（无归属键）。
@@ -225,7 +225,7 @@ export async function bootstrapGateway(
   // ── 按钮点击回调（interaction）：统一分发到问答/审批通道 ──
   bot.on('interaction', async (_iCtx: unknown, event: InteractionEvent) => {
     // 按钮只认绑定用户：非 owner 的点击不登记凭证、不分发、不回 ack
-    if (!isOwner(config.access.owner, event.user_openid)) return;
+    if (!chat.isOwner(event.user_openid)) return;
     // 记录互动事件 id，作为后续被动回复候选（event_id，仅内存）
     replyStore.recordEvent('c2c', event.user_openid, event.id);
 

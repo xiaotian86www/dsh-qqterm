@@ -177,7 +177,7 @@ export type AskResponse =
 ## 5. 判定规则
 
 1. 所有出站都经 `Send`，包括媒体、ack、面板与菜单同步；无归属传 `undefined`。
-2. 功能层只 import `Send` / `Ask` 的类型与宿主端口，不 import `transport/` 内部（`outbox`、`chunker`、`channel`、`delivery`）。
+2. 功能层只 import `Send` / `Ask` 的类型与宿主端口，不 import `transport/` 内部（`outbox`、`chunker`、`chat-port`、`delivery`）。
 3. 投递层不 import `host/`、`session/`、`commands/`。
 4. `ChatPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。
 5. 告知（拦截、超长、丢弃）只由投递层发，功能层不重复播报。

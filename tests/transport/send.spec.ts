@@ -5,7 +5,8 @@
  * 分片、署名、降级、入队都是端口的职责，单测某一层看不出它们怎么合起来。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { createOutbound, originOf, type Outbound, type QQBotSender } from '../../src/transport/send.ts';
+import { createOutbound, originOf, type Outbound } from '../../src/transport/send.ts';
+import { createChatPort, type QQBotSender } from '../../src/transport/chat-port.ts';
 import { createSessionPresenter } from '../../src/transport/session-source.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
@@ -43,9 +44,7 @@ function makeOutbound(script: Array<Error | undefined> = [], current = true, lim
   const { bot, calls } = makeBot(script);
   const outbox = new Outbox({ logger });
   const sender = createOutbound({
-    bot,
-    peer: 'u1',
-    limit,
+    chat: createChatPort(bot, { owner: 'u1', limit }),
     logger,
     decorate: createSessionPresenter(view(current)),
     outbox,

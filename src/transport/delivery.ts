@@ -1,8 +1,8 @@
-// 投递层：切分、排队、重试、失败告知与终态都在这里；不解析平台码（分类在 channel），不知道会话语义。
+// 投递层：切分、排队、重试、失败告知与终态都在这里；不解析平台码（分类在 chat-port），不知道会话语义。
 // 内容类失败（超长/风控）不重试、不补发，说一次事实就到此为止；告知不重新入队，避免同一条链等自己。
-import type { Logger, ReplyTarget } from '../types.ts';
+import type { Logger } from '../types.ts';
 import { renderPrompt, renderText, type Frame } from './content.ts';
-import { classifyDeliveryError, noticeFor, type Channel, type ChannelFault } from './channel.ts';
+import { classifyDeliveryError, noticeFor, type ChannelFault, type ChatPort } from './chat-port.ts';
 import { UNSCOPED_KEY } from './outbox.ts';
 import type { DeliveryOutcome, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
@@ -17,14 +17,13 @@ export type SendResult =
   | { readonly accepted: false; readonly reason: DropReason };
 
 export interface DeliveryRequest {
-  readonly target: ReplyTarget;
   readonly content: Content;
   readonly origin?: Origin;
   readonly ttlMs?: number;
 }
 
 export interface DeliveryOptions {
-  readonly channel: Channel;
+  readonly chat: ChatPort;
   readonly logger?: Logger;
   readonly outbox: Outbox;
 }
@@ -67,7 +66,7 @@ function labelOf(request: DeliveryRequest): string {
 }
 
 export function createDelivery(options: DeliveryOptions): Delivery {
-  const { channel, logger, outbox } = options;
+  const { chat, logger, outbox } = options;
 
   const retryOnce = async (run: () => Promise<unknown>, label: string): Promise<void> => {
     try {
@@ -79,8 +78,8 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     }
   };
 
-  const sendFrame = (target: ReplyTarget, frame: Frame, label: string): Promise<void> =>
-    retryOnce(() => channel.send(target, frame), label);
+  const sendFrame = (frame: Frame, label: string): Promise<void> =>
+    retryOnce(() => chat.send(frame), label);
 
   const diagnose = (fault: ChannelFault, frames: readonly Frame[], index: number, label: string): void => {
     if (fault !== 'oversize') return;
@@ -89,29 +88,29 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     const rest = frames.slice(index).map((piece) => piece.markdown).join('\n');
     logger?.warn(
       `qqterm: ${label} still too long after splitting `
-      + `(piece ${frame.markdown.length} chars, capacity ${channel.capacity}, `
+      + `(piece ${frame.markdown.length} chars, capacity ${chat.capacity}, `
       + `remaining ${frames.length - index - 1} piece(s), `
       + `longest inline tag ${longestInlineTag(rest)}, `
       + `longest link ${longestLink(rest)})`,
     );
   };
 
-  const tell = async (target: ReplyTarget, notice: string): Promise<void> => {
+  const tell = async (notice: string): Promise<void> => {
     try {
-      await channel.send(target, { markdown: notice });
+      await chat.send({ markdown: notice });
     } catch (err) {
       logger?.warn(`qqterm: failure notice not delivered: ${errorMessage(err)}`);
     }
   };
 
-  const tellFault = async (target: ReplyTarget, fault: ChannelFault): Promise<void> => {
+  const tellFault = async (fault: ChannelFault): Promise<void> => {
     const notice = noticeFor(fault);
-    if (notice !== undefined) await tell(target, notice);
+    if (notice !== undefined) await tell(notice);
   };
 
-  const onQueuedDiscard = (target: ReplyTarget) => async (reason: DiscardReason): Promise<void> => {
+  const onQueuedDiscard = async (reason: DiscardReason): Promise<void> => {
     if (reason === 'expired' || reason === 'overflow') return;
-    await tellFault(target, reason);
+    await tellFault(reason);
   };
 
   const accepted = (outcome: DeliveryOutcome): SendResult =>
@@ -119,11 +118,11 @@ export function createDelivery(options: DeliveryOptions): Delivery {
       ? { accepted: true, sent: outcome === 'sent' }
       : { accepted: false, reason: outcome };
 
-  const framesRun = (target: ReplyTarget, frames: readonly Frame[], label: string) => {
+  const framesRun = (frames: readonly Frame[], label: string) => {
     let sent = 0;
     const run = async (): Promise<void> => {
       while (sent < frames.length) {
-        await sendFrame(target, frames[sent]!, label);
+        await sendFrame(frames[sent]!, label);
         sent += 1;
       }
     };
@@ -131,52 +130,52 @@ export function createDelivery(options: DeliveryOptions): Delivery {
   };
 
   const deliverText = async (request: DeliveryRequest & { content: { kind: 'text' } }): Promise<SendResult> => {
-    const { target, content } = request;
+    const { content } = request;
     const label = labelOf(request);
-    const frames = renderText(content.markdown, channel.capacity);
+    const frames = renderText(content.markdown, chat.capacity);
     if (frames.length === 0) return { accepted: true, sent: true };
 
-    const { run, failedAt } = framesRun(target, frames, label);
+    const { run, failedAt } = framesRun(frames, label);
     const outcome = await outbox.deliver(request.origin?.key ?? UNSCOPED_KEY, label, run, {
       ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
-      onDiscard: onQueuedDiscard(target),
+      onDiscard: onQueuedDiscard,
     });
     if (outcome === 'sent' || outcome === 'queued') return accepted(outcome);
 
     if (outcome === 'oversize' || outcome === 'blocked') {
       diagnose(outcome, frames, failedAt(), label);
-      await tellFault(target, outcome);
+      await tellFault(outcome);
     }
     return accepted(outcome);
   };
 
   const deliverCard = async (request: DeliveryRequest & { content: { kind: 'card' } }): Promise<SendResult> => {
-    const { target, content } = request;
+    const { content } = request;
     const label = labelOf(request);
-    const frame = renderPrompt(content.markdown, channel.capacity, content.keyboard)[0];
+    const frame = renderPrompt(content.markdown, chat.capacity, content.keyboard)[0];
     if (frame === undefined) return { accepted: true, sent: true };
 
     const outcome = await outbox.deliver(
       request.origin?.key ?? UNSCOPED_KEY,
       label,
-      () => sendFrame(target, frame, label),
+      () => sendFrame(frame, label),
       {
         ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
-        onDiscard: onQueuedDiscard(target),
+        onDiscard: onQueuedDiscard,
       },
     );
     if (outcome === 'sent' || outcome === 'queued') return accepted(outcome);
     if (outcome === 'oversize' || outcome === 'blocked') {
       diagnose(outcome, [frame], 0, label);
-      await tellFault(target, outcome);
+      await tellFault(outcome);
     }
     return accepted(outcome);
   };
 
   const deliverMedia = async (request: DeliveryRequest & { content: { kind: 'media' } }): Promise<SendResult> => {
-    const { target, content } = request;
+    const { content } = request;
     const label = labelOf(request);
-    const notify = (reason: DiscardReason): Promise<void> => tell(target, mediaNotice(content.name, reason));
+    const notify = (reason: DiscardReason): Promise<void> => tell(mediaNotice(content.name, reason));
     const outcome = await outbox.deliver(
       request.origin?.key ?? UNSCOPED_KEY,
       label,
