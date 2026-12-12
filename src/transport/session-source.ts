@@ -196,13 +196,7 @@ export function createSessionPresenter(view: SessionView): (origin: Origin, cont
   return (origin, content) => {
     if (view.isCurrent(origin.key)) return content;
     if (content.kind === 'text') return { ...content, markdown: show(origin, content.markdown, true) };
-    if (content.kind === 'card') {
-      return {
-        ...content,
-        markdown: show(origin, content.markdown, false),
-        ...(content.fallback === undefined ? {} : { fallback: show(origin, content.fallback, false) }),
-      };
-    }
+    if (content.kind === 'card') return { ...content, markdown: show(origin, content.markdown, false) };
     return content;
   };
 }

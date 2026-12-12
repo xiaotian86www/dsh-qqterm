@@ -108,7 +108,7 @@ export interface Origin { readonly key: string }
 ```ts
 export type Content =
   | { kind: 'text'; markdown: string }
-  | { kind: 'card'; markdown: string; keyboard: Keyboard; fallback?: string }
+  | { kind: 'card'; markdown: string; keyboard: Keyboard }
   | { kind: 'media'; media: MediaRequest; name: string }
   | { kind: 'action'; name: string; run: () => Promise<unknown> };
 ```

@@ -22,18 +22,14 @@ interface SentMessage {
   session?: string;
 }
 
-/** 发送端口的最小替身：键盘被拒时按端口约定改发兜底正文 */
+/** 发送端口的最小替身：键盘被拒就是没送到，端口不改发别的 */
 function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queued?: boolean }): ChannelSender {
   return {
     send: vi.fn(async (origin: Origin | undefined, content: Content) => {
       if (opts?.queued) return { accepted: true as const, sent: false as const };
       const session = origin?.key;
       if (content.kind === 'card') {
-        if (opts?.failKeyboard) {
-          if (content.fallback === undefined) return { accepted: false as const, reason: 'blocked' as const };
-          sent.push({ text: content.fallback, opts: undefined, session });
-          return { accepted: true as const, sent: true as const };
-        }
+        if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
         sent.push({ text: content.markdown, opts: { keyboard: content.keyboard }, session });
         return { accepted: true as const, sent: true as const };
       }
@@ -268,14 +264,12 @@ describe('QuestionChannel.askViaQQ', () => {
     await p;
   });
 
-  it('falls back to plain text when keyboard send fails', async () => {
+  it('键盘送不到就是没送到：不改发纯文本，提问保持待答', async () => {
     const sent: SentMessage[] = [];
     const ch = new QuestionChannel(createManager(), createSender(sent, { failKeyboard: true }), { askTimeoutMs: 60_000, access: { owner: 'U1' } }, createLogger());
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.opts).toBeUndefined();
-    expect(sent[0]?.text).toContain('show="回答"');
+    expect(sent).toHaveLength(0);
     ch.tryAnswer('c2c', 'U1', '1');
     await p;
   });

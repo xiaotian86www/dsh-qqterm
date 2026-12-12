@@ -283,43 +283,32 @@ describe('会话归属：署名与补发', () => {
 });
 
 describe('卡片', () => {
-  const card = (markdown: string, extra: { fallback?: string } = {}) => ({
-    kind: 'card',
-    markdown,
-    keyboard: KEYBOARD,
-    ...(extra.fallback === undefined ? {} : { fallback: extra.fallback }),
-  } as const);
+  const card = (markdown: string) => ({ kind: 'card', markdown, keyboard: KEYBOARD } as const);
 
   it('带键盘发出', async () => {
     const { sender, calls } = makeOutbound();
-    const result = await sender.send(undefined, card('卡片正文', { fallback: '纯文本兜底' }));
+    const result = await sender.send(undefined, card('卡片正文'));
     expect(result).toEqual({ accepted: true, sent: true });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('卡片正文');
     expect(calls[0]?.keyboard).toBe(KEYBOARD);
   });
 
-  it('键盘发送失败且给了兜底：改发纯文本', async () => {
-    const { sender, calls } = makeOutbound([apiError(40034006)]);
-    const result = await sender.send(undefined, card('卡片正文', { fallback: '纯文本兜底' }));
-    expect(result).toEqual({ accepted: true, sent: true });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.body).toBe('纯文本兜底');
-    expect(calls[0]?.keyboard).toBeUndefined();
-  });
-
-  it('键盘发送失败且没有兜底：结局是未送达，不另发提示', async () => {
+  it('键盘送不到：不改发纯文本，按拦截如实判未送达并告知', async () => {
     const { sender, calls } = makeOutbound([apiError(40034006)]);
     const result = await sender.send(undefined, card('卡片正文'));
     expect(result).toEqual({ accepted: false, reason: 'blocked' });
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toBe('❌ 上一条消息被 QQ 拦截，未送达。');
+    expect(calls[0]?.keyboard).toBeUndefined();
   });
 
-  it('卡片超长：日志留下片长与容量，但不给用户发提示', async () => {
+  it('卡片超长：日志留下片长与容量，并告知未送达', async () => {
     const { sender, calls } = makeOutbound([apiError(40054007)], true, 20);
     const result = await sender.send(undefined, card('卡片正文'.repeat(6)));
     expect(result).toEqual({ accepted: false, reason: 'oversize' });
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，未送达。');
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('capacity 20'));
   });
 
@@ -344,13 +333,6 @@ describe('卡片', () => {
     expect(calls[0]?.body).not.toContain('/to #abcd1234');
   });
 
-  it('非当前会话给纯文本兜底也署名', async () => {
-    const { sender, calls } = makeOutbound([apiError(40034006)], false, 4000);
-    await sender.send(originOf('abcd1234-xyz'), card('卡片正文', { fallback: '兜底正文' }));
-    expect(calls[0]?.body).toContain('> `#abcd1234` · 标题');
-    expect(calls[0]?.body).toContain('兜底正文');
-    expect(calls[0]?.body).not.toContain('卡片正文');
-  });
 
   it('空卡片不发，直接算送达', async () => {
     const { sender, calls } = makeOutbound();

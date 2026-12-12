@@ -21,7 +21,7 @@ interface SentMessage {
 }
 
 /**
- * 发送端口的最小替身：署名、键盘降级、失败结局都在端口里，这里按同一约定模拟，
+ * 发送端口的最小替身：署名与失败结局都在端口里，这里按同一约定模拟，
  * 用例只关心「最后发出去的正文与键盘是什么」。
  */
 function createSender(
@@ -38,12 +38,7 @@ function createSender(
     if (opts?.failAll) return { accepted: false as const, reason: 'transient' as const };
     if (content.kind === 'card') {
       if (opts?.queued) return { accepted: true as const, sent: false as const };
-      if (opts?.failKeyboard) {
-        // 键盘通道不可用：端口改发纯文本兜底
-        if (content.fallback === undefined) return { accepted: false as const, reason: 'blocked' as const };
-        sent.push({ text: decorate(content.fallback, session, false), opts: undefined });
-        return { accepted: true as const, sent: true as const };
-      }
+      if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
       sent.push({ text: decorate(content.markdown, session, false), opts: { keyboard: content.keyboard } });
       return { accepted: true as const, sent: true as const };
     }
@@ -144,15 +139,12 @@ describe('RetryChannel.offer', () => {
     expect(sent).toHaveLength(0);
   });
 
-  it('键盘发送失败时降级为纯文本并指向 /retry', async () => {
+  it('键盘送不到就是没送到：不登记待确认，也不改发纯文本', async () => {
     const sent: SentMessage[] = [];
     const record = makeRecord();
     const { channel } = createChannel(record, sent, { failKeyboard: true });
-    expect(await channel.offer(record, failure, 2)).toBe(true);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.opts?.keyboard).toBeUndefined();
-    expect(sent[0]?.text).toContain('> 💡 发送 `/retry` 重跑上一条消息');
-    // 降级仍算已交付：按钮没送到这件事只在投递层，功能层不据此改判
+    expect(await channel.offer(record, failure, 2)).toBe(false);
+    expect(sent).toHaveLength(0);
     expect(record.agent.followup).not.toHaveBeenCalled();
     expect(channel.handleInteraction(click('qqterm:app:other', 'resend'))).toBe(false);
   });

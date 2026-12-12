@@ -85,9 +85,8 @@ export class RetryChannel {
       // 带按钮的正文 + 无按钮兜底一起交给 sender：键盘不可用时正文仍有下一步（发 /retry）
       const result = await this.sender.send(originOf(sessionId), {
         kind: 'card',
-        markdown: formatRetryOffer(failure, retries, true),
+        markdown: formatRetryOffer(failure, retries),
         keyboard: buildRetryKeyboard(sessionId),
-        fallback: formatRetryOffer(failure, retries, false),
       });
       // queued 也算已交给队列：卡会按顺序补发，按钮到达后仍要能点。
       delivered = result.accepted;

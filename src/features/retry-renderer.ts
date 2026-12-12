@@ -85,12 +85,9 @@ export function formatTurnFailure(failure: TurnFailureInfo, canRetry: boolean): 
  * `retries` 是宿主本轮实际重试次数（0 = 一次都没重试，如 Retry-After 超限直接放弃），
  * 不要写死配置里的配额。
  */
-export function formatRetryOffer(failure: TurnFailureInfo, retries: number, withButtons: boolean): string {
+export function formatRetryOffer(failure: TurnFailureInfo, retries: number): string {
   const title = retries > 0 ? `⚠️ 上游服务异常，重试 ${retries} 次未成功` : '⚠️ 上游服务异常';
-  const hint = withButtons
-    ? '> 👇 点「重发」重跑上一条消息'
-    : '> 💡 发送 `/retry` 重跑上一条消息';
-  return [title, formatReason(failure.code, failure.message), '', hint].join('\n');
+  return [title, formatReason(failure.code, failure.message), '', '> 👇 点「重发」重跑上一条消息'].join('\n');
 }
 
 /**

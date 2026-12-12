@@ -181,7 +181,7 @@ class SessionManager {
 
 - 所有已获取会话的问题都发 QQ；消息带 `[#短id]`。
 - **有按钮**：按钮 `button_data` 带 `s: sessionId`；`handleInteraction` 按 `s` 找 pending，不再依赖 current。
-- **没有按钮**（纯文本题，或按钮发送失败降级成文本）：问题末尾附链接：
+- **没有按钮**（纯文本题）：问题末尾附链接：
 
 ```html
 <qqbot-cmd-input text="/to #3f2a9b1c " show="回答 #3f2a9b1c"/>

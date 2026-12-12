@@ -156,25 +156,20 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     const frame = renderPrompt(content.markdown, channel.capacity, content.keyboard)[0];
     if (frame === undefined) return { accepted: true, sent: true };
 
-    const run = async (): Promise<void> => {
-      try {
-        await sendFrame(target, frame, label);
-      } catch (err) {
-        const fault = classifyDeliveryError(err);
-        if (fault === 'transient') throw err;
-        diagnose(fault, [frame], 0, label);
-        if (content.fallback === undefined) throw err;
-        logger?.warn(`qqterm: ${label} keyboard failed, falling back to text: ${errorMessage(err)}`);
-        for (const fallback of renderText(content.fallback, channel.capacity)) {
-          await sendFrame(target, fallback, label);
-        }
-      }
-    };
-
-    const outcome = await outbox.deliver(request.origin?.key ?? UNSCOPED_KEY, label, run, {
-      ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
-      onDiscard: onQueuedDiscard(target),
-    });
+    const outcome = await outbox.deliver(
+      request.origin?.key ?? UNSCOPED_KEY,
+      label,
+      () => sendFrame(target, frame, label),
+      {
+        ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
+        onDiscard: onQueuedDiscard(target),
+      },
+    );
+    if (outcome === 'sent' || outcome === 'queued') return accepted(outcome);
+    if (outcome === 'oversize' || outcome === 'blocked') {
+      diagnose(outcome, [frame], 0, label);
+      await tellFault(target, outcome);
+    }
     return accepted(outcome);
   };
 

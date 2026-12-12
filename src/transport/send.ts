@@ -34,8 +34,6 @@ export type Content =
     readonly kind: 'card';
     readonly markdown: string;
     readonly keyboard: InlineKeyboard;
-    /** 键盘送不到时改发的正文；不填表示没有替身，卡片送不到就是没送到 */
-    readonly fallback?: string;
   }
   | {
     readonly kind: 'media';
