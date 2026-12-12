@@ -6,11 +6,11 @@
  * 这是明确接受的代价，换来「不重打原文就能再试一次」。
  *
  * 只在 turn/end 的失败可重试（RETRYABLE_FAILURE_CODES）且拿到原文时挂按钮；
- * 卡片超时、会话回收、用户点「放弃」都会清掉待重发状态。
+ * 卡片不过期（重发的是上一条消息，什么时候点都成立），会话回收、用户点
+ * 「放弃」会清掉待重发状态。
  */
 import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
-import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
-import type { Sender } from '../transport/send.ts';
+import type { ChatScope, Logger } from '../types.ts';
 import { createQQUserMessage } from '../session/user-message.ts';
 import { isOwner, errorMessage } from '../shared/utils.ts';
 import type { ChannelSender } from '../transport/send.ts';
@@ -24,32 +24,30 @@ export interface RetrySessionRecordLike {
   /** 该会话属于哪个 QQ 用户（按钮点击者校验用） */
   peerId?: string;
   scope: ChatScope;
-  replyTarget: ReplyTarget;
   /** 最近一条用户消息的原文；没有就不能重发 */
   lastPrompt?: string;
   agent: { followup(message: unknown): void };
 }
 
 export interface RetryChannelConfigLike {
-  retryOffer: { enabled: boolean; timeoutMs: number };
+  retryOffer: { enabled: boolean };
   access: { owner: string };
 }
 
 interface PendingRetry {
   record: RetrySessionRecordLike;
-  timer?: ReturnType<typeof setTimeout>;
 }
 
 export class RetryChannel {
   /** 待确认的重发：sessionId → 状态（同一会话只留最新一张卡） */
   private readonly pending = new Map<string, PendingRetry>();
-  /** 卡片 / 文本 + 非当前会话署名：署名规则只在 sender 里实现一次 */
-  private readonly sender: ChannelSender & Pick<Sender, 'decorate'>;
+  /** 卡片 / 文本 + 非当前会话署名：署名规则只在发送端口里实现一次 */
+  private readonly sender: ChannelSender;
   private readonly config: RetryChannelConfigLike;
   private readonly logger: Logger;
 
   public constructor(
-    sender: ChannelSender & Pick<Sender, 'decorate'>,
+    sender: ChannelSender,
     config: RetryChannelConfigLike,
     logger: Logger,
   ) {
@@ -85,26 +83,19 @@ export class RetryChannel {
     let delivered = false;
     try {
       // 带按钮的正文 + 无按钮兜底一起交给 sender：键盘不可用时正文仍有下一步（发 /retry）
-      await this.sender.card(
-        record.replyTarget,
-        this.sender.decorate(sessionId, formatRetryOffer(failure, retries, true)),
+      const fate = await this.sender.sendCard(
+        formatRetryOffer(failure, retries, true),
         buildRetryKeyboard(sessionId),
-        this.sender.decorate(sessionId, formatRetryOffer(failure, retries, false)),
+        sessionId,
+        formatRetryOffer(failure, retries, false),
       );
-      delivered = true;
+      // 降级成纯文本：正文已经告诉用户怎么做（调用方不必再发一遍），但按钮不存在，不登记待确认
+      delivered = fate.state === 'delivered';
+      if (fate.state === 'delivered' && fate.degraded === undefined) this.pending.set(sessionId, { record });
     } catch (err) {
       this.logger.error(`qqterm: retry notice send failed: ${errorMessage(err)}`);
     }
-    // 降级成纯文本时不再有待确认状态：按钮不存在，等待也没有意义
-    if (!delivered) return false;
-
-    const timeoutMs = this.config.retryOffer.timeoutMs;
-    if (timeoutMs > 0) {
-      const timer = setTimeout(() => this.onTimeout(sessionId), timeoutMs);
-      timer.unref?.();
-      this.pending.set(sessionId, { record, timer });
-    }
-    return true;
+    return delivered;
   }
 
   /** 按钮点击：按 button_data 的 `s` 找会话，过期卡片 / 别人的卡片忽略 */
@@ -127,7 +118,7 @@ export class RetryChannel {
 
     this.cancelPending(sessionId);
     if (button.d === 'discard') {
-      void this.send(entry.record, sessionId, '✅ 已放弃重发');
+      void this.send(sessionId, '✅ 已放弃重发');
       return true;
     }
     this.resend(entry.record, sessionId);
@@ -139,7 +130,6 @@ export class RetryChannel {
     const entry = this.pending.get(sessionId);
     if (!entry) return;
     this.pending.delete(sessionId);
-    if (entry.timer) clearTimeout(entry.timer);
   }
 
   /** 卸载：清掉全部待确认状态 */
@@ -151,7 +141,7 @@ export class RetryChannel {
   private resend(record: RetrySessionRecordLike, sessionId: string): void {
     const prompt = record.lastPrompt;
     if (prompt === undefined || prompt.trim() === '') {
-      void this.send(record, sessionId, '⚠️ 找不到上一条消息');
+      void this.send(sessionId, '⚠️ 找不到上一条消息');
       return;
     }
     try {
@@ -159,24 +149,16 @@ export class RetryChannel {
     } catch (err) {
       const message = errorMessage(err);
       this.logger.error(`qqterm: retry followup failed sessionId=${sessionId}: ${message}`);
-      void this.send(record, sessionId, `⚠️ 重发失败: ${message}`);
+      void this.send(sessionId, `⚠️ 重发失败: ${message}`);
       return;
     }
     this.logger.info(`qqterm: prompt resent via retry button sessionId=${sessionId}`);
-    void this.send(record, sessionId, '✅ 已重发上一条消息');
+    void this.send(sessionId, '✅ 已重发上一条消息');
   }
 
-  private onTimeout(sessionId: string): void {
-    const entry = this.pending.get(sessionId);
-    if (!entry) return;
-    this.pending.delete(sessionId);
-    entry.timer = undefined;
-    this.logger.debug(`qqterm: retry offer expired sessionId=${sessionId}`);
-  }
-
-  private send(record: RetrySessionRecordLike, sessionId: string, body: string): Promise<void> {
+  private send(sessionId: string, body: string): Promise<void> {
     return this.sender
-      .text(record.replyTarget, this.sender.decorate(sessionId, body))
+      .sendText(body, sessionId)
       .then(() => {})
       .catch((err: unknown) => {
         this.logger.error(`qqterm: retry reply send failed: ${errorMessage(err)}`);

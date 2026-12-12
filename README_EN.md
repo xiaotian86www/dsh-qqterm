@@ -196,7 +196,6 @@ Configuration lives in the profile's plugin config; `appId` / `appSecret` can al
 | `maxQueue` | number | `20` | Max length of the concurrency queue |
 | `askTimeoutMs` | number | `300000` | Timeout for an unanswered question (ms); auto-rejects with a notice; `0` disables |
 | `retryOffer.enabled` | boolean | `true` | After a failed turn, ask with a "Resend / Give up" card |
-| `retryOffer.timeoutMs` | number | `600000` | Card lifetime (ms); buttons expire after this; `0` never expires |
 | `showToolResults` | boolean | `false` | Whether to show tool call results (both successes and failures) |
 | `debug` | boolean | `false` | Debug logging |
 
@@ -316,7 +315,7 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 
 - `ask_user_question`: single-choice questions render inline buttons (picking one greys out the rest), multi-select replies with numbers; questions advance one at a time with a per-question `askTimeoutMs`.
 - `approval/request`: sensitive actions ask for confirmation with Allow / Deny buttons; if the buttons cannot be sent, this degrades to plain text.
-- Failed turn: by default a "Resend / Give up" card asks what to do (`retryOffer`); after the card expires, `/retry` resends the previous user message.
+- Failed turn: by default a "Resend / Give up" card asks what to do (`retryOffer`); if the card cannot be delivered or buttons are unavailable, `/retry` resends the previous user message.
 - Question and approval routing follows sessions: the current session gets them directly; other sessions carry a `#short-id` on the buttons. If a question degraded to plain text, reply with `/to #short-id` to name the session.
 
 ## Built-in commands
@@ -326,7 +325,7 @@ Workspaces are the host's `workspaceRegistry` concept; dsh-qqterm keeps no direc
 | `/new` | New session; `--dir` (`-d`) picks the workspace, `--worktree` (`-w`) makes the first message create a worktree first, `--team` (`-t`) opens the new session with team mode on, `--background` (`-b`) opens another session in the background without touching the current one; the remaining text is sent immediately as the prompt; replying to a message carries its quote along and a quote alone opens the session too; the old session keeps running |
 | `/worktree` | Show the current worktree, or toggle whether the next new session gets a worktree (`on` / `off`); off by default and the default cannot be changed; resets after the session is created |
 | `/team` | Show the current team mode, or toggle whether the next new session opens with team mode (`on` / `off`); off by default and the default cannot be changed; resets after the session is created; treated as an unknown command when the team service is absent |
-| `/clear` (alias `/reset`) | Stop the current session; the next message opens a new one in the original workspace; `/clear all` stops every acquired session; a 5-minute confirmation card comes first |
+| `/clear` (alias `/reset`) | Stop the current session; the next message opens a new one in the original workspace; `/clear all` stops every acquired session; a confirmation card comes first |
 | `/compact` | Compact session history (summaries replace older records); the reply includes the host command's result |
 | `/goal` | Set or view the current session's long-term goal; `/goal <goal>` sets it, `edit` / `pause` / `resume` / `clear` manage it |
 | `/sessions` (alias `/session`) | Session management: lists all sessions (including cold sessions not yet opened after a restart), grouped by workspace, 10 per page, with pin / unpin links beside each workspace heading; `archived` shows archived sessions and `workspaces` lists all workspaces (including empty ones); addressing, quick actions, and archive semantics live in "Multi-session management" |

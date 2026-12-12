@@ -7,9 +7,8 @@
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import { createSender, type QQBotSender, type Sender, type SessionView } from './send.ts';
+import type { Outbound, SessionView } from './send.ts';
 import { sessionDiffLink } from './session-source.ts';
-import { Outbox } from './outbox.ts';
 import { formatToolResult, type ToolsRegistryLike, type ToolResultData } from './tool-presenter.ts';
 import type { DeliverablesDelivererLike } from './deliverables.ts';
 import {
@@ -44,7 +43,7 @@ import { closeOpenFence } from '../shared/markdown-chunk.ts';
 
 export type { ToolsRegistryLike } from './tool-presenter.ts';
 
-/** 出站只用发送端口的这五个方法；具体能力见 send.ts 的路径对照表 */
+/** 出站只认发送端口这一个开口；内容、通道、投递的细节见 send.ts 的层次说明 */
 export type { QQBotSender } from './send.ts';
 
 /** 出站事件入口（注册到 ctx.on('session/event')） */
@@ -54,8 +53,6 @@ export interface OutboundHandlers {
   flushPending(): Promise<void>;
   /** 渠道失效：积压消息不会再送达 */
   clearPending(): void;
-  /** 该会话（缺省为任意会话）是否还有消息在等 */
-  hasPendingDelivery(sessionId?: string): boolean;
   /** 回放一条已经产生过的投递（\/pull）：与首次发送走同一条链 */
   replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void>;
 }
@@ -90,17 +87,14 @@ class OutboundRouter {
   /** 每会话已见过的 present callId（轮内去重，防事件重放导致重复投递） */
   private readonly presentedCalls = new Map<string, Set<string>>();
   /**
-   * 每会话最后一笔在途文本发送（assistant/message 的 flush 是 fire-and-forget，
-   * turn/end 时需等待其完成再投递交付文件，保证回复文本先于文件到达用户）。
+   * 会话时间线由发送端口的队列统一持有：文本、图片与交付文件都排在同一条
+   * FIFO 上，这里只按事件顺序提交，不再另维护发送链。
    */
-  private readonly pendingText = new Map<string, Promise<void>>();
-  /** 每会话发送链：同一会话的分片连续发送，不与别的会话交错 */
-  private readonly sendChains = new Map<string, Promise<void>>();
   /** 每会话本轮的重试次数（llm/retry 事件喂，turn/end 消费） */
   private readonly retryCounts = new Map<string, RetryEvent>();
   private readonly manager: SessionManager;
   /** 发送端口：署名 / 分片 / 入队重试全在它内部，路由只管事件与顺序 */
-  private readonly sender: Sender;
+  private readonly sender: Outbound;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
   private readonly toolsRegistry: ToolsRegistryLike | undefined;
@@ -110,7 +104,7 @@ class OutboundRouter {
 
   public constructor(
     manager: SessionManager,
-    sender: Sender,
+    sender: Outbound,
     config: QQTermConfig,
     logger: Logger,
     toolsRegistry: ToolsRegistryLike | undefined,
@@ -137,7 +131,7 @@ class OutboundRouter {
       if (event.retry > RETRY_NOTICE_AFTER) {
         const record = this.manager.findBySessionId(session.header.id);
         if (record !== undefined) {
-          void this.send(record, formatRetryNotice(event), 'sendRetryNotice');
+          void this.send(record, formatRetryNotice(event));
         }
       }
       return;
@@ -197,11 +191,7 @@ class OutboundRouter {
     }
     if (delivery.files.length === 0 || this.deliverer === undefined) return;
     const deliverer = this.deliverer;
-    const pending = this.pendingText.get(record.sessionId) ?? Promise.resolve();
-    await this.enqueue(record.sessionId, async () => {
-      await pending;
-      await deliverer.deliver(record, [...delivery.files]);
-    });
+    this.fire('files', this.sender.sendMedia(record.sessionId, () => deliverer.deliver(record, [...delivery.files])));
   }
 
   /** 按顺序把片段排进发送链：文本段各发一条，图片组交给图片转发器 */
@@ -213,43 +203,40 @@ class OutboundRouter {
     );
     for (const [index, segment] of segments.entries()) {
       if (segment.kind === 'image') {
-        this.queueImages(sessionId, record, segment.refs);
+        this.queueImages(sessionId, segment.refs);
         continue;
       }
       if (segment.kind === 'image-file') {
-        this.queueImageFiles(sessionId, record, segment.paths);
+        this.queueImageFiles(sessionId, segment.paths);
         continue;
       }
       if (segment.text.trim() === '') continue;
-      this.trackText(
+      this.fire('text', this.sender.sendText(
+        this.replyBody(record, segment.text, index === lastText),
         sessionId,
-        this.enqueue(sessionId, () => this.sender.session(
-          sessionId,
-          record.replyTarget,
-          this.replyBody(record, segment.text, index === lastText),
-          'sendMarkdown',
-        )),
-      );
+      ));
     }
   }
 
   /** 把图片发送排到本次文本之后（文本可能为空：只有图片的消息也要发出去） */
-  private queueImages(sessionId: string, record: SessionRecord, refs: readonly ImageAttachmentLike[]): void {
+  private queueImages(sessionId: string, refs: readonly ImageAttachmentLike[]): void {
     const sender = this.images;
     if (refs.length === 0 || sender === undefined) return;
-    this.trackText(sessionId, this.enqueue(sessionId, () => sender.send(record, refs)));
+    this.fire('images', this.sender.sendMedia(sessionId, () => sender.send(refs)));
   }
 
   /** 正文里引用的本地图片：路径已验真，交给图片转发器按本地文件发送 */
-  private queueImageFiles(sessionId: string, record: SessionRecord, paths: readonly string[]): void {
+  private queueImageFiles(sessionId: string, paths: readonly string[]): void {
     const sender = this.images;
     if (paths.length === 0 || sender === undefined) return;
-    this.trackText(sessionId, this.enqueue(sessionId, () => sender.sendPaths(record, paths)));
+    this.fire('images', this.sender.sendMedia(sessionId, () => sender.sendPaths(paths)));
   }
 
-  /** 记录每会话最后一笔在途文本任务（自身吞错：错误已由 send/flush 内部记录） */
-  private trackText(sessionId: string, task: Promise<void>): void {
-    this.pendingText.set(sessionId, task.catch(() => {}));
+  /** 提交到端口即返回：结局由端口记录，这里只兜住未预期异常 */
+  private fire(what: string, work: Promise<unknown>): void {
+    void work.catch((err: unknown) => {
+      this.logger.error(`qqterm: ${what} failed: ${errorMessage(err)}`);
+    });
   }
 
   /** 工具调用：仅记录，不发送（避免刷屏，等待结果） */
@@ -274,7 +261,7 @@ class OutboundRouter {
     );
     if (!text) return;
 
-    void this.send(record, text, 'sendToolResult');
+    void this.send(record, text);
   }
 
   /** 收集本轮声明的交付文件：事件总是先于 turn/end 到达，轮末统一投递 */
@@ -295,28 +282,43 @@ class OutboundRouter {
   /**
    * 轮次结束：文本先送达、再投递交付文件、最后清理状态，异常结束时告知用户。
    * 外层轮次失败不撤销已完成的声明（宿主契约），故失败轮的文件仍投递。
+   *
+   * 顺序靠会话时间线：轮内的文本、图片与积压都排在前面，这里只按顺序提交，
+   * 不再等一个「最后一笔文本」的 promise——那次发送失败入队时它也已经 resolve 了。
    */
   private onTurnEnd(sessionId: string, record: SessionRecord, event: TurnEndEvent): void {
     const files = this.presentedFiles.get(sessionId) ?? [];
     this.presentedFiles.delete(sessionId);
     this.presentedCalls.delete(sessionId);
-    // assistant/message 已在轮内先行发送的文本可能仍在途：轮末等待其完成再投递文件
-    const pending = this.pendingText.get(sessionId) ?? Promise.resolve();
-    this.pendingText.delete(sessionId);
 
     const failure = extractTurnError(event.reason);
     const retries = this.retryCounts.get(sessionId)?.retry ?? 0;
     this.retryCounts.delete(sessionId);
-    void this.enqueue(sessionId, async () => {
-      await pending;
+    void this.finishTurn(sessionId, record, files, failure, retries);
+  }
+
+  /** 收尾两件事（失败告知、交付文件）排在会话时间线末尾：先报失败，文件接着排，不等它发完 */
+  private async finishTurn(
+    sessionId: string,
+    record: SessionRecord,
+    files: readonly PresentedFileRef[],
+    failure: { code: string; message: string } | undefined,
+    retries: number,
+  ): Promise<void> {
+    const deliverer = this.deliverer;
+    try {
       if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
+        // 失败告知本身就是一次 send：它在时间线末尾排队，等它有结局再排文件；
+        // 不要把它包进 order 的任务里——任务内部再进同一条链会等自己。
         await this.reportFailure(record, failure, retries);
       }
-      if (files.length > 0 && this.deliverer !== undefined) {
-        await this.deliverer.deliver(record, files);
+      if (files.length > 0 && deliverer !== undefined) {
+        this.fire('files', this.sender.sendMedia(sessionId, () => deliverer.deliver(record, [...files])));
       }
       this.logger.debug(`qqterm: turn/end sessionId=${sessionId}`);
-    });
+    } catch (err) {
+      this.logger.error(`qqterm: turn end delivery failed: ${errorMessage(err)}`);
+    }
   }
 
   /**
@@ -335,34 +337,17 @@ class OutboundRouter {
       if (await channel.offer(record, failure, retries)) return;
     }
     const canRetry = RETRYABLE_FAILURE_CODES.has(failure.code) && (record.lastPrompt ?? '').trim() !== '';
-    await this.sender.session(
-      record.sessionId,
-      record.replyTarget,
+    await this.sender.sendText(
       this.compose(record, formatTurnFailure(failure, canRetry)),
-      'sendTurnEndError',
+      record.sessionId,
     );
   }
 
-  /**
-   * 每会话发送链：同一会话的分片连续发送，不与别的会话交错。
-   * 任务内部不要再调用 `send()`（会再次入队并等待自己），直接调 sender。
-   */
-  private enqueue(sessionId: string, task: () => Promise<void>): Promise<void> {
-    const previous = this.sendChains.get(sessionId) ?? Promise.resolve();
-    const next = previous.then(task).catch((err: unknown) => {
-      this.logger.error(`qqterm: send chain failed: ${errorMessage(err)}`);
-    });
-    this.sendChains.set(sessionId, next);
-    void next.then(() => {
-      if (this.sendChains.get(sessionId) === next) this.sendChains.delete(sessionId);
-    });
-    return next;
-  }
 
   /**
    * 组装正文：本地文件链接换成 /get 命令。
    *
-   * 署名不在这里做——sender.session 统一加来源行与尾部动作行，避免两条路径各写一遍。
+   * 署名不在这里做——发送端口按 session 统一加来源行与尾部动作行，避免两条路径各写一遍。
    */
   private compose(record: SessionRecord, text: string): string {
     return rewriteLocalFileLinks(text, this.manager.directoryForAgent(record.agent));
@@ -379,14 +364,9 @@ class OutboundRouter {
     return `${body}\n\n${sessionDiffLink(record.sessionId)}`;
   }
 
-  /** 统一发送：入队 → 组装 → 交给发送端口（署名 / 分片 / 入队重试都在端口里） */
-  private send(record: SessionRecord, text: string, tag: string): Promise<void> {
-    return this.enqueue(record.sessionId, () => this.sender.session(
-      record.sessionId,
-      record.replyTarget,
-      this.compose(record, text),
-      tag,
-    ));
+  /** 统一发送：组装 → 交给发送端口（署名 / 分片 / 保序 / 入队重试都在端口里） */
+  private async send(record: SessionRecord, text: string): Promise<void> {
+    await this.sender.sendText(this.compose(record, text), record.sessionId);
   }
 
   /** 网络恢复：把积压在队列里的消息按原顺序补发 */
@@ -396,21 +376,13 @@ class OutboundRouter {
 
   /** 渠道失效：积压消息不会再送达 */
   public clearPending(): void {
-    this.sender.clear();
+    this.sender.drop();
   }
 
-  public hasPendingDelivery(sessionId?: string): boolean {
-    return this.sender.hasPending(sessionId);
-  }
-}
-
-/** 传入的是发送端口还是裸 bot：端口有 session/text，裸 bot 只有 sendMarkdown */
-function isSender(value: Sender | QQBotSender): value is Sender {
-  return typeof (value as Sender).session === 'function' && typeof (value as Sender).text === 'function';
 }
 
 /** 从 SessionManager 取署名需要的三件事（可选服务缺失时按单会话部署兜底） */
-function sessionViewOf(manager: SessionManager): SessionView {
+export function sessionViewOf(manager: SessionManager): SessionView {
   const optional = manager as unknown as {
     sessionTitle?(sessionId: string): string | undefined;
     workspaceRegistryAvailable?(): boolean;
@@ -430,33 +402,22 @@ function sessionViewOf(manager: SessionManager): SessionView {
  * 创建出站事件处理器
  *
  * 返回事件入口，注册到 ctx.on('session/event')。
- * sender 传 Sender（bootstrap 用）或裸 bot（单测 / 直接调用）：裸 bot 会在内部
- * 组装发送端口与失败队列，行为与 bootstrap 一致。
+ * 发送端口由装配处装好再传进来：目标、队列与署名都绑在那一处，这里不再自建第二份。
  * toolsRegistry 用于工具结果的结构化展示；deliverer 用于轮末投递 present 声明的交付文件；
  * images 用于把 assistant/message 里的 image 块与正文引用的本地图片发成 QQ 图片。
  */
 export function createOutboundHandler(
   manager: SessionManager,
-  sender: Sender | QQBotSender,
+  sender: Outbound,
   config: QQTermConfig,
   logger: Logger,
   toolsRegistry?: ToolsRegistryLike,
   deliverer?: DeliverablesDelivererLike,
   images?: OutboundImages,
-  onChannelBroken?: (reason: string) => void,
 ): OutboundHandlers {
-  // 只给 bot 时：内部自建端口与队列，鉴权失败仍能通过 onChannelBroken 上报
-  const port = isSender(sender)
-    ? sender
-    : createSender({
-      bot: sender,
-      logger,
-      sessions: sessionViewOf(manager),
-      outbox: new Outbox({ logger, ...(onChannelBroken === undefined ? {} : { onChannelBroken }) }),
-    });
   const router = new OutboundRouter(
     manager,
-    port,
+    sender,
     config,
     logger,
     toolsRegistry,
@@ -467,7 +428,6 @@ export function createOutboundHandler(
     routeSessionEvent: (session, event) => router.route(session, event),
     flushPending: () => router.flushPending(),
     clearPending: () => router.clearPending(),
-    hasPendingDelivery: (sessionId) => router.hasPendingDelivery(sessionId),
     replayDelivery: (record, delivery) => router.replayDelivery(record, delivery),
   };
 }

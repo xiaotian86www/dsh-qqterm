@@ -247,7 +247,10 @@ export function sessionTitleOf(record: SessionRecord): string | undefined {
 }
 
 /**
- * 整段文本加来源头与尾部链接行（不切分，用于短消息 / 交付物提示）。
+ * 整段文本加来源头（不切分）；withFooter 时再加尾部链接行。
+ *
+ * 正文带尾部动作行，交互卡片只带来源头：卡片本身只要对方点按钮，
+ * 会话的状态 / 停止入口在会话行上给。
  */
 export function decorateSessionMessage(
   text: string,
@@ -255,10 +258,13 @@ export function decorateSessionMessage(
   title?: string,
   archivable = false,
   referenceable = false,
+  withFooter = true,
 ): string {
   const body = text.trim();
   if (body === '') return '';
+  const head = `${sessionSourceHeader(sessionId, title)}\n\n${body}`;
+  if (!withFooter) return head;
   // 非当前会话的正文都带状态入口：收到后台会话的输出后，可顺手看它的进度与上下文
-  return `${sessionSourceHeader(sessionId, title)}\n\n${body}\n\n${sessionLinkRow(sessionId, archivable, true, referenceable)}`;
+  return `${head}\n\n${sessionLinkRow(sessionId, archivable, true, referenceable)}`;
 }
 

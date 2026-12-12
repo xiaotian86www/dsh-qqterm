@@ -3,20 +3,17 @@
  *
  * `/clear`、`/clear all` 在有会话时会停掉它，误触代价高。
  * 命令层不直接执行，而是把动作包成闭包交给这里：先发一张确认卡，点「确认」
- * 才执行闭包，点「取消」什么都不做。卡片 5 分钟过期，发新命令 / 会话被释放
- * 都会作废旧卡片。
+ * 才执行闭包，点「取消」什么都不做。卡片不过期（`/clear` 什么时候确认都成立），
+ * 发新命令 / 会话被释放都会作废旧卡片。
  *
  * 与 RetryChannel 同一套键盘协议（button_data 顶层 `t`），点击由
  * `dispatchInteraction` 路由过来；网关先行过滤，通道内再复核一次 owner。
  */
 import type { InlineKeyboard, InteractionEvent } from '@tencent-connect/qqbot-nodejs';
-import type { Logger, ReplyTarget } from '../types.ts';
+import type { Logger } from '../types.ts';
 import { isOwner, errorMessage } from '../shared/utils.ts';
 import type { ChannelSender } from '../transport/send.ts';
 import { callbackButton, decodeButtonData } from './button-utils.ts';
-
-/** 确认卡有效期：过期的按钮点了没有任何反应 */
-const CONFIRM_TTL_MS = 5 * 60_000;
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
 
@@ -24,8 +21,6 @@ export interface SessionConfirmRequest {
   action: SessionConfirmAction;
   /** 发起确认时的当前会话 id：点按钮时会话变了就作废，避免停掉别的会话 */
   currentId?: string;
-  /** 确认卡的投递目标（命令回复的 replyTarget） */
-  target: ReplyTarget;
   /** 用户确认后真正执行的动作，返回回执文案 */
   run: () => Promise<string>;
 }
@@ -41,9 +36,7 @@ export interface SessionConfirmConfigLike {
 interface PendingConfirm {
   action: SessionConfirmAction;
   currentId?: string;
-  target: ReplyTarget;
   run: () => Promise<string>;
-  timer?: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -112,16 +105,15 @@ export class SessionConfirmChannel {
     const nonce = `${Date.now().toString(36)}-${(nonceSeq++).toString(36)}`;
     try {
       // 不给纯文本兜底：没有按钮的确认卡点了也不会执行，发出去只会误导
-      await this.sender.card(request.target, confirmText(request.action), buildConfirmKeyboard(nonce));
+      const fate = await this.sender.sendCard(confirmText(request.action), buildConfirmKeyboard(nonce));
+      if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
     } catch (err) {
       const message = errorMessage(err);
       this.logger.warn(`qqterm: session confirm send failed: ${message}`);
       return false;
     }
 
-    const timer = setTimeout(() => this.onTimeout(nonce), CONFIRM_TTL_MS);
-    timer.unref?.();
-    this.pending = { ...request, nonce, timer };
+    this.pending = { ...request, nonce };
     return true;
   }
 
@@ -140,47 +132,37 @@ export class SessionConfirmChannel {
 
     this.cancelPending();
     if (button.d === 'no') {
-      void this.reply(pending.target, '✅ 已取消');
+      void this.reply('✅ 已取消');
       return true;
     }
     void this.execute(pending);
     return true;
   }
 
-  /** 会话释放 / 渠道回退 / 卸载：清掉待确认状态与定时器 */
+  /** 会话释放 / 渠道回退 / 卸载：清掉待确认状态 */
   public cancelPending(): void {
-    const pending = this.pending;
-    if (!pending) return;
     this.pending = undefined;
-    if (pending.timer) clearTimeout(pending.timer);
-  }
-
-  private onTimeout(nonce: string): void {
-    const pending = this.pending;
-    if (!pending || pending.nonce !== nonce) return;
-    this.pending = undefined;
-    this.logger.debug('qqterm: session confirm expired');
   }
 
   private async execute(pending: PendingConfirm): Promise<void> {
     // 卡片发出后会话变了（例如 Web 端切了会话）：别把新会话停掉
     const currentId = this.manager.currentSessionId?.();
     if (pending.currentId !== undefined && currentId !== pending.currentId) {
-      await this.reply(pending.target, '⚠️ 当前会话已变化，重新发一次命令。');
+      await this.reply('⚠️ 当前会话已变化，重新发一次命令。');
       return;
     }
     try {
-      await this.reply(pending.target, await pending.run());
+      await this.reply(await pending.run());
     } catch (err) {
       const message = errorMessage(err);
       this.logger.error(`qqterm: session confirm action failed: ${message}`);
-      await this.reply(pending.target, `❌ 操作失败: ${message}`);
+      await this.reply(`❌ 操作失败: ${message}`);
     }
   }
 
-  private reply(target: ReplyTarget, text: string): Promise<void> {
+  private reply(text: string): Promise<void> {
     return this.sender
-      .text(target, text)
+      .sendText(text)
       .then(() => {})
       .catch((err: unknown) => {
         this.logger.error(`qqterm: session confirm reply failed: ${errorMessage(err)}`);

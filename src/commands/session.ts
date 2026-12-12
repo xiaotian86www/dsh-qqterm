@@ -5,7 +5,6 @@
  * - /reset（别名 /clear）：停掉当前会话，再在原工作区重新开始
  * - /compact：原地压缩会话历史（保留 sessionId，摘要替换旧历史）
  */
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, optionValue, parseArgs } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
@@ -39,7 +38,6 @@ import { errorMessage } from '../shared/utils.ts';
  * `/new` 只清当前指针、不停旧会话，不在这里拦。
  */
 async function confirmOrRun(
-  cmdCtx: SlashCommandHandlerContext,
   manager: CommandDeps['manager'],
   action: SessionConfirmAction,
   run: () => Promise<string>,
@@ -49,11 +47,9 @@ async function confirmOrRun(
   const risky = currentId !== undefined || (action === 'reset-all' && manager.size > 0);
   if (!channel || !risky) return run();
 
-  const { scope, peerId } = getScopePeer(cmdCtx);
   const offered = await channel.offer({
     action,
     ...(currentId === undefined ? {} : { currentId }),
-    target: { scope, targetId: peerId },
     run,
   });
   return offered ? { kind: 'noop' as const } : '⚠️ 确认卡片没能发出';
@@ -475,7 +471,7 @@ export function resetCommand({ manager }: CommandDeps): SlashCommand {
           return `⚠️ /${name} 不支持指定工作区\n换工作区用 /new --dir <工作区|路径>。`;
         }
 
-        return confirmOrRun(cmdCtx, manager, 'reset-all', async () => {
+        return confirmOrRun(manager, 'reset-all', async () => {
           const stopped = await manager.resetAllSessions();
           return stopped === 0
             ? '✅ 已开启新会话'
@@ -483,7 +479,7 @@ export function resetCommand({ manager }: CommandDeps): SlashCommand {
         });
       }
 
-      return confirmOrRun(cmdCtx, manager, 'reset', async () => {
+      return confirmOrRun(manager, 'reset', async () => {
         const stopped = await manager.resetCurrentSession();
         return stopped ? '✅ 已停止当前会话，并开启新会话' : '✅ 已开启新会话';
       });

@@ -1,135 +1,47 @@
 /**
- * Outbox — 发送失败后的重试与等待
+ * Outbox — 出站队列：一条会话一条 FIFO
  *
- * 立论：发不出去大概率是网络/服务端抖动，不该因此丢掉这条消息，更不该让会话
- * 停下来。所以只做三件事：
+ * 出站的两个问题其实是一个——「同一会话的消息不能交错」与「发不出去的消息不能
+ * 丢」。所以顺序与补发都由队列管，路由器不再另维护一条发送链：
  *
- *   1. 暂不可用：马上重试一次；
- *   2. 仍然失败：把这条消息放进内存队列，按会话保持原有顺序，不再继续发后续分片；
- *   3. 等新信号（网关 ready / resumed、任一新入站消息）再冲刷，不设上限、不设超时。
+ *   1. 所有发送都排进所属会话的 FIFO：前一条没结束，后一条等着；
+ *   2. 队里没有积压就试一次；暂不可用就留在队里，按原顺序等信号补发
+ *      （网络抖动的重试在传输层，队列不再重试一遍）；
+ *   3. 队里有积压时，新消息直接排到队尾（不再试着发，避免越过积压）；
+ *   4. flush 也在同一条 FIFO 上补发，不会与在途消息交错。
  *
- * 确定性失败不进队列：内容类（超长 / 风控）由调用方换成提示语；鉴权类（401/403）
- * 说明整条渠道失效，交给 onChannelBroken 释放全部持有的会话。
+ * 确定性失败不入队：内容类（超长 / 风控）原样交给调用方降级；鉴权类说明整条
+ * 渠道失效，交给 onChannelBroken 释放全部持有的会话。补发时才被判死的那条，
+ * 由 onDrop 告知用户（消息本身送不到了，但事实不能也吞掉）。
+ *
+ * 「什么错误算哪一类」属于通道，码表在 channel.ts；这里只消费分类结果。
  */
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
+import { classifyDeliveryError, type ChannelFault } from './channel.ts';
 
-/** 失败分类：决定「重试一次」「就地降级」还是「渠道判死」 */
-export type DeliveryFailure = 'transient' | 'too-long' | 'blocked' | 'auth';
+/** 失败分类与码表在通道层；再导出一次，供队列的使用方（含测试）拿同一份 */
+export { classifyDeliveryError, type ChannelFault } from './channel.ts';
 
 /** deliver 的结果：只有 sent/queued 是正常路径，其余交给调用方降级 */
-export type DeliveryOutcome = 'sent' | 'queued' | 'too-long' | 'blocked' | 'broken';
+export type DeliveryOutcome = 'sent' | 'queued' | 'oversize' | 'blocked' | 'broken';
 
+/** 一条消息注定送不到时的告知（用它自己的投递目标说一句事实） */
+export type DropNotice = (fault: ChannelFault) => Promise<void> | void;
+
+/** 排队等待补发的一条 */
 interface QueuedSend {
   tag: string;
   run: () => Promise<unknown>;
+  onDrop?: DropNotice;
 }
 
 export interface OutboxOptions {
   logger: Logger;
   /** 覆盖默认分类（单测注入确定结果） */
-  classify?: (err: unknown) => DeliveryFailure;
+  classify?: (err: unknown) => ChannelFault;
   /** 渠道级失效（鉴权失败）：调用方在此释放全部持有并停用渠道 */
   onChannelBroken?: (reason: string) => void;
-}
-
-/** 网络类错误码：重试有意义 */
-const TRANSIENT_CODES = new Set([
-  'ETIMEDOUT',
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'ECONNABORTED',
-  'EAI_AGAIN',
-  'ENOTFOUND',
-  'EPIPE',
-  'EHOSTUNREACH',
-  'ENETUNREACH',
-]);
-
-/**
- * 「消息太长」：QQ 单聊 v2 明确的两个码，切小重发即可。
- * 文档：发送单聊消息 → 错误码 40054007 / 40054018。
- */
-const TOO_LONG_CODES = new Set([40054007, 40054018]);
-
-/**
- * 内容侧确定性拒绝：只能发替代消息告知，重发多少次都一样。
- * 40034006 消息内容违规、40054013 用户拒收消息、40054004 无好友关系。
- */
-const BLOCKED_CODES = new Set([40034006, 40054004, 40054013]);
-
-/**
- * 渠道级失效（不只是这条消息发不出去）：机器人已下线、应用权限被封。
- * 401/403 走 HTTP 状态判断，这里补业务码。
- */
-const AUTH_CODES = new Set([40054016, 11253, 11254, 11265]);
-
-/** 业务码里明确可重试的：主动消息频控、媒体转存失败、发送异常 */
-const RETRY_BIZ_CODES = new Set([40034100, 40034004, 50055002]);
-
-const TOO_LONG_RE = /(too|exceed)\w*\s*(long|length)|length\s*(limit|exceed)|超长|过长|长度\s*(超|限)|消息\s*过长/i;
-const BLOCKED_RE = /(sensitive|violat|forbidden|blocked|risk)|审核|风控|敏感|违规|拦截|拒收/i;
-
-/**
- * 收集错误对象里的全部数字码。
- *
- * SDK 的 ApiError 字段是 httpStatus / bizCode / bizMessage（见
- * @tencent-connect/qqbot-nodejs 的 protocol/types.ts），业务码不在 code 上；
- * 这里把 HTTP 状态与业务码一起收，谁命中都算。
- */
-function numbersOf(err: unknown, depth = 0, out: number[] = []): number[] {
-  if (typeof err !== 'object' || err === null || depth > 2) return out;
-  const raw = err as Record<string, unknown>;
-  for (const key of ['status', 'statusCode', 'httpStatus', 'code', 'errCode', 'bizCode']) {
-    const value = raw[key];
-    if (typeof value === 'number' && Number.isFinite(value)) out.push(value);
-    else if (typeof value === 'string' && /^\d{3,5}$/.test(value)) out.push(Number(value));
-  }
-  const response = raw.response;
-  if (typeof response === 'object' && response !== null) {
-    const nested = (response as Record<string, unknown>).status;
-    if (typeof nested === 'number') out.push(nested);
-  }
-  return numbersOf(raw.cause, depth + 1, out);
-}
-
-/** 从错误对象里取字符串错误码 */
-function codeOf(err: unknown, depth = 0): string | undefined {
-  if (typeof err !== 'object' || err === null || depth > 2) return undefined;
-  const raw = err as Record<string, unknown>;
-  const code = raw.code;
-  if (typeof code === 'string' && code !== '') return code;
-  return codeOf(raw.cause, depth + 1);
-}
-
-/**
- * 默认分类。
- *
- * 平台错误码来自 QQ 开放平台「发送单聊消息」错误码表（40034006 内容违规、
- * 40054007/40054018 超长、40054016 机器人下线等），字段名对齐 SDK v1.0.5 的
- * ApiError(httpStatus, bizCode)。判不准的一律落回 transient（多试一次，再排队），
- * 不会把可恢复的失败判死。
- */
-export function classifyDeliveryError(err: unknown): DeliveryFailure {
-  const codes = numbersOf(err);
-
-  // 先判死的：业务码比 HTTP 状态更具体（内容违规也是 400）
-  if (codes.some(code => AUTH_CODES.has(code))) return 'auth';
-  if (codes.some(code => TOO_LONG_CODES.has(code))) return 'too-long';
-  if (codes.some(code => BLOCKED_CODES.has(code))) return 'blocked';
-
-  const http = codes.find(code => code === 401 || code === 403 || code === 429 || (code >= 500 && code < 600));
-  if (http === 401 || http === 403) return 'auth';
-  if (codes.some(code => code === 429 || (code >= 500 && code < 600))) return 'transient';
-  if (codes.some(code => RETRY_BIZ_CODES.has(code))) return 'transient';
-
-  const code = codeOf(err);
-  if (code !== undefined && TRANSIENT_CODES.has(code)) return 'transient';
-
-  const message = errorMessage(err);
-  if (TOO_LONG_RE.test(message)) return 'too-long';
-  if (BLOCKED_RE.test(message)) return 'blocked';
-  return 'transient';
 }
 
 function errorText(err: unknown): string {
@@ -144,8 +56,10 @@ function errorText(err: unknown): string {
  */
 export class Outbox {
   private readonly queues = new Map<string, QueuedSend[]>();
+  /** 每会话 FIFO：已经排上队的发送按它串行，flush 也在同一条链上 */
+  private readonly chains = new Map<string, Promise<void>>();
   private readonly logger: Logger;
-  private readonly classify: (err: unknown) => DeliveryFailure;
+  private readonly classify: (err: unknown) => ChannelFault;
   private readonly onChannelBroken: ((reason: string) => void) | undefined;
   /** 冲刷中（ready 与入站消息可能同时触发） */
   private flushing = false;
@@ -157,93 +71,64 @@ export class Outbox {
   }
 
   /** 该会话（或缺省时任意会话）还有消息在等 */
-  public hasPending(key?: string): boolean {
-    if (key !== undefined) return (this.queues.get(key)?.length ?? 0) > 0;
-    for (const queue of this.queues.values()) {
-      if (queue.length > 0) return true;
-    }
-    return false;
+  private hasPending(key?: string): boolean {
+    return this.pendingCount(key) > 0;
   }
 
   /** 直接排队，不尝试发送（前一条已经证明网络不通） */
-  public enqueue(key: string, tag: string, run: () => Promise<unknown>): void {
+  private enqueue(key: string, tag: string, run: () => Promise<unknown>, onDrop?: DropNotice): void {
+    const item: QueuedSend = onDrop === undefined ? { tag, run } : { tag, run, onDrop };
     const queue = this.queues.get(key);
     if (queue === undefined) {
-      this.queues.set(key, [{ tag, run }]);
+      this.queues.set(key, [item]);
     } else {
-      queue.push({ tag, run });
+      queue.push(item);
     }
   }
 
   /**
-   * 发送一条：成功返回 sent；暂不可用先重试一次，仍失败入队返回 queued；
-   * 内容类失败原样返回，由调用方决定切分还是发替代消息；鉴权失败触发渠道释放。
+   * 发送一条：排在所属会话 FIFO 上；队里已有积压就直接排到队尾。
+   * 成功返回 sent；暂不可用入队返回 queued；内容类失败原样返回，由调用方决定
+   * 切分还是发替代消息；鉴权失败触发渠道释放。
    */
-  public async deliver(key: string, tag: string, run: () => Promise<unknown>): Promise<DeliveryOutcome> {
-    if (this.hasPending(key)) {
-      this.enqueue(key, tag, run);
-      return 'queued';
-    }
+  public deliver(
+    key: string,
+    tag: string,
+    run: () => Promise<unknown>,
+    onDrop?: DropNotice,
+  ): Promise<DeliveryOutcome> {
+    return this.onChain(key, () => this.attempt(key, tag, run, onDrop));
+  }
 
-    let failure: DeliveryFailure;
-    try {
-      await run();
-      return 'sent';
-    } catch (err) {
-      failure = this.classify(err);
-      if (failure === 'auth') return this.breakChannel(err);
-      if (failure !== 'transient') {
-        this.logger.warn(`qqterm: ${tag} rejected by QQ (${failure}): ${errorText(err)}`);
-        return failure;
+  /**
+   * 非文本工作（图片、文件）也排在同一条 FIFO 上：队里已有积压时排到队尾，
+   * 避免抢在还没送出的正文前面。
+   */
+  public order(key: string, tag: string, task: () => Promise<unknown>): Promise<'sent' | 'queued'> {
+    return this.onChain(key, async () => {
+      if (this.hasPending(key)) {
+        this.enqueue(key, tag, task);
+        return 'queued';
       }
-      this.logger.warn(`qqterm: ${tag} failed, retrying once: ${errorText(err)}`);
-    }
-
-    try {
-      await run();
+      await task();
       return 'sent';
-    } catch (err) {
-      if (this.classify(err) === 'auth') return this.breakChannel(err);
-      this.logger.error(`qqterm: ${tag} failed twice, queued until the channel recovers: ${errorText(err)}`);
-      this.enqueue(key, tag, run);
-      return 'queued';
-    }
+    });
   }
 
   /**
    * 冲刷队列：按会话、按原顺序补发。
    *
    * 遇到仍然暂不可用就停在这条上（网络没回来，继续发只会更糟）；内容类失败
-   * 单条丢弃、不挡后面的消息。鉴权失败直接清队并释放渠道。
+   * 单条丢弃、不挡后面的消息，并让这条消息的 onDrop 说一句事实。鉴权失败直接
+   * 清队并释放渠道。
    */
   public async flush(): Promise<void> {
     if (this.flushing || this.queues.size === 0) return;
     this.flushing = true;
     try {
-      for (const [key, queue] of this.queues) {
-        while (queue.length > 0) {
-          const item = queue[0]!;
-          try {
-            await item.run();
-            queue.shift();
-          } catch (err) {
-            const failure = this.classify(err);
-            if (failure === 'auth') {
-              this.breakChannel(err);
-              return;
-            }
-            if (failure === 'too-long' || failure === 'blocked') {
-              queue.shift();
-              this.logger.error(`qqterm: ${item.tag} dropped after recovery (${failure}): ${errorText(err)}`);
-              continue;
-            }
-            this.logger.warn(
-              `qqterm: ${item.tag} still failing (${queue.length} message(s) waiting): ${errorText(err)}`,
-            );
-            break;
-          }
-        }
-        if (queue.length === 0) this.queues.delete(key);
+      for (const key of [...this.queues.keys()]) {
+        await this.onChain(key, () => this.drain(key));
+        if (this.queues.size === 0) return;
       }
     } finally {
       this.flushing = false;
@@ -256,11 +141,82 @@ export class Outbox {
     this.queues.clear();
   }
 
-  /** 等待中的条数（日志与 /status 用） */
-  public pendingCount(): number {
+  /** 等待中的条数（日志与测试用）；给 key 就只数这个会话 */
+  public pendingCount(key?: string): number {
+    if (key !== undefined) return this.queues.get(key)?.length ?? 0;
     let total = 0;
     for (const queue of this.queues.values()) total += queue.length;
     return total;
+  }
+
+  /** 把一段工作排到 key 的 FIFO 末尾；前一段失败不挡后一段 */
+  private onChain<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.chains.get(key) ?? Promise.resolve();
+    const result = previous.then(() => task());
+    const settled = result.then(() => {}, () => {});
+    this.chains.set(key, settled);
+    void settled.then(() => {
+      if (this.chains.get(key) === settled) this.chains.delete(key);
+    });
+    return result;
+  }
+
+  /** 在当前 FIFO 位置上真正尝试一次投递 */
+  private async attempt(
+    key: string,
+    tag: string,
+    run: () => Promise<unknown>,
+    onDrop?: DropNotice,
+  ): Promise<DeliveryOutcome> {
+    if (this.hasPending(key)) {
+      this.enqueue(key, tag, run, onDrop);
+      return 'queued';
+    }
+
+    try {
+      await run();
+      return 'sent';
+    } catch (err) {
+      const failure = this.classify(err);
+      if (failure === 'unavailable') return this.breakChannel(err);
+      if (failure !== 'transient') {
+        this.logger.warn(`qqterm: ${tag} rejected by QQ (${failure}): ${errorText(err)}`);
+        return failure;
+      }
+      this.logger.error(`qqterm: ${tag} failed, queued until the channel recovers: ${errorText(err)}`);
+      this.enqueue(key, tag, run, onDrop);
+      return 'queued';
+    }
+  }
+
+  /** 在 FIFO 上清空一个会话的积压 */
+  private async drain(key: string): Promise<void> {
+    const queue = this.queues.get(key);
+    if (queue === undefined) return;
+    while (queue.length > 0) {
+      const item = queue[0]!;
+      try {
+        await item.run();
+        queue.shift();
+      } catch (err) {
+        const failure = this.classify(err);
+        if (failure === 'unavailable') {
+          this.breakChannel(err);
+          return;
+        }
+        if (failure === 'oversize' || failure === 'blocked') {
+          queue.shift();
+          this.logger.error(`qqterm: ${item.tag} dropped after recovery (${failure}): ${errorText(err)}`);
+          await item.onDrop?.(failure);
+          continue;
+        }
+        this.logger.warn(
+          `qqterm: ${item.tag} still failing (${queue.length} message(s) waiting): ${errorText(err)}`,
+        );
+        break;
+      }
+    }
+    if (queue.length === 0) this.queues.delete(key);
   }
 
   private breakChannel(err: unknown): 'broken' {

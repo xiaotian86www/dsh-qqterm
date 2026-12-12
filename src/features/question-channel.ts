@@ -9,7 +9,7 @@
  * 早期实现包装 `userQuestions.ask`：插件 apply 时取一次服务实例，取不到
  * （服务尚未激活 / 挂载晚于本插件）就静默放弃且永不重试——通道时灵时不灵，
  * 提问会直接落到 Web 端。waterfall 不依赖服务是否就绪，服务上线后请求自然
- * 经过同一条链；`ask` / `askTimed` 两条路径也都会走到这里。
+ * 经过同一条链；`sendCard` / `askTimed` 两条路径也都会走到这里。
  *
  * 每会话一个显式状态机，三态语义：
  *   - 待答（pending 中）：等待当前题的回答
@@ -17,9 +17,9 @@
  *   - 完成 / 中断（abort / 超时 / 会话回收）：reject(ASK_ABORTED)
  */
 import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
-import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
+import type { ChatScope, Logger } from '../types.ts';
 import { isOwner, shortSessionId, errorMessage } from '../shared/utils.ts';
-import { sessionSourceHeader, sourceTitle } from '../transport/session-source.ts';
+import { sourceTitle } from '../transport/session-source.ts';
 import type { ChannelSender } from '../transport/send.ts';
 import { parseAnswer } from './answer-parser.ts';
 import { buildKeyboard, formatQuestion } from './question-renderer.ts';
@@ -72,7 +72,6 @@ export interface QuestionSessionRecordLike {
   /** 该会话属于哪个 QQ 用户（按钮点击者校验用） */
   peerId?: string;
   scope: ChatScope;
-  replyTarget: ReplyTarget;
 }
 
 export interface QuestionChannelManagerLike {
@@ -107,20 +106,6 @@ class QuestionChannelError extends Error {
   }
 }
 
-/**
- * QQ 投递失败（发送接口报错）。
- *
- * 与「用户没答/超时」区分：只有投递失败才允许退回 `next()` 交给 Web 端。
- * 发送失败不做重试（凭证过期时重试只会再失败一次），任一题投递失败都把
- * 整个请求退回宿主链；已经答过的题不保留，Web 端会从头重问一遍整组。
- */
-class QuestionDeliveryError extends Error {
-  public constructor(message: string) {
-    super(message);
-    this.name = 'QuestionDeliveryError';
-  }
-}
-
 // ── 每会话状态机 ──
 
 interface PendingEntry {
@@ -134,6 +119,8 @@ interface PendingEntry {
   index: number;
   /** 已收集的答案 */
   collected: UserQuestionAnswer[];
+  /** 当前这题是否已经发出去：没发出去的才在重连 / 新入站消息时补发 */
+  delivered: boolean;
   /** 交回宿主 answerer（渠道释放时用；非 QQ 会话没有这一步） */
   handoff?: () => Promise<UserQuestionResult>;
 }
@@ -143,10 +130,6 @@ export class QuestionChannel {
   private readonly pending = new Map<string, PendingEntry>();
   /** `/to #id` 空文本进入的「下一条消息作为回答」模式：peerId → sessionId */
   private readonly answerTargets = new Map<string, string>();
-  /** 正在投递首题（entry 还没建）的会话：渠道在这期间被释放要记下来 */
-  private readonly inFlight = new Map<string, (() => Promise<UserQuestionResult>) | undefined>();
-  /** 投递期间收到释放请求的会话：首题发完立刻交回宿主 */
-  private readonly handoffRequested = new Set<string>();
   private readonly manager: QuestionChannelManagerLike;
   private readonly sender: ChannelSender;
   private readonly config: QuestionChannelConfigLike;
@@ -184,20 +167,8 @@ export class QuestionChannel {
       const record = sessionId ? self.manager.findBySessionId(sessionId) : undefined;
       if (!record) return nextFn();
 
-      // 投递失败才退回宿主链（Web 弹窗）：任一题失败都整组退回，不重试、不保留已答答案
-      return self.askViaQQ(record, request, nextFn).catch(async (err: unknown) => {
-        if (!(err instanceof QuestionDeliveryError)) throw err;
-        self.logger.warn(`qqterm: QQ question delivery failed, falling back to the host answerer: ${err.message}`);
-        try {
-          return await nextFn();
-        } catch (nextErr) {
-          // 链上已没有 answerer（或请求已结束）：两条通道都投不出去，按中断结束，
-          // 不能让这个 rejection 冒成宿主的未捕获错误（宿主里那是致命错误）。
-          const msg = errorMessage(nextErr);
-          self.logger.error(`qqterm: no answerer accepted the question after QQ delivery failed: ${msg}`);
-          throw new QuestionChannelError(`question was not delivered on any channel: ${msg}`, ASK_ABORTED);
-        }
-      });
+      // 投递失败不退回宿主：问题留在待答队列里，通道恢复或下一条入站消息时重发
+      return self.askViaQQ(record, request, nextFn);
     }, { global: true, prepend: true });
     this.logger.info('qqterm: QQ question channel installed (user-questions/request)');
   }
@@ -210,15 +181,12 @@ export class QuestionChannel {
     }
     this.pending.clear();
     this.answerTargets.clear();
-    this.inFlight.clear();
-    this.handoffRequested.clear();
   }
 
   /** 会话回收时清理其待答问题，避免 pending 悬挂导致 Promise 与闭包泄漏 */
   public cancelPending(sessionId: string): void {
     const entry = this.pending.get(sessionId);
     this.clearAnswerTargets(sessionId);
-    this.handoffRequested.delete(sessionId);
     if (!entry) return;
     this.pending.delete(sessionId);
     this.clearTimer(entry);
@@ -235,11 +203,7 @@ export class QuestionChannel {
   public handoffPending(sessionId: string): void {
     this.clearAnswerTargets(sessionId);
     const entry = this.pending.get(sessionId);
-    if (entry === undefined) {
-      // 首题正在发：等发完由 askViaQQ 自己交回
-      if (this.inFlight.has(sessionId)) this.handoffRequested.add(sessionId);
-      return;
-    }
+    if (entry === undefined) return;
     this.pending.delete(sessionId);
     this.clearTimer(entry);
     this.removeAbort(entry);
@@ -253,14 +217,6 @@ export class QuestionChannel {
     void entry.handoff().then(entry.resolve, (err: unknown) => {
       entry.reject(err instanceof Error ? err : new Error(String(err)));
     });
-  }
-
-  /** 交回宿主 answerer；链上没有 answerer 时按「未作答」结束 */
-  private async handoffToHost(nextFn: (() => Promise<UserQuestionResult>) | undefined): Promise<UserQuestionResult> {
-    if (nextFn === undefined) {
-      throw new QuestionChannelError('QQ question channel was released before the question was delivered', ASK_ABORTED);
-    }
-    return nextFn();
   }
 
   /** 该会话是否有待答问题（`/to` 判断走答案通道还是普通 prompt） */
@@ -290,12 +246,7 @@ export class QuestionChannel {
    * 第三步只消费并提示、不转发给 current 模型：一条没有路由信息的文本不能
    * 猜着送给另一个会话（设计 §6.3）。
    */
-  public tryAnswer(
-    scope: ChatScope,
-    peerId: string,
-    text: string,
-    replyTarget?: ReplyTarget,
-  ): boolean {
+  public tryAnswer(scope: ChatScope, peerId: string, text: string): boolean {
     const explicit = this.answerTargets.get(peerId);
     if (explicit) {
       const entry = this.pending.get(explicit);
@@ -332,7 +283,7 @@ export class QuestionChannel {
     const others = [...this.pending.entries()].filter(([id, entry]) => id !== currentId
       && (entry.record.peerId === undefined || entry.record.peerId === peerId));
     if (others.length === 0 || !text) return false;
-    this.sendRouteHint(others.map(([id]) => id), replyTarget ?? record?.replyTarget);
+    this.sendRouteHint(others.map(([id]) => id));
     return true;
   }
 
@@ -381,16 +332,8 @@ export class QuestionChannel {
     return title === undefined ? label : `${label}（${sourceTitle(title)}）`;
   }
 
-  /** 会话内提示：非当前会话加来源行，用户才知道这条提示是哪条会话的事 */
-  private noticeText(record: QuestionSessionRecordLike, body: string): string {
-    const sessionId = record.sessionId;
-    if (this.manager.isCurrentSession?.(sessionId) ?? true) return body;
-    return `${sessionSourceHeader(sessionId, this.manager.sessionTitle?.(sessionId))}\n\n${body}`;
-  }
-
   /** 非 current 会话在等答案、但用户直接发了纯文本：提示用按钮或 /to，不转发 */
-  private sendRouteHint(sessionIds: readonly string[], target: ReplyTarget | undefined): void {
-    if (target === undefined) return;
+  private sendRouteHint(sessionIds: readonly string[]): void {
     const text = sessionIds.length === 1
       ? [
         `⚠️ 这条属于 ${this.sessionLabel(sessionIds[0]!)}，没有转发给当前会话`,
@@ -400,7 +343,7 @@ export class QuestionChannel {
         `⚠️ 有 ${sessionIds.length} 个会话在等回答，没有转发给当前会话`,
         '用各自问题里的按钮或 `/to <会话> --` 回答。',
       ].join('\n');
-    void this.sender.text(target, text).catch(() => {});
+    void this.sender.sendText(text).catch(() => {});
   }
 
   /** 清理指向某会话的 answer target（整组结束/取消时） */
@@ -410,8 +353,8 @@ export class QuestionChannel {
     }
   }
 
-  /** 走 QQ 通道：发送首题 + 挂起 Promise，等待逐题作答 */
-  private async askViaQQ(
+/** 走 QQ 通道：先登记待答，再投递首题；投递失败留在队列里，等重连重发 */
+  private askViaQQ(
     record: QuestionSessionRecordLike,
     request: UserQuestionRequest,
     nextFn?: () => Promise<UserQuestionResult>,
@@ -419,7 +362,7 @@ export class QuestionChannel {
     const sessionId = record.sessionId;
     // 会话回收/取消可能在发送前发生：signal 已 abort 则直接失败，避免悬挂
     if (request.signal?.aborted) {
-      throw new QuestionChannelError('ask_user_question was aborted before delivery', ASK_ABORTED);
+      return Promise.reject(new QuestionChannelError('ask_user_question was aborted before delivery', ASK_ABORTED));
     }
     // 同会话已有待答问题（理论上不会发生：回合阻塞在第一个问题上）→ 拒绝旧的
     const prev = this.pending.get(sessionId);
@@ -431,17 +374,7 @@ export class QuestionChannel {
     }
 
     const first = request.questions[0];
-    if (!first) throw new Error('ask_user_question with empty questions');
-
-    this.inFlight.set(sessionId, nextFn);
-    try {
-      await this.sendQuestion(record, first);
-    } finally {
-      this.inFlight.delete(sessionId);
-    }
-
-    // 发送期间渠道被释放：QQ 已经收不到回答，直接把整组问题交回宿主
-    if (this.handoffRequested.delete(sessionId)) return this.handoffToHost(nextFn);
+    if (!first) return Promise.reject(new Error('ask_user_question with empty questions'));
 
     return new Promise<UserQuestionResult>((resolve, reject) => {
       const entry: PendingEntry = {
@@ -451,6 +384,7 @@ export class QuestionChannel {
         reject,
         index: 0,
         collected: [],
+        delivered: false,
         handoff: nextFn,
       };
       if (request.signal) {
@@ -467,8 +401,28 @@ export class QuestionChannel {
         entry.timer = setTimeout(() => this.onTimeout(sessionId), this.config.askTimeoutMs);
       }
       this.pending.set(sessionId, entry);
-      this.logger.info(`qqterm: question sent to QQ, waiting for answer sessionId=${sessionId}`);
+      void this.deliver(entry);
     });
+  }
+
+  /**
+   * 投递当前这题；失败只记日志，问题仍留在 pending 里。
+   *
+   * 卡不进消息队列（入队等于用户点开时可能已经作废），所以投递失败不能算
+   * 「这题没了」：通道恢复或下一条入站消息时由 replayUndelivered 补发。
+   */
+  private async deliver(entry: PendingEntry): Promise<void> {
+    const sessionId = entry.record.sessionId;
+    const question = entry.request.questions[entry.index];
+    if (question === undefined) return;
+    entry.delivered = false;
+    try {
+      await this.sendQuestion(entry.record, question);
+      entry.delivered = true;
+      this.logger.info(`qqterm: question sent to QQ, waiting for answer sessionId=${sessionId}`);
+    } catch (err) {
+      this.logger.warn(`qqterm: question send failed, keeping it pending sessionId=${sessionId}: ${errorMessage(err)}`);
+    }
   }
 
   /** 推进状态机：收集答案 → 有下一题则发送，否则 resolve 全部答案 */
@@ -477,15 +431,9 @@ export class QuestionChannel {
     entry.index += 1;
 
     if (entry.index < entry.request.questions.length) {
-      const next = entry.request.questions[entry.index]!;
       this.resetTimer(entry, sessionId);
-      void this.sendQuestion(entry.record, next).catch((err) => {
-        this.pending.delete(sessionId);
-        this.clearAnswerTargets(sessionId);
-        this.clearTimer(entry);
-        this.removeAbort(entry);
-        entry.reject(err instanceof Error ? err : new Error(String(err)));
-      });
+      // 下一题发不出去也留在 pending：整组等用户回答，不因为一次投递失败就中断
+      void this.deliver(entry);
       return;
     }
 
@@ -500,28 +448,20 @@ export class QuestionChannel {
   /** 发送单个问题：优先带按钮，按钮发送失败降级纯文本 */
   private async sendQuestion(record: QuestionSessionRecordLike, question: UserQuestion): Promise<void> {
     const sessionId = record.sessionId;
-    const isCurrent = this.manager.isCurrentSession?.(sessionId) ?? true;
-    const context = { sessionId, isCurrent, title: this.manager.sessionTitle?.(sessionId) };
     // 提问卡不给「切换」：答案走 /to 直达会话，与是否当前无关。键盘只放选项按钮，
     // 没有按钮时正文只给一个「回答」入口；有按钮时给「直接回复」入口。
     const keyboard = buildKeyboard(question, sessionId);
-    try {
-      if (keyboard) {
-        // 带按钮的正文 + 无按钮兜底一起交给 sender：键盘通道不可用时自动降级
-        await this.sender.card(
-          record.replyTarget,
-          formatQuestion(question, true, context),
-          keyboard,
-          formatQuestion(question, false, context),
-        );
-        return;
-      }
-      await this.sender.text(record.replyTarget, formatQuestion(question, false, context));
-    } catch (err) {
-      const msg = errorMessage(err);
-      this.logger.error(`qqterm: question send failed sessionId=${sessionId}: ${msg}`);
-      throw new QuestionDeliveryError(`failed to deliver question to QQ: ${msg}`);
-    }
+    // 有按钮：一张卡，另给键盘不可达时的纯文本替身；没有按钮：就是一段等回复的
+    // 正文，交给 sendText 按容量成形（卡必须单条，正文可以分片）
+    const fate = keyboard === undefined
+      ? await this.sender.sendText(formatQuestion(question, false, sessionId), sessionId)
+      : await this.sender.sendCard(
+        formatQuestion(question, true, sessionId),
+        keyboard,
+        sessionId,
+        formatQuestion(question, false, sessionId),
+      );
+    if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
   }
 
   /**
@@ -530,13 +470,25 @@ export class QuestionChannel {
    * 定时器、已收集的答案、交回宿主的路径都保持原样；渲染与「按钮 → 纯文本」
    * 降级走与首题完全相同的路径，所以回放出去的就是同一道题。
    */
-  async replayPending(sessionId: string, replyTarget: ReplyTarget): Promise<'sent' | 'absent'> {
+  async replayPending(sessionId: string): Promise<'sent' | 'absent'> {
     const entry = this.pending.get(sessionId);
     if (!entry) return 'absent';
     const question = entry.request.questions[entry.index];
     if (question === undefined) return 'absent';
-    await this.sendQuestion({ ...entry.record, replyTarget }, question);
+    try {
+      await this.sendQuestion(entry.record, question);
+      entry.delivered = true;
+    } catch (err) {
+      entry.delivered = false;
+      throw err;
+    }
     return 'sent';
+  }
+
+  /** 补发没送出去的题（网关就绪 / 收到新入站消息时）；已送达的不重发，避免重复卡片 */
+  public async replayUndelivered(): Promise<void> {
+    const pending = [...this.pending.values()].filter((entry) => !entry.delivered);
+    for (const entry of pending) await this.deliver(entry);
   }
 
   private onTimeout(sessionId: string): void {
@@ -546,10 +498,7 @@ export class QuestionChannel {
     this.clearAnswerTargets(sessionId);
     this.removeAbort(entry);
     entry.timer = undefined;
-    void this.sender.text(
-      entry.record.replyTarget,
-      this.noticeText(entry.record, '⚠️ 提问已超时，未收到回答。'),
-    ).catch(() => {});
+    void this.sender.sendText('⚠️ 提问已超时，未收到回答。', sessionId).catch(() => {});
     entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
   }
 

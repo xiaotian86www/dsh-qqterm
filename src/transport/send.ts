@@ -1,26 +1,35 @@
 /**
- * 发送端口 —— 出站只在这里组装成三条路径。
+ * 发送端口：出站唯一对外的门。
  *
- * 三条路径共用同一套「规整标签 → 分片 → 平台投递」（delivery.ts），差别只在选项：
- *   assistant 正文 / 工具结果 / 轮次失败 / 交付物提示 → session()
- *   （非当前会话署名 + 逐片过 Outbox：同会话保序、瞬时失败入队）
- *   命令回复 / 启动公告 / 兜底提示 → text()
- *   （不署名、不入队，网络类失败重试一次后抛给调用方）
- *   提问 / 审批 / 重试 / 确认卡片 → card()
- *   （带键盘发；给了纯文本兜底就再发一遍，没给就直接抛）
+ * 上层只说一件事：说什么（属于哪个会话可选）。发到哪不是业务参数——整个插件
+ * 只有一个聊天、只服务唯一绑定用户，目标在装配处绑定，调用点看不到它。
  *
- * 平台层（platform.ts）只有两个动作：发一条 markdown、发一条带键盘的 markdown；
- * 切分与失败处理都在它上面的发送层（delivery.ts），这里只做装配。
+ * 两个动作按「要不要对方现在做点什么」分：
+ *   sendText  一段可切分的正文；属于某个会话时失败入队、恢复后按会话原序补发，没有会话
+ *        就只重试一次——回的是当下这句话，晚到不如不嘀咕
+ *   sendCard  一张必须拿到点击的卡（提问 / 审批 / 确认），键盘必填，不分片、不补发，
+ *        失败即 undelivered（给了兜底正文时，键盘不可达改发正文并标成降级）
+ *
+ * 参数按位置排定语义：第二个永远是键盘，第三个永远是会话，第四个永远是键盘
+ * 失效时的替身正文，调用点没有可选对象要拼，也没有 undefined 占位。
+ *
+ * 底下三层：
+ *   content.ts   内容：按容量成形（纯函数）
+ *   delivery.ts  传输：补发 / 降级 / 结局（Fate）
+ *   channel.ts   通道：发一条、容量、异常分类、内容类失败的措辞
+ *
+ * 署名是呈现，只对会话输出成立，所以留在端口：非当前会话的 sendText 加来源行与
+ * 尾部动作行，sendCard 只加来源行（卡片不承载回合动作，尾部走会话行入口）。
  */
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger, ReplyTarget } from '../types.ts';
-import { createPlatform, type QQBotSender } from './platform.ts';
-import { createDelivery, TEXT_CHUNK_LIMIT } from './delivery.ts';
-import { Outbox } from './outbox.ts';
+import { createChannel, type QQBotSender } from './channel.ts';
+import { createDelivery, type Fate } from './delivery.ts';
+import type { Outbox } from './outbox.ts';
 import { decorateSessionMessage } from './session-source.ts';
 
-/** QQ Bot 发送接口：只发静态 markdown（被动凭证由 reply-bot 补齐） */
-export type { QQBotSender } from './platform.ts';
+export type { QQBotSender } from './channel.ts';
+export type { Fate } from './delivery.ts';
 
 /** 署名要用到的会话视图：不依赖 SessionManager，测试可直接给假实现 */
 export interface SessionView {
@@ -32,84 +41,118 @@ export interface SessionView {
 }
 
 /**
- * 「发一条文本到目标」的最小形状：入站兜底、公告这类只有一句话的路径只需要它。
- * 与 Sender.text 同一实现，保证分片与网络类重试只有一份。
+ * 「发一条文本」的最小形状：入站兜底、公告、命令回复这类只有一句话的路径只需要它。
+ * 与 Outbound.sendText 同一条实现，保证分片与失败处理只有一份。
  */
-export type SendText = (target: ReplyTarget, body: string) => Promise<void>;
+export type SendText = (body: string) => Promise<void>;
 
-/** 渠道发送端口：出站路径只认这七个方法 */
-export interface Sender {
-  /** 一次性消息：分片后逐条发，网络类失败重试一次；不署名、不入队 */
-  text(target: ReplyTarget, body: string): Promise<void>;
-  /** 会话输出：非当前会话署名，分片后交给 Outbox（失败入队、同会话保序） */
-  session(sessionId: string, target: ReplyTarget, body: string, tag: string): Promise<void>;
-  /** 交互卡片：先带键盘发，失败且给了 fallbackBody 时改发纯文本 */
-  card(target: ReplyTarget, body: string, keyboard: InlineKeyboard, fallbackBody?: string): Promise<void>;
-  /** 非当前会话：来源头 + 尾部动作行；当前会话原样返回 */
-  decorate(sessionId: string, body: string): string;
+/** 交互通道只需要「发出去并知道结局」这两个动作 */
+export type ChannelSender = Pick<Outbound, 'sendText' | 'sendCard'>;
+
+/** 发送端口：说一段话，或者要求对方做一个动作 */
+export interface Outbound {
+  /** 一段正文；session 只决定署名与补发，没有会话就直发、不排队 */
+  sendText(text: string, session?: string): Promise<Fate>;
+  /** 一张卡：键盘必填，session 可选，fallback 是键盘不可达时改发的正文 */
+  sendCard(text: string, keyboard: InlineKeyboard, session?: string, fallback?: string): Promise<Fate>;
   /** 网络恢复：按会话补发积压 */
   flush(): Promise<void>;
+  /** 媒体（图片、文件）：只借会话时间线，排在这段正文之后；失败不补发 */
+  sendMedia(sessionId: string, task: () => Promise<unknown>): Promise<Fate>;
   /** 渠道失效：丢掉积压 */
-  clear(): void;
-  hasPending(sessionId?: string): boolean;
+  drop(): void;
 }
 
-/** 通道只需要「发卡片」和「发提示」，测试可以只实现这两个 */
-export type ChannelSender = Pick<Sender, 'text' | 'card'>;
-
-/**
- * 分片发送（命令回复 / 公告共用）：与 Sender.text 同一条路径，
- * 只是命令层拿不到 Sender（SDK 只注入 bot 与 replyTarget），这里直接从 bot 组一个。
- */
-export async function sendChunkedText(
-  bot: QQBotSender,
-  target: ReplyTarget,
-  body: string,
-  limit: number = TEXT_CHUNK_LIMIT,
-): Promise<void> {
-  if (body === '') return;
-  await createDelivery(createPlatform(bot), { limit }).markdown(target, body);
-}
-
-export interface CreateSenderOptions {
+export interface CreateOutboundOptions {
   bot: QQBotSender;
-  /** 分片上限；生产不传，测试注入小值 */
+  /** 唯一绑定用户的 openid：出站只会发给他 */
+  peer: string;
+  /** 容量覆盖；生产不传，测试注入小值 */
   limit?: number;
-  logger: Logger;
-  sessions: SessionView;
-  /** 失败队列：bootstrap 创建（渠道失效回调要同时释放会话），测试可自建 */
-  outbox: Outbox;
+  /** 失败日志；命令回复路径可以不给 */
+  logger?: Logger;
+  /** 署名与时间线；没有会话概念的场景不给 */
+  sessions?: SessionView;
+  /** 失败队列；不给就不入队（命令回复、公告、测试） */
+  outbox?: Outbox;
 }
 
-/** 组装发送端口：持有平台层、切分上限、会话视图与失败队列 */
-export function createSender(options: CreateSenderOptions): Sender {
-  const { bot, logger, sessions, outbox } = options;
-  const limit = options.limit ?? TEXT_CHUNK_LIMIT;
+/** 组装发送端口：持有通道、会话视图与失败队列 */
+export function createOutbound(options: CreateOutboundOptions): Outbound {
+  const { bot, peer, logger, sessions, outbox } = options;
+  const channel = createChannel(bot, options.limit === undefined ? {} : { limit: options.limit });
+  const delivery = createDelivery({
+    channel,
+    ...(logger === undefined ? {} : { logger }),
+    ...(outbox === undefined ? {} : { outbox }),
+  });
+  // 平台目标由端口自己拿：上层永远不构造、不传递它
+  const target: ReplyTarget = { scope: 'c2c', targetId: peer };
 
-  const decorate = (sessionId: string, body: string): string => (sessions.isCurrent(sessionId)
-    ? body
-    : decorateSessionMessage(
+  /** 呈现：非当前会话加来源行；回合正文再加尾部动作行 */
+  const present = (body: string, session: string | undefined, withFooter: boolean): string => {
+    if (session === undefined || sessions === undefined || sessions.isCurrent(session)) return body;
+    return decorateSessionMessage(
       body,
-      sessionId,
-      sessions.titleOf(sessionId),
+      session,
+      sessions.titleOf(session),
       sessions.canArchive(),
       sessions.canReference?.() ?? false,
-    ));
+      withFooter,
+    );
+  };
 
-  const delivery = createDelivery(createPlatform(bot), {
-    limit,
-    logger,
-    outbox,
-    decorate,
-  });
+  /** 非文本投递：排进会话时间线，结局与 sendText / sendCard 同一种说法 */
+  const ordered = async (sessionId: string, label: string, task: () => Promise<unknown>): Promise<Fate> => {
+    if (outbox === undefined) {
+      await task();
+      return { state: 'delivered' };
+    }
+    const outcome = await outbox.order(sessionId, label, task);
+    return outcome === 'queued' ? { state: 'queued' } : { state: 'delivered' };
+  };
 
   return {
-    text: (target, body) => delivery.markdown(target, body),
-    session: (sessionId, target, body, tag) => delivery.markdown(target, body, { sessionId, tag }),
-    card: (target, body, keyboard, fallbackBody) => delivery.keyboard(target, body, keyboard, fallbackBody),
-    decorate,
-    flush: () => outbox.flush(),
-    clear: () => outbox.clear(),
-    hasPending: (sessionId?: string) => outbox.hasPending(sessionId),
+    sendText: async (text, session) => delivery.deliver({
+      target,
+      text: present(text, session, true),
+      kind: 'text',
+      ...(session === undefined ? {} : { sessionId: session }),
+    }),
+    sendCard: async (text, keyboard, session, fallback) => delivery.deliver({
+      target,
+      text: present(text, session, false),
+      kind: 'card',
+      keyboard,
+      ...(session === undefined ? {} : { sessionId: session }),
+      ...(fallback === undefined ? {} : { fallback: present(fallback, session, false) }),
+    }),
+    sendMedia: (sessionId, task) => ordered(sessionId, 'media', task),
+    flush: async () => {
+      await outbox?.flush();
+    },
+    drop: () => {
+      outbox?.clear();
+    },
+  };
+}
+
+export interface TextSenderOptions {
+  /** 唯一绑定用户的 openid：出站只会发给他 */
+  peer: string;
+  /** 容量覆盖；生产不传，测试注入小值 */
+  limit?: number;
+  /** 失败日志；只有会话输出需要 */
+  logger?: Logger;
+}
+
+/**
+ * 轻量发送端口：命令回复、兜底提示、公告这类只有一句话的路径用。
+ * 与 Outbound 同一条路径（同一份 content + channel + delivery），不署名、不入队。
+ */
+export function createTextSender(bot: QQBotSender, options: TextSenderOptions): SendText {
+  const outbound = createOutbound({ bot, ...options });
+  return async (body) => {
+    await outbound.sendText(body);
   };
 }

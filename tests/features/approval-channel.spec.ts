@@ -11,6 +11,7 @@ import {
 } from '../../src/features/approval-channel.ts';
 import { buildApprovalKeyboard, buildApprovalText } from '../../src/features/approval-renderer.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../../src/types.ts';
+import type { ChannelSender } from '../../src/transport/send.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -21,14 +22,16 @@ interface SentMessage {
   opts?: { keyboard?: unknown };
 }
 
-function createSender(sent: SentMessage[]) {
-  const deliver = vi.fn(async (_target: ReplyTarget, content: string, o?: { keyboard?: unknown }) => {
-    sent.push({ text: content, opts: o });
-  });
+/** 发送端口的最小替身：拆出正文与键盘，结局一律「已送达」 */
+function createSender(sent: SentMessage[]): ChannelSender {
   return {
-    text: vi.fn(async (target: ReplyTarget, content: string) => deliver(target, content)),
-    card: vi.fn(async (target: ReplyTarget, content: string, keyboard?: unknown) => {
-      await deliver(target, content, { keyboard });
+    sendText: vi.fn(async (text: string) => {
+      sent.push({ text });
+      return { state: 'delivered' as const };
+    }),
+    sendCard: vi.fn(async (text: string, keyboard: Parameters<ChannelSender['sendCard']>[1]) => {
+      sent.push({ text, opts: { keyboard } });
+      return { state: 'delivered' as const };
     }),
   };
 }
@@ -41,7 +44,7 @@ function makeConfig(owner = 'peer-qq'): ApprovalChannelConfigLike {
 }
 
 function makeRecord(key: string, scope: ChatScope = 'c2c'): ApprovalSessionRecordLike {
-  return { sessionId: key, scope, replyTarget: { scope, targetId: 'x' } };
+  return { sessionId: key, scope };
 }
 
 function createManager(opts?: {
@@ -147,27 +150,13 @@ describe('buildApprovalText', () => {
     expect(text).toContain('用户要求列出文件');
   });
 
-  it('非当前会话：首行标来源（id + 标题），不再塞 [#id]', () => {
-    const text = buildApprovalText(makeRequest({ toolName: 'bash' }), 'ls', {
-      sessionId: 'session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e',
-      isCurrent: false,
-      title: '修登录',
-    });
-    expect(text.startsWith('> `#04de1556` · 修登录\n\n**🔐 执行审批**\n\n🔧 工具: bash')).toBe(true);
-    expect(text).toContain('**🔐 执行审批**');
-    expect(text).not.toContain('[#');
-  });
-
   it('当前会话没有来源行：标题直接在首行，前面不多出空行', () => {
     const text = buildApprovalText(makeRequest({ toolName: 'bash' }), 'ls');
     expect(text.startsWith('**🔐 执行审批**\n\n🔧 工具: bash')).toBe(true);
   });
 
-  it('当前会话不标来源行', () => {
-    const text = buildApprovalText(makeRequest({ toolName: 'bash' }), 'ls', {
-      sessionId: 'session-04de1556',
-      isCurrent: true,
-    });
+  it('不带来源行：正文直接从标题开始', () => {
+    const text = buildApprovalText(makeRequest({ toolName: 'bash' }), 'ls');
     expect(text.startsWith('> `#')).toBe(false);
   });
 });
@@ -387,36 +376,41 @@ describe('ApprovalChannel.cancelPending', () => {
     await expect(p).resolves.toBe('cancelled');
   });
 
-  it('QQ 投递失败时把审批交回链上其他通道，不吞掉请求', async () => {
+  it('QQ 投递失败时挂起审批，恢复后补发而不是退回宿主', async () => {
+    const sent: SentMessage[] = [];
+    let down = true;
+    const logger = createLogger();
     const ch = new ApprovalChannel(
       createManager({ findBySessionId: (id) => (id === 'sess-qq' ? makeRecord(sessionKey('c2c', 'peer-qq')) : undefined) }),
       {
-        text: vi.fn(async () => { throw new Error('network down'); }),
-        card: vi.fn(async () => { throw new Error('network down'); }),
+        sendText: vi.fn(async () => ({ state: 'delivered' as const })),
+        sendCard: vi.fn(async (
+          text: string,
+          keyboard: Parameters<ChannelSender['sendCard']>[1],
+        ) => {
+          if (down) throw new Error('network down');
+          sent.push({ text, opts: { keyboard } });
+          return { state: 'delivered' as const };
+        }),
       },
       makeConfig(),
-      createLogger(),
+      logger,
     );
-    const { handler } = installAndCapture(ch, []);
+    const { handler } = installAndCapture(ch, sent);
 
     const delegated = vi.fn(async () => 'allowed-once' as ApprovalOutcome);
-    await expect(handler(makeRequest({ id: 'sess-qq' }), delegated)).resolves.toBe('allowed-once');
-    expect(delegated).toHaveBeenCalledTimes(1);
-  });
+    const p = handler(makeRequest({ id: 'sess-qq' }), delegated);
+    await sleep(20);
+    expect(sent).toHaveLength(0);
+    expect(delegated).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalled();
 
-  it('链上也没有 answerer 时按未决策结束，不让 rejection 冒泡', async () => {
-    const ch = new ApprovalChannel(
-      createManager({ findBySessionId: (id) => (id === 'sess-qq' ? makeRecord(sessionKey('c2c', 'peer-qq')) : undefined) }),
-      {
-        text: vi.fn(async () => { throw new Error('network down'); }),
-        card: vi.fn(async () => { throw new Error('network down'); }),
-      },
-      makeConfig(),
-      createLogger(),
-    );
-    const { handler } = installAndCapture(ch, []);
+    down = false;
+    await ch.replayUndelivered();
+    expect(sent).toHaveLength(1);
 
-    const delegated = vi.fn(async (): Promise<ApprovalOutcome> => { throw new Error('no answerer'); });
-    await expect(handler(makeRequest({ id: 'sess-qq' }), delegated)).resolves.toBe('cancelled');
+    expect(ch.handleInteraction(makeEvent(buttonDataOf(sent, 'allow'), { user: 'peer-qq' }))).toBe(true);
+    await expect(p).resolves.toBe('allowed-once');
+    expect(delegated).not.toHaveBeenCalled();
   });
 });

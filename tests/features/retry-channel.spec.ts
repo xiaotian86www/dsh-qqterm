@@ -9,6 +9,7 @@ import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import { decorateSessionMessage } from '../../src/transport/session-source.ts';
 import { RetryChannel, type RetrySessionRecordLike } from '../../src/features/retry-channel.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../../src/types.ts';
+import type { ChannelSender } from '../../src/transport/send.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -19,34 +20,42 @@ interface SentMessage {
   opts?: { keyboard?: unknown };
 }
 
+/**
+ * 发送端口的最小替身：署名、键盘降级、失败结局都在端口里，这里按同一约定模拟，
+ * 用例只关心「最后发出去的正文与键盘是什么」。
+ */
 function createSender(
   sent: SentMessage[],
   opts?: { failKeyboard?: boolean; failAll?: boolean; current?: boolean; title?: string },
-) {
-  const deliver = vi.fn(async (_target: ReplyTarget, content: string, o?: { keyboard?: unknown }) => {
-    if (opts?.failAll) throw new Error('send failed');
-    if (o?.keyboard && opts?.failKeyboard) throw new Error('keyboard not permitted');
-    sent.push({ text: content, opts: o });
-  });
+): ChannelSender {
+  const decorate = (body: string, sessionId: string | undefined, withFooter: boolean): string => (
+    sessionId !== undefined && opts?.current === false
+      ? decorateSessionMessage(body, sessionId, opts.title, false, false, withFooter)
+      : body
+  );
   return {
-    text: vi.fn(async (target: ReplyTarget, content: string) => deliver(target, content)),
-    card: vi.fn(async (
-      target: ReplyTarget,
-      content: string,
-      keyboard: unknown,
+    sendText: vi.fn(async (text: string, session?: string) => {
+      if (opts?.failAll) return { state: 'undelivered' as const, reason: 'transient' as const };
+      sent.push({ text: decorate(text, session, true) });
+      return { state: 'delivered' as const };
+    }),
+    sendCard: vi.fn(async (
+      text: string,
+      keyboard: Parameters<ChannelSender['sendCard']>[1],
+      session?: string,
       fallback?: string,
     ) => {
-      try {
-        await deliver(target, content, { keyboard });
-      } catch (err) {
-        if (fallback === undefined) throw err;
-        await deliver(target, fallback);
+      if (opts?.failAll) return { state: 'undelivered' as const, reason: 'transient' as const };
+      if (opts?.failKeyboard) {
+        // 键盘通道不可用：端口改发纯文本兜底，并标记降级
+        if (fallback === undefined) return { state: 'undelivered' as const, reason: 'blocked' as const };
+        sent.push({ text: decorate(fallback, session, false), opts: undefined });
+        return { state: 'delivered' as const, degraded: 'keyboard' as const };
       }
+      const body = decorate(text, session, false);
+      sent.push({ text: body, opts: { keyboard } });
+      return { state: 'delivered' as const };
     }),
-    // 署名规则只在 send.ts 里实现，测试直接复用同一函数
-    decorate: vi.fn((sessionId: string, body: string) => (
-      opts?.current === false ? decorateSessionMessage(body, sessionId, opts.title, false) : body
-    )),
   };
 }
 
@@ -76,7 +85,7 @@ function makeRecord(opts?: {
 function createChannel(
   record: RetrySessionRecordLike | undefined,
   sent: SentMessage[],
-  opts?: { current?: boolean; title?: string; enabled?: boolean; timeoutMs?: number; failKeyboard?: boolean; failAll?: boolean },
+  opts?: { current?: boolean; title?: string; enabled?: boolean; failKeyboard?: boolean; failAll?: boolean },
 ) {
   const sender = createSender(sent, {
     failKeyboard: opts?.failKeyboard,
@@ -87,7 +96,7 @@ function createChannel(
   const channel = new RetryChannel(
     sender,
     {
-      retryOffer: { enabled: opts?.enabled ?? true, timeoutMs: opts?.timeoutMs ?? 60_000 },
+      retryOffer: { enabled: opts?.enabled ?? true },
       access: { owner: 'U1' },
     },
     createLogger(),
@@ -148,6 +157,9 @@ describe('RetryChannel.offer', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.opts?.keyboard).toBeUndefined();
     expect(sent[0]?.text).toContain('> 💡 发送 `/retry` 重跑上一条消息');
+    // 没有按钮可点：不登记待确认，点旧卡不会重发
+    expect(channel.handleInteraction(click('qqterm:app:chat', 'resend'))).toBe(false);
+    expect(record.agent.followup).not.toHaveBeenCalled();
   });
 
   it('两条通道都发不出去时返回 false，让调用方兜底', async () => {
@@ -236,15 +248,15 @@ describe('RetryChannel.handleInteraction', () => {
     expect(record.agent.followup).not.toHaveBeenCalled();
   });
 
-  it('超时后按钮失效', async () => {
+  it('卡片不过期：没有定时器，过一会儿点仍然重发', async () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
-    const { channel } = createChannel(record, sent, { timeoutMs: 5 });
+    const { channel } = createChannel(record, sent);
     await channel.offer(record, failure, 1);
 
     await sleep(30);
-    expect(channel.handleInteraction(click('sess-a', 'resend'))).toBe(false);
-    expect(record.agent.followup).not.toHaveBeenCalled();
+    expect(channel.handleInteraction(click('sess-a', 'resend'))).toBe(true);
+    expect(record.agent.followup).toHaveBeenCalledTimes(1);
   });
 
   it('uninstall 清掉所有待确认状态', async () => {

@@ -28,9 +28,10 @@ function makeCtx(content = 'hi', messageId = 'm1'): MiddlewareContext {
 }
 
 /** 提示文本发送：用例仍按 bot.sendMarkdown 的调用断言 */
-function sendTextOf(ctx: MiddlewareContext): (target: ReplyTarget, body: string) => Promise<void> {
-  return async (target, body) => {
-    await ctx.bot.sendMarkdown(target as never, body);
+function sendTextOf(ctx: MiddlewareContext): (body: string) => Promise<void> {
+  return async (body) => {
+    // 端口按唯一绑定用户发：这里固定成 owner 的私聊目标，便于沿用 bot.sendMarkdown 断言
+    await ctx.bot.sendMarkdown({ scope: 'c2c', targetId: 'u1' } as never, body);
   };
 }
 
@@ -122,7 +123,7 @@ describe('handleInbound：派发不等待本轮 turn', () => {
     expect(returned).toBe(true);
     expect(record.agent.followup).toHaveBeenCalledTimes(1);
     expect(sendText).toHaveBeenCalledTimes(1);
-    const body = String(sendText.mock.calls[0]?.[1]);
+    const body = String(sendText.mock.calls[0]?.[0]);
     expect(body).toContain('✅ 正在排队');
     expect(body).toContain('/steer #');
     expect(body).toContain('插话');
@@ -138,7 +139,7 @@ describe('handleInbound：派发不等待本轮 turn', () => {
     await handleInbound(makeCtx('继续'), manager, logger, sendText as never);
 
     expect(record.agent.followup).toHaveBeenCalledTimes(1);
-    const body = String(sendText.mock.calls[0]?.[1]);
+    const body = String(sendText.mock.calls[0]?.[0]);
     expect(body).toBe('✅ 已插话');
   });
 

@@ -128,11 +128,8 @@ export function collectCommandNames(commands: ReadonlyArray<{ name: string | str
   return names;
 }
 
-/**
- * 发回复用的函数：目标用 SDK 的 ReplyTarget（scope 是 'c2c' | 'group'），
- * bootstrap 传 sender.text 时把 scope 收窄成插件自己的 'c2c'。
- */
-export type UnknownCommandSend = (target: MiddlewareContext['replyTarget'], body: string) => Promise<void>;
+/** 发回复用的函数：只说正文，投递目标由发送端口绑定 */
+export type UnknownCommandSend = (body: string) => Promise<void>;
 
 export interface UnknownCommandGuardOptions {
   /**
@@ -140,7 +137,7 @@ export interface UnknownCommandGuardOptions {
    * 传函数以便每次消息现查：可选能力晚挂载时白名单立刻跟上，不在构造期固化。
    */
   commandNames: readonly string[] | (() => readonly string[]);
-  /** 发回复用的函数（bootstrap 注入 sender.text：分片 + 网络类重试） */
+  /** 发回复用的函数（bootstrap 注入发送端口（Outbound.sendText）：分片 + 网络类重试） */
   sendText: UnknownCommandSend;
 }
 
@@ -198,7 +195,7 @@ async function sendReply(
   sendText: UnknownCommandSend,
 ): Promise<boolean> {
   try {
-    await sendText(ctx.replyTarget, reply.markdown);
+    await sendText(reply.markdown);
     return true;
   } catch (err) {
     ctx.log.warn?.(`[qqterm] unknown-command markdown reply failed: ${errorMessage(err)}`);
@@ -232,4 +229,3 @@ function levenshtein(a: string, b: string): number {
   }
   return previous[b.length] ?? 0;
 }
-

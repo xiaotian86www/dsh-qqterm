@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DeliverablesDeliverer } from '../../src/transport/deliverables.ts';
-import type { MediaSenderLike } from '../../src/media/send-media.ts';
+import type { MediaSender } from '../../src/media/send-media.ts';
 import type { DeliverablesSender } from '../../src/transport/deliverables.ts';
 import type { SessionRecord } from '../../src/session/index.ts';
 import type { QQTermConfig } from '../../src/config.ts';
@@ -12,18 +12,23 @@ import type { Logger } from '../../src/types.ts';
 const logger: Logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 function createSender(): DeliverablesSender {
-  return {
-    text: vi.fn().mockResolvedValue(undefined),
-    decorate: vi.fn((_sessionId: string, body: string) => body),
-  };
+  return { sendText: vi.fn().mockResolvedValue({ state: 'delivered' }) };
 }
 
-function createMediaBot(): MediaSenderLike {
+/** 从 sendText 的入参里取正文：端口只说「这句话」 */
+function sentText(sender: DeliverablesSender): string {
+  const call = (sender.sendText as ReturnType<typeof vi.fn>).mock.calls[0];
+  return call?.[0] as string;
+}
+
+/** 媒体发送器替身：目标已在装配处绑定，这里只记「发了哪个文件」 */
+function createMedia(): MediaSender {
   return {
-    sendImage: vi.fn().mockResolvedValue({ upload: { file_uuid: 'u1' } }),
-    sendVideo: vi.fn().mockResolvedValue({ upload: { file_uuid: 'u2' } }),
-    sendVoice: vi.fn().mockResolvedValue({ upload: { file_uuid: 'u3' } }),
-    sendFile: vi.fn().mockResolvedValue({ upload: { file_uuid: 'u4' }, message: { id: 'm1' } }),
+    send: vi.fn(async (filePath: string) => (
+      filePath.includes('gone')
+        ? { outcome: 'missing' as const }
+        : { outcome: 'sent' as const, size: 1, fileUuid: 'u1' }
+    )),
   };
 }
 
@@ -45,15 +50,16 @@ describe('DeliverablesDeliverer', () => {
     await writeFile(png, 'x');
     await writeFile(md, 'y');
 
-    const mediaBot = createMediaBot();
+    const media = createMedia();
     const sender = createSender();
-    const deliverer = new DeliverablesDeliverer(sender, mediaBot, createConfig(), logger);
+    const deliverer = new DeliverablesDeliverer(sender, media, createConfig(), logger);
 
     await deliverer.deliver(createRecord(), [{ path: png }, { path: md, description: '文档' }]);
 
-    expect(mediaBot.sendImage).toHaveBeenCalledTimes(1);
-    expect(mediaBot.sendFile).toHaveBeenCalledTimes(1);
-    expect(sender.text).not.toHaveBeenCalled(); // 全部送达，无需降级提示
+    expect(media.send).toHaveBeenCalledTimes(2);
+    expect(media.send).toHaveBeenNthCalledWith(1, png);
+    expect(media.send).toHaveBeenNthCalledWith(2, md);
+    expect(sender.sendText).not.toHaveBeenCalled(); // 全部送达，无需降级提示
   });
 
   it('缺失文件降级为文字提示，不阻断其余文件', async () => {
@@ -61,15 +67,15 @@ describe('DeliverablesDeliverer', () => {
     const ok = join(dir, 'ok.txt');
     await writeFile(ok, 'x');
 
-    const mediaBot = createMediaBot();
+    const media = createMedia();
     const sender = createSender();
-    const deliverer = new DeliverablesDeliverer(sender, mediaBot, createConfig(), logger);
+    const deliverer = new DeliverablesDeliverer(sender, media, createConfig(), logger);
 
     await deliverer.deliver(createRecord(), [{ path: ok }, { path: join(dir, 'gone.txt') }]);
 
-    expect(mediaBot.sendFile).toHaveBeenCalledTimes(1); // 存在的那个已发送
-    expect(sender.text).toHaveBeenCalledTimes(1);
-    const text = (sender.text as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
+    expect(media.send).toHaveBeenCalledTimes(2); // 一个存在、一个缺失，缺失不抛错
+    expect(sender.sendText).toHaveBeenCalledTimes(1);
+    const text = sentText(sender);
     expect(text).toContain('未能直接发送');
     expect(text).toContain('gone.txt');
   });
@@ -79,13 +85,13 @@ describe('DeliverablesDeliverer', () => {
     const outside = join(tmpdir(), `outside-${Date.now()}.txt`);
     await writeFile(outside, 'x');
 
-    const mediaBot = createMediaBot();
+    const media = createMedia();
     const sender = createSender();
-    const deliverer = new DeliverablesDeliverer(sender, mediaBot, createConfig(), logger);
+    const deliverer = new DeliverablesDeliverer(sender, media, createConfig(), logger);
 
     await deliverer.deliver(createRecord(), [{ path: outside }]);
 
-    expect(mediaBot.sendFile).toHaveBeenCalledTimes(1);
+    expect(media.send).toHaveBeenCalledTimes(1);
   });
 
   it('maxFiles 截断单轮投递数量，超限文件进未送达提示', async () => {
@@ -96,33 +102,30 @@ describe('DeliverablesDeliverer', () => {
       return { path: p };
     }));
 
-    const mediaBot = createMediaBot();
+    const media = createMedia();
     const sender = createSender();
     const config = createConfig();
     (config as { sendFile: { maxFiles: number } }).sendFile.maxFiles = 2;
-    const deliverer = new DeliverablesDeliverer(sender, mediaBot, config, logger);
+    const deliverer = new DeliverablesDeliverer(sender, media, config, logger);
 
     await deliverer.deliver(createRecord(), files);
 
-    expect(mediaBot.sendFile).toHaveBeenCalledTimes(2);
-    const text = (sender.text as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
+    expect(media.send).toHaveBeenCalledTimes(2);
+    const text = sentText(sender);
     expect(text).toContain('超出单轮投递上限');
     expect(text).toContain('c.txt');
   });
 
-  it('非当前会话的未送达提示带来源头与尾部动作', async () => {
+  it('未送达提示按会话发出：署名与入队交给发送端口', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-qqterm-dlv-'));
-    const mediaBot = createMediaBot();
+    const media = createMedia();
     const sender = createSender();
-    (sender.decorate as ReturnType<typeof vi.fn>).mockImplementation(
-      (_sessionId: string, body: string) => `HEAD\n\n${body}`,
-    );
-    const deliverer = new DeliverablesDeliverer(sender, mediaBot, createConfig(), logger);
+    const deliverer = new DeliverablesDeliverer(sender, media, createConfig(), logger);
 
     await deliverer.deliver(createRecord(), [{ path: join(dir, 'gone.txt') }]);
 
-    const text = (sender.text as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
-    expect(text.startsWith('HEAD\n\n')).toBe(true);
-    expect(text).toContain('gone.txt');
+    const call = (sender.sendText as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(call?.[1]).toBe('s'); // sessionId：署名由发送端口按当前会话决定
+    expect(call?.[0]).toContain('gone.txt');
   });
 });

@@ -106,8 +106,9 @@ async function run(content: string, options: HarnessOptions = {}): Promise<Harne
   const harness = makeHarness(content, options);
   const guard = rejectUnknownCommands({
     commandNames: COMMANDS,
-    sendText: async (target, body) => {
-      await harness.ctx.bot.sendMarkdown(target as never, body);
+    // 端口只说「这句话」，收件目标由装配处绑定
+    sendText: async (body) => {
+      await harness.ctx.bot.sendMarkdown({ scope: 'c2c', targetId: 'u1' } as never, body);
     },
   });
   await guard(harness.ctx, harness.next);

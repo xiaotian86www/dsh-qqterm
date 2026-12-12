@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { TEXT_CHUNK_LIMIT } from '../../src/transport/delivery.ts';
+import { TEXT_CHUNK_LIMIT } from '../../src/transport/channel.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -29,7 +29,9 @@ vi.mock('../../src/model/settings-reader.ts', () => ({
 
 const { SessionManager } = await import('../../src/session/session-manager.ts');
 const { handleInbound } = await import('../../src/transport/inbound.ts');
-const { createOutboundHandler } = await import('../../src/transport/outbound.ts');
+const { createOutboundHandler, sessionViewOf } = await import('../../src/transport/outbound.ts');
+const { createOutbound } = await import('../../src/transport/send.ts');
+const { Outbox } = await import('../../src/transport/outbox.ts');
 const { sessionDiffLink } = await import('../../src/transport/session-source.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
 const { fakeQQBot } = await import('../fixtures/qq.ts');
@@ -50,7 +52,14 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const host = createHostFixture({ home: env.home });
   const bot = fakeQQBot();
   const manager = new SessionManager(host.ctx, host.agents, host.config, host.logger);
-  const outbound = createOutboundHandler(manager, bot, host.config, host.logger);
+  const sender = createOutbound({
+    bot,
+    peer: host.config.access.owner,
+    logger: host.logger,
+    sessions: sessionViewOf(manager),
+    outbox: new Outbox({ logger: host.logger }),
+  });
+  const outbound = createOutboundHandler(manager, sender, host.config, host.logger);
   const bus = host.ctx as unknown as {
     on(name: string, handler: (...args: unknown[]) => void, options?: { global?: boolean }): void;
   };
@@ -73,8 +82,8 @@ async function inbound(host: Host, manager: Manager, bot: Bot, text: string): Pr
     },
     state: {},
   } as unknown as Parameters<typeof handleInbound>[0];
-  await handleInbound(mCtx, manager, host.logger, async (target, body) => {
-    await bot.sendMarkdown(target as never, body);
+  await handleInbound(mCtx, manager, host.logger, async (body) => {
+    await bot.sendMarkdown({ scope: 'c2c', targetId: OWNER } as never, body);
   });
 }
 
