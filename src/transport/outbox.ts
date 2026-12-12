@@ -101,21 +101,6 @@ export class Outbox {
   }
 
   /**
-   * 非文本工作（图片、文件）也排在同一条 FIFO 上：队里已有积压时排到队尾，
-   * 避免抢在还没送出的正文前面。
-   */
-  public order(key: string, tag: string, task: () => Promise<unknown>): Promise<'sent' | 'queued'> {
-    return this.onChain(key, async () => {
-      if (this.hasPending(key)) {
-        this.enqueue(key, tag, task);
-        return 'queued';
-      }
-      await task();
-      return 'sent';
-    });
-  }
-
-  /**
    * 冲刷队列：按会话、按原顺序补发。
    *
    * 遇到仍然暂不可用就停在这条上（网络没回来，继续发只会更糟）；内容类失败
@@ -180,7 +165,7 @@ export class Outbox {
       const failure = this.classify(err);
       if (failure === 'unavailable') return this.breakChannel(err);
       if (failure !== 'transient') {
-        this.logger.warn(`qqterm: ${tag} rejected by QQ (${failure}): ${errorText(err)}`);
+        this.logger.warn(`qqterm: ${tag} not delivered (${failure}): ${errorText(err)}`);
         return failure;
       }
       this.logger.error(`qqterm: ${tag} failed, queued until the channel recovers: ${errorText(err)}`);

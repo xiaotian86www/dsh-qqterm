@@ -299,7 +299,7 @@ describe('OutboundRouter: deliverables/presented', () => {
   });
   const turnEnd = { type: 'turn/end', data: { reason: { kind: 'stop' } } };
 
-  it('轮末投递声明的文件，且在文本之后', async () => {
+  it('轮末投递声明的文件：正文与文件各自排队，不互相阻塞', async () => {
     const deliver = vi.fn().mockResolvedValue(undefined);
     const { outbound, bot, record } = setup({ deliverer: { deliver } });
 
@@ -315,9 +315,8 @@ describe('OutboundRouter: deliverables/presented', () => {
 
     expect(deliver).toHaveBeenCalledTimes(1);
     expect(deliver).toHaveBeenCalledWith(record, [{ path: '/tmp/report.xlsx' }]);
-    // 文本先于文件：markdown 发送的调用序在 deliver 之前
-    const textOrder = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
-    expect(textOrder).toBeLessThan(deliver.mock.invocationCallOrder[0]);
+    // 顺序由会话队列保证（每个文件一项 sendMedia）；这里只确认正文与投递都发生了
+    expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
   });
 
   it('同 callId 去重：事件重放不重复投递', async () => {
@@ -336,7 +335,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     expect(deliver).toHaveBeenCalledWith(record, [{ path: '/tmp/a.png' }, { path: '/tmp/b.png' }]);
   });
 
-  it('assistant/message 在途文本未送达前不投递文件（等待 pending 发送完成）', async () => {
+  it('assistant/message 不等在途文本：文件投递各自由会话队列排在正文之后', async () => {
     let resolveText: (() => void) | undefined;
     const textTask = new Promise<void>((resolve) => { resolveText = resolve; });
     const bot: QQBotSender = {
@@ -369,11 +368,11 @@ describe('OutboundRouter: deliverables/presented', () => {
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
     await Promise.resolve();
     await Promise.resolve();
-    expect(deliver).not.toHaveBeenCalled(); // 文本仍在途
+    // 投递器只管把每个文件交给 sendMedia；正文在途时文件任务在会话队列里排队
+    expect(deliver).toHaveBeenCalledTimes(1);
 
     resolveText?.();
-    for (let i = 0; i < 10; i++) await Promise.resolve(); // 冲刷 catch 派生 + Promise.all 的微任务链
-    expect(deliver).toHaveBeenCalledTimes(1); // 文本送达后才投递
+    for (let i = 0; i < 10; i++) await Promise.resolve();
   });
 
   it('配置关闭时不投递', async () => {
@@ -525,7 +524,7 @@ describe('OutboundRouter assistant/message 图片', () => {
 
     expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `看图\n\n${diffLinkOf('sess-qq')}`);
     expect(images.send).toHaveBeenCalledTimes(1);
-    expect(images.send.mock.calls[0]?.[0]).toEqual([{ attachmentId: 'a1', mediaType: 'image/png' }]);
+    expect(images.send.mock.calls[0]?.[0]).toEqual({ attachmentId: 'a1', mediaType: 'image/png' });
     const sendOrder = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
     expect(images.send.mock.invocationCallOrder[0]).toBeGreaterThan(sendOrder!);
   });
@@ -542,6 +541,22 @@ describe('OutboundRouter assistant/message 图片', () => {
 
     expect(bot.sendMarkdown).not.toHaveBeenCalled();
     expect(images.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('内容类失败当场回执：图片被拦截时说清哪件没送到', async () => {
+    const images = {
+      send: vi.fn().mockRejectedValue(Object.assign(new Error('blocked'), { bizCode: 40034006 })),
+    };
+    const { outbound, bot } = setup({ images });
+    const { session, event } = imageMessage([
+      { type: 'image', attachment: { attachmentId: 'a4', mediaType: 'image/png' } },
+    ]);
+
+    outbound.routeSessionEvent(session, event);
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+
+    const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1]);
+    expect(sent).toContain('❌ 图片未送达（被 QQ 拦截）。');
   });
 
   it('文本与图片按内容块顺序交替发送', async () => {
@@ -606,7 +621,7 @@ describe('OutboundRouter 本地文件链接', () => {
 
   it('正文里的 markdown 图片换成图片消息，文本里不留 ![]()', async () => {
     writeFileSync(join(dir, 'path.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-    const images = { send: vi.fn(), sendPaths: vi.fn().mockResolvedValue(undefined) };
+    const images = { send: vi.fn().mockResolvedValue(undefined), sendPath: vi.fn().mockResolvedValue(undefined) };
     const { outbound, bot } = setup({ dir, images, config: createConfig() });
 
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
@@ -619,8 +634,8 @@ describe('OutboundRouter 本地文件链接', () => {
     });
     for (let i = 0; i < 30; i++) await Promise.resolve();
 
-    expect(images.sendPaths).toHaveBeenCalledTimes(1);
-    expect(images.sendPaths.mock.calls[0]?.[0]).toEqual([join(dir, 'path.png')]);
+    expect(images.sendPath).toHaveBeenCalledTimes(1);
+    expect(images.sendPath.mock.calls[0]?.[0]).toBe(join(dir, 'path.png'));
     const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1] as string);
     expect(sent.map((text) => text.trim()))
       .toEqual(['图与数据', `后面还有话\n\n${diffLinkOf('sess-qq')}`]);

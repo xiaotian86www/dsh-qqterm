@@ -9,7 +9,6 @@ import type { ReplyTarget } from '../types.ts';
 import type { Logger } from '../types.ts';
 import type { MessageContentBlock } from './events.ts';
 import { resolveLocalFile } from './file-links.ts';
-import { errorMessage } from '../shared/utils.ts';
 
 /** 图片块引用（宿主 ImageAttachmentRef 里本模块用到的字段） */
 export interface ImageAttachmentLike {
@@ -159,40 +158,21 @@ export class OutboundImages {
   }
 
   /**
-   * 逐张发送图片：单张失败只记日志，不影响后续图片与已在排队的文本。
-   * 调用方负责排进每会话发送链（保证排在文本之后）。
+   * 发送一张图片：失败原样抛出，交给发送端口分类、重试与排队；
+   * 附件定位不到时只记一条日志，这一张没有内容可发。
    */
-  public async send(refs: readonly ImageAttachmentLike[]): Promise<void> {
-    for (const ref of refs) {
-      try {
-        const source = await this.resolve(ref);
-        if (source === undefined) {
-          this.logger.debug(`qqterm: 图片无法定位附件 attachmentId=${ref.attachmentId}`);
-          continue;
-        }
-        await this.bot.sendImage(this.target, source);
-      } catch (err) {
-        this.logger.warn(
-          `qqterm: 图片发送失败 attachmentId=${ref.attachmentId}: ${errorMessage(err)}`,
-        );
-      }
+  public async send(ref: ImageAttachmentLike): Promise<void> {
+    const source = await this.resolve(ref);
+    if (source === undefined) {
+      this.logger.debug(`qqterm: 图片无法定位附件 attachmentId=${ref.attachmentId}`);
+      return;
     }
+    await this.bot.sendImage(this.target, source);
   }
 
-  /**
-   * 逐张发送正文里引用的本地图片（路径已验真）：单张失败只记日志，
-   * 不影响后续图片与已在排队的文本。
-   */
-  public async sendPaths(paths: readonly string[]): Promise<void> {
-    for (const path of paths) {
-      try {
-        await this.bot.sendImage(this.target, { localPath: path });
-      } catch (err) {
-        this.logger.warn(
-          `qqterm: 图片发送失败 path=${path}: ${errorMessage(err)}`,
-        );
-      }
-    }
+  /** 发送正文里引用的一张本地图片（路径已验真）：失败原样抛出 */
+  public async sendPath(path: string): Promise<void> {
+    await this.bot.sendImage(this.target, { localPath: path });
   }
 
   /** 优先用宿主文件路径（免读字节）；非文件后端退回 readImage 的原始字节 */

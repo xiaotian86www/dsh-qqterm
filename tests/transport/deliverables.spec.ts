@@ -12,7 +12,18 @@ import type { Logger } from '../../src/types.ts';
 const logger: Logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 function createSender(): DeliverablesSender {
-  return { sendText: vi.fn().mockResolvedValue({ state: 'delivered' }) };
+  return {
+    sendText: vi.fn().mockResolvedValue({ state: 'delivered' }),
+    // 队列替身：执行任务，失败按内容类失败返回；真实分类在 send.spec 覆盖
+    sendMedia: vi.fn(async (_sessionId: string, task: () => Promise<unknown>) => {
+      try {
+        await task();
+        return { state: 'delivered' as const };
+      } catch {
+        return { state: 'undelivered' as const, reason: 'blocked' as const };
+      }
+    }),
+  };
 }
 
 /** 从 sendText 的入参里取正文：端口只说「这句话」 */
@@ -59,6 +70,9 @@ describe('DeliverablesDeliverer', () => {
     expect(media.send).toHaveBeenCalledTimes(2);
     expect(media.send).toHaveBeenNthCalledWith(1, png);
     expect(media.send).toHaveBeenNthCalledWith(2, md);
+    // 每个文件一项队列任务，挂在同一条会话时间线上
+    expect(sender.sendMedia).toHaveBeenCalledTimes(2);
+    expect((sender.sendMedia as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe('s');
     expect(sender.sendText).not.toHaveBeenCalled(); // 全部送达，无需降级提示
   });
 

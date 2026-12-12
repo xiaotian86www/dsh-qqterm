@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ChannelError,
   classifyDeliveryError,
   createChannel,
   noticeFor,
@@ -69,6 +70,20 @@ describe('通道语言', () => {
     expect(classifyDeliveryError(apiError(40054007))).toBe('oversize');
     expect(classifyDeliveryError(apiError(40034006))).toBe('blocked');
     expect(classifyDeliveryError(apiError(40054016))).toBe('unavailable');
+  });
+
+  it('媒体失败按体积与格式归到已有的内容类结局', () => {
+    expect(classifyDeliveryError(new Error('file size exceeds limit'))).toBe('oversize');
+    expect(classifyDeliveryError(new Error('图片过大'))).toBe('oversize');
+    expect(classifyDeliveryError(new Error('unsupported file format'))).toBe('blocked');
+    expect(classifyDeliveryError(new Error('文件格式不支持'))).toBe('blocked');
+  });
+
+  it('发送方带上的通道语言优先于码表', () => {
+    expect(classifyDeliveryError(new ChannelError('missing', 'blocked'))).toBe('blocked');
+    expect(classifyDeliveryError(
+      Object.assign(new ChannelError('blocked by policy', 'blocked'), { bizCode: 40054007 }),
+    )).toBe('blocked');
   });
 
   it('只有内容类失败有面向用户的措辞', () => {

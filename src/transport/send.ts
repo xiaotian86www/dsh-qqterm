@@ -23,9 +23,10 @@
  */
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger, ReplyTarget } from '../types.ts';
-import { createChannel, type QQBotSender } from './channel.ts';
+import { classifyDeliveryError, createChannel, type QQBotSender } from './channel.ts';
 import { createDelivery, type Fate } from './delivery.ts';
-import type { Outbox } from './outbox.ts';
+import type { DropNotice, Outbox } from './outbox.ts';
+import { errorMessage } from '../shared/utils.ts';
 import { decorateSessionMessage } from './session-source.ts';
 
 export type { QQBotSender } from './channel.ts';
@@ -57,8 +58,12 @@ export interface Outbound {
   sendCard(text: string, keyboard: InlineKeyboard, session?: string, fallback?: string): Promise<Fate>;
   /** 网络恢复：按会话补发积压 */
   flush(): Promise<void>;
-  /** 媒体（图片、文件）：只借会话时间线，排在这段正文之后；失败不补发 */
-  sendMedia(sessionId: string, task: () => Promise<unknown>): Promise<Fate>;
+  /**
+   * 媒体（图片、文件）：与正文同一条会话时间线、同一套失败处理。
+   * task 只负责发出去，失败原样抛出；网络类失败重试一次后入队，
+   * 内容类失败如实返回，给了 onDrop 就再由调用方说清哪一件没送到。
+   */
+  sendMedia(sessionId: string, task: () => Promise<unknown>, onDrop?: DropNotice): Promise<Fate>;
   /** 渠道失效：丢掉积压 */
   drop(): void;
 }
@@ -102,14 +107,39 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
     );
   };
 
-  /** 非文本投递：排进会话时间线，结局与 sendText / sendCard 同一种说法 */
-  const ordered = async (sessionId: string, label: string, task: () => Promise<unknown>): Promise<Fate> => {
-    if (outbox === undefined) {
+  /** 媒体任务的一次尝试：与正文一样只重试网络类失败；其余失败原样交给发送层 */
+  const attemptMedia = async (task: () => Promise<unknown>): Promise<void> => {
+    try {
       await task();
-      return { state: 'delivered' };
+    } catch (err) {
+      if (classifyDeliveryError(err) !== 'transient') throw err;
+      logger?.warn(`qqterm: media 发送失败，重试一次: ${errorMessage(err)}`);
+      await task();
     }
-    const outcome = await outbox.order(sessionId, label, task);
-    return outcome === 'queued' ? { state: 'queued' } : { state: 'delivered' };
+  };
+
+  /** 媒体投递：结局用与 sendText 相同的说法；没有队列就直发、重试一次 */
+  const deliverMedia = async (
+    sessionId: string,
+    task: () => Promise<unknown>,
+    onDrop?: DropNotice,
+  ): Promise<Fate> => {
+    const run = (): Promise<void> => attemptMedia(task);
+    if (outbox === undefined) {
+      try {
+        await run();
+        return { state: 'delivered' };
+      } catch (err) {
+        const reason = classifyDeliveryError(err);
+        logger?.error(`qqterm: media 未送达 (${reason}): ${errorMessage(err)}`);
+        return { state: 'undelivered', reason };
+      }
+    }
+    const outcome = await outbox.deliver(sessionId, 'media', run, onDrop);
+    if (outcome === 'sent') return { state: 'delivered' };
+    if (outcome === 'queued') return { state: 'queued' };
+    if (outcome === 'broken') return { state: 'undelivered', reason: 'unavailable' };
+    return { state: 'undelivered', reason: outcome };
   };
 
   return {
@@ -127,7 +157,7 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
       ...(session === undefined ? {} : { sessionId: session }),
       ...(fallback === undefined ? {} : { fallback: present(fallback, session, false) }),
     }),
-    sendMedia: (sessionId, task) => ordered(sessionId, 'media', task),
+    sendMedia: (sessionId, task, onDrop) => deliverMedia(sessionId, task, onDrop),
     flush: async () => {
       await outbox?.flush();
     },
