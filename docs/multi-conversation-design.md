@@ -279,10 +279,10 @@ class SessionManager {
 | `src/session/session-manager.ts` | `records` 按 sessionId；`currentByKey`；`switchSession` 不 dispose；`getOrCreate` 接 current；`findBySessionId` O(1)；`cancelPendingFor(sessionId)` |
 | `src/transport/inbound.ts` | 不再依赖单一 record；按 current 获取；source 改 `qqbot` |
 | `src/transport/outbound.ts` | 所有 records 路由；非 current 加标记；每会话发送链；流式只 current |
-| `src/features/question-channel.ts` | pending 按 sessionId；非 current 链接；answer(sessionId, text)；answer target 模式；按钮解析 session |
-| `src/features/question-renderer.ts` | `formatQuestion` 支持非 current 链接 / 标记；`buildKeyboard` 带 sessionId |
-| `src/features/approval-channel.ts` | pending 按 sessionId；按钮带 session；按 session 处理点击 |
-| `src/features/button-utils.ts` | `s: sessionId` 字段 |
+| `src/features/question-channel.ts` | pending 按 sessionId；非 current 链接；answer(sessionId, text)；answer target 模式；请求 id 由投递层注入 |
+| `src/features/question-renderer.ts` | `formatQuestion` 支持非 current 链接 / 标记；键盘只带选项下标 |
+| `src/features/approval-channel.ts` | pending 按 sessionId；点击按请求 id 配对 |
+| `src/features/button-utils.ts` | 按钮数据只带类型、选项下标与请求 id |
 | `src/middleware/question-answer.ts` | 先 explicit answer target，再 current；非 current 纯文本提示 |
 | `src/commands/index.ts` | 注册 `/to` |
 | `src/commands/sessions.ts` | resume 去掉 owner 失败分支；错误文案 |

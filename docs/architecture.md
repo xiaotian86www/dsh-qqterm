@@ -27,67 +27,38 @@
 
 ### 3.1 HostPort：宿主端口
 
-功能层要的会话、生成、配置、命令与瀑布，都在这里。
+功能层要的会话、生成、配置、命令与瀑布，都由 `src/host/adapter.ts` 的 `HostAdapter` 提供。它按功能面收口，不照搬宿主服务签名：
 
-```ts
-export interface HostPort {
-  // 会话
-  current(): SessionRef | undefined;
-  list(): readonly SessionRef[];
-  open(key: string): Promise<SessionRef>;
-  create(input: NewSessionInput): Promise<SessionRef>;
-  rename(key: string, title: string): Promise<void>;
-  archive(key: string, archived: boolean): Promise<ArchiveResult>;
-  setCurrent(key: string | undefined): void;
-  setLanding(landing: Landing | undefined): void;
-  pin(workspaceId: string | undefined): void;
+- **会话**：日志与 header 读取、存在性、列表与批量标题、改名、归档 / 取消归档、归档与置顶集合、工作区归属、待答问题、挂到工作区。
+- **工作区 / 树 / 团队 / 任务**：工作区快照、创建与恢复工作树、读取 HEAD、团队开关、按会话统计与停止后台任务。
+- **生成控制**：会话事件读取、改 / 删排队中的消息。
+- **配置与命令**：settings、permissionPresets、agentPresets、agentDefaultModel、llm、sessionProjections、宿主命令登记簿。
+- **事件**：`agent/disposed`、`workspace/session-archived` 两条必须跟着改状态的事件，根作用域的 `global` 由适配层统一加。
 
-  // 生成
-  submit(input: SubmitInput): Promise<SubmitResult>;
-  stop(target: string | 'all'): Promise<StopResult>;
-  compact(target: string): Promise<CompactResult>;
-  upload(file: AttachmentInput): Promise<AttachmentRef>;
+适配层是唯一知道宿主服务形态的地方，规则只有四条：
 
-  // 配置
-  settings(target?: string): Promise<SettingsView>;
-  writeSettings(patch: SettingsPatch, options?: { asDefault?: boolean }): Promise<void>;
-
-  // 命令面
-  commands(): Promise<readonly CommandInfo[]>;
-  runCommand(name: string, args: string, target?: string): Promise<CommandResult>;
-
-  // 事件与瀑布
-  onEvent(listener: (event: AgentEvent) => void): Unsubscribe;
-  onApproval(handler: ApprovalHandler): Unsubscribe;
-  onQuestion(handler: QuestionHandler): Unsubscribe;
-}
-```
-
-`SessionRef` 是宿主会话的投影：`key`、`title`、`archived`、`running`、`workspace`。指针、落点、置顶、已获取集合都在宿主侧，功能层只读。
+1. 每项能力都要能指出哪个功能要求它；宿主内部对象只在 `unknown` 句柄的位置透传。
+2. 软依赖在使用点现查（组合包注册服务与插件 `apply` 并发），不缓存服务实例，也不缓存「此刻没有」。
+3. 宿主错误在适配层归一成插件自己的结果码；功能层不认宿主错误类名。
+4. 读取失败按「这次读不到」处理，不据此重建会话、不把失败当不存在。
 
 ### 3.2 ChatPort：QQ 端口
 
-只做三件事：发一帧、发事件、在适配器内保证「只有 owner 能到」。
+只做三件事：发一帧、报容量、在适配器内保证「只有 owner 能到」。
 
 ```ts
 export interface ChatPort {
-  send(frame: ChatFrame): Promise<void>;   // 失败抛 ChatError，fault 已分类
-  onEvent(listener: (event: ChatEvent) => void): Unsubscribe;
+  readonly capacity: number;
+  send(frame: Frame): Promise<void>;   // 失败抛 ChannelError，fault 已分类
+  isOwner(clicker: string | undefined): boolean;
 }
 
-export type ChatFrame =
-  | { kind: 'text'; markdown: string }
-  | { kind: 'card'; markdown: string; keyboard: Keyboard }
-  | { kind: 'media'; media: MediaRequest }
-  | { kind: 'action'; run: () => Promise<unknown> };
-
-export type ChatEvent =
-  | { kind: 'message'; text: string; attachments: readonly RawAttachment[]; receivedAt: number }
-  | { kind: 'interaction'; data: unknown }
-  | { kind: 'state'; state: 'ready' | 'resumed' | 'gone'; reason?: string };
+export interface Frame { readonly markdown: string; readonly keyboard?: Keyboard }
 ```
 
-帧里没有目标：发给谁由适配器绑定。`ChatError.fault` 只有 `transient | blocked | oversize | unavailable` 四类，分类在适配器。
+一帧就是一条消息，已经是单条长度，切分在投递层；卡片不切。帧里没有目标：发给谁由适配器绑定（绑定用户私聊）。`ChannelFault` 只有 `transient | blocked | oversize | unavailable` 四类，分类在适配器。
+
+入站事件不经过 `ChatPort`：消息要判会话归属、点击要找配对请求、连接状态要在装配处触发补发与恢复，三条各有各的接收方。适配器只负责订阅网关事件、校验身份与访问，再把事件交给它们。
 
 ### 3.3 Send：投递门面
 
@@ -103,13 +74,13 @@ export interface Send {
 export interface Origin { readonly key: string }
 ```
 
-`Content` 是地址无关的四种内容：
+`Content` 是地址无关的四种内容；媒体的 `run` 由调用方给，投递层只负责在排队后调用它：
 
 ```ts
 export type Content =
   | { kind: 'text'; markdown: string }
   | { kind: 'card'; markdown: string; keyboard: Keyboard }
-  | { kind: 'media'; media: MediaRequest; name: string }
+  | { kind: 'media'; name: string; run: () => Promise<unknown> }
   | { kind: 'action'; name: string; run: () => Promise<unknown> };
 ```
 
@@ -121,7 +92,7 @@ export type SendResult =
   | { accepted: false; reason: DropReason };
 ```
 
-署名、来源行、尾部动作在调用 `send` 之前由功能层成形；`send` 只负责切分、排队、重试、告知。
+署名、来源行、尾部动作在调用 `send` 之前由功能层成形（装配时注入 `decorate`）；`send` 只负责切分、排队、重试、告知。装配处额外拿到的 `flush()` / `drop()` 是通道恢复与渠道失效的入口，不在功能层的接口上。
 
 ### 3.4 Ask：交互门面
 
@@ -129,13 +100,18 @@ export type SendResult =
 export interface Ask {
   ask(request: AskRequest): Promise<AskResponse>;
 }
+```
 
+```ts
 export interface AskRequest {
   readonly kind: AskKind;
   readonly origin?: Origin;
-  readonly card: { readonly markdown: string; readonly keyboard: Keyboard };
+  readonly content: AskContent;        // 卡片或正文（提问可以不配按钮）
   readonly ttlMs?: number;
-  readonly timeoutMs?: number;
+  readonly timeoutMs?: number;         // 不填表示不会自动超时
+  readonly choices?: readonly string[];
+  readonly readText?: (text: string) => AskAnswer | undefined;
+  readonly onDispatch?: (result: SendResult) => void;
 }
 
 export type AskKind = 'approval' | 'question' | 'confirm' | 'retry';
@@ -147,9 +123,9 @@ export type AskResponse =
   | { state: 'cancelled' };
 ```
 
-`answered` 的负载按 `kind` 区分：审批 `allow | deny`，提问 `choice`，确认 `yes | no`，重试 `resend | discard`。
+`answered` 的负载按 `kind` 区分：审批 `allow | deny`，提问 `selected`（加可选的 `custom`），确认 `yes | no`，重试 `resend | discard`。
 
-请求 id 由投递层生成并配对；功能层拿到的是终态，不是句柄。
+请求 id 由投递层生成并写进按钮数据，点击按 id 配对；功能层拿到的是终态，不是句柄。同一会话同一类请求只挂一张卡，新请求让旧的按 `cancelled` 结束。
 
 ## 4. 依赖方向
 
@@ -158,12 +134,12 @@ export type AskResponse =
  ├─ HostPort ──────────────► 宿主
  ├─ Send ──┐
  ├─ Ask ───┴─► 投递层 ─────► ChatPort ──► QQ
- └─ ChatPort（只订阅 message）
+ └─ ChatPort（装配处绑定身份，命令层不直接持有）
 ```
 
 - 投递层同时实现 `Send` 与 `Ask`，向上只暴露这两个窄接口；生命周期（订阅断线、卸载交还）由装配处持有。
-- 投递层订阅 `ChatPort` 的 `state` 自己重试，功能层不调 `flush`。
-- 功能层订阅 `ChatPort` 的 `message`；`Ask` 订阅 `interaction`。
+- 连接恢复后由装配处调 `Outbound.flush()` 补发积压；永久断线时调 `drop()` 丢弃积压并释放会话，功能层不调这两个动作。
+- 网关适配器订阅入站事件：消息交给功能层，点击交给 `Ask`，连接状态交给装配处。
 
 每层不知道什么：
 
@@ -177,7 +153,7 @@ export type AskResponse =
 ## 5. 判定规则
 
 1. 所有出站都经 `Send`，包括媒体、ack、面板与菜单同步；无归属传 `undefined`。
-2. 功能层只 import `Send` / `Ask` 的类型与宿主端口，不 import `transport/` 内部（`outbox`、`chunker`、`chat-port`、`delivery`）。
+2. 功能层只 import `Send` / `Ask` 的类型与 `HostAdapter`，不 import `transport/` 内部（`outbox`、`chunker`、`chat-port`、`delivery`），也不读宿主服务。
 3. 投递层不 import `host/`、`session/`、`commands/`。
 4. `ChatPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。
 5. 告知（拦截、超长、丢弃）只由投递层发，功能层不重复播报。
@@ -185,22 +161,3 @@ export type AskResponse =
 7. `Ask` 的请求 id 由投递层生成，功能层不持有、不用它撤卡。
 8. `/ls`、`/run` 留在功能层，不引入下层抽象。
 9. 宿主能力只转发；插件不判宿主私有状态。
-
-## 6. 取代了什么
-
-- 旧「平台层只发两种 markdown」→ 平台发帧，成形全部在投递层之上。
-- 旧「例外只有媒体与平台操作」→ 取消例外，统一走 `Send`。
-- 旧 `Fate` 三态 → `SendResult` + `AskResponse`；队列内部状态（expired / overflow）不再出现在功能层。
-- 旧 `sendText` / `sendCard` / `sendTask` → 一个 `send` 加四种 `Content`。
-- 旧 `flush()` 由入站触发 → 投递层自己订阅通道状态。
-
-## 7. 迁移阶段
-
-| 阶段 | 目标 | 主要改动 | 验收 |
-|---|---|---|---|
-| P0 | 冻结契约 | 本文档 + AGENTS 规则 | 文档评审通过 |
-| P1 | `Send` 门面 | `transport/send.ts` 收成一个 `send`；`delivery` 内部改 `SendResult`；调用点改传 `Content` | 构建 + 现有测试 |
-| P2 | `Ask` 门面 | 把提问、审批、确认、重试的配对收成一处注册表；通道只做 transport | 交互测试 |
-| P3 | `ChatPort` | `channel` 只发帧、分类错误；身份与访问下沉；去掉 `peer` / `target` 参数 | 通道测试 |
-| P4 | `HostPort` | `host/adapter` 暴露会话 / 生成 / 配置 / 命令 / 瀑布；功能层不再直接拿宿主服务 | 全量测试 |
-| P5 | 收尾 | README、CHANGELOG、删除旧路径 | 门禁 |

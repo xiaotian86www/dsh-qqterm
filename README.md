@@ -400,7 +400,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 src/
 ├── index.ts                     # Cordis 插件入口：inject、命令注册、事件接线
 ├── config.ts                    # 配置 Schema
-├── host/adapter.ts              # 宿主服务适配：必需服务与可选服务软读
+├── host/adapter.ts              # 宿主端口：会话、生成、配置、命令与事件
 ├── setup/                       # 凭据绑定
 │   ├── binding-service.ts       # 扫码绑定状态机
 │   ├── bind-routes.ts           # 端内绑定页路由
@@ -415,7 +415,10 @@ src/
 ├── transport/                   # 入站与出站
 │   ├── inbound.ts               # 入站消息
 │   ├── outbound.ts              # 回复与推送
-│   ├── send.ts                  # 统一发送路径（分片 → 入队 → 重试）
+│   ├── send.ts                  # 发送门面：署名后交给投递层
+│   ├── delivery.ts              # 投递：成形 → 排队 → 超长告警 → 重试 → 告知
+│   ├── ask.ts                   # 交互请求：请求 id、点击配对、超时与终态
+│   ├── chat-port.ts             # QQ 出站帧、容量与 owner 校验
 │   ├── outbox.ts                # 待发队列
 │   ├── chunker.ts               # Markdown 感知切分
 │   ├── deliverables.ts          # present 交付文件
@@ -432,6 +435,7 @@ src/
 │   ├── question-channel.ts      # 问答通道
 │   ├── approval-channel.ts      # 审批通道
 │   ├── retry-channel.ts         # 失败重发
+│   ├── session-confirm.ts       # 重置会话确认（/clear）
 │   ├── command-panel.ts         # 指令面板
 │   └── command-menu.ts          # 自定义菜单
 ├── middleware/                  # 入站中间件
