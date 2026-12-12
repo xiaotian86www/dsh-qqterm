@@ -12,6 +12,9 @@
  * 有效期由发起方给（ttlMs），队列只执行：入队时已过期就不排，出队前过期就跳过。
  * 卡片同样排队，键盘不可达时的纯文本兜底在一个队列项里完成，不会变成两条消息。
  *
+ * 媒体（图片、文件）走同一套：网络类失败重试一次，内容类失败如实返回；媒体没有
+ * 正文可切分，也不替发起方说措辞。
+ *
  * 内容类失败（超长、风控）不重试、不补发：把证据留进日志，说一次事实，这条消息
  * 到此为止——同一段正文的后续分片多半撞同一处限制，逐片重说一遍只是刷屏。
  */
@@ -19,7 +22,7 @@ import type { Logger, ReplyTarget } from '../types.ts';
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import { renderPrompt, renderText, type Frame } from './content.ts';
 import { classifyDeliveryError, noticeFor, type Channel, type ChannelFault } from './channel.ts';
-import { UNSCOPED_KEY, type DiscardReason, type Outbox } from './outbox.ts';
+import { UNSCOPED_KEY, type DiscardNotice, type DiscardReason, type Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
 import { errorMessage } from '../shared/utils.ts';
 
@@ -50,6 +53,16 @@ export type DeliveryRequest =
     readonly sessionId?: string;
     /** 有效期；不填表示不过期（提问卡用提问超时） */
     readonly ttlMs?: number;
+  }
+  | {
+    readonly kind: 'media';
+    readonly target: ReplyTarget;
+    /** 只负责把媒体发出去，失败原样抛出 */
+    readonly task: () => Promise<unknown>;
+    /** 媒体一定属于某条会话：与那条会话的输出共用一条 FIFO */
+    readonly sessionId: string;
+    /** 队列丢弃这一项时由发起方说清哪一件没送到 */
+    readonly onDiscard?: DiscardNotice;
   };
 
 /**
@@ -92,9 +105,8 @@ function labelOf(request: DeliveryRequest): string {
 export function createDelivery(options: DeliveryOptions): Delivery {
   const { channel, logger, outbox } = options;
 
-  /** 发一条：网络类失败重试一次，其余原样抛出。重试只在这一层做，队列不再重试一遍 */
-  const sendFrame = async (target: ReplyTarget, frame: Frame, label: string): Promise<void> => {
-    const run = () => channel.send(target, frame);
+  /** 一次尝试：网络类失败重试一次，其余原样抛出。重试只在这一层做，队列不再重试一遍 */
+  const retryOnce = async (run: () => Promise<unknown>, label: string): Promise<void> => {
     try {
       await run();
     } catch (err) {
@@ -103,6 +115,10 @@ export function createDelivery(options: DeliveryOptions): Delivery {
       await run();
     }
   };
+
+  /** 发一条：正文与媒体共用同一次重试 */
+  const sendFrame = (target: ReplyTarget, frame: Frame, label: string): Promise<void> =>
+    retryOnce(() => channel.send(target, frame), label);
 
   /** 内容类失败：把「为什么还超长」的证据留进日志。卡片同样要有，它不可切分 */
   const diagnose = (fault: ChannelFault, frame: Frame, label: string): void => {
@@ -190,7 +206,9 @@ export function createDelivery(options: DeliveryOptions): Delivery {
   const sendCard = async (request: DeliveryRequest & { kind: 'card' }): Promise<Fate> => {
     const { target } = request;
     const label = labelOf(request);
-    const frame = renderPrompt(request.text, channel.capacity, request.keyboard)[0]!;
+    const frame = renderPrompt(request.text, channel.capacity, request.keyboard)[0];
+    // 空正文没有可发的东西：算送达，不进队列
+    if (frame === undefined) return { state: 'delivered' };
     let degraded = false;
 
     const run = async (): Promise<void> => {
@@ -218,9 +236,23 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     return outcomeFate(outcome);
   };
 
+  /**
+   * 媒体：task 只负责把它发出去，重试、入队与结局与正文同一套。
+   * 媒体没有可切分的内容，也不替发起方说措辞——内容类失败由发起方按 onDiscard 说清。
+   */
+  const sendMedia = async (request: DeliveryRequest & { kind: 'media' }): Promise<Fate> => {
+    const label = labelOf(request);
+    const outcome = await outbox.deliver(request.sessionId, label, () => retryOnce(request.task, label), {
+      ...(request.onDiscard === undefined ? {} : { onDiscard: request.onDiscard }),
+    });
+    return outcomeFate(outcome);
+  };
+
   return {
-    deliver: async (request) => (
-      request.kind === 'card' ? sendCard(request) : sendText(request)
-    ),
+    deliver: async (request) => {
+      if (request.kind === 'card') return sendCard(request);
+      if (request.kind === 'media') return sendMedia(request);
+      return sendText(request);
+    },
   };
 }
