@@ -1,8 +1,5 @@
 /**
- * 出站处理器 — dsh session/event → QQ 消息发送
- *
- * 采用路由器模式：OutboundRouter 持有会话级状态（工具调用记录、交付文件），
- * 事件解析归一化在 events.ts，路由按事件类型分发到私有方法。
+ * 出站路由 — session/event → QQ 消息；只按事件顺序提交，不重试、不改写内容。
  */
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
@@ -46,63 +43,42 @@ import { closeOpenFence } from '../shared/markdown-chunk.ts';
 
 export type { ToolsRegistryLike } from './tool-presenter.ts';
 
-/** 出站只认发送端口这一个开口；内容、通道、投递的细节见 send.ts 的层次说明 */
 export type { QQBotSender } from './send.ts';
 
-/** 出站事件入口（注册到 ctx.on('session/event')） */
 export interface OutboundHandlers {
   routeSessionEvent(session: SessionLike, event: RawSessionEvent): void;
-  /** 网络恢复（ready / resumed）或收到新消息时补发积压 */
   flushPending(): Promise<void>;
-  /** 渠道失效：积压消息不会再送达 */
   clearPending(): void;
-  /** 回放一条已经产生过的投递（\/pull）：与首次发送走同一条链 */
   replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void>;
 }
 
-/** 一条可回放的投递：内容块（文本/图片）+ 当轮交付文件 */
 export interface ReplayDelivery {
   content: readonly MessageContentBlock[];
   files: readonly PresentedFileRef[];
 }
 
-/** dsh Session 简化类型 */
 export interface SessionLike {
   header: { id: string };
 }
 
-/** 工具调用记录（tool/call 建立，tool/result 消费） */
 interface ToolCallRecord {
   name: string;
   args: string;
 }
 
-/** 不展示给用户的轮次错误码（底层传输/网络错误，对用户无意义，且常被重试兜住） */
 const SILENT_TURN_ERROR_CODES = new Set(['STREAM_CLOSED']);
 
-/**
- * 出站路由器：持有会话级状态，按事件类型分发到处理器
- */
 class OutboundRouter {
   private readonly toolCalls = new Map<string, ToolCallRecord>();
-  /** 每会话本轮已声明的交付文件（deliverables/presented，轮末清空） */
   private readonly presentedFiles = new Map<string, PresentedFileRef[]>();
-  /** 每会话已见过的 present callId（轮内去重，防事件重放导致重复投递） */
   private readonly presentedCalls = new Map<string, Set<string>>();
-  /**
-   * 会话时间线由发送端口的队列统一持有：文本、图片与交付文件都排在同一条
-   * FIFO 上，这里只按事件顺序提交，不再另维护发送链。
-   */
-  /** 每会话本轮的重试次数（llm/retry 事件喂，turn/end 消费） */
   private readonly retryCounts = new Map<string, RetryEvent>();
   private readonly manager: SessionManager;
-  /** 发送端口：署名 / 分片 / 入队重试全在它内部，路由只管事件与顺序 */
   private readonly sender: Outbound;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
   private readonly toolsRegistry: ToolsRegistryLike | undefined;
   private readonly deliverer: DeliverablesDelivererLike | undefined;
-  /** assistant/message 里的 image 块 → QQ 图片；未注入时不发图 */
   private readonly images: OutboundImages | undefined;
 
   public constructor(
@@ -123,12 +99,10 @@ class OutboundRouter {
     this.images = images;
   }
 
-  /** 事件分发入口 */
   public route(session: SessionLike, raw: RawSessionEvent): void {
     const event = parseEvent(raw);
     if (event === undefined) return;
 
-    // 重试事件：计数 + 第 4 次起每条都告诉用户还在等（前三次静默，避免刷屏）
     if (event.type === 'llm/retry') {
       this.retryCounts.set(session.header.id, event);
       if (event.retry > RETRY_NOTICE_AFTER) {
@@ -162,12 +136,7 @@ class OutboundRouter {
     }
   }
 
-  /**
-   * 完整 assistant 消息：按内容块顺序发送，图片留在它出现的位置。
-   * 文本段各自成消息，图片组交给图片转发器。
-   */
   private onMessage(record: SessionRecord, event: MessageEvent): void {
-    // 正文里的 ![alt](本地图片) 是模型直接写的 markdown，QQ 不渲染，换成真图片消息
     const cwd = this.manager.directoryForAgent(record.agent);
     const segments = segmentMessageContent(event.content)
       .flatMap((segment) => (segment.kind === 'text' ? splitMarkdownImages(segment.text, cwd) : [segment]))
@@ -181,13 +150,6 @@ class OutboundRouter {
     this.queueSegments(record, segments);
   }
 
-  /**
-   * 回放一条已经产生过的投递（\/pull）。
-   *
-   * 与首次发送共用同一条链：内容块切分、正文里的本地图片、链接改写、署名、
-   * 分片与失败入队都走 onMessage；交付文件等正文发完再投，顺序与轮末一致。
-   * 返回的 Promise 只表示已经排进本会话发送链。
-   */
   async replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void> {
     if (delivery.content.length > 0) {
       this.onMessage(record, { type: 'assistant/message', content: [...delivery.content] });
@@ -196,9 +158,7 @@ class OutboundRouter {
     this.fire('files', this.deliverer.deliver(record, [...delivery.files]));
   }
 
-  /** 按顺序把片段排进发送链：文本段各发一条，图片组交给图片转发器 */
   private queueSegments(record: SessionRecord, segments: readonly MessageSegment[]): void {
-    // 差异入口只挂在整条消息的最末一段正文，图片分隔出的多个文本段不各挂一遍
     const lastText = segments.reduce(
       (last, segment, index) => (segment.kind === 'text' && segment.text.trim() !== '' ? index : last),
       -1,
@@ -221,10 +181,6 @@ class OutboundRouter {
     }
   }
 
-  /**
-   * 把图片逐张排到本次文本之后（文本可能为空：只有图片的消息也要发出去）。
-   * 每张是队列里的一项：一张失败不拖累别的图片，也不重发能看到的那些。
-   */
   private queueImages(record: SessionRecord, refs: readonly ImageAttachmentLike[]): void {
     const sender = this.images;
     if (sender === undefined) return;
@@ -237,7 +193,6 @@ class OutboundRouter {
     }
   }
 
-  /** 正文里引用的本地图片：路径已验真，逐张交给图片转发器按本地文件发送 */
   private queueImageFiles(record: SessionRecord, paths: readonly string[]): void {
     const sender = this.images;
     if (sender === undefined) return;
@@ -250,7 +205,6 @@ class OutboundRouter {
     }
   }
 
-  /** 当场没送出去的图片同样要说一声；入队后被丢弃的情况由 onDrop 负责 */
   private trackImageSend(record: SessionRecord, job: Promise<Fate>): void {
     this.fire('images', job.then((fate) => {
       if (fate.state === 'undelivered') this.announceImageDrop(record, fate.reason);
@@ -258,7 +212,6 @@ class OutboundRouter {
     }));
   }
 
-  /** 图片补发时被丢弃：内容类失败说一句哪张没送到，其余只记日志 */
   private announceImageDrop(record: SessionRecord, fault: DiscardReason): void {
     const notice = imageNotice(fault);
     if (notice === undefined) {
@@ -268,19 +221,16 @@ class OutboundRouter {
     this.fire('images', this.sender.sendText(notice, NO_TTL, record.sessionId));
   }
 
-  /** 提交到端口即返回：结局由端口记录，这里只兜住未预期异常 */
   private fire(what: string, work: Promise<unknown>): void {
     void work.catch((err: unknown) => {
       this.logger.error(`qqterm: ${what} failed: ${errorMessage(err)}`);
     });
   }
 
-  /** 工具调用：仅记录，不发送（避免刷屏，等待结果） */
   private onToolCall(event: ToolCallEvent): void {
     this.toolCalls.set(event.callId, { name: event.name, args: event.arguments });
   }
 
-  /** 工具结果：成功与失败都受 showToolResults 开关控制（失败消息里带目标与原因） */
   private onToolResult(record: SessionRecord, event: ToolResultEvent): void {
     const call = this.toolCalls.get(event.callId);
     this.toolCalls.delete(event.callId);
@@ -300,7 +250,6 @@ class OutboundRouter {
     void this.send(record, text);
   }
 
-  /** 收集本轮声明的交付文件：事件总是先于 turn/end 到达，轮末统一投递 */
   private onPresented(sessionId: string, event: DeliverablesPresentedEvent): void {
     if (this.config.sendFile?.sendPresentedFiles === false) return;
     let calls = this.presentedCalls.get(sessionId);
@@ -315,13 +264,7 @@ class OutboundRouter {
     this.presentedFiles.set(sessionId, files);
   }
 
-  /**
-   * 轮次结束：文本先送达、再投递交付文件、最后清理状态，异常结束时告知用户。
-   * 外层轮次失败不撤销已完成的声明（宿主契约），故失败轮的文件仍投递。
-   *
-   * 顺序靠会话时间线：轮内的文本、图片与积压都排在前面，这里只按顺序提交，
-   * 不再等一个「最后一笔文本」的 promise——那次发送失败入队时它也已经 resolve 了。
-   */
+  // 外层轮次失败不撤销已完成的声明（宿主契约），失败轮的文件仍投递。
   private onTurnEnd(sessionId: string, record: SessionRecord, event: TurnEndEvent): void {
     const files = this.presentedFiles.get(sessionId) ?? [];
     this.presentedFiles.delete(sessionId);
@@ -333,7 +276,6 @@ class OutboundRouter {
     void this.finishTurn(sessionId, record, files, failure, retries);
   }
 
-  /** 收尾两件事（失败告知、交付文件）排在会话时间线末尾：先报失败，文件接着排，不等它发完 */
   private async finishTurn(
     sessionId: string,
     record: SessionRecord,
@@ -344,8 +286,7 @@ class OutboundRouter {
     const deliverer = this.deliverer;
     try {
       if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
-        // 失败告知本身就是一次 send：它在时间线末尾排队，等它有结局再排文件；
-        // 不要把它包进 order 的任务里——任务内部再进同一条链会等自己。
+        // 不要把它包进 order 的任务里：任务内部再进同一条链会等自己。
         await this.reportFailure(record, failure, retries);
       }
       if (files.length > 0 && deliverer !== undefined) {
@@ -357,12 +298,6 @@ class OutboundRouter {
     }
   }
 
-  /**
-   * 轮次失败告知：可重试错误优先挂「重发 / 放弃」卡片，其余只讲原因。
-   *
-   * 宿主 raw 里是错误码 + JSON，直出对用户没有可执行信息；
-   * 配置类失败重发也不会变好，所以不给 `/retry` 这种「下一步」。
-   */
   private async reportFailure(
     record: SessionRecord,
     failure: { code: string; message: string },
@@ -381,44 +316,30 @@ class OutboundRouter {
   }
 
 
-  /**
-   * 组装正文：本地文件链接换成 /get 命令。
-   *
-   * 署名不在这里做——发送端口按 session 统一加来源行与尾部动作行，避免两条路径各写一遍。
-   */
   private compose(record: SessionRecord, text: string): string {
     return rewriteLocalFileLinks(text, this.manager.directoryForAgent(record.agent));
   }
 
-  /**
-   * assistant 正文：当前会话的尾部补「差异」入口，别的会话的完整动作行由发送层统一加。
-   *
-   * 只给正文路径，工具结果与失败提示不挂：那里没有「这一轮的代码改动」这个语境。
-   */
   private replyBody(record: SessionRecord, text: string, withFooter: boolean): string {
     const body = this.compose(record, text);
     if (!withFooter || !this.manager.isCurrentSession(record.sessionId)) return body;
     return `${body}\n\n${sessionDiffLink(record.sessionId)}`;
   }
 
-  /** 统一发送：组装 → 交给发送端口（署名 / 分片 / 保序 / 入队重试都在端口里） */
   private async send(record: SessionRecord, text: string): Promise<void> {
     await this.sender.sendText(this.compose(record, text), NO_TTL, record.sessionId);
   }
 
-  /** 网络恢复：把积压在队列里的消息按原顺序补发 */
   public async flushPending(): Promise<void> {
     await this.sender.flush();
   }
 
-  /** 渠道失效：积压消息不会再送达 */
   public clearPending(): void {
     this.sender.drop();
   }
 
 }
 
-/** 从 SessionManager 取署名需要的三件事（可选服务缺失时按单会话部署兜底） */
 export function sessionViewOf(manager: SessionManager): SessionView {
   const optional = manager as unknown as {
     sessionTitle?(sessionId: string): string | undefined;
@@ -428,21 +349,11 @@ export function sessionViewOf(manager: SessionManager): SessionView {
   return {
     isCurrent: (sessionId) => manager.isCurrentSession(sessionId),
     titleOf: (sessionId) => optional.sessionTitle?.(sessionId),
-    // 归档入口只在部署有 workspaceRegistry 时给：没有该服务时命令不认这个子命令
     canArchive: () => optional.workspaceRegistryAvailable?.() ?? false,
-    // 引用入口只在部署有跨会话引用时给：没有该服务时 mention 只是普通文本
     canReference: () => optional.sessionReferencesAvailable?.() ?? false,
   };
 }
 
-/**
- * 创建出站事件处理器
- *
- * 返回事件入口，注册到 ctx.on('session/event')。
- * 发送端口由装配处装好再传进来：目标、队列与署名都绑在那一处，这里不再自建第二份。
- * toolsRegistry 用于工具结果的结构化展示；deliverer 用于轮末投递 present 声明的交付文件；
- * images 用于把 assistant/message 里的 image 块与正文引用的本地图片发成 QQ 图片。
- */
 export function createOutboundHandler(
   manager: SessionManager,
   sender: Outbound,
