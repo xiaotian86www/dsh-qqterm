@@ -15,6 +15,7 @@ import { ReplyStore } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
 import type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
 import { createOutbound, type Outbound, type SendText } from '../transport/send.ts';
+import { createSessionPresenter } from '../transport/session-source.ts';
 import { installSendText } from '../shared/send-helper.ts';
 import { Outbox } from '../transport/outbox.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
@@ -130,14 +131,15 @@ export async function bootstrapGateway(
     // 整个插件只有一个聊天：投递目标在装配处绑定，调用点看不到它
     peer: config.access.owner,
     logger,
-    sessions: sessionViewOf(manager),
+    // 非当前会话的署名由功能层提供，投递层只调用
+    decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox,
   });
   senderHolder.current = sender;
-  // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：与 Outbound 同一条
-  // content → channel → delivery，不署名，进统一队列（UNSCOPED_KEY）。
+  // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：同一个 Send，
+  // 不署名，进统一队列（无归属键）。
   const sendText: SendText = async (body, ttlMs) => {
-    await sender.sendText(body, ttlMs);
+    await sender.send(undefined, { kind: 'text', markdown: body }, ttlMs === undefined ? {} : { ttlMs });
   };
   // 命令层拿不到发送端口，装配时把同一条路径注册进去
   installSendText(sendText);
@@ -189,7 +191,7 @@ export async function bootstrapGateway(
     installer,
     replay: outbound,
     sendText,
-    sendTask: sender.sendTask,
+    send: sender.send,
   });
   options.onCommandsReady?.(commands);
 
@@ -240,7 +242,11 @@ export async function bootstrapGateway(
 
     const matched = dispatchInteraction(event, manager);
     // ack 也是平台动作：与正文同一条队列（无会话队列），不绕过出站
-    void sender.sendTask(undefined, 'ack', () => bot.acknowledgeInteraction(event.id, matched ? 0 : 3));
+    void sender.send(undefined, {
+      kind: 'action',
+      name: 'ack',
+      run: () => bot.acknowledgeInteraction(event.id, matched ? 0 : 3),
+    });
   });
 
   bot.on('error', (err: unknown) => {
@@ -299,20 +305,28 @@ export async function bootstrapGateway(
     // 指令面板：连上后把当前命令推到私聊全局面板。
     // 每次连接（含续传）都同步一次，面板被外部删掉也能自愈；总开关关闭或没选命令时
     // 删除归属面板，避免旧内容残留。失败只记 warn（OpenAPI 未开通时这里会拿到 4xx）。
-    void sender.sendTask(undefined, 'panel', async () => {
-      const results = await syncCommandPanels(bot.api, commands, {
-        enabled: config.panel.enabled,
-        shown: config.panel.commands,
-        logger,
-      });
-      logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
+    void sender.send(undefined, {
+      kind: 'action',
+      name: 'panel',
+      run: async () => {
+        const results = await syncCommandPanels(bot.api, commands, {
+          enabled: config.panel.enabled,
+          shown: config.panel.commands,
+          logger,
+        });
+        logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
+      },
     });
 
     // 自定义菜单：单聊窗口底部的固定入口（四个按钮 + 权限 / 思考两个子菜单）
     if (config.menu.autoSync) {
-      void sender.sendTask(undefined, 'menu', async () => {
-        const result = await syncCommandMenu(bot.api, logger);
-        logger.info(`自定义菜单已同步: ${result.count} 项`);
+      void sender.send(undefined, {
+        kind: 'action',
+        name: 'menu',
+        run: async () => {
+          const result = await syncCommandMenu(bot.api, logger);
+          logger.info(`自定义菜单已同步: ${result.count} 项`);
+        },
       });
     }
   });

@@ -10,7 +10,7 @@ import {
 import { buildKeyboard, formatQuestion } from '../../src/features/question-renderer.ts';
 import { parseAnswer } from '../../src/features/answer-parser.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../../src/types.ts';
-import type { ChannelSender } from '../../src/transport/send.ts';
+import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -23,26 +23,22 @@ interface SentMessage {
 }
 
 /** 发送端口的最小替身：键盘被拒时按端口约定改发兜底正文 */
-function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean }): ChannelSender {
+function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queued?: boolean }): ChannelSender {
   return {
-    sendText: vi.fn(async (text: string, _ttlMs?: number, session?: string) => {
-      sent.push({ text, session });
-      return { state: 'delivered' as const };
-    }),
-    sendCard: vi.fn(async (
-      text: string,
-      keyboard: Parameters<ChannelSender['sendCard']>[1],
-      _ttlMs?: number,
-      session?: string,
-      fallback?: string,
-    ) => {
-      if (opts?.failKeyboard) {
-        if (fallback === undefined) return { state: 'undelivered' as const, reason: 'blocked' as const };
-        sent.push({ text: fallback, opts: undefined, session });
-        return { state: 'delivered' as const, degraded: 'keyboard' as const };
+    send: vi.fn(async (origin: Origin | undefined, content: Content) => {
+      if (opts?.queued) return { accepted: true as const, sent: false as const };
+      const session = origin?.key;
+      if (content.kind === 'card') {
+        if (opts?.failKeyboard) {
+          if (content.fallback === undefined) return { accepted: false as const, reason: 'blocked' as const };
+          sent.push({ text: content.fallback, opts: undefined, session });
+          return { accepted: true as const, sent: true as const };
+        }
+        sent.push({ text: content.markdown, opts: { keyboard: content.keyboard }, session });
+        return { accepted: true as const, sent: true as const };
       }
-      sent.push({ text, opts: { keyboard }, session });
-      return { state: 'delivered' as const };
+      sent.push({ text: content.kind === 'media' ? content.name : content.markdown, session });
+      return { accepted: true as const, sent: true as const };
     }),
   };
 }
@@ -288,10 +284,7 @@ describe('QuestionChannel.askViaQQ', () => {
     const sent: SentMessage[] = [];
     const ch = new QuestionChannel(
       createManager(),
-      {
-        sendText: vi.fn(async () => ({ state: 'queued' as const })),
-        sendCard: vi.fn(async () => ({ state: 'queued' as const })),
-      },
+      createSender(sent, { queued: true }),
       { askTimeoutMs: 60_000, access: { owner: 'U1' } },
       createLogger(),
     );
@@ -564,10 +557,7 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     const logger = createLogger();
     const ch = new QuestionChannel(
       manager,
-      {
-        sendText: vi.fn(async () => ({ state: 'queued' as const })),
-        sendCard: vi.fn(async () => ({ state: 'queued' as const })),
-      },
+      createSender(sent, { queued: true }),
       { askTimeoutMs: 60_000, access: { owner: 'U1' } },
       logger,
     );
@@ -620,15 +610,11 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     const ch = new QuestionChannel(
       manager,
       {
-        sendText: vi.fn(async () => ({ state: 'delivered' as const })),
-        sendCard: vi.fn(async (
-          text: string,
-          keyboard: Parameters<ChannelSender['sendCard']>[1],
-          options?: { session?: string },
-        ) => {
-          if (down) return { state: 'queued' as const };
-          sent.push({ text, opts: { keyboard }, session: options?.session });
-          return { state: 'delivered' as const };
+        send: vi.fn(async (origin: Origin | undefined, content: Content) => {
+          if (content.kind !== 'card') return { accepted: true as const, sent: true as const };
+          if (down) return { accepted: true as const, sent: false as const };
+          sent.push({ text: content.markdown, opts: { keyboard: content.keyboard }, session: origin?.key });
+          return { accepted: true as const, sent: true as const };
         }),
       },
       { askTimeoutMs: 60_000, access: { owner: 'U1' } },

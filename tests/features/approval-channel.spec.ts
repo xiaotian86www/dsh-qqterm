@@ -11,7 +11,7 @@ import {
 } from '../../src/features/approval-channel.ts';
 import { buildApprovalKeyboard, buildApprovalText } from '../../src/features/approval-renderer.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../../src/types.ts';
-import type { ChannelSender } from '../../src/transport/send.ts';
+import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -25,13 +25,13 @@ interface SentMessage {
 /** 发送端口的最小替身：拆出正文与键盘，结局一律「已送达」 */
 function createSender(sent: SentMessage[]): ChannelSender {
   return {
-    sendText: vi.fn(async (text: string) => {
-      sent.push({ text });
-      return { state: 'delivered' as const };
-    }),
-    sendCard: vi.fn(async (text: string, keyboard: Parameters<ChannelSender['sendCard']>[1]) => {
-      sent.push({ text, opts: { keyboard } });
-      return { state: 'delivered' as const };
+    send: vi.fn(async (_origin: Origin | undefined, content: Content) => {
+      if (content.kind === 'card') {
+        sent.push({ text: content.markdown, opts: { keyboard: content.keyboard } });
+        return { accepted: true as const, sent: true as const };
+      }
+      sent.push({ text: content.kind === 'media' ? content.name : content.markdown });
+      return { accepted: true as const, sent: true as const };
     }),
   };
 }
@@ -382,8 +382,7 @@ describe('ApprovalChannel.cancelPending', () => {
     const ch = new ApprovalChannel(
       createManager({ findBySessionId: (id) => (id === 'sess-qq' ? makeRecord(sessionKey('c2c', 'peer-qq')) : undefined) }),
       {
-        sendText: vi.fn(async () => ({ state: 'delivered' as const })),
-        sendCard: vi.fn(async () => ({ state: 'queued' as const })),
+        send: vi.fn(async () => ({ accepted: true as const, sent: false as const })),
       },
       makeConfig(),
       logger,

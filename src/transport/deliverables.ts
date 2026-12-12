@@ -4,11 +4,10 @@ import type { QQTermConfig } from '../config.ts';
 import type { SessionRecord } from '../session/index.ts';
 import type { Logger } from '../types.ts';
 import type { MediaSender } from '../media/send-media.ts';
-import { ChannelError } from './channel.ts';
 import type { PresentedFileRef } from './events.ts';
-import { NO_TTL, type Outbound } from './send.ts';
+import { originOf, type Outbound } from './send.ts';
 
-export type DeliverablesSender = Pick<Outbound, 'sendText' | 'sendTask'>;
+export type DeliverablesSender = Pick<Outbound, 'send'>;
 
 export interface DeliverablesDelivererLike {
   deliver(record: SessionRecord, files: PresentedFileRef[]): Promise<void>;
@@ -46,33 +45,36 @@ export class DeliverablesDeliverer implements DeliverablesDelivererLike {
         missed.push(`${display}（超出单轮投递上限，未发送）`);
         continue;
       }
-      const fate = await this.sender.sendTask(
-        record.sessionId,
-        `file ${display}`,
-        async () => {
-          const result = await this.media.send(file.path);
-          if (result.outcome === 'missing') {
-            // 文件在声明后被删或挪走：不是网络问题，补发也不会好
-            throw new ChannelError(`file missing: ${file.path}`, 'blocked');
+      // 文件在声明后被删或挪走：补发也不会好，单独列进「未能直接发送」，不当作发送失败
+      let missing = false;
+      const result = await this.sender.send(originOf(record.sessionId), {
+        kind: 'media',
+        name: display,
+        run: async () => {
+          const outcome = await this.media.send(file.path);
+          if (outcome.outcome === 'missing') {
+            missing = true;
+            return;
           }
-          this.logger.info(`qqterm: 交付物已发送 ${display} (${result.size} bytes)`);
+          this.logger.info(`qqterm: 交付物已发送 ${display} (${outcome.size} bytes)`);
         },
-        (fault) => {
-          this.logger.warn(`qqterm: 交付物补发时被丢弃 ${display} (${fault})`);
-          void this.sender.sendText(missedText([display]), NO_TTL, record.sessionId);
-        },
-      );
-      if (fate.state === 'undelivered') {
-        this.logger.warn(`qqterm: 交付物未送达 ${display} (${fate.reason})`);
+      });
+      if (missing) {
         missed.push(display);
+        continue;
+      }
+      if (!result.accepted) {
+        // 丢弃告知由投递层发，这里只记账
+        this.logger.warn(`qqterm: 交付物未送达 ${display} (${result.reason})`);
       }
     }
 
     if (missed.length > 0) {
-      const fate = await this.sender.sendText(missedText(missed), NO_TTL, record.sessionId);
-      if (fate.state === 'undelivered') {
-        this.logger.error(`qqterm: deliverables notice not delivered (${fate.reason})`);
-      }
+      const notice = await this.sender.send(originOf(record.sessionId), {
+        kind: 'text',
+        markdown: missedText(missed),
+      });
+      if (!notice.accepted) this.logger.error(`qqterm: deliverables notice not delivered (${notice.reason})`);
     }
     this.logger.debug(`qqterm: deliverables delivered missed=${missed.length}`);
   }

@@ -4,11 +4,8 @@
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import { NO_TTL, type Outbound, type SessionView } from './send.ts';
-import type { Fate } from './delivery.ts';
+import { originOf, type Outbound, type SessionView } from './send.ts';
 import { sessionDiffLink } from './session-source.ts';
-import type { DiscardReason } from './outbox.ts';
-import { imageNotice } from './channel.ts';
 import { formatToolResult, type ToolsRegistryLike, type ToolResultData } from './tool-presenter.ts';
 import type { DeliverablesDelivererLike } from './deliverables.ts';
 import {
@@ -173,11 +170,10 @@ class OutboundRouter {
         continue;
       }
       if (segment.text.trim() === '') continue;
-      this.fire('text', this.sender.sendText(
-        this.replyBody(record, segment.text, index === lastText),
-        NO_TTL,
-        record.sessionId,
-      ));
+      this.fire('text', this.sender.send(originOf(record.sessionId), {
+        kind: 'text',
+        markdown: this.replyBody(record, segment.text, index === lastText),
+      }));
     }
   }
 
@@ -185,12 +181,11 @@ class OutboundRouter {
     const sender = this.images;
     if (sender === undefined) return;
     for (const ref of refs) {
-      this.trackImageSend(record, this.sender.sendTask(
-        record.sessionId,
-        'image',
-        () => sender.send(ref),
-        (fault) => this.announceImageDrop(record, fault),
-      ));
+      this.fire('images', this.sender.send(originOf(record.sessionId), {
+        kind: 'media',
+        name: '图片',
+        run: () => sender.send(ref),
+      }));
     }
   }
 
@@ -198,29 +193,12 @@ class OutboundRouter {
     const sender = this.images;
     if (sender === undefined) return;
     for (const path of paths) {
-      this.trackImageSend(record, this.sender.sendTask(
-        record.sessionId,
-        'image',
-        () => sender.sendPath(path),
-        (fault) => this.announceImageDrop(record, fault),
-      ));
+      this.fire('images', this.sender.send(originOf(record.sessionId), {
+        kind: 'media',
+        name: '图片',
+        run: () => sender.sendPath(path),
+      }));
     }
-  }
-
-  private trackImageSend(record: SessionRecord, job: Promise<Fate>): void {
-    this.fire('images', job.then((fate) => {
-      if (fate.state === 'undelivered') this.announceImageDrop(record, fate.reason);
-      return fate;
-    }));
-  }
-
-  private announceImageDrop(record: SessionRecord, fault: DiscardReason): void {
-    const notice = imageNotice(fault);
-    if (notice === undefined) {
-      this.logger.warn(`qqterm: 图片补发时被丢弃（会话 ${record.sessionId}，${fault}）`);
-      return;
-    }
-    this.fire('images', this.sender.sendText(notice, NO_TTL, record.sessionId));
   }
 
   private fire(what: string, work: Promise<unknown>): void {
@@ -310,11 +288,10 @@ class OutboundRouter {
       if (await channel.offer(record, failure, retries)) return;
     }
     const canRetry = RETRYABLE_FAILURE_CODES.has(failure.code) && (record.lastPrompt ?? '').trim() !== '';
-    await this.sender.sendText(
-      this.compose(record, formatTurnFailure(failure, canRetry)),
-      NO_TTL,
-      record.sessionId,
-    );
+    await this.sender.send(originOf(record.sessionId), {
+      kind: 'text',
+      markdown: this.compose(record, formatTurnFailure(failure, canRetry)),
+    });
   }
 
 
@@ -329,7 +306,7 @@ class OutboundRouter {
   }
 
   private async send(record: SessionRecord, text: string): Promise<void> {
-    await this.sender.sendText(this.compose(record, text), NO_TTL, record.sessionId);
+    await this.sender.send(originOf(record.sessionId), { kind: 'text', markdown: this.compose(record, text) });
   }
 
   public async flushPending(): Promise<void> {

@@ -14,7 +14,7 @@ import type { ChatScope, Logger } from '../types.ts';
 import { isOwner, errorMessage } from '../shared/utils.ts';
 import { decodeButtonData } from './button-utils.ts';
 import { buildApprovalKeyboard, buildApprovalText } from './approval-renderer.ts';
-import { NO_TTL, type ChannelSender } from '../transport/send.ts';
+import { originOf, type ChannelSender } from '../transport/send.ts';
 
 // ── 最小契约（对齐 dsh-user-approval，避免硬依赖） ──
 
@@ -277,13 +277,12 @@ export class ApprovalChannel {
     const sessionId = entry.record.sessionId;
     try {
       // 不给纯文本兜底：没有按钮的审批卡无法作答，发出去只会误导
-      const fate = await this.sender.sendCard(
-        buildApprovalText(entry.request, commandOf(entry.request)),
-        buildApprovalKeyboard(entry.nonce, sessionId),
-        NO_TTL,
-        sessionId,
-      );
-      if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
+      const result = await this.sender.send(originOf(sessionId), {
+        kind: 'card',
+        markdown: buildApprovalText(entry.request, commandOf(entry.request)),
+        keyboard: buildApprovalKeyboard(entry.nonce, sessionId),
+      });
+      if (!result.accepted) throw new Error(`undelivered (${result.reason})`);
       this.logger.info(`qqterm: approval sent to QQ, waiting for decision sessionId=${sessionId}`);
     } catch (err) {
       this.logger.warn(`qqterm: approval send failed, keeping it pending sessionId=${sessionId}: ${errorMessage(err)}`);
@@ -299,13 +298,12 @@ export class ApprovalChannel {
   async replayPending(sessionId: string): Promise<'sent' | 'absent'> {
     const entry = this.pending.get(sessionId);
     if (!entry) return 'absent';
-    const fate = await this.sender.sendCard(
-      buildApprovalText(entry.request, commandOf(entry.request)),
-      buildApprovalKeyboard(entry.nonce, sessionId),
-      NO_TTL,
-      sessionId,
-    );
-    if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
+    const result = await this.sender.send(originOf(sessionId), {
+      kind: 'card',
+      markdown: buildApprovalText(entry.request, commandOf(entry.request)),
+      keyboard: buildApprovalKeyboard(entry.nonce, sessionId),
+    });
+    if (!result.accepted) throw new Error(`undelivered (${result.reason})`);
     return 'sent';
   }
 

@@ -9,7 +9,7 @@ import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import { decorateSessionMessage } from '../../src/transport/session-source.ts';
 import { RetryChannel, type RetrySessionRecordLike } from '../../src/features/retry-channel.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../../src/types.ts';
-import type { ChannelSender } from '../../src/transport/send.ts';
+import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -33,32 +33,24 @@ function createSender(
       ? decorateSessionMessage(body, sessionId, opts.title, false, false, withFooter)
       : body
   );
-  return {
-    sendText: vi.fn(async (text: string, _ttlMs?: number, session?: string) => {
-      if (opts?.failAll) return { state: 'undelivered' as const, reason: 'transient' as const };
-      sent.push({ text: decorate(text, session, true) });
-      return { state: 'delivered' as const };
-    }),
-    sendCard: vi.fn(async (
-      text: string,
-      keyboard: Parameters<ChannelSender['sendCard']>[1],
-      _ttlMs?: number,
-      session?: string,
-      fallback?: string,
-    ) => {
-      if (opts?.failAll) return { state: 'undelivered' as const, reason: 'transient' as const };
-      if (opts?.queued) return { state: 'queued' as const };
+  const send = vi.fn(async (origin: Origin | undefined, content: Content) => {
+    const session = origin?.key;
+    if (opts?.failAll) return { accepted: false as const, reason: 'transient' as const };
+    if (content.kind === 'card') {
+      if (opts?.queued) return { accepted: true as const, sent: false as const };
       if (opts?.failKeyboard) {
-        // 键盘通道不可用：端口改发纯文本兜底，并标记降级
-        if (fallback === undefined) return { state: 'undelivered' as const, reason: 'blocked' as const };
-        sent.push({ text: decorate(fallback, session, false), opts: undefined });
-        return { state: 'delivered' as const, degraded: 'keyboard' as const };
+        // 键盘通道不可用：端口改发纯文本兜底
+        if (content.fallback === undefined) return { accepted: false as const, reason: 'blocked' as const };
+        sent.push({ text: decorate(content.fallback, session, false), opts: undefined });
+        return { accepted: true as const, sent: true as const };
       }
-      const body = decorate(text, session, false);
-      sent.push({ text: body, opts: { keyboard } });
-      return { state: 'delivered' as const };
-    }),
-  };
+      sent.push({ text: decorate(content.markdown, session, false), opts: { keyboard: content.keyboard } });
+      return { accepted: true as const, sent: true as const };
+    }
+    sent.push({ text: decorate(content.kind === 'media' ? content.name : content.markdown, session, true) });
+    return { accepted: true as const, sent: true as const };
+  });
+  return { send };
 }
 
 const failure = { code: 'RATE_LIMIT', message: '429: {"type":"server_error"}' };
@@ -160,9 +152,9 @@ describe('RetryChannel.offer', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.opts?.keyboard).toBeUndefined();
     expect(sent[0]?.text).toContain('> 💡 发送 `/retry` 重跑上一条消息');
-    // 没有按钮可点：不登记待确认，点旧卡不会重发
-    expect(channel.handleInteraction(click('qqterm:app:chat', 'resend'))).toBe(false);
+    // 降级仍算已交付：按钮没送到这件事只在投递层，功能层不据此改判
     expect(record.agent.followup).not.toHaveBeenCalled();
+    expect(channel.handleInteraction(click('qqterm:app:other', 'resend'))).toBe(false);
   });
 
   it('卡片还在队列里时也算交给队列：按钮到达后仍能点', async () => {

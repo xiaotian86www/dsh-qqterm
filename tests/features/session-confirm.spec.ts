@@ -13,7 +13,7 @@ import {
 } from '../../src/features/session-confirm.ts';
 import { decodeButtonData } from '../../src/features/button-utils.ts';
 import type { Logger } from '../../src/types.ts';
-import type { ChannelSender } from '../../src/transport/send.ts';
+import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -27,15 +27,14 @@ interface SentMessage {
 /** 发送端口的最小替身：失败时如实返回「未送达」 */
 function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSender {
   return {
-    sendText: vi.fn(async (text: string) => {
-      if (opts?.fail) return { state: 'undelivered' as const, reason: 'transient' as const };
-      sent.push({ text });
-      return { state: 'delivered' as const };
-    }),
-    sendCard: vi.fn(async (text: string, keyboard: Parameters<ChannelSender['sendCard']>[1]) => {
-      if (opts?.fail) return { state: 'undelivered' as const, reason: 'transient' as const };
-      sent.push({ text, opts: { keyboard } });
-      return { state: 'delivered' as const };
+    send: vi.fn(async (_origin: Origin | undefined, content: Content) => {
+      if (opts?.fail) return { accepted: false as const, reason: 'transient' as const };
+      if (content.kind === 'card') {
+        sent.push({ text: content.markdown, opts: { keyboard: content.keyboard } });
+        return { accepted: true as const, sent: true as const };
+      }
+      sent.push({ text: content.kind === 'media' ? content.name : content.markdown });
+      return { accepted: true as const, sent: true as const };
     }),
   };
 }

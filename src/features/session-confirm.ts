@@ -12,7 +12,7 @@
 import type { InlineKeyboard, InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { isOwner, errorMessage } from '../shared/utils.ts';
-import { NO_TTL, type ChannelSender } from '../transport/send.ts';
+import type { ChannelSender } from '../transport/send.ts';
 import { callbackButton, decodeButtonData } from './button-utils.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
@@ -105,12 +105,12 @@ export class SessionConfirmChannel {
     const nonce = `${Date.now().toString(36)}-${(nonceSeq++).toString(36)}`;
     try {
       // 不给纯文本兜底：没有按钮的确认卡点了也不会执行，发出去只会误导
-      const fate = await this.sender.sendCard(
-        confirmText(request.action),
-        buildConfirmKeyboard(nonce),
-        NO_TTL,
-      );
-      if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
+      const result = await this.sender.send(undefined, {
+        kind: 'card',
+        markdown: confirmText(request.action),
+        keyboard: buildConfirmKeyboard(nonce),
+      });
+      if (!result.accepted) throw new Error(`undelivered (${result.reason})`);
     } catch (err) {
       const message = errorMessage(err);
       this.logger.warn(`qqterm: session confirm send failed: ${message}`);
@@ -166,7 +166,7 @@ export class SessionConfirmChannel {
 
   private reply(text: string): Promise<void> {
     return this.sender
-      .sendText(text)
+      .send(undefined, { kind: 'text', markdown: text })
       .then(() => {})
       .catch((err: unknown) => {
         this.logger.error(`qqterm: session confirm reply failed: ${errorMessage(err)}`);

@@ -13,7 +13,7 @@ import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import type { ChatScope, Logger } from '../types.ts';
 import { createQQUserMessage } from '../session/user-message.ts';
 import { isOwner, errorMessage } from '../shared/utils.ts';
-import { NO_TTL, type ChannelSender } from '../transport/send.ts';
+import { originOf, type ChannelSender } from '../transport/send.ts';
 import { buildRetryKeyboard, formatRetryOffer, type TurnFailureInfo } from './retry-renderer.ts';
 import { decodeButtonData } from './button-utils.ts';
 
@@ -83,19 +83,15 @@ export class RetryChannel {
     let delivered = false;
     try {
       // 带按钮的正文 + 无按钮兜底一起交给 sender：键盘不可用时正文仍有下一步（发 /retry）
-      const fate = await this.sender.sendCard(
-        formatRetryOffer(failure, retries, true),
-        buildRetryKeyboard(sessionId),
-        NO_TTL,
-        sessionId,
-        formatRetryOffer(failure, retries, false),
-      );
-      // 降级成纯文本：正文已经告诉用户怎么做（调用方不必再发一遍），但按钮不存在，不登记待确认。
+      const result = await this.sender.send(originOf(sessionId), {
+        kind: 'card',
+        markdown: formatRetryOffer(failure, retries, true),
+        keyboard: buildRetryKeyboard(sessionId),
+        fallback: formatRetryOffer(failure, retries, false),
+      });
       // queued 也算已交给队列：卡会按顺序补发，按钮到达后仍要能点。
-      delivered = fate.state !== 'undelivered';
-      if (fate.state === 'queued' || (fate.state === 'delivered' && fate.degraded === undefined)) {
-        this.pending.set(sessionId, { record });
-      }
+      delivered = result.accepted;
+      if (result.accepted) this.pending.set(sessionId, { record });
     } catch (err) {
       this.logger.error(`qqterm: retry notice send failed: ${errorMessage(err)}`);
     }
@@ -162,7 +158,7 @@ export class RetryChannel {
 
   private send(sessionId: string, body: string): Promise<void> {
     return this.sender
-      .sendText(body, NO_TTL, sessionId)
+      .send(originOf(sessionId), { kind: 'text', markdown: body })
       .then(() => {})
       .catch((err: unknown) => {
         this.logger.error(`qqterm: retry reply send failed: ${errorMessage(err)}`);

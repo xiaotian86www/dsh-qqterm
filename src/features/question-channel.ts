@@ -9,7 +9,7 @@
  * 早期实现包装 `userQuestions.ask`：插件 apply 时取一次服务实例，取不到
  * （服务尚未激活 / 挂载晚于本插件）就静默放弃且永不重试——通道时灵时不灵，
  * 提问会直接落到 Web 端。waterfall 不依赖服务是否就绪，服务上线后请求自然
- * 经过同一条链；`sendCard` / `askTimed` 两条路径也都会走到这里。
+ * 经过同一条链；卡片与超时两条路径也都会走到这里。
  *
  * 每会话一个显式状态机，三态语义：
  *   - 待答（pending 中）：等待当前题的回答
@@ -20,7 +20,7 @@ import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import type { ChatScope, Logger } from '../types.ts';
 import { isOwner, shortSessionId, errorMessage } from '../shared/utils.ts';
 import { sourceTitle } from '../transport/session-source.ts';
-import { NO_TTL, type ChannelSender } from '../transport/send.ts';
+import { originOf, type ChannelSender } from '../transport/send.ts';
 import { parseAnswer } from './answer-parser.ts';
 import { buildKeyboard, formatQuestion } from './question-renderer.ts';
 import { decodeButtonData } from './button-utils.ts';
@@ -342,7 +342,7 @@ export class QuestionChannel {
         `⚠️ 有 ${sessionIds.length} 个会话在等回答，没有转发给当前会话`,
         '用各自问题里的按钮或 `/to <会话> --` 回答。',
       ].join('\n');
-    void this.sender.sendText(text).catch(() => {});
+    void this.sender.send(undefined, { kind: 'text', markdown: text }).catch(() => {});
   }
 
   /** 清理指向某会话的 answer target（整组结束/取消时） */
@@ -450,17 +450,20 @@ export class QuestionChannel {
     // 有效期与提问超时同源：超时之后这张卡已经答不了，送到也没有意义
     const ttlMs = this.config.askTimeoutMs > 0 ? this.config.askTimeoutMs : undefined;
     // 有按钮：一张卡，另给键盘不可达时的纯文本替身；没有按钮：就是一段等回复的
-    // 正文，交给 sendText 按容量成形（卡必须单条，正文可以分片）
-    const fate = keyboard === undefined
-      ? await this.sender.sendText(formatQuestion(question, false, sessionId), ttlMs ?? NO_TTL, sessionId)
-      : await this.sender.sendCard(
-        formatQuestion(question, true, sessionId),
+    // 正文按容量成形（卡必须单条，正文可以分片）
+    const options = ttlMs === undefined ? {} : { ttlMs };
+    const result = keyboard === undefined
+      ? await this.sender.send(originOf(sessionId), {
+        kind: 'text',
+        markdown: formatQuestion(question, false, sessionId),
+      }, options)
+      : await this.sender.send(originOf(sessionId), {
+        kind: 'card',
+        markdown: formatQuestion(question, true, sessionId),
         keyboard,
-        ttlMs ?? NO_TTL,
-        sessionId,
-        formatQuestion(question, false, sessionId),
-      );
-    if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
+        fallback: formatQuestion(question, false, sessionId),
+      }, options);
+    if (!result.accepted) throw new Error(`undelivered (${result.reason})`);
   }
 
   /**
@@ -485,7 +488,10 @@ export class QuestionChannel {
     this.clearAnswerTargets(sessionId);
     this.removeAbort(entry);
     entry.timer = undefined;
-    void this.sender.sendText('⚠️ 提问已超时，未收到回答。', NO_TTL, sessionId).catch(() => {});
+    void this.sender.send(originOf(sessionId), {
+      kind: 'text',
+      markdown: '⚠️ 提问已超时，未收到回答。',
+    }).catch(() => {});
     entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
   }
 
