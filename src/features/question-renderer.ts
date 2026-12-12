@@ -5,16 +5,8 @@
  */
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { UserQuestion } from './question-channel.ts';
-import { sessionReplyLink, sessionSourceHeader } from '../transport/session-source.ts';
+import { sessionReplyLink } from '../transport/session-source.ts';
 import { BUTTONS_PER_ROW, callbackButton } from './button-utils.ts';
-
-/** 渲染上下文：非当前会话加来源行（id + 标题），底部给「回答 / 直接回复」入口 */
-export interface QuestionRenderContext {
-  sessionId?: string;
-  isCurrent?: boolean;
-  /** 会话标题（来源行用；宿主还没生成时用兜底名） */
-  title?: string;
-}
 
 /**
  * 为问题构建内联键盘；没有可点内容时返回 undefined。
@@ -53,17 +45,9 @@ export function buildKeyboard(question: UserQuestion, sessionId: string): Inline
 export function formatQuestion(
   question: UserQuestion,
   withButtons: boolean,
-  context: QuestionRenderContext = {},
+  sessionId?: string,
 ): string {
   const lines: string[] = [];
-  const nonCurrent = context.sessionId !== undefined && context.isCurrent === false;
-
-  // 非当前会话：来源行独占首行，与消息的标注格式保持一致（id + 标题，不带图标）。
-  // 来源行是引用块（`>`），必须与卡片正文之间空一行才能结束引用，否则整张卡片
-  // 会被 markdown 的 lazy continuation 吞进引用块。当前会话没有来源行，不受影响。
-  if (nonCurrent && context.sessionId !== undefined) {
-    lines.push(sessionSourceHeader(context.sessionId, context.title), '');
-  }
 
   // 标题行：与其他卡片一样先给「图标 + 是什么」，避免整条消息看起来像模型正文；
   // header 是宿主给的主题，有就拿来当标题，没有就用通用的。
@@ -87,14 +71,14 @@ export function formatQuestion(
   // 不写提示。入口不区分是否当前会话；提问卡始终不给「切换」——答案走 /to 直达会话。
   // 卡片里已经有选项按钮，行内链接只补兜底入口，不套消息那套尾部链接行。
   if (withButtons) {
-    const link = context.sessionId === undefined
+    const link = sessionId === undefined
       ? undefined
-      : sessionReplyLink(context.sessionId, '直接回复');
+      : sessionReplyLink(sessionId, '直接回复');
     lines.push('', link === undefined
       ? '> 👇 点击下方按钮选择 · 或者直接回复'
       : `👇 点击下方按钮选择 · 或者${link}`);
-  } else if (context.sessionId !== undefined) {
-    lines.push('', sessionReplyLink(context.sessionId, '回答'));
+  } else if (sessionId !== undefined) {
+    lines.push('', sessionReplyLink(sessionId, '回答'));
   }
 
   return lines.join('\n');

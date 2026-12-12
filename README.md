@@ -206,7 +206,6 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 | `maxQueue` | number | `20` | 并发队列最大长度 |
 | `askTimeoutMs` | number | `300000` | 待答问题超时（毫秒），超时自动拒绝并提示；`0` 为不超时 |
 | `retryOffer.enabled` | boolean | `true` | 轮次失败后是否用「重发 / 放弃」卡片询问 |
-| `retryOffer.timeoutMs` | number | `600000` | 卡片有效期（毫秒），超时后按钮失效；`0` 为永不过期 |
 | `showToolResults` | boolean | `false` | 是否展示工具调用结果（成功与失败都受控） |
 | `debug` | boolean | `false` | 调试日志 |
 
@@ -327,7 +326,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 
 - `ask_user_question`：单选生成内联按钮（点一个其余变灰），多选回复编号；逐题推进，问题级超时 `askTimeoutMs`。
 - `approval/request`：关键操作通过「允许 / 拒绝」按钮确认；按钮发不出去时降级成纯文本。
-- 轮次失败：默认用「重发 / 放弃」卡片询问（`retryOffer`）；卡片失效后可用 `/retry` 重发上一条用户消息。
+- 轮次失败：默认用「重发 / 放弃」卡片询问（`retryOffer`）；卡片发不出去或键盘不可用时，可用 `/retry` 重发上一条用户消息。
 - 提问 / 审批的路由与会话一致：当前会话直接发；其它会话的按钮带 `#短id`。如果提问降级成了纯文本，回复时用 `/to #短id` 指明会话。
 
 ## 内置命令
@@ -337,7 +336,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 | `/new` | 新建会话；`--dir`（`-d`）指定工作区，`--worktree`（`-w`）让第一条消息先建工作树，`--team`（`-t`）让新会话开团队模式，`--background`（`-b`）后台另开一条且不动当前会话；剩下的文字作为提示词立即发出；回复一条消息再发时引用一并带上，只有引用也照常开会话；旧会话继续跑 |
 | `/worktree` | 查看当前工作树，或开关下一个新会话是否开工作树（`on` / `off`）；默认关，不能改默认；建会话后复位 |
 | `/team` | 查看当前团队模式，或开关下一个新会话是否开团队模式（`on` / `off`）；默认关，不能改默认；建会话后复位；团队服务不在时按未知指令处理 |
-| `/clear`（别名 `/reset`） | 停止当前会话，下一条消息在原工作区开新会话；`/clear all` 停掉所有已获取会话；先发 5 分钟确认卡 |
+| `/clear`（别名 `/reset`） | 停止当前会话，下一条消息在原工作区开新会话；`/clear all` 停掉所有已获取会话；先发确认卡 |
 | `/compact` | 压缩会话历史（摘要替换旧记录），回复带出宿主命令的结果 |
 | `/goal` | 设定或查看当前会话的长期目标；`/goal <目标>` 设定，`edit` / `pause` / `resume` / `clear` 管理 |
 | `/sessions`（别名 `/session`） | 会话管理：列出全部会话（含重启后尚未打开的冷会话），按工作区分组、一页 10 条，工作区标题旁可直接置顶 / 取消置顶；`archived` 看归档、`workspaces` 看全部工作区（含没有会话的）；寻址、快捷操作与归档语义见「多会话管理」 |

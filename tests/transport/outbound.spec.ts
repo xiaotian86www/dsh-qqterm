@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createOutboundHandler } from '../../src/transport/outbound.ts';
+import { createOutboundHandler, sessionViewOf } from '../../src/transport/outbound.ts';
 import { sessionTitleOf } from '../../src/transport/session-source.ts';
-import type { QQBotSender } from '../../src/transport/outbound.ts';
+import type { QQBotSender } from '../../src/transport/send.ts';
+import { createOutbound } from '../../src/transport/send.ts';
+import { Outbox } from '../../src/transport/outbox.ts';
 import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
 import type { QQTermConfig } from '../../src/config.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
@@ -40,6 +42,7 @@ function createRecord(
 function createConfig(overrides?: Partial<QQTermConfig>): QQTermConfig {
   return {
     showToolResults: false,
+    access: { owner: 'user1' },
     ...overrides,
   } as unknown as QQTermConfig;
 }
@@ -71,11 +74,23 @@ function setup(opts?: {
     sessionTitle: vi.fn((id: string) => (id === 'sess-qq' ? sessionTitleOf(record) : undefined)),
     ...(opts?.retryChannel !== undefined ? { retryChannel: opts.retryChannel } : {}),
   } as unknown as SessionManager;
+  const logger = createLogger();
+  const config = opts?.config ?? createConfig();
+  const outbox = new Outbox({
+    logger,
+    ...(opts?.onChannelBroken === undefined ? {} : { onChannelBroken: opts.onChannelBroken }),
+  });
+  const sender = createOutbound({
+    bot,
+    peer: config.access.owner,
+    logger,
+    sessions: sessionViewOf(manager),
+    outbox,
+  });
   const outbound = createOutboundHandler(
-    manager, bot, opts?.config ?? createConfig(), createLogger(), undefined, opts?.deliverer,
-    opts?.images as never, opts?.onChannelBroken,
+    manager, sender, config, logger, undefined, opts?.deliverer, opts?.images as never,
   );
-  return { outbound, bot, record };
+  return { outbound, bot, record, outbox };
 }
 
 const diffLinkOf = (id: string): string => `<qqbot-cmd-input text="/diff #${id}" show="差异"/>`;
@@ -335,7 +350,16 @@ describe('OutboundRouter: deliverables/presented', () => {
       workspaceRegistryAvailable: vi.fn(() => false),
     } as unknown as SessionManager;
     const deliver = vi.fn().mockResolvedValue(undefined);
-    const outbound = createOutboundHandler(manager, bot, createConfig(), createLogger(), undefined, { deliver });
+    const logger = createLogger();
+    const config = createConfig();
+    const sender = createOutbound({
+      bot,
+      peer: config.access.owner,
+      logger,
+      sessions: sessionViewOf(manager),
+      outbox: new Outbox({ logger }),
+    });
+    const outbound = createOutboundHandler(manager, sender, config, logger, undefined, { deliver });
 
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c1', [{ path: '/tmp/a.png' }]));
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
@@ -501,7 +525,7 @@ describe('OutboundRouter assistant/message 图片', () => {
 
     expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `看图\n\n${diffLinkOf('sess-qq')}`);
     expect(images.send).toHaveBeenCalledTimes(1);
-    expect(images.send.mock.calls[0]?.[1]).toEqual([{ attachmentId: 'a1', mediaType: 'image/png' }]);
+    expect(images.send.mock.calls[0]?.[0]).toEqual([{ attachmentId: 'a1', mediaType: 'image/png' }]);
     const sendOrder = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
     expect(images.send.mock.invocationCallOrder[0]).toBeGreaterThan(sendOrder!);
   });
@@ -596,7 +620,7 @@ describe('OutboundRouter 本地文件链接', () => {
     for (let i = 0; i < 30; i++) await Promise.resolve();
 
     expect(images.sendPaths).toHaveBeenCalledTimes(1);
-    expect(images.sendPaths.mock.calls[0]?.[1]).toEqual([join(dir, 'path.png')]);
+    expect(images.sendPaths.mock.calls[0]?.[0]).toEqual([join(dir, 'path.png')]);
     const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1] as string);
     expect(sent.map((text) => text.trim()))
       .toEqual(['图与数据', `后面还有话\n\n${diffLinkOf('sess-qq')}`]);
@@ -628,7 +652,7 @@ describe('OutboundRouter 投递失败', () => {
   }
 
   it('暂不可用先重试一次，第二次成功就不排队', async () => {
-    const { outbound, bot } = setup();
+    const { outbound, bot, outbox } = setup();
     (bot.sendMarkdown as ReturnType<typeof vi.fn>)
       .mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValueOnce(undefined);
@@ -637,13 +661,13 @@ describe('OutboundRouter 投递失败', () => {
     await drain();
 
     expect(bot.sendMarkdown).toHaveBeenCalledTimes(2);
-    expect(outbound.hasPendingDelivery()).toBe(false);
+    expect(outbox.pendingCount()).toBe(0);
     expect((bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls[1]?.[1])
       .toBe(`你好\n\n${diffLinkOf('sess-qq')}`);
   });
 
   it('两次都失败就整条挂起，网络恢复后 flush 补发', async () => {
-    const { outbound, bot } = setup();
+    const { outbound, bot, outbox } = setup();
     const send = bot.sendMarkdown as ReturnType<typeof vi.fn>;
     send.mockRejectedValue(new Error('timeout'));
 
@@ -651,12 +675,12 @@ describe('OutboundRouter 投递失败', () => {
     await drain();
 
     expect(send).toHaveBeenCalledTimes(2);
-    expect(outbound.hasPendingDelivery('sess-qq')).toBe(true);
+    expect(outbox.pendingCount('sess-qq')).toBe(1);
 
     send.mockResolvedValue(undefined);
     await outbound.flushPending();
 
-    expect(outbound.hasPendingDelivery()).toBe(false);
+    expect(outbox.pendingCount()).toBe(0);
     expect(send.mock.calls.at(-1)?.[1]).toBe(`你好\n\n${diffLinkOf('sess-qq')}`);
   });
 
@@ -721,7 +745,7 @@ describe('OutboundRouter 投递失败', () => {
   });
 
   it('被风控拦截时只补一条替代消息', async () => {
-    const { outbound, bot } = setup();
+    const { outbound, bot, outbox } = setup();
     const send = bot.sendMarkdown as ReturnType<typeof vi.fn>;
     send.mockRejectedValue(new Error('sensitive content detected'));
 
@@ -730,18 +754,18 @@ describe('OutboundRouter 投递失败', () => {
 
     expect(send).toHaveBeenCalledTimes(2);
     expect(String(send.mock.calls[1]?.[1])).toContain('上一条消息被 QQ 拦截');
-    expect(outbound.hasPendingDelivery()).toBe(false);
+    expect(outbox.pendingCount()).toBe(0);
   });
 
   it('鉴权失败判渠道失效，通知调用方', async () => {
     const onChannelBroken = vi.fn();
-    const { outbound, bot } = setup({ onChannelBroken });
+    const { outbound, bot, outbox } = setup({ onChannelBroken });
     (bot.sendMarkdown as ReturnType<typeof vi.fn>).mockRejectedValue(httpError(401, 'unauthorized'));
 
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, event);
     await drain();
 
     expect(onChannelBroken).toHaveBeenCalledTimes(1);
-    expect(outbound.hasPendingDelivery()).toBe(false);
+    expect(outbox.pendingCount()).toBe(0);
   });
 });

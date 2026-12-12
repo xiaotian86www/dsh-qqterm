@@ -59,8 +59,6 @@ export interface GitSummaryConfig {
 export interface RetryOfferConfig {
   /** 是否用「重发 / 放弃」卡片代替纯文本失败告知 */
   enabled: boolean;
-  /** 卡片有效期(ms)，超时后按钮失效；0 = 永不过期 */
-  timeoutMs: number;
 }
 
 /**
@@ -146,7 +144,6 @@ export const ConfigSchema: Schema<QQTermConfig> = Schema.object({
   askTimeoutMs: Schema.number().default(5 * 60 * 1000).description('待答问题超时(ms)，超时自动拒绝并提示，0=不超时'),
   retryOffer: Schema.object({
     enabled: Schema.boolean().default(true).description('轮次失败后是否用「重发 / 放弃」卡片询问'),
-    timeoutMs: Schema.number().default(10 * 60 * 1000).description('重发卡片有效期(ms)，超时后按钮失效，0=永不过期'),
   }).description('失败重发询问配置'),
   access: AccessControlSchema.description('访问控制'),
   showToolResults: Schema.boolean().default(false).description('是否展示工具调用结果（成功与失败都受此开关控制）'),

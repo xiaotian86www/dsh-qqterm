@@ -5,7 +5,7 @@
  * 这里换成宿主文件路径或内存字节后走 `bot.sendImage`。所有 QQ 媒体发送都经
  * createReplyAwareBot 装饰器，被动凭证（event_id）自动带上。
  */
-import type { SessionRecord } from '../session/index.ts';
+import type { ReplyTarget } from '../types.ts';
 import type { Logger } from '../types.ts';
 import type { MessageContentBlock } from './events.ts';
 import { resolveLocalFile } from './file-links.ts';
@@ -23,7 +23,7 @@ export interface ImageAttachmentLike {
 /** 出站图片发送接口（SDK 的 sendImage 形状） */
 export interface ImageSenderLike {
   sendImage(
-    target: SessionRecord['replyTarget'],
+    target: ReplyTarget,
     source: { localPath?: string; buffer?: Buffer },
   ): Promise<unknown>;
 }
@@ -143,18 +143,26 @@ export class OutboundImages {
   private readonly bot: ImageSenderLike;
   private readonly attachments: AttachmentReaderLike | undefined;
   private readonly logger: Logger;
+  /** 唯一绑定用户：图片只发给他 */
+  private readonly target: ReplyTarget;
 
-  public constructor(bot: ImageSenderLike, attachments: AttachmentReaderLike | undefined, logger: Logger) {
+  public constructor(
+    bot: ImageSenderLike,
+    attachments: AttachmentReaderLike | undefined,
+    logger: Logger,
+    peer: string,
+  ) {
     this.bot = bot;
     this.attachments = attachments;
     this.logger = logger;
+    this.target = { scope: 'c2c', targetId: peer };
   }
 
   /**
    * 逐张发送图片：单张失败只记日志，不影响后续图片与已在排队的文本。
-   * 调用方负责放进每会话发送链（保证排在文本之后）。
+   * 调用方负责排进每会话发送链（保证排在文本之后）。
    */
-  public async send(record: SessionRecord, refs: readonly ImageAttachmentLike[]): Promise<void> {
+  public async send(refs: readonly ImageAttachmentLike[]): Promise<void> {
     for (const ref of refs) {
       try {
         const source = await this.resolve(ref);
@@ -162,7 +170,7 @@ export class OutboundImages {
           this.logger.debug(`qqterm: 图片无法定位附件 attachmentId=${ref.attachmentId}`);
           continue;
         }
-        await this.bot.sendImage(record.replyTarget, source);
+        await this.bot.sendImage(this.target, source);
       } catch (err) {
         this.logger.warn(
           `qqterm: 图片发送失败 attachmentId=${ref.attachmentId}: ${errorMessage(err)}`,
@@ -175,10 +183,10 @@ export class OutboundImages {
    * 逐张发送正文里引用的本地图片（路径已验真）：单张失败只记日志，
    * 不影响后续图片与已在排队的文本。
    */
-  public async sendPaths(record: SessionRecord, paths: readonly string[]): Promise<void> {
+  public async sendPaths(paths: readonly string[]): Promise<void> {
     for (const path of paths) {
       try {
-        await this.bot.sendImage(record.replyTarget, { localPath: path });
+        await this.bot.sendImage(this.target, { localPath: path });
       } catch (err) {
         this.logger.warn(
           `qqterm: 图片发送失败 path=${path}: ${errorMessage(err)}`,

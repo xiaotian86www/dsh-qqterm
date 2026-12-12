@@ -10,6 +10,7 @@ import {
 import { buildKeyboard, formatQuestion } from '../../src/features/question-renderer.ts';
 import { parseAnswer } from '../../src/features/answer-parser.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../../src/types.ts';
+import type { ChannelSender } from '../../src/transport/send.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -18,27 +19,29 @@ function createLogger(): Logger {
 interface SentMessage {
   text: string;
   opts?: { keyboard?: unknown };
+  session?: string;
 }
 
-function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean }) {
-  const deliver = vi.fn(async (_target: ReplyTarget, content: string, o?: { keyboard?: unknown }) => {
-    if (o?.keyboard && opts?.failKeyboard) throw new Error('keyboard not permitted');
-    sent.push({ text: content, opts: o });
-  });
+/** 发送端口的最小替身：键盘被拒时按端口约定改发兜底正文 */
+function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean }): ChannelSender {
   return {
-    text: vi.fn(async (target: ReplyTarget, content: string) => deliver(target, content)),
-    card: vi.fn(async (
-      target: ReplyTarget,
-      content: string,
-      keyboard: unknown,
+    sendText: vi.fn(async (text: string, session?: string) => {
+      sent.push({ text, session });
+      return { state: 'delivered' as const };
+    }),
+    sendCard: vi.fn(async (
+      text: string,
+      keyboard: Parameters<ChannelSender['sendCard']>[1],
+      session?: string,
       fallback?: string,
     ) => {
-      try {
-        await deliver(target, content, { keyboard });
-      } catch (err) {
-        if (fallback === undefined) throw err;
-        await deliver(target, fallback);
+      if (opts?.failKeyboard) {
+        if (fallback === undefined) return { state: 'undelivered' as const, reason: 'blocked' as const };
+        sent.push({ text: fallback, opts: undefined, session });
+        return { state: 'delivered' as const, degraded: 'keyboard' as const };
       }
+      sent.push({ text, opts: { keyboard }, session });
+      return { state: 'delivered' as const };
     }),
   };
 }
@@ -46,7 +49,7 @@ function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean }) {
 const sessionKey = (scope: ChatScope, peerId: string): string => `qqterm:app:${scope}:${peerId}`;
 
 function makeRecord(sessionId: string, scope: ChatScope = 'c2c'): QuestionSessionRecordLike {
-  return { sessionId, scope, replyTarget: { scope, targetId: 'x' } };
+  return { sessionId, scope };
 }
 
 function createManager(opts?: {
@@ -105,7 +108,7 @@ describe('formatQuestion', () => {
   });
 
   it('有按钮时提示点按钮并给「直接回复」入口，当前会话同样给', () => {
-    const text = formatQuestion(q2(), true, { sessionId: 'session-04de1556', isCurrent: true });
+    const text = formatQuestion(q2(), true, 'session-04de1556');
     expect(text).toContain('👇 点击下方按钮选择 · 或者');
     expect(text).toContain('show="直接回复"');
     expect(text).not.toContain('show="切换"');
@@ -117,18 +120,13 @@ describe('formatQuestion', () => {
 
   it('多选只标可多选，不给提示', () => {
     const q: UserQuestion = { id: 'q', question: '选哪些？', options: [{ label: 'A' }, { label: 'B' }], multiSelect: true };
-    const text = formatQuestion(q, false, { sessionId: 'session-04de1556', isCurrent: true });
+    const text = formatQuestion(q, false, 'session-04de1556');
     expect(text).toContain('选哪些？（可多选）');
     expect(text).not.toContain('💡');
   });
 
-  it('非当前会话：首行标来源（id + 标题），不再塞 [#id]', () => {
-    const text = formatQuestion(q2(), false, {
-      sessionId: 'session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e',
-      isCurrent: false,
-      title: '修登录',
-    });
-    expect(text.startsWith('> `#04de1556` · 修登录\n\n**❓ 需要你的回答**\n\n')).toBe(true);
+  it('无按钮时只给回答入口，不塞 [#id]', () => {
+    const text = formatQuestion(q2(), false, 'session-04de1556');
     expect(text).not.toContain('[#');
     expect(text).toContain('show="回答"');
     expect(text).not.toContain('show="切换"');
@@ -136,9 +134,8 @@ describe('formatQuestion', () => {
     expect(text).not.toContain('> <qqbot-cmd-input');
   });
 
-  it('非当前会话带按钮时引导点按钮，同时留「直接回复」链接', () => {
-    const text = formatQuestion(q2(), true, { sessionId: 'session-04de1556', isCurrent: false, title: '修登录' });
-    expect(text.startsWith('> `#04de1556` · 修登录\n\n**❓ 需要你的回答**\n\n')).toBe(true);
+  it('带按钮时引导点按钮，同时留「直接回复」链接', () => {
+    const text = formatQuestion(q2(), true, 'session-04de1556');
     expect(text).toContain('👇 点击下方按钮选择');
     expect(text).not.toContain('> 👇 点击下方按钮选择');
     expect(text).toContain('show="直接回复"');
@@ -146,16 +143,15 @@ describe('formatQuestion', () => {
     expect(text).not.toContain('show="切换"');
   });
 
-  it('非当前会话多选：只给回答入口，不写提示', () => {
+  it('多选没有按钮：只给回答入口，不写提示', () => {
     const q: UserQuestion = { id: 'q', question: '选哪些？', options: [{ label: 'A' }], multiSelect: true };
-    const text = formatQuestion(q, false, { sessionId: 'session-04de1556', isCurrent: false });
+    const text = formatQuestion(q, false, 'session-04de1556');
     expect(text).toContain('show="回答"');
     expect(text).not.toContain('💡');
-    expect(text).not.toContain('show="切换"');
   });
 
-  it('当前会话不标来源行，无按钮时同样给回答入口', () => {
-    const text = formatQuestion(q2(), false, { sessionId: 'session-04de1556', isCurrent: true });
+  it('不标来源行，无按钮时同样给回答入口', () => {
+    const text = formatQuestion(q2(), false, 'session-04de1556');
     expect(text.startsWith('> `#')).toBe(false);
     expect(text).not.toContain('[#');
     expect(text).toContain('show="回答"');
@@ -287,18 +283,37 @@ describe('QuestionChannel.askViaQQ', () => {
     await p;
   });
 
-  it('rejects when the question cannot be delivered at all', async () => {
+  it('does not reject when the question cannot be delivered yet: keeps it pending for replay', async () => {
+    let down = true;
+    const sent: SentMessage[] = [];
     const ch = new QuestionChannel(
       createManager(),
       {
-        text: vi.fn(async () => { throw new Error('network down'); }),
-        card: vi.fn(async () => { throw new Error('network down'); }),
+        sendText: vi.fn(async () => ({ state: 'delivered' as const })),
+        sendCard: vi.fn(async (
+          text: string,
+          keyboard: Parameters<ChannelSender['sendCard']>[1],
+          session?: string,
+        ) => {
+          if (down) throw new Error('network down');
+          sent.push({ text, opts: { keyboard }, session });
+          return { state: 'delivered' as const };
+        }),
       },
       { askTimeoutMs: 60_000, access: { owner: 'U1' } },
       createLogger(),
     );
-    await expect(ch.askViaQQ(makeRecord('sx'), { questions: [q2()] }))
-      .rejects.toThrow('failed to deliver question to QQ');
+    const p = startAsk(ch, 'c2c', 'U1', [q2()]);
+    p.catch(() => {});
+    await sleep(20);
+    expect(sent).toHaveLength(0);
+
+    down = false;
+    await ch.replayUndelivered();
+    expect(sent).toHaveLength(1);
+
+    ch.tryAnswer('c2c', 'U1', '1');
+    await expect(p).resolves.toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
   });
 
   it('rejects on abort signal', async () => {
@@ -551,7 +566,7 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     expect(next).toHaveBeenCalledTimes(1); // QQ 路径不再委托
   });
 
-  it('delegates to the host answerer when QQ delivery fails', async () => {
+  it('投递失败留在待答队列，补发成功后再作答，不退回宿主', async () => {
     const sent: SentMessage[] = [];
     const record = makeRecord(sessionKey('c2c', 'u9'));
     (record as { sessionId?: string }).sessionId = 'sess-qq';
@@ -560,11 +575,23 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
       getSessionRecord: () => record,
     });
     const logger = createLogger();
+    let down = true;
     const ch = new QuestionChannel(
       manager,
       {
-        text: vi.fn(async () => { throw new Error('network down'); }),
-        card: vi.fn(async () => { throw new Error('network down'); }),
+        sendText: vi.fn(async () => {
+          if (down) throw new Error('network down');
+          return { state: 'delivered' as const };
+        }),
+        sendCard: vi.fn(async (
+          text: string,
+          keyboard: Parameters<ChannelSender['sendCard']>[1],
+          session?: string,
+        ) => {
+          if (down) throw new Error('network down');
+          sent.push({ text, opts: { keyboard }, session });
+          return { state: 'delivered' as const };
+        }),
       },
       { askTimeoutMs: 60_000, access: { owner: 'U1' } },
       logger,
@@ -572,11 +599,20 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     const { handler } = installChannel(ch);
 
     const next = vi.fn(async () => ({ answers: [{ id: 'q', selected: ['web'] }] }));
-    const result = await handler({ questions: [q2()], agent: { id: 'sess-qq' } }, next) as UserQuestionResult;
-
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(result.answers).toEqual([{ id: 'q', selected: ['web'] }]);
+    const p = handler({ questions: [q2()], agent: { id: 'sess-qq' } }, next) as Promise<UserQuestionResult>;
+    await sleep(10);
+    expect(sent).toHaveLength(0);
+    expect(next).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
+
+    down = false;
+    await ch.replayUndelivered();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.session).toBe('sess-qq');
+
+    expect(ch.tryAnswer('c2c', 'u9', '1')).toBe(true);
+    expect(await p).toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
+    expect(next).not.toHaveBeenCalled();
   });
 
   it('handoffPending 把挂起的提问交还宿主，不判成中止', async () => {
@@ -601,8 +637,9 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     expect(next).toHaveBeenCalledTimes(1);
   });
 
-  it('delegates the whole request when a later question fails to deliver', async () => {
-    let calls = 0;
+  it('下一题投递失败也不结束整组：补发后继续在 QQ 作答', async () => {
+    const sent: SentMessage[] = [];
+    let down = false;
     const record = makeRecord(sessionKey('c2c', 'u9'));
     (record as { sessionId?: string }).sessionId = 'sess-qq';
     const manager = createManager({
@@ -613,14 +650,15 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     const ch = new QuestionChannel(
       manager,
       {
-        text: vi.fn(async () => {
-          calls += 1;
-          if (calls > 1) throw new Error('credential expired');
-        }),
-        card: vi.fn(async () => {
-          calls += 1;
-          // 首题送达，第二题起连键盘带纯文本都发不出去
-          if (calls > 1) throw new Error('credential expired');
+        sendText: vi.fn(async () => ({ state: 'delivered' as const })),
+        sendCard: vi.fn(async (
+          text: string,
+          keyboard: Parameters<ChannelSender['sendCard']>[1],
+          session?: string,
+        ) => {
+          if (down) return { state: 'undelivered' as const, reason: 'unavailable' as const };
+          sent.push({ text, opts: { keyboard }, session });
+          return { state: 'delivered' as const };
         }),
       },
       { askTimeoutMs: 60_000, access: { owner: 'U1' } },
@@ -638,40 +676,24 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     ) as Promise<UserQuestionResult>;
 
     await sleep(10);
-    // 首题在 QQ 答完，第二题投递失败 → 整组退回宿主，已答的 q1 丢弃
+    down = true;
+    // 首题在 QQ 答完，第二题投递失败 → 整组继续等，不退回宿主
     expect(ch.tryAnswer('c2c', 'u9', '1')).toBe(true);
-    expect(await p).toEqual({ answers: [
-      { id: 'q1', selected: ['web-1'] },
-      { id: 'q2', selected: ['web-2'] },
-    ] });
-    expect(next).toHaveBeenCalledTimes(1);
+    await sleep(10);
+    expect(sent).toHaveLength(1);
+    expect(next).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
-  });
 
-  it('ends with ASK_ABORTED when the host answerer also fails', async () => {
-    const record = makeRecord(sessionKey('c2c', 'u9'));
-    (record as { sessionId?: string }).sessionId = 'sess-qq';
-    const manager = createManager({
-      findBySessionId: (id) => (id === 'sess-qq' ? record : undefined),
-      getSessionRecord: () => record,
-    });
-    const logger = createLogger();
-    const ch = new QuestionChannel(
-      manager,
-      {
-        text: vi.fn(async () => { throw new Error('network down'); }),
-        card: vi.fn(async () => { throw new Error('network down'); }),
-      },
-      { askTimeoutMs: 60_000, access: { owner: 'U1' } },
-      logger,
-    );
-    const { handler } = installChannel(ch);
+    down = false;
+    await ch.replayUndelivered();
+    expect(sent).toHaveLength(2);
 
-    const next = vi.fn(async (): Promise<UserQuestionResult> => { throw new Error('no answerer'); });
-    const p = handler({ questions: [q2()], agent: { id: 'sess-qq' } }, next) as Promise<UserQuestionResult>;
-
-    await expect(p).rejects.toMatchObject({ code: 'ASK_ABORTED' });
-    expect(logger.error).toHaveBeenCalled();
+    expect(ch.tryAnswer('c2c', 'u9', '2')).toBe(true);
+    expect(await p).toEqual({ answers: [
+      { id: 'q1', selected: ['A'] },
+      { id: 'q2', selected: ['B'] },
+    ] });
+    expect(next).not.toHaveBeenCalled();
   });
 
   it('uninstall 只清理 pending，不再改写服务方法', async () => {
@@ -685,16 +707,12 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
   });
 });
 
-describe('非当前会话的标记', () => {
-  it('提问首行标来源（id + 标题），超时提示也带首行', async () => {
+describe('来源行', () => {
+  it('提问与超时提示都带上会话 id，署名统一交给发送端口', async () => {
     const sent: SentMessage[] = [];
     const record = makeRecord('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
     const ch = new QuestionChannel(
-      createManager({
-        findBySessionId: () => record,
-        isCurrentSession: () => false,
-        sessionTitle: () => '修登录',
-      }),
+      createManager({ findBySessionId: () => record }),
       createSender(sent),
       { askTimeoutMs: 30, access: { owner: 'U1' } },
       createLogger(),
@@ -704,7 +722,9 @@ describe('非当前会话的标记', () => {
     await expect(p).rejects.toThrow('timed out');
     await sleep(10);
 
-    expect(sent[0]!.text.startsWith('> `#04de1556` · 修登录\n\n**❓ 需要你的回答**\n\n')).toBe(true);
-    expect(sent[1]!.text).toBe('> `#04de1556` · 修登录\n\n⚠️ 提问已超时，未收到回答。');
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.session).toBe('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
+    expect(sent[1]!.text).toBe('⚠️ 提问已超时，未收到回答。');
+    expect(sent[1]!.session).toBe('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
   });
 });

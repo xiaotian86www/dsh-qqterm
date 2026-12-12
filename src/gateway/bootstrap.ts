@@ -9,12 +9,12 @@ import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import { SessionManager, type DshAgentRegistry } from '../session/index.ts';
 import { handleInbound, createOutboundHandler } from '../transport/index.ts';
-import type { SessionLike } from '../transport/outbound.ts';
+import { sessionViewOf, type SessionLike } from '../transport/outbound.ts';
 import type { RawSessionEvent } from '../transport/events.ts';
 import { ReplyStore } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
 import type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
-import { createSender, type Sender } from '../transport/send.ts';
+import { createOutbound, createTextSender, type Outbound, type SendText } from '../transport/send.ts';
 import { Outbox } from '../transport/outbox.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
 import { ApprovalChannel, type ApprovalChannelContext } from '../features/approval-channel.ts';
@@ -25,12 +25,12 @@ import { buildUserAgent, isOwner, outsideHmrTransaction, shortSessionId } from '
 import { commandLink } from '../shared/inline.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { SlashCommand } from '../commands/types.ts';
-import type { Logger, ReplyTarget } from '../types.ts';
+import type { Logger } from '../types.ts';
 import { setupMiddlewares } from './middleware-setup.ts';
 import { createGatewaySession } from './gateway-session.ts';
 import { createGatewaySupervisor } from './supervisor.ts';
 import { startMediaCleanup } from '../media/media-cleaner.ts';
-import type { MediaSenderLike } from '../media/send-media.ts';
+import { createMediaSender, type MediaSenderLike } from '../media/send-media.ts';
 import { OutboundImages, type AttachmentReaderLike, type ImageSenderLike } from '../transport/outbound-images.ts';
 import { DeliverablesDeliverer } from '../transport/deliverables.ts';
 import { formatPanelSummary, syncCommandPanels, type PanelSyncResult } from '../features/command-panel.ts';
@@ -115,32 +115,32 @@ export async function bootstrapGateway(
   // 所有「发到 QQ 的文本」都走它：分片、网络类重试、非当前会话署名、失败入队都在
   // 这里。先于中间件链创建：未知指令兜底、入站兜底、重载/插件公告都要用它，
   // 否则每条路径各写一份裸发送，失败处理就会慢慢长歪。
-  const senderHolder: { current?: Sender } = {};
+  const senderHolder: { current?: Outbound } = {};
   const outbox = new Outbox({
     logger,
     // 鉴权失败 = 整条渠道没了：丢掉积压，释放全部持有（会话仍在宿主里跑）
     onChannelBroken: (reason: string) => {
-      senderHolder.current?.clear();
+      senderHolder.current?.drop();
       manager.releaseAll(`auth: ${reason}`);
     },
   });
-  const sender: Sender = createSender({
+  const sender: Outbound = createOutbound({
     bot,
+    // 整个插件只有一个聊天：投递目标在装配处绑定，调用点看不到它
+    peer: config.access.owner,
     logger,
-    sessions: {
-      isCurrent: (sessionId) => manager.isCurrentSession(sessionId),
-      titleOf: (sessionId) => manager.sessionTitle(sessionId),
-      canArchive: () => manager.workspaceRegistryAvailable(),
-      canReference: () => manager.sessionReferencesAvailable(),
-    },
+    sessions: sessionViewOf(manager),
     outbox,
   });
   senderHolder.current = sender;
+  // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）用轻量端口：
+  // 与 Outbound 同一条 content → channel → delivery，不署名、不排队。
+  const sendText: SendText = createTextSender(bot, { peer: config.access.owner, logger });
 
   // 热重载能力：hmr 是可选服务，profile 未启用时命令只提示、不做任何事
-  const reloader = createReloader(ctx, logger, { notify: sender.text });
+  const reloader = createReloader(ctx, logger, { notify: sendText });
   // 插件安装能力：pluginManager 由宿主提供（web / desktop / CLI profile 都有）
-  const installer = createPluginInstaller(ctx, logger, { notify: sender.text });
+  const installer = createPluginInstaller(ctx, logger, { notify: sendText });
 
   // ── 出站：dsh session/event → QQ 消息 ──
   // tools 服务（工具结果结构化展示）
@@ -148,17 +148,18 @@ export async function bootstrapGateway(
 
   // ── 附件发送适配器（交付物投递使用） ──
   // SDK 文件发送不支持 event_id，装饰器已按 msg_only 处理，这里直接复用实例。
-  const mediaSender: MediaSenderLike = bot as unknown as MediaSenderLike;
+  const mediaSender = createMediaSender(bot as unknown as MediaSenderLike, config.access.owner);
 
   // 助手消息里的 image 内容块 → QQ 图片（走宿主 attachment 服务取字节）
   const outboundImages = new OutboundImages(
     bot as unknown as ImageSenderLike,
     (ctx as unknown as { attachments?: AttachmentReaderLike }).attachments,
     logger,
+    config.access.owner,
   );
 
   // 交付物投递：present 声明的文件在轮末发送到当前会话（outbound 路由触发）
-  // 非当前会话的来源头 + 尾部链接行由 sender.decorate 统一加，这里不再重复
+  // 非当前会话的来源头 + 尾部链接行由发送端口统一加，这里不再重复
   const deliverablesDeliverer = new DeliverablesDeliverer(sender, mediaSender, config, logger);
 
   // 先于中间件链创建：`/pull` 的重发要复用这条链，命令表构造时需要
@@ -182,8 +183,7 @@ export async function bootstrapGateway(
     reloader,
     installer,
     replay: outbound,
-    // 插件只做 C2C：SDK 的 ReplyTarget 里 group 分支不会走到这里
-    sendText: (target, body) => sender.text(target as ReplyTarget, body),
+    sendText,
   });
   options.onCommandsReady?.(commands);
 
@@ -195,7 +195,10 @@ export async function bootstrapGateway(
     }
     // 能收到消息就说明通道通了：先把上次没发出去的补发掉，再处理这一条
     void outbound.flushPending();
-    await handleInbound(mCtx, manager, logger, sender.text);
+    // 挂起的提问 / 审批卡不走消息队列，靠这里补发（只补没送出去的那些）
+    void manager.questionChannel?.replayUndelivered();
+    void manager.approvalChannel?.replayUndelivered();
+    await handleInbound(mCtx, manager, logger, sendText);
   });
 
   // session/event 按 agent 作用域派发；带 global 才能收到所有已获取会话的事件，
@@ -258,8 +261,10 @@ export async function bootstrapGateway(
     gateway.markConnected();
     logger.info(`Bot ${event} appId=${config.appId}`);
 
-    // 通道恢复：补发断线期间积压的消息（按会话、按原顺序）
+    // 通道恢复：补发断线期间积压的消息（按会话、按原顺序），以及没送出去的提问 / 审批卡
     void outbound.flushPending();
+    void manager.questionChannel?.replayUndelivered();
+    void manager.approvalChannel?.replayUndelivered();
 
     // 启动恢复：把上次的会话接回来，避免「/status 说未建立、下一条消息又能接回」。
     // 失败时主动推一条带重试入口的消息——重启后没有入站消息，只能发给持久化的
@@ -272,7 +277,7 @@ export async function bootstrapGateway(
           `⚠️ 上次的会话没能恢复（${reason}）`,
           commandLink(`/sessions resume #${shortSessionId(outcome.sessionId)}`, '重试恢复'),
         ].join('\n');
-        await sender.text({ scope: 'c2c', targetId: outcome.targetId }, text);
+        await sendText(text);
       })
       .catch((err: unknown) => {
         logger.warn(`启动恢复会话失败: ${errorMessage(err)}`);
@@ -280,12 +285,12 @@ export async function bootstrapGateway(
 
     // 上一次 /plugins reload 的结果只能靠状态文件带到这个 fiber：连上后补发一条被动回复。
     // reconcile 可能还在 dispose 旧 fiber（实测约 10s）：结论没落盘时 announce 转后台轮询。
-    void reloader.announce(bot).catch((err: unknown) => {
+    void reloader.announce().catch((err: unknown) => {
       logger.warn(`热重载结果播报失败: ${errorMessage(err)}`);
     });
 
     // 插件安装可能把 qqterm 自己换掉：新 fiber 连上后补发上一次安装 / 更新的结果
-    void installer.announce(bot).catch((err: unknown) => {
+    void installer.announce().catch((err: unknown) => {
       logger.warn(`插件操作结果播报失败: ${errorMessage(err)}`);
     });
 

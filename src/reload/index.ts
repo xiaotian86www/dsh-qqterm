@@ -27,7 +27,6 @@
  * `executing.exit()`（见 `outsideTransaction`）。
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { QQBot } from '@tencent-connect/qqbot-nodejs';
 import type { SendText } from '../transport/send.ts';
 import {
   changedEntries,
@@ -67,23 +66,23 @@ interface ExecutingLike {
 export interface Reloader {
   /** 当前 profile 是否可用热重载（未启用时为 false，命令据此提示） */
   readonly available: boolean;
-  /** 写状态并调度一次重载；调用方负责先回复用户，并传入发结果用的 bot */
-  run(notice?: ReloadNotice, bot?: QQBot): void;
+  /** 写状态并调度一次重载；结论由注入的 notify 补发 */
+  run(notice?: ReloadNotice): void;
   /** 上次重载的一句话描述（`/status` 用） */
   describe(): string | undefined;
   /**
    * 新 fiber 连上、或下一条命令开始前：补发上一次重载留下的结果。
    * 结论还没落盘时交给后台轮询，不阻塞调用方。
    */
-  announce(bot: QQBot): Promise<void>;
+  announce(): Promise<void>;
 }
 
 /** 构造参数 */
 export interface ReloaderOptions {
   /** 状态文件路径（单测注入临时目录，避免读写真实的 ~/.dsh-qqterm） */
   statePath?: string;
-  /** 发结果通知用的函数（bootstrap 注入 sender.text：分片 + 网络类重试） */
-  notify?: SendText;
+  /** 发结果通知：装配处注入一体的发送（只发这一句），不在能力模块里现建发送器 */
+  notify: SendText;
 }
 
 /** 回复之后再重载：给被动回复留出送达时间 */
@@ -116,7 +115,7 @@ async function reloadOnce(hmr: HmrLike): Promise<{ restartReason?: string }> {
   }
 }
 
-export function createReloader(ctx: Context, logger: Logger, options?: ReloaderOptions): Reloader {
+export function createReloader(ctx: Context, logger: Logger, options: ReloaderOptions): Reloader {
   const services = ctx as unknown as { get?: (name: string) => unknown };
   /**
    * 按需读服务：hmr 可能晚于本插件的 apply 才注册，启动时快照会误判成不可用。
@@ -124,7 +123,7 @@ export function createReloader(ctx: Context, logger: Logger, options?: ReloaderO
    */
   const service = <T>(name: string): T | undefined => services.get?.(name) as T | undefined;
   const statePath = options?.statePath ?? reloadStatePath(resolveProfileDir(ctx));
-  const notify = options?.notify;
+  const notify = options.notify;
 
   /**
    * 结果投递串行化：新 fiber 的 ready 补发与「下次命令前补发」可能同时触发，
@@ -133,7 +132,7 @@ export function createReloader(ctx: Context, logger: Logger, options?: ReloaderO
   let delivering = false;
 
   /** 发结果通知；成功才清 notify，失败留给下一个 ready 重试 */
-  const deliver = async (bot: QQBot, state: ReloadState): Promise<void> => {
+  const deliver = async (state: ReloadState): Promise<void> => {
     if (delivering) return;
     const notice = state.notify;
     if (notice === undefined || notice.targetId === '') return;
@@ -145,10 +144,8 @@ export function createReloader(ctx: Context, logger: Logger, options?: ReloaderO
     if (text === undefined) return;
     delivering = true;
     try {
-      // 被动回复凭证由 ReplyStore 提供（msg_id 已落盘），这里只给投递目标
-      // 注入过 notify 就走统一发送端口（分片 + 网络类重试）；命令层没有 sender 时退回原样
-      const send = notify ?? ((target: { scope: 'c2c'; targetId: string }, body: string) => bot.sendMarkdown(target, body));
-      await send({ scope: 'c2c', targetId: notice.targetId }, text);
+      // 凭证与投递目标都由装配处处理，这里只把结论交出去
+      await notify(text);
       // 只清这一轮的 notify：发送期间可能已有新一轮写下了自己的通知
       const latest = readReloadState(statePath, logger);
       if (latest !== undefined && latest.startedAt === state.startedAt) {
@@ -176,7 +173,7 @@ export function createReloader(ctx: Context, logger: Logger, options?: ReloaderO
       return service<HmrLike>('hmr') !== undefined;
     },
 
-    run(notice?: ReloadNotice, bot?: QQBot): void {
+    run(notice?: ReloadNotice): void {
       const startedAt = Date.now();
       const hmr = service<HmrLike>('hmr');
       const loader = service<LoaderLike>('loader');
@@ -203,7 +200,7 @@ export function createReloader(ctx: Context, logger: Logger, options?: ReloaderO
             };
             writeReloadState(statePath, done, logger);
             // 自己没被换掉就没有新的 ready，只能由当前实例补发
-            if (bot !== undefined && entryReplaced(before, after, ENTRY_ID) !== true) await deliver(bot, done);
+            if (entryReplaced(before, after, ENTRY_ID) !== true) await deliver(done);
           })
           .catch((err: unknown): void => {
             const after = entryUids(loader);
@@ -217,7 +214,7 @@ export function createReloader(ctx: Context, logger: Logger, options?: ReloaderO
             };
             writeReloadState(statePath, failed, logger);
             logger.warn(`插件热重载失败: ${errorText(err)}`);
-            if (bot !== undefined && entryReplaced(before, after, ENTRY_ID) !== true) void deliver(bot, failed);
+            if (entryReplaced(before, after, ENTRY_ID) !== true) void deliver(failed);
           });
       }, RELOAD_DELAY_MS);
       timer.unref?.();
@@ -227,15 +224,15 @@ export function createReloader(ctx: Context, logger: Logger, options?: ReloaderO
       return describeReloadState(readReloadState(statePath, logger));
     },
 
-    async announce(bot: QQBot): Promise<void> {
+    async announce(): Promise<void> {
       const state = readReloadState(statePath, logger);
       if (state === undefined || state.notify === undefined) return;
       // 结论还没落盘：交给后台轮询，别在 ready / 命令路径上等
       if (state.phase === undefined && Date.now() - state.startedAt <= STALE_MS) {
-        watch(state.startedAt, (settled) => deliver(bot, settled));
+        watch(state.startedAt, (settled) => deliver(settled));
         return;
       }
-      await deliver(bot, state);
+      await deliver(state);
     },
   };
 }

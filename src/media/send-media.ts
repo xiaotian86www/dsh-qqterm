@@ -6,6 +6,9 @@
  *
  * 不限制目录：插件只服务唯一绑定用户（`access.owner`），文件永远只发到
  * 该用户的私聊，路径白名单没有额外的安全收益。
+ *
+ * 上层用绑定过 peer 的 MediaSender：投递目标在装配处绑定一次，调用点只说
+ * 发哪个文件，不构造、不传递平台目标。
  */
 import { stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
@@ -44,7 +47,7 @@ export type SendMediaResult =
  * 文件不存在、不是普通文件时返回 missing（不抛错，调用方决定降级文案）；
  * 平台发送失败返回 failed。文件名透传给通用文件通道。
  */
-export async function sendMediaFile(
+async function sendMediaFile(
   bot: MediaSenderLike,
   target: ReplyTarget,
   filePath: string,
@@ -80,4 +83,17 @@ export async function sendMediaFile(
   } catch (err) {
     return { outcome: 'failed', error: errorMessage(err) };
   }
+}
+
+/** 绑定聊天对象的媒体发送器：上层只说发哪个文件 */
+export interface MediaSender {
+  send(filePath: string, opts?: { fileName?: string }): Promise<SendMediaResult>;
+}
+
+/** 把唯一绑定用户绑进发送器；目标只在媒体层内部出现 */
+export function createMediaSender(bot: MediaSenderLike, peer: string): MediaSender {
+  const target: ReplyTarget = { scope: 'c2c', targetId: peer };
+  return {
+    send: (filePath, opts) => sendMediaFile(bot, target, filePath, opts),
+  };
 }

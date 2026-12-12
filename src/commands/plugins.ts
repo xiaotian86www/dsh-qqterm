@@ -5,7 +5,7 @@
  * 因为它会 reconcile profile，可能连这个命令的 fiber 一起换掉。结果由 installer 落盘后
  * 补发，见 src/plugins/index.ts。
  */
-import type { QQBot, SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import type { SlashCommand, CommandDeps } from './types.ts';
 import { errorText, sendMarkdownChunked } from '../shared/index.ts';
 import { renderPluginCheck, renderPluginList } from '../plugins/format.ts';
@@ -47,9 +47,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
     handler: async (cmdCtx) => {
       const extras = cmdCtx as unknown as {
         replyTarget?: { targetId?: string };
-        bot?: QQBot;
       };
-      const bot = extras.bot;
       const targetId = extras.replyTarget?.targetId;
       // 切词按约定俗成：空格分隔，带空格的值用引号包起来；认不出的参数直接回绝
       let parsed;
@@ -116,7 +114,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
 
           // 上一轮的结果可能还没送到：run() 会改写成 running，那一轮就再也读不到了。
           // 必须排在回执之前，否则结论会排在这条「正在…」后面，读成它的结果。
-          if (bot !== undefined) await installer.announce(bot);
+          await installer.announce();
 
           const running = installer.pending();
           if (running !== undefined) return `⚠️ 上一个插件操作还没结束: ${running.target}`;
@@ -133,7 +131,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
             ...(version === undefined ? {} : { version }),
             ...(approved === undefined ? {} : { approvedBuilds: approved }),
             ...(notify === undefined ? {} : { notify }),
-          }, bot);
+          });
           return { kind: 'noop' as const };
         }
 
@@ -151,13 +149,13 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           if (info.enabled === enabled) return `✅ 已${enabled ? '启用' : '停用'} ${target}`;
 
           // 与安装 / 更新共用一条投递路径：先补发上一轮，再回执，最后脱离 fiber 执行
-          if (bot !== undefined) await installer.announce(bot);
+          await installer.announce();
 
           const running = installer.pending();
           if (running !== undefined) return `⚠️ 上一个插件操作还没结束: ${running.target}`;
 
           await sendMarkdownChunked(cmdCtx, `🔄 正在${enabled ? '启用' : '停用'} ${target}…`);
-          installer.run({ action: sub, target, ...(notify === undefined ? {} : { notify }) }, bot);
+          installer.run({ action: sub, target, ...(notify === undefined ? {} : { notify }) });
           return { kind: 'noop' as const };
         }
 
@@ -178,11 +176,11 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
 
           // 上一轮的结论可能还没送到（新 fiber 的 ready 补发之前又收到这条命令）：
           // run() 会把状态改写成 running，那一轮「应用了什么」就再也读不到了。
-          if (bot !== undefined) await reloader.announce(bot);
+          await reloader.announce();
 
           // 先回复再调度：重载会 dispose 当前 fiber，回复必须在此之前送出
           await sendMarkdownChunked(cmdCtx, '🔄 正在应用插件变更…');
-          reloader.run(notify, bot);
+          reloader.run(notify);
           return { kind: 'noop' as const };
         }
 

@@ -10,7 +10,7 @@
 import type { EventOptions } from '@deepseek-ai/cordis';
 import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import { randomUUID } from 'node:crypto';
-import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
+import type { ChatScope, Logger } from '../types.ts';
 import { isOwner, errorMessage } from '../shared/utils.ts';
 import { decodeButtonData } from './button-utils.ts';
 import { buildApprovalKeyboard, buildApprovalText } from './approval-renderer.ts';
@@ -52,7 +52,6 @@ export interface ApprovalSessionRecordLike {
   /** 该会话属于哪个 QQ 用户（按钮点击者校验用） */
   peerId?: string;
   scope: ChatScope;
-  replyTarget: ReplyTarget;
 }
 
 export interface ApprovalChannelManagerLike {
@@ -89,6 +88,8 @@ interface PendingApproval {
   /** 本审批的唯一标识，编码进按钮 data，点击时必须匹配（防旧卡片混淆） */
   nonce: string;
   onAbort?: () => void;
+  /** 卡片是否已经发出去：没发出去的才在重连 / 新入站消息时补发 */
+  delivered: boolean;
   /** 交回宿主 answerer（渠道释放时用） */
   handoff?: () => Promise<ApprovalOutcome>;
 }
@@ -128,10 +129,6 @@ function commandOf(req: ApprovalRequest): string | undefined {
 
 export class ApprovalChannel {
   private readonly pending = new Map<string, PendingApproval>();
-  /** 正在投递卡片（entry 还没建）的会话：渠道在这期间被释放要记下来 */
-  private readonly inFlight = new Set<string>();
-  /** 投递期间收到释放请求的会话：发完立刻交回宿主 */
-  private readonly handoffRequested = new Set<string>();
   private readonly manager: ApprovalChannelManagerLike;
   private readonly sender: ChannelSender;
   private readonly logger: Logger;
@@ -173,7 +170,6 @@ export class ApprovalChannel {
 
   /** 会话回收时清理其 pending 审批，避免 Promise 悬挂 */
   public cancelPending(sessionId: string): void {
-    this.handoffRequested.delete(sessionId);
     const entry = this.pending.get(sessionId);
     if (!entry) return;
     this.pending.delete(sessionId);
@@ -188,10 +184,7 @@ export class ApprovalChannel {
    */
   public async handoffPending(sessionId: string): Promise<void> {
     const entry = this.pending.get(sessionId);
-    if (entry === undefined) {
-      if (this.inFlight.has(sessionId)) this.handoffRequested.add(sessionId);
-      return;
-    }
+    if (entry === undefined) return;
     this.pending.delete(sessionId);
     this.removeAbort(entry);
     if (entry.handoff === undefined) {
@@ -243,53 +236,26 @@ export class ApprovalChannel {
     return true;
   }
 
-  /** 走 QQ 通道：发审批消息 + 挂起 Promise，等待用户决策 */
-  private async park(
+  /** 走 QQ 通道：先登记待批，再投递卡片；投递失败留在队列里，等重连重发 */
+  private park(
     record: ApprovalSessionRecordLike,
     request: ApprovalRequest,
     delegate: () => Promise<ApprovalOutcome>,
   ): Promise<ApprovalOutcome> {
     const sessionId = record.sessionId;
     // 会话回收/取消可能在发送前发生：signal 已 abort 则直接失败
-    if (request.signal?.aborted) return 'cancelled';
+    if (request.signal?.aborted) return Promise.resolve('cancelled');
 
-    this.inFlight.add(sessionId);
-    const command = commandOf(request);
     const nonce = randomUUID().slice(0, 8);
-    const isCurrent = this.manager.isCurrentSession?.(sessionId) ?? true;
-    const title = this.manager.sessionTitle?.(sessionId);
-    try {
-      // 不给纯文本兜底：没有按钮的审批卡无法作答，发出去只会误导
-      await this.sender.card(
-        record.replyTarget,
-        buildApprovalText(request, command, { sessionId, isCurrent, title }),
-        buildApprovalKeyboard(nonce, sessionId),
-      );
-    } catch (err) {
-      this.inFlight.delete(sessionId);
-      // 投递失败本身就会走宿主兜底，释放标记不再需要
-      this.handoffRequested.delete(sessionId);
-      const msg = errorMessage(err);
-      this.logger.error(`qqterm: approval send failed sessionId=${sessionId}: ${msg}`);
-      // 卡片没送到 QQ 时不能把请求吞掉：交回链上其他通道（Web GUI 仍可弹窗）。
-      this.logger.warn('qqterm: QQ approval delivery failed, falling back to the host answerer');
-      try {
-        return await delegate();
-      } catch (nextErr) {
-        // 链上也没有 answerer 了：两条通道都投不出去，按「未决策」结束（fail-closed），
-        // 不让 rejection 冒成宿主的未捕获错误。
-        const nextMsg = errorMessage(nextErr);
-        this.logger.error(`qqterm: no answerer accepted the approval: ${nextMsg}`);
-        return 'cancelled';
-      }
-    }
-
-    this.inFlight.delete(sessionId);
-    // 发卡期间渠道被释放：卡片已经没人能点了，直接交回宿主
-    if (this.handoffRequested.delete(sessionId)) return this.delegateToHost(delegate);
-
     return new Promise<ApprovalOutcome>((resolve) => {
-      const entry: PendingApproval = { record, request, resolve, nonce, handoff: delegate };
+      const entry: PendingApproval = {
+        record,
+        request,
+        resolve,
+        nonce,
+        delivered: false,
+        handoff: delegate,
+      };
       if (request.signal) {
         const onAbort = (): void => {
           if (this.pending.get(sessionId) !== entry) return;
@@ -300,8 +266,37 @@ export class ApprovalChannel {
         request.signal.addEventListener('abort', onAbort, { once: true });
       }
       this.pending.set(sessionId, entry);
-      this.logger.info(`qqterm: approval sent to QQ, waiting for decision sessionId=${sessionId}`);
+      void this.deliver(entry);
     });
+  }
+
+  /**
+   * 投递审批卡；失败只记日志，审批仍留在 pending 里等重连重发。
+   *
+   * 卡不进消息队列：审批卡背后是活着的请求，入队补发时请求可能已经作废。
+   */
+  private async deliver(entry: PendingApproval): Promise<void> {
+    const sessionId = entry.record.sessionId;
+    entry.delivered = false;
+    try {
+      // 不给纯文本兜底：没有按钮的审批卡无法作答，发出去只会误导
+      const fate = await this.sender.sendCard(
+        buildApprovalText(entry.request, commandOf(entry.request)),
+        buildApprovalKeyboard(entry.nonce, sessionId),
+        sessionId,
+      );
+      if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
+      entry.delivered = true;
+      this.logger.info(`qqterm: approval sent to QQ, waiting for decision sessionId=${sessionId}`);
+    } catch (err) {
+      this.logger.warn(`qqterm: approval send failed, keeping it pending sessionId=${sessionId}: ${errorMessage(err)}`);
+    }
+  }
+
+  /** 补发没送出去的审批卡（网关就绪 / 收到新入站消息时）；已送达的不重发 */
+  public async replayUndelivered(): Promise<void> {
+    const pending = [...this.pending.values()].filter((entry) => !entry.delivered);
+    for (const entry of pending) await this.deliver(entry);
   }
 
   /**
@@ -310,27 +305,22 @@ export class ApprovalChannel {
    * 沿用原来那张卡的 nonce，旧消息上的按钮与新卡上的按钮都还能点；不给纯文本
    * 兜底，理由与首次发出时相同（没按钮的审批卡无法作答）。
    */
-  async replayPending(sessionId: string, replyTarget: ReplyTarget): Promise<'sent' | 'absent'> {
+  async replayPending(sessionId: string): Promise<'sent' | 'absent'> {
     const entry = this.pending.get(sessionId);
     if (!entry) return 'absent';
-    const isCurrent = this.manager.isCurrentSession?.(sessionId) ?? true;
-    const title = this.manager.sessionTitle?.(sessionId);
-    await this.sender.card(
-      replyTarget,
-      buildApprovalText(entry.request, commandOf(entry.request), { sessionId, isCurrent, title }),
-      buildApprovalKeyboard(entry.nonce, sessionId),
-    );
-    return 'sent';
-  }
-
-  /** 交回宿主 answerer；链上没有 answerer 时按「未决策」结束（fail-closed） */
-  private async delegateToHost(delegate: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome> {
     try {
-      return await delegate();
+      const fate = await this.sender.sendCard(
+        buildApprovalText(entry.request, commandOf(entry.request)),
+        buildApprovalKeyboard(entry.nonce, sessionId),
+        sessionId,
+      );
+      if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
+      entry.delivered = true;
     } catch (err) {
-      this.logger.error(`qqterm: no answerer accepted the approval: ${errorMessage(err)}`);
-      return 'cancelled';
+      entry.delivered = false;
+      throw err;
     }
+    return 'sent';
   }
 
   private removeAbort(entry: PendingApproval): void {

@@ -165,13 +165,13 @@ describe('/plugins install', () => {
     await h.command.handler(makeCtx('install dsh-x@1.2.0', h.bot));
 
     expect(h.order).toEqual(['announce', 'ack', 'run']);
-    expect(h.announce).toHaveBeenCalledWith(h.bot);
+    expect(h.announce).toHaveBeenCalled();
     expect(h.run).toHaveBeenCalledWith({
       action: 'install',
       target: 'dsh-x@1.2.0',
       spec: 'dsh-x@1.2.0',
       notify: { targetId: 'u1' },
-    }, h.bot);
+    });
     expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe('🔄 正在安装 dsh-x@1.2.0…');
   });
 
@@ -181,7 +181,7 @@ describe('/plugins install', () => {
 
     expect(h.run).toHaveBeenCalledWith(expect.objectContaining({
       approvedBuilds: ['esbuild', 'swc'],
-    }), h.bot);
+    }));
   });
 
   it('--allow-builds 拼错时回绝，不能静默丢掉审批', async () => {
@@ -243,7 +243,7 @@ describe('/plugins update', () => {
       target: 'dsh-x',
       version: '1.1.0',
       notify: { targetId: 'u1' },
-    }, h.bot);
+    });
   });
 
   it('不带版本时由 registry 决定', async () => {
@@ -265,7 +265,7 @@ describe('/plugins enable / disable', () => {
       action: 'enable',
       target: 'dsh-x',
       notify: { targetId: 'u1' },
-    }, h.bot);
+    });
     expect(result).toEqual({ kind: 'noop' });
   });
 
@@ -278,7 +278,7 @@ describe('/plugins enable / disable', () => {
       action: 'disable',
       target: 'dsh-x',
       notify: { targetId: 'u1' },
-    }, h.bot);
+    });
   });
 
   it('已经处于目标态时幂等返回，不占用操作位', async () => {
@@ -370,8 +370,8 @@ describe('/plugins reload', () => {
     const result = await h.command.handler(makeCtx('reload', h.bot));
 
     expect(h.order).toEqual(['reload-announce', 'ack', 'reload-run']);
-    expect(h.reloadAnnounce).toHaveBeenCalledWith(h.bot);
-    expect(h.reloadRun).toHaveBeenCalledWith({ targetId: 'u1' }, h.bot);
+    expect(h.reloadAnnounce).toHaveBeenCalled();
+    expect(h.reloadRun).toHaveBeenCalledWith({ targetId: 'u1' });
     expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe('🔄 正在应用插件变更…');
     expect(result).toEqual({ kind: 'noop' });
   });
@@ -380,7 +380,7 @@ describe('/plugins reload', () => {
     const h = harness();
     const ctx = { ...makeCtx('reload', h.bot), replyTarget: undefined } as unknown as SlashCommandHandlerContext;
     await h.command.handler(ctx);
-    expect(h.reloadRun).toHaveBeenCalledWith(undefined, h.bot);
+    expect(h.reloadRun).toHaveBeenCalledWith(undefined);
   });
 
   it('profile 未启用热重载时按未知子命令处理，不补发也不调度', async () => {

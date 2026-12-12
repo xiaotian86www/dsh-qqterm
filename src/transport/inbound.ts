@@ -52,7 +52,7 @@ export async function handleInbound(
   ctx: MiddlewareContext,
   manager: SessionManager,
   logger: Logger,
-  /** 发提示文本用的函数（bootstrap 注入 sender.text：分片 + 网络类重试） */
+  /** 发提示文本用的函数（bootstrap 注入发送端口（Outbound.sendText）：分片 + 网络类重试） */
   sendText: SendText,
 ): Promise<void> {
   const msg = ctx.message as unknown as ProcessedMessage;
@@ -82,7 +82,7 @@ export async function handleInbound(
       const text = err instanceof WorktreeError
         ? worktreeErrorText(err)
         : '⚠️ 处理消息时出现异常';
-      await sendText(replyTarget, text);
+      await sendText(text);
     } catch (sendErr) {
       logger.error(`fallback reply failed: ${errorMessage(sendErr)}`);
     }
@@ -94,7 +94,7 @@ export async function handleInbound(
     const receipt = record.worktreeReceipt;
     delete record.worktreeReceipt;
     try {
-      await sendText(replyTarget, worktreeReceipt(receipt));
+      await sendText(worktreeReceipt(receipt));
     } catch (sendErr) {
       logger.warn(`worktree notice failed: ${errorMessage(sendErr)}`);
     }
@@ -106,7 +106,7 @@ export async function handleInbound(
     const teamError = record.teamError;
     delete record.teamError;
     try {
-      await sendText(replyTarget, `⚠️ 团队模式没开: ${teamError}`);
+      await sendText(`⚠️ 团队模式没开: ${teamError}`);
     } catch (sendErr) {
       logger.warn(`team notice failed: ${errorMessage(sendErr)}`);
     }
@@ -118,7 +118,7 @@ export async function handleInbound(
     const settingWarning = record.settingWarning;
     delete record.settingWarning;
     try {
-      await sendText(replyTarget, `⚠️ 设置没生效: ${settingWarning}`);
+      await sendText(`⚠️ 设置没生效: ${settingWarning}`);
     } catch (sendErr) {
       logger.warn(`setting notice failed: ${errorMessage(sendErr)}`);
     }
@@ -140,7 +140,7 @@ export async function handleInbound(
       ? queuedPromptReceipt(record.sessionId, title, submitted.messageId, current, manager.canMutateQueue())
       : steeredPromptReceipt(record.sessionId, title, current);
     try {
-      void sendText(replyTarget, receipt).catch((sendErr: unknown) => {
+      void sendText(receipt).catch((sendErr: unknown) => {
         logger.warn(`placement receipt failed: ${errorMessage(sendErr)}`);
       });
     } catch (sendErr) {
@@ -323,5 +323,4 @@ function buildAttachmentTags(attachments?: RawAttachment[]): string {
 
   return tags.join(' ');
 }
-
 

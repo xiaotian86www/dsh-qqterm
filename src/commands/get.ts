@@ -10,17 +10,14 @@
  * 文件也只会发到该用户的私聊，因此不限制目录：给什么路径就发什么，存在性与
  * 「是不是普通文件」由发送前检查。
  */
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import { statSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
-import type { ReplyTarget } from '../types.ts';
-import { getScopePeer } from '../shared/index.ts';
 import { sessionAdminAuth } from './sessions.ts';
 import { resolveLsTarget } from './ls.ts';
 import { execRoot } from '../shell/local-exec.ts';
-import { sendMediaFile, type MediaSenderLike } from '../media/send-media.ts';
+import { createMediaSender, type MediaSenderLike } from '../media/send-media.ts';
 
 const USAGE = [
   '### 📖 /get 用法',
@@ -29,12 +26,6 @@ const USAGE = [
   '',
   '路径相对当前目录（dsh 进程启动时所在的位置），也可用绝对路径或 `~`',
 ].join('\n');
-
-/** 命令上下文里的投递目标：SDK 通常已注入，缺失时按当前私聊补 */
-function replyTargetOf(cmdCtx: SlashCommandHandlerContext, peerId: string): ReplyTarget {
-  const injected = (cmdCtx as unknown as { replyTarget?: ReplyTarget }).replyTarget;
-  return injected ?? { scope: 'c2c', targetId: peerId };
-}
 
 export function getCommand({ config, bot, logger }: CommandDeps): SlashCommand {
   return {
@@ -52,7 +43,8 @@ export function getCommand({ config, bot, logger }: CommandDeps): SlashCommand {
       const sender = bot as unknown as MediaSenderLike | undefined;
       if (sender === undefined) return '⚠️ 发送通道不可用';
 
-      const { peerId } = getScopePeer(cmdCtx);
+      // 只发给唯一绑定用户：目标在媒体发送器里绑定，这里只说发哪个文件
+      const media = createMediaSender(sender, config.access.owner);
       const target = resolveLsTarget(execRoot(), raw);
 
       let isFile = false;
@@ -63,7 +55,7 @@ export function getCommand({ config, bot, logger }: CommandDeps): SlashCommand {
       }
       if (!isFile) return `⚠️ 不是文件: \`${target}\``;
 
-      const result = await sendMediaFile(sender, replyTargetOf(cmdCtx, peerId), target);
+      const result = await media.send(target);
       switch (result.outcome) {
         case 'sent':
           return { kind: 'noop' as const };

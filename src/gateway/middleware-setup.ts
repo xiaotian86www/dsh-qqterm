@@ -46,8 +46,8 @@ export interface MiddlewareSetupOptions {
   replyStore: ReplyStore;
   reloader?: Reloader;
   installer?: PluginInstaller;
-  /** 发兜底文本用的函数（bootstrap 注入 sender.text） */
-  sendText?: UnknownCommandSend;
+  /** 发兜底文本用的函数（装配处注入一体式发送） */
+  sendText: UnknownCommandSend;
   /** 出站重发入口（/pull 用，bootstrap 注入出站链） */
   replay?: CommandDeps['replay'];
 }
@@ -132,9 +132,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[
   //      拼错的 /xxx 直接回「没有这个指令」，不再当成提问转发给大模型
   bot.use(rejectUnknownCommands({
     commandNames: visibleCommandNames,
-    sendText: sendText ?? (async (target, body) => {
-      await bot.sendMarkdown(target, body);
-    }),
+    sendText,
   }));
 
   // 7. 入站派发串行（同 peer 短暂排队，避免并发创建会话 / 同时写 followup）

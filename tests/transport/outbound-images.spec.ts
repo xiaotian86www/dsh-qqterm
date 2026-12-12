@@ -7,15 +7,10 @@ import {
   segmentMessageContent,
   splitMarkdownImages,
 } from '../../src/transport/outbound-images.ts';
-import type { SessionRecord } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-}
-
-function createRecord(): SessionRecord {
-  return { replyTarget: { scope: 'c2c', targetId: 'user1' } } as unknown as SessionRecord;
 }
 
 const ref = { attachmentId: 'a1', mediaType: 'image/png' };
@@ -72,9 +67,10 @@ describe('OutboundImages.send', () => {
       bot,
       { imageHostPath: () => '/tmp/a.png' },
       createLogger(),
+      'user1',
     );
 
-    await images.send(createRecord(), [ref]);
+    await images.send([ref]);
 
     expect(bot.sendImage).toHaveBeenCalledWith(
       { scope: 'c2c', targetId: 'user1' },
@@ -91,9 +87,10 @@ describe('OutboundImages.send', () => {
         readImage: vi.fn().mockResolvedValue({ data: new Uint8Array([1, 2, 3]) }),
       },
       createLogger(),
+      'user1',
     );
 
-    await images.send(createRecord(), [ref]);
+    await images.send([ref]);
 
     const source = bot.sendImage.mock.calls[0]?.[1] as { buffer?: Buffer };
     expect(source.buffer?.equals(Buffer.from([1, 2, 3]))).toBe(true);
@@ -106,9 +103,9 @@ describe('OutboundImages.send', () => {
         .mockRejectedValueOnce(new Error('boom'))
         .mockResolvedValueOnce({}),
     };
-    const images = new OutboundImages(bot, { imageHostPath: () => '/tmp/a.png' }, logger);
+    const images = new OutboundImages(bot, { imageHostPath: () => '/tmp/a.png' }, logger, 'user1');
 
-    await images.send(createRecord(), [ref, { ...ref, attachmentId: 'a2' }]);
+    await images.send([ref, { ...ref, attachmentId: 'a2' }]);
 
     expect(bot.sendImage).toHaveBeenCalledTimes(2);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('图片发送失败 attachmentId=a1: boom'));
@@ -116,11 +113,11 @@ describe('OutboundImages.send', () => {
 
   it('没有附件服务或定位不到附件时跳过', async () => {
     const bot = { sendImage: vi.fn().mockResolvedValue({}) };
-    const noStore = new OutboundImages(bot, undefined, createLogger());
-    const noPath = new OutboundImages(bot, { imageHostPath: () => undefined }, createLogger());
+    const noStore = new OutboundImages(bot, undefined, createLogger(), 'user1');
+    const noPath = new OutboundImages(bot, { imageHostPath: () => undefined }, createLogger(), 'user1');
 
-    await noStore.send(createRecord(), [ref]);
-    await noPath.send(createRecord(), [ref]);
+    await noStore.send([ref]);
+    await noPath.send([ref]);
 
     expect(bot.sendImage).not.toHaveBeenCalled();
   });
@@ -168,9 +165,9 @@ describe('OutboundImages.sendPaths', () => {
     const bot = {
       sendImage: vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({}),
     };
-    const images = new OutboundImages(bot, undefined, logger);
+    const images = new OutboundImages(bot, undefined, logger, 'user1');
 
-    await images.sendPaths(createRecord(), ['/tmp/a.png', '/tmp/b.png']);
+    await images.sendPaths(['/tmp/a.png', '/tmp/b.png']);
 
     expect(bot.sendImage).toHaveBeenCalledTimes(2);
     expect(bot.sendImage).toHaveBeenLastCalledWith(

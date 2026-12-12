@@ -14,7 +14,6 @@
  * ready 往往早于结果落盘；不轮询就只能等用户下次发命令，等于「更新完了没反应」。
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { QQBot } from '@tencent-connect/qqbot-nodejs';
 import {
   createSettledWatch,
   entryReplaced,
@@ -78,10 +77,10 @@ export interface PluginInstaller {
   find(name: string): Promise<BundleInfoLike | undefined>;
   /** 上一个操作还在跑时返回它的状态（命令据此拒绝新请求，避免覆盖结果） */
   pending(): PluginOpState | undefined;
-  /** 写状态并调度一次操作；调用方负责先回执并传入发结果用的 bot */
-  run(request: PluginOpRequest, bot?: QQBot): void;
+  /** 写状态并调度一次操作；结论由注入的 notify 补发 */
+  run(request: PluginOpRequest): void;
   /** 新 fiber 连上、或下一条命令开始前：补发上一次操作的结果 */
-  announce(bot: QQBot): Promise<void>;
+  announce(): Promise<void>;
   /** 上次操作的一句话描述（`/status` 用） */
   describe(): string | undefined;
   /** 后台检查的结果（没有检查记录时 undefined）；列表据此标新版本 */
@@ -93,8 +92,8 @@ export interface PluginInstaller {
 export interface PluginInstallerOptions {
   /** 状态文件路径（单测注入临时目录，避免读写真实的 ~/.dsh-qqterm） */
   statePath?: string;
-  /** 发结果通知用的函数（bootstrap 注入 sender.text：分片 + 网络类重试） */
-  notify?: SendText;
+  /** 发结果通知：装配处注入一体的发送（只发这一句），不在能力模块里现建发送器 */
+  notify: SendText;
   /** 更新检查结果的路径（默认与状态文件同目录） */
   updatesPath?: string;
 }
@@ -156,20 +155,20 @@ function updateOutcome(outcome: UpdateOutcome): Partial<PluginOpState> {
 export function createPluginInstaller(
   ctx: Context,
   logger: Logger,
-  options?: PluginInstallerOptions,
+  options: PluginInstallerOptions,
 ): PluginInstaller {
   const services = ctx as unknown as { get?: (name: string) => unknown };
   const manager = services.get?.('pluginManager') as PluginManagerLike | undefined;
   // 提前抓 loader：本插件被换掉之后旧 ctx 就不可再访问，而 loader 属于宿主
   const loader = services.get?.('loader') as LoaderLike | undefined;
   const statePath = options?.statePath ?? pluginOpStatePath(resolveProfileDir(ctx));
-  const notify = options?.notify;
+  const notify = options.notify;
   const updatesPath = options?.updatesPath ?? pluginUpdateCachePath(resolveProfileDir(ctx));
 
   /** 结果投递串行化：新 fiber 的 ready 与「下一条命令前补发」可能同时触发 */
   let delivering = false;
   /** 发结果通知；成功才清 notify，失败留给下一次 ready 重试 */
-  const deliver = async (bot: QQBot, state: PluginOpState): Promise<void> => {
+  const deliver = async (state: PluginOpState): Promise<void> => {
     if (delivering) return;
     const notice = state.notify;
     if (notice === undefined || notice.targetId === '') return;
@@ -177,10 +176,8 @@ export function createPluginInstaller(
     if (text === undefined) return;
     delivering = true;
     try {
-      // 被动回复凭证由 ReplyStore 提供（msg_id 已落盘），这里只给投递目标
-      // 注入过 notify 就走统一发送端口（分片 + 网络类重试）；命令层没有 sender 时退回原样
-      const send = notify ?? ((target: { scope: 'c2c'; targetId: string }, body: string) => bot.sendMarkdown(target, body));
-      await send({ scope: 'c2c', targetId: notice.targetId }, text);
+      // 凭证与投递目标都由装配处处理，这里只把结论交出去
+      await notify(text);
       // 只清这一轮的 notify：发送期间可能已有新一轮写下了自己的通知
       const latest = readPluginOpState(statePath, logger);
       if (latest !== undefined && latest.startedAt === state.startedAt) {
@@ -234,7 +231,6 @@ export function createPluginInstaller(
     request: PluginOpRequest,
     startedAt: number,
     before: ReturnType<typeof entryUids> | undefined,
-    bot: QQBot | undefined,
   ): Promise<void> => {
     if (manager === undefined) {
       const failed: PluginOpState = {
@@ -246,7 +242,7 @@ export function createPluginInstaller(
         error: '当前 profile 没有插件管理能力',
       };
       writePluginOpState(statePath, failed, logger);
-      if (bot !== undefined) await deliver(bot, failed);
+      await deliver(failed);
       return;
     }
 
@@ -283,8 +279,8 @@ export function createPluginInstaller(
     }
 
     const after = entryUids(loader);
-    if (bot !== undefined && entryReplaced(before, after, ENTRY_ID) !== true) {
-      await deliver(bot, state);
+    if (entryReplaced(before, after, ENTRY_ID) !== true) {
+      await deliver(state);
     }
   };
 
@@ -307,7 +303,7 @@ export function createPluginInstaller(
       return state;
     },
 
-    run(request: PluginOpRequest, bot?: QQBot): void {
+    run(request: PluginOpRequest): void {
       const startedAt = Date.now();
       const before = entryUids(loader);
       // 先只记「在装什么、往哪回」：结论要等宿主返回才知道，写在这里的是待补发记录
@@ -320,7 +316,7 @@ export function createPluginInstaller(
 
       // 脱离当前 fiber：命令处理器返回后这个 fiber 可能被 reconcile 掉
       const timer = setTimeout(() => {
-        void execute(request, startedAt, before, bot).catch((err: unknown): void => {
+        void execute(request, startedAt, before).catch((err: unknown): void => {
           logger.warn(`插件操作执行失败: ${errorText(err)}`);
         });
       }, OP_DELAY_MS);
@@ -372,7 +368,7 @@ export function createPluginInstaller(
       return { checked, versions, failed };
     },
 
-    async announce(bot: QQBot): Promise<void> {
+    async announce(): Promise<void> {
       const state = readPluginOpState(statePath, logger);
       if (state === undefined || state.notify === undefined) return;
 
@@ -380,15 +376,15 @@ export function createPluginInstaller(
         if (Date.now() - state.startedAt > STALE_MS) {
           const failed: PluginOpState = { ...state, phase: 'failed', code: 'timeout' };
           writePluginOpState(statePath, failed, logger);
-          await deliver(bot, failed);
+          await deliver(failed);
           return;
         }
         // 结论还没落盘：后台轮询，不阻塞命令处理
-        watch(state.startedAt, (settled) => deliver(bot, settled));
+        watch(state.startedAt, (settled) => deliver(settled));
         return;
       }
 
-      await deliver(bot, state);
+      await deliver(state);
     },
   };
 }

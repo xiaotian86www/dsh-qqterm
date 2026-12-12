@@ -1,7 +1,7 @@
 /**
  * 「重置会话」的二次确认卡片。
  *
- * 命令层把动作包成闭包交给这里，只有点了「确认」才执行；卡片过期、旧卡片、
+ * 命令层把动作包成闭包交给这里，只有点了「确认」才执行；旧卡片、
  * 会话在点击前被换掉，都不能把动作跑掉。
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -12,7 +12,8 @@ import {
   type SessionConfirmRequest,
 } from '../../src/features/session-confirm.ts';
 import { decodeButtonData } from '../../src/features/button-utils.ts';
-import type { Logger, ReplyTarget } from '../../src/types.ts';
+import type { Logger } from '../../src/types.ts';
+import type { ChannelSender } from '../../src/transport/send.ts';
 
 function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -23,20 +24,21 @@ interface SentMessage {
   opts?: { keyboard?: unknown };
 }
 
-function createSender(sent: SentMessage[], opts?: { fail?: boolean }) {
-  const deliver = vi.fn(async (_target: ReplyTarget, content: string, o?: { keyboard?: unknown }) => {
-    if (opts?.fail) throw new Error('send failed');
-    sent.push({ text: content, opts: o });
-  });
+/** 发送端口的最小替身：失败时如实返回「未送达」 */
+function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSender {
   return {
-    text: vi.fn(async (target: ReplyTarget, content: string) => deliver(target, content)),
-    card: vi.fn(async (target: ReplyTarget, content: string, keyboard?: unknown) => {
-      await deliver(target, content, { keyboard });
+    sendText: vi.fn(async (text: string) => {
+      if (opts?.fail) return { state: 'undelivered' as const, reason: 'transient' as const };
+      sent.push({ text });
+      return { state: 'delivered' as const };
+    }),
+    sendCard: vi.fn(async (text: string, keyboard: Parameters<ChannelSender['sendCard']>[1]) => {
+      if (opts?.fail) return { state: 'undelivered' as const, reason: 'transient' as const };
+      sent.push({ text, opts: { keyboard } });
+      return { state: 'delivered' as const };
     }),
   };
 }
-
-const target: ReplyTarget = { scope: 'c2c', targetId: 'U1' };
 
 function createChannel(
   sent: SentMessage[],
@@ -53,7 +55,6 @@ function request(action: SessionConfirmRequest['action'] = 'reset', currentId?: 
   return {
     action,
     ...(currentId === undefined ? {} : { currentId }),
-    target,
     run: vi.fn(async () => '✅ 已执行'),
   };
 }
@@ -207,7 +208,6 @@ describe('SessionConfirmChannel.handleInteraction', () => {
     const { channel } = createChannel(sent);
     const req: SessionConfirmRequest = {
       action: 'reset',
-      target,
       run: vi.fn(async () => {
         throw new Error('db locked');
       }),
