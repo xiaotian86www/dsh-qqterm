@@ -6,6 +6,9 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { basename } from 'node:path';
 import { optionalService, errorMessage } from '../shared/utils.ts';
+import type { AgentPresetsLike, PermissionPresetsLike, SettingsLike } from '../session/types.ts';
+import type { SessionReferenceResolverLike } from '../transport/session-mentions.ts';
+import type { EffortOption } from '../model/types.ts';
 
 /** 日志最小接口 */
 export interface AdapterLogger {
@@ -167,6 +170,29 @@ export interface HostAdapter {
    * 同样每次现读：`/new --team` 在会话建好后调它开团队模式。
    */
   agentTeams(): TeamServiceLike | undefined;
+  /**
+   * 订阅宿主事件。
+   *
+   * 根作用域的监听器必须带 `global` 才收得到按 agent 作用域派发的事件，这里统一加，
+   * 免得每个调用点各写一遍。只开放插件必须跟着改状态的两条事件。
+   */
+  onHost(event: HostEventName, handler: (payload: unknown) => void): void;
+  /** agent-presets 服务（可选）：部署里没有 preset 注册表时整条 /preset 关闭 */
+  agentPresets(): AgentPresetsLike | undefined;
+  /** dsh-settings 服务：写部署默认 preset 的唯一入口 */
+  settings(): SettingsLike;
+  /** permission-presets 服务：沙箱模式与审批策略的唯一写入口 */
+  permissionPresets(): PermissionPresetsLike;
+  /** 宿主命令登记簿：/compact 的判定与执行都走它 */
+  commands(): CommandsRegistryLike;
+  /** 会话 projection 注册表：模型选择、工作树、团队状态都从这里读 */
+  sessionProjections(): SessionProjectionsLike;
+  /** 部署默认的模型选择 */
+  agentDefaultModel(): AgentDefaultModelLike;
+  /** llm 服务：provider / model 目录与思考强度元数据 */
+  llm(): LlmServiceLike;
+  /** 跨会话引用服务（可选）：缺时 `@session:#id` 原样留在正文里 */
+  sessionReferenceResolver(): SessionReferenceResolverLike | undefined;
   /**
    * 目录所在仓库的 HEAD（当前分支名 + 提交）。
    *
@@ -437,11 +463,60 @@ interface SessionQueryLike {
   inspectSession?<T>(sessionId: string, read: (session: unknown) => T): Promise<T>;
 }
 
-/** ctx.sessionProjections 的最小契约（只读问答题投影） */
-interface SessionProjectionsLike {
+/** 插件必须跟着改状态的宿主事件 */
+export type HostEventName = 'agent/disposed' | 'workspace/session-archived';
+
+/**
+ * ctx.sessionProjections 的最小契约。
+ *
+ * 同一个服务有两副读法：`snapshot` 一次取多个键的值（问答题投影），`stateOf` 取
+ * 单个键（模型选择、工作树、团队状态）。两者都从这里出，不各留一份类型。
+ */
+export interface SessionProjectionsLike {
   snapshot(session: unknown, keys?: readonly string[]): {
     values?: Record<string, unknown>;
   } | undefined;
+  stateOf(session: unknown, key: string): unknown;
+}
+
+/** ctx.commands 的最小契约（/compact 的判定与执行都走它） */
+export interface CommandsRegistryLike {
+  find(agent: unknown, name: string): unknown;
+  execute(
+    agent: unknown,
+    line: string,
+    attachments: readonly unknown[],
+    signal: AbortSignal,
+  ): Promise<{ result: { kind: 'success' | 'error'; text?: string } } | undefined>;
+}
+
+/** 会话在一次请求 / 选择里用的模型与思考强度 */
+export interface HostSelection {
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+}
+
+/** ctx.agentDefaultModel 的最小契约 */
+export interface AgentDefaultModelLike {
+  currentSelection(): HostSelection;
+  /** 写部署默认选择（没有活跃会话时 /model、/reasoning 用它） */
+  saveSelection(selection: HostSelection): Promise<void>;
+}
+
+/** ctx.llm 的最小契约（listProviders 同步，listModels / resolveModelInfo 异步） */
+export interface LlmServiceLike {
+  listProviders(): readonly { id: string; name: string }[];
+  listModels(providerId: string): Promise<readonly { id: string; name?: string }[]>;
+  /**
+   * 精确模型元数据（catalog 只是 advisory）。
+   *
+   * 思考强度只在 `reasoning` 段里，`listModels` 拿不到；宿主没挂 llm 服务或
+   * 该 provider 不提供元数据时为 undefined——此时按「不支持思考强度」处理。
+   */
+  resolveModelInfo?(providerId: string, model: string, signal?: AbortSignal): Promise<{
+    reasoning?: { efforts?: readonly EffortOption[]; defaultEffort?: string };
+  }>;
 }
 
 /** ctx.sessionTitle 的最小写契约（只要 rename；读标题走 sessionQuery） */
@@ -958,6 +1033,22 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
     supportsWorkspaceRegistry() {
       return registryNow() !== undefined;
     },
+
+    onHost(event, handler) {
+      (ctx as unknown as {
+        on(event: string, handler: (payload: unknown) => void, options?: { global?: boolean }): void;
+      }).on(event, handler, { global: true });
+    },
+
+    // 软依赖一律现读：组合包注册服务与插件 apply 是并发的
+    agentPresets: () => optionalService<AgentPresetsLike>(ctx, 'agentPresets'),
+    sessionReferenceResolver: () => optionalService<SessionReferenceResolverLike>(ctx, 'sessionReferenceResolver'),
+    settings: () => (ctx as unknown as { settings: SettingsLike }).settings,
+    permissionPresets: () => (ctx as unknown as { permissionPresets: PermissionPresetsLike }).permissionPresets,
+    commands: () => (ctx as unknown as { commands: CommandsRegistryLike }).commands,
+    sessionProjections: () => (ctx as unknown as { sessionProjections: SessionProjectionsLike }).sessionProjections,
+    agentDefaultModel: () => (ctx as unknown as { agentDefaultModel: AgentDefaultModelLike }).agentDefaultModel,
+    llm: () => (ctx as unknown as { llm: LlmServiceLike }).llm,
   };
 }
 

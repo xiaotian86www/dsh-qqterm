@@ -651,4 +651,69 @@ describe('jobs（可选服务）', () => {
     }));
     expect(failingKill.killLiveJobs('s1')).toBe(0);
   });
+
+  describe('宿主服务读取（HostPort）', () => {
+    it('onHost 统一带 global，并把事件负载原样交给监听器', () => {
+      const on = vi.fn();
+      const adapter = createHostAdapter(makeCtx({ on }));
+      const handler = vi.fn();
+
+      adapter.onHost('agent/disposed', handler);
+      expect(on.mock.calls[0]?.[0]).toBe('agent/disposed');
+      expect(on.mock.calls[0]?.[2]).toEqual({ global: true });
+
+      on.mock.calls[0]?.[1]({ agent: { id: 's1' } });
+      expect(handler).toHaveBeenCalledWith({ agent: { id: 's1' } });
+    });
+
+    it('agentPresets / sessionReferenceResolver 走 ctx.get 软读：缺失为 undefined，注册后现读生效', () => {
+      const services: Record<string, unknown> = {};
+      const adapter = createHostAdapter({
+        get: (name: string) => services[name],
+      } as never);
+
+      expect(adapter.agentPresets()).toBeUndefined();
+      expect(adapter.sessionReferenceResolver()).toBeUndefined();
+
+      const presets = { defaultId: 'coder' };
+      const resolver = { remoteExportCandidates: async () => [] };
+      services.agentPresets = presets;
+      services.sessionReferenceResolver = resolver;
+
+      expect(adapter.agentPresets()).toBe(presets);
+      expect(adapter.sessionReferenceResolver()).toBe(resolver);
+    });
+
+    it('settings / permissionPresets / commands / sessionProjections / agentDefaultModel / llm 每次现读', () => {
+      const services: Record<string, unknown> = {};
+      const adapter = createHostAdapter(services as never);
+
+      const settings = { update: async () => undefined, describe: () => [] };
+      services.settings = settings;
+      expect(adapter.settings()).toBe(settings);
+
+      const permissionPresets = { names: [], defaultPreset: 'strict' };
+      services.permissionPresets = permissionPresets;
+      expect(adapter.permissionPresets()).toBe(permissionPresets);
+
+      const commands = { find: () => undefined, execute: async () => undefined };
+      services.commands = commands;
+      expect(adapter.commands()).toBe(commands);
+
+      const sessionProjections = { snapshot: () => undefined, stateOf: () => undefined };
+      services.sessionProjections = sessionProjections;
+      expect(adapter.sessionProjections()).toBe(sessionProjections);
+
+      const agentDefaultModel = {
+        currentSelection: () => ({ provider: 'p', model: 'm' }),
+        saveSelection: async () => undefined,
+      };
+      services.agentDefaultModel = agentDefaultModel;
+      expect(adapter.agentDefaultModel()).toBe(agentDefaultModel);
+
+      const llm = { listProviders: () => [], listModels: async () => [] };
+      services.llm = llm;
+      expect(adapter.llm()).toBe(llm);
+    });
+  });
 });
