@@ -1,16 +1,9 @@
-/**
- * 出站图片 — assistant/message 里的 image 内容块 → QQ 图片消息
- *
- * 助手消息的图片块只有不透明的 attachmentId（宿主 attachment 服务持有字节），
- * 这里换成宿主文件路径或内存字节后走 `bot.sendImage`。所有 QQ 媒体发送都经
- * createReplyAwareBot 装饰器，被动凭证（event_id）自动带上。
- */
+/** 图片块与正文本地图片 → QQ 图片；媒体发送的被动凭证由 createReplyAwareBot 统一带上。 */
 import type { ReplyTarget } from '../types.ts';
 import type { Logger } from '../types.ts';
 import type { MessageContentBlock } from './events.ts';
 import { resolveLocalFile } from './file-links.ts';
 
-/** 图片块引用（宿主 ImageAttachmentRef 里本模块用到的字段） */
 export interface ImageAttachmentLike {
   attachmentId: string;
   mediaType: string;
@@ -19,7 +12,6 @@ export interface ImageAttachmentLike {
   name?: string;
 }
 
-/** 出站图片发送接口（SDK 的 sendImage 形状） */
 export interface ImageSenderLike {
   sendImage(
     target: ReplyTarget,
@@ -27,22 +19,16 @@ export interface ImageSenderLike {
   ): Promise<unknown>;
 }
 
-/** 宿主 attachment 服务里本模块用到的方法（两者之一有即可） */
 export interface AttachmentReaderLike {
-  /** 宿主文件后端：直接给出规范化对象的绝对路径 */
   imageHostPath?(ref: ImageAttachmentLike): string | undefined;
-  /** 其余后端：读回字节（返回 { ref, data }） */
   readImage?(ref: ImageAttachmentLike, signal?: AbortSignal): Promise<{ data: Uint8Array }>;
 }
 
-/** 消息内容的有序片段：一段文本或一组相邻图片 */
 export type MessageSegment =
   | { kind: 'text'; text: string }
   | { kind: 'image'; refs: ImageAttachmentLike[] }
-  /** 正文里 `![alt](本地路径)` 引用的图片，paths 已解析成绝对路径 */
   | { kind: 'image-file'; paths: string[] };
 
-/** 把 image 块归一化成发送用的引用；非法引用返回 undefined */
 function imageRefOf(block: MessageContentBlock): ImageAttachmentLike | undefined {
   if (block.offloaded === true) return undefined;
   const ref = block.attachment;
@@ -56,11 +42,6 @@ function imageRefOf(block: MessageContentBlock): ImageAttachmentLike | undefined
   };
 }
 
-/**
- * 按内容块顺序切成文本段与图片组（相邻图片归一组，同一附件只发一次）。
- *
- * 出站据此在文本之间按原位置插图，而不是把整条消息的图片统一挪到最后。
- */
 export function segmentMessageContent(content: readonly MessageContentBlock[]): MessageSegment[] {
   const segments: MessageSegment[] = [];
   const seen = new Set<string>();
@@ -95,20 +76,11 @@ export function segmentMessageContent(content: readonly MessageContentBlock[]): 
   return segments;
 }
 
-/** QQ 图片消息支持的本地图片扩展名 */
 const IMAGE_FILE = /\.(?:png|jpe?g|webp|gif)$/i;
 
-/** `![alt](target)`：形状与 file-links 的 LINK 相同，但前面带 `!` */
 const MD_IMAGE = /!\[([^\]\n]*)\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
 
-/**
- * 把正文里的 `![alt](本地图片)` 拆成图片段。
- *
- * 模型常把图直接写成 markdown 图片，而 QQ 不渲染本地路径图片：只有换成真正的
- * 图片消息才看得见，留在正文里则只是一行点不开的文本。路径必须真实存在且是
- * 支持的图片类型，否则保持原文；相邻图片（中间只有空白）归一组，按原位置
- * 插在文本段之间。
- */
+/** QQ 不渲染本地路径图片：只有真实存在且类型受支持的图片才拆成图片消息，其余保持原文。 */
 export function splitMarkdownImages(text: string, cwd: string | undefined): MessageSegment[] {
   const segments: MessageSegment[] = [];
   let last = 0;
@@ -142,7 +114,6 @@ export class OutboundImages {
   private readonly bot: ImageSenderLike;
   private readonly attachments: AttachmentReaderLike | undefined;
   private readonly logger: Logger;
-  /** 唯一绑定用户：图片只发给他 */
   private readonly target: ReplyTarget;
 
   public constructor(
@@ -157,10 +128,7 @@ export class OutboundImages {
     this.target = { scope: 'c2c', targetId: peer };
   }
 
-  /**
-   * 发送一张图片：失败原样抛出，交给发送端口分类、重试与排队；
-   * 附件定位不到时只记一条日志，这一张没有内容可发。
-   */
+  /** 失败原样抛出，交给发送端口分类、重试与排队。 */
   public async send(ref: ImageAttachmentLike): Promise<void> {
     const source = await this.resolve(ref);
     if (source === undefined) {
@@ -170,12 +138,10 @@ export class OutboundImages {
     await this.bot.sendImage(this.target, source);
   }
 
-  /** 发送正文里引用的一张本地图片（路径已验真）：失败原样抛出 */
   public async sendPath(path: string): Promise<void> {
     await this.bot.sendImage(this.target, { localPath: path });
   }
 
-  /** 优先用宿主文件路径（免读字节）；非文件后端退回 readImage 的原始字节 */
   private async resolve(ref: ImageAttachmentLike): Promise<{ localPath?: string; buffer?: Buffer } | undefined> {
     const store = this.attachments;
     if (store === undefined) return undefined;

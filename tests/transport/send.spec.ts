@@ -162,6 +162,8 @@ describe('session：署名与补发', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，未送达。');
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('piece 400 chars, capacity 400'));
+    // 800 字按 400 切成两片，第一片被拒，还有一片没发
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('remaining 1 piece(s)'));
   });
 
   it('整条按上限放得下仍被拒：换成提示语，不把正文对半切开', async () => {

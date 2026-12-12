@@ -1,20 +1,11 @@
-/**
- * 工具调用结果 → Markdown 格式化
- *
- * 适配 QQ 消息通道：优先用工具自定义的 presentResult 视图，
- * fallback 到 raw text。成功与失败都按 config 的 showToolResults 开关
- * （开关在 outbound 层判定，本模块只负责把失败写清楚：哪个工具、对什么、
- * 为什么失败）。
- */
+/** 工具结果 → QQ markdown；只负责排版，showToolResults 开关在 outbound 层判定。 */
 
-/** dsh-tools 主机平面注册表（presentResult 能力） */
 export interface ToolsRegistryLike {
   get(name: string, scope?: unknown): {
     presentResult?(args: unknown, result: unknown): unknown;
   } | undefined;
 }
 
-/** 工具结果事件数据（tool/result） */
 export interface ToolResultData {
   message: {
     content: Array<{ type: string; content?: unknown; isError?: boolean }>;
@@ -24,7 +15,6 @@ export interface ToolResultData {
   meta?: unknown;
 }
 
-/** 工具结果结构化视图（dsh-tools ToolResultView 的结构化子集） */
 type ToolResultView =
   | { card: 'generic'; title?: string; content?: ReadonlyArray<{ type: string; text?: string }> }
   | { card: 'terminal'; title?: string; output?: string; exitCode?: number }
@@ -32,15 +22,9 @@ type ToolResultView =
   | { card: 'read'; title?: string; path?: string; content?: ReadonlyArray<{ type: string; text?: string }> };
 
 const RESULT_PREVIEW_LIMIT = 1500;
-/** 失败消息里「目标」与「原因」的展示上限 */
 const ERROR_TARGET_LIMIT = 80;
 const ERROR_DETAIL_LIMIT = 200;
 
-/**
- * 将工具调用结果格式化为 Markdown 文本
- *
- * 返回 null 表示无需发送（无内容）。
- */
 export function formatToolResult(
   name: string,
   rawArgs: string,
@@ -48,19 +32,16 @@ export function formatToolResult(
   toolsRegistry: ToolsRegistryLike | undefined,
   agent: unknown,
 ): string | null {
-  // 1. 错误优先：交代哪个工具、对什么、为什么失败
   if (data.error) {
     return formatError(name, rawArgs, data, data.error);
   }
 
-  // 2. 尝试工具自定义视图（presentResult）
   const view = presentResultView(name, rawArgs, data, toolsRegistry, agent);
   if (view) {
     const rendered = renderView(name, view);
     if (rendered) return rendered;
   }
 
-  // 3. fallback raw text
   const block = data.message.content[0];
   const result = block !== undefined && block.type === 'tool-result' ? textOf(block.content) : '';
   if (!result) return null;
@@ -68,12 +49,6 @@ export function formatToolResult(
   return `🔧 \`${name}\` 完成\n${truncate(result)}`;
 }
 
-/**
- * 失败结果：首行「哪个工具对什么失败」，次行给错误码与原始原因。
- *
- * 只有 `❌ 工具 x 执行失败` 一行时，用户看不出是哪次操作、为什么失败，
- * 所以补上调用参数里的操作对象（文件 / 命令 / URL）与工具结果正文里的原因。
- */
 function formatError(
   name: string,
   rawArgs: string,
@@ -89,7 +64,6 @@ function formatError(
   return detail === '' ? `${head}\n原因: ${code}` : `${head}\n原因: ${code} · ${detail}`;
 }
 
-/** 失败工具的操作对象：文件路径 / 命令 / URL 取第一个可用参数 */
 const TARGET_ARG_KEYS = ['file_path', 'path', 'notebook_path', 'command', 'url', 'pattern', 'query'] as const;
 
 function errorTarget(rawArgs: string): string | undefined {
@@ -107,7 +81,6 @@ function errorTarget(rawArgs: string): string | undefined {
   return undefined;
 }
 
-/** 失败原因：工具结果正文（`Error: …`）去掉前缀后压成一行 */
 function errorDetail(data: ToolResultData): string {
   const block = data.message.content[0];
   const raw = block !== undefined && block.type === 'tool-result' ? textOf(block.content) : '';
@@ -115,13 +88,11 @@ function errorDetail(data: ToolResultData): string {
   return text === '' ? '' : inline(text, ERROR_DETAIL_LIMIT);
 }
 
-/** 单行化 + 截断 + 去掉会破坏 markdown 的反引号 */
 function inline(text: string, limit: number): string {
   const oneLine = text.replace(/[\r\n]+/g, ' ').replace(/`/g, "'").trim();
   return oneLine.length <= limit ? oneLine : `${oneLine.slice(0, limit)}…`;
 }
 
-/** 调用工具自定义 presentResult，失败/不可用时返回 undefined */
 function presentResultView(
   name: string,
   rawArgs: string,
@@ -147,7 +118,6 @@ function presentResultView(
   }
 }
 
-/** 将结构化视图渲染为 Markdown */
 function renderView(name: string, view: ToolResultView): string | null {
   const header = `🔧 \`${name}\` 完成`;
 
@@ -176,7 +146,6 @@ function renderView(name: string, view: ToolResultView): string | null {
   }
 }
 
-/** 提取 content blocks 中的纯文本 */
 function textOf(content: unknown): string {
   if (!Array.isArray(content)) return '';
   return content
@@ -190,7 +159,6 @@ function textOf(content: unknown): string {
     .join('');
 }
 
-/** 渲染 diff hunks 为纯文本 */
 function renderDiffs(diffs: ReadonlyArray<unknown>): string {
   return diffs
     .map((d) => {
@@ -205,7 +173,6 @@ function renderDiffs(diffs: ReadonlyArray<unknown>): string {
     .join('\n');
 }
 
-/** 截断长文本，避免刷屏 */
 function truncate(text: string): string {
   if (text.length <= RESULT_PREVIEW_LIMIT) return text;
   return `${text.slice(0, RESULT_PREVIEW_LIMIT)}\n…（已截断）`;
