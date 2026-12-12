@@ -37,17 +37,17 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `/reasoning default`: leaves the effort unspecified so the model's own declared default applies (same meaning as Default in the Web UI); with an active session it is written to that session and to the deployment default. The inspection view lists "默认（跟随模型）" with `✅` and stops marking a concrete level as current while following the model; the reasoning submenu keeps "查看强度" plus the four levels (five entries is the platform cap), and "跟随模型" is picked from the inspection view.
 
-- `/unqueue`: cancel one queued prompt without aborting the current turn or changing the current session; with no arguments it targets the current session's most recent queued message, `<session>` names an acquired session, and `<session> <message-id>` picks one exact message. The queued receipt now offers both "插话" (steer) and "取消" (cancel) links; a message already steered into the next step cannot be cancelled.
+- `/unqueue`: cancel one queued prompt without aborting the current turn or changing the current session; with no arguments it targets the current session's most recent queued message, `<session>` names a session, and `<session> <message-id>` picks one exact message; a session that only appears in the list and is not yet acquired by QQ is opened first. The queued receipt now offers both "插话" (steer) and "取消" (cancel) links; a message already steered into the next step cannot be cancelled.
 
 - `⏳` state: when a session is idle but still owns running background jobs, `/status` shows "⏳ Waiting for N background jobs to finish" on the state line, and `/sessions` reuses the same mark at the start of the row; a generating session still shows `⚡` first.
 
-- `/status` now takes an optional session: `/status <id>` inspects any acquired session without moving the current pointer; the state line, workspace, worktree, model, preset, permission, context, and footer links all read that session, and no argument still means the current session.
+- `/status` now takes an optional session: `/status <id>` inspects any session listed in `/sessions` without moving the current pointer; a session that only appears in the list and is not yet acquired by QQ is opened first (the same path as `/pull` and `/to`), while an archived one is not opened and the receipt offers unarchiving instead. The state line, workspace, worktree, model, preset, permission, context, and footer links all read that session, and no argument still means the current session.
 
 - Status shortcut links: rows marked `⚡` / `⏳` in `/sessions`, the footer of messages from other sessions, `/to` receipts, and `/new --background` receipts now offer "状态" (status), which fills in `/status #short-id`.
 
 - `/status` also ends with a "状态" (status) link: checking status often happens several times in a row, so one tap opens the same card again (pinned to the viewed session when an id was given); a generating session or one with background jobs gets "停止" (stop) on the same line.
 
-- `/stop` also stops background jobs: `/stop`, `/stop <id>`, and `/stop all` now close the matching sessions' background jobs in addition to aborting generation, and the receipt counts what the host actually accepted; with no `jobs` service only generation stops.
+- `/stop` also stops background jobs: `/stop`, `/stop <id>`, and `/stop all` now close the matching sessions' background jobs in addition to aborting generation, and the receipt counts what the host actually accepted; with no `jobs` service only generation stops. The target of `/stop <id>` is resolved from the same list as `/sessions`, and a session that only appears there is opened first without moving the current pointer.
 
 - `@session:#short-id`: write another session's short id in a message and it is swapped for the host's cross-session reference, with the host attaching a read-only snapshot of that session for the model; an unresolvable id or a deployment without the service leaves the text untouched and sends it as-is. More than 3 references or an unreadable target are rejected by the host, which fails the turn and still offers the retry card.
 

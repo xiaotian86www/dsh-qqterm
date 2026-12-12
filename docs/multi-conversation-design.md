@@ -27,11 +27,12 @@
 
 `SessionManager.records: Map<sessionId, SessionRecord>` 里存在的会话。
 
-进入 `records` 的路径只有三条：
+进入 `records` 的路径只有四条：
 
 1. 普通 QQ 消息落到 current：`agents.get` 命中，或 `agents.resume` / `agents.create` 成功；
 2. `/sessions resume <id>`：`agents.get` 命中，或 `agents.resume` 成功；
-3. `/to <id>`：`agents.get` 命中。
+3. `/to <id>`：`agents.get` 命中；
+4. 指定会话的动作命令（`/status`、`/pull`、`/sessions rename`、`/stop`、`/steer`、`/unqueue`）：目标只在列表里时先按第 2 条接回来（`openOnly`，不切 current），再读状态、回放或执行动作；已归档的不接。
 
 只在 `/sessions` 列表里出现、没有实际拿到 agent 的会话，不算已获取。
 

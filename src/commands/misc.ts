@@ -3,12 +3,14 @@
  *
  * - /steer：把一条排队消息改成插话（不中止当前生成）
  * - /unqueue：取消一条排队消息（不中止当前生成）
- * - /stop：中止当前生成并停止其后台任务；`/stop <id>` 对指定已获取会话；
- *   `/stop all` 对全部已获取会话
+ * - /stop：中止当前生成并停止其后台任务；`/stop <id>` 对指定会话（没获取的
+ *   先接回来）；`/stop all` 对全部已获取会话
  */
+import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import type { CommandDeps, SlashCommand } from './types.ts';
+import type { ChatScope } from '../types.ts';
 import type { SessionManager, SessionRecord } from '../session/index.ts';
-import { getScopePeer } from '../shared/index.ts';
+import { getScopePeer, replyTargetOf } from '../shared/index.ts';
 import { shortSessionId } from '../shared/utils.ts';
 import {
   sessionTitleOf,
@@ -18,7 +20,7 @@ import {
 } from '../transport/session-source.ts';
 import { sendMarkdownChunked } from '../shared/send-helper.ts';
 import { ArgError, parseArgs, parseRest } from './args.ts';
-import { matchSessionTarget } from './sessions.ts';
+import { openNamedSession, resolveNamedSession } from './sessions.ts';
 import { unavailableCommandReply } from './availability.ts';
 
 /**
@@ -60,7 +62,7 @@ function stoppedTargetReceipt(
 }
 
 /** /stop — 中止当前生成并停止后台任务；`/stop <id>` 指定会话；`/stop all` 全体 */
-export function stopCommand({ manager }: CommandDeps): SlashCommand {
+export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
   return {
     name: 'stop',
     scope: 'all',
@@ -69,13 +71,13 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
       '### 📖 /stop 用法',
       '',
       '`/stop` 中止当前生成，并停止它名下的后台任务',
-      '`/stop <id>` 中止指定已获取会话，并停止它名下的后台任务',
+      '`/stop <id>` 中止指定会话，并停止它名下的后台任务',
       '`/stop all` 中止全部已获取会话，并停止全部后台任务',
       '',
       '排队中的消息一并丢弃；只想插队用 /steer',
       '目标用 8 位短 id（行首 `#` 后那串）',
     ].join('\n'),
-    handler: (cmdCtx) => {
+    handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);
       const arg = parseRest(cmdCtx.command?.raw ?? '');
 
@@ -102,16 +104,22 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
           : `⛔ 已停止 ${outcome.jobs} 个后台任务`;
       }
 
-      // 目标可以是任何一个已获取会话，不限于当前指针；匹配规则与 /sessions 同一份
-      const candidates = manager.listAcquiredSessions().map((record) => ({
-        id: record.sessionId,
-        record,
-      }));
-      const target = matchSessionTarget(candidates, arg);
-      if (!target.ok) {
-        return `⚠️ ${target.error}`;
-      }
-      const { record } = target.entry;
+      // 目标按 /sessions 的同一份清单找，不限于当前指针；只在列表里、QQ 还没获取的
+      // 会话先接回来再停（不切指针），不把「没获取」当成「没有」
+      const target = await resolveNamedSession(manager, scope, peerId, arg, logger);
+      if (!target.ok) return `⚠️ ${target.text}`;
+      const opened = await openNamedSession(
+        manager,
+        scope,
+        peerId,
+        cmdCtx.message.senderId ?? peerId,
+        replyTargetOf(cmdCtx, peerId),
+        target.entry,
+        '停止',
+        logger,
+      );
+      if (!opened.ok) return opened.text;
+      const { record } = opened;
       return stoppedTargetReceipt(record, manager.stopSessionActivity(record.sessionId));
     },
   };
@@ -120,32 +128,42 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
 /**
  * /steer 与 /unqueue 共用的目标解析。
  *
- * 0 段取当前会话；1-2 段先按 /sessions 的同一份规则匹配已获取会话，第二段
- * 原样当消息 id。两段以上在调用方先回绝。
+ * 0 段取当前会话；1-2 段先按 /sessions 的同一份规则找会话（没获取过的先接回来），
+ * 第二段原样当消息 id。两段以上在调用方先回绝。
  */
-function resolveQueuedTarget(
+async function resolveQueuedTarget(
   manager: SessionManager,
-  scope: Parameters<SessionManager['getSessionRecord']>[0],
+  cmdCtx: SlashCommandHandlerContext,
+  scope: ChatScope,
   peerId: string,
   words: readonly string[],
-): { ok: true; record: SessionRecord; exactId?: string } | { ok: false; text: string } {
+  verb: string,
+  logger?: { warn(message: string): void },
+): Promise<{ ok: true; record: SessionRecord; exactId?: string } | { ok: false; text: string }> {
   if (words.length === 0) {
     const record = manager.getSessionRecord(scope, peerId);
     if (record !== undefined) return { ok: true, record };
     // 没有记录就是新会话：不回「没打开」，只回答没有排队消息
     return { ok: false, text: '⚠️ 新会话没有排队消息' };
   }
-  // 目标可以是任何一个已获取会话，不限于当前指针；匹配规则与 /sessions 同一份
-  const candidates = manager.listAcquiredSessions().map((entry) => ({
-    id: entry.sessionId,
-    record: entry,
-  }));
-  const target = matchSessionTarget(candidates, words[0]!);
-  if (!target.ok) return { ok: false, text: `⚠️ ${target.error}` };
+  // 目标按 /sessions 的同一份清单找；没获取过的先接回来再读队列（不切指针）
+  const target = await resolveNamedSession(manager, scope, peerId, words[0]!, logger);
+  if (!target.ok) return { ok: false, text: `⚠️ ${target.text}` };
+  const opened = await openNamedSession(
+    manager,
+    scope,
+    peerId,
+    cmdCtx.message.senderId ?? peerId,
+    replyTargetOf(cmdCtx, peerId),
+    target.entry,
+    verb,
+    logger,
+  );
+  if (!opened.ok) return { ok: false, text: opened.text };
   const exactId = words[1];
   return {
     ok: true,
-    record: target.entry.record,
+    record: opened.record,
     ...(exactId === undefined ? {} : { exactId }),
   };
 }
@@ -156,7 +174,7 @@ function resolveQueuedTarget(
  * 只改落点，不中止当前生成、不写当前指针。消息 id 由排队回执带过来，
  * 手输时省略则取该会话最近一条排队消息。
  */
-export function steerCommand({ manager }: CommandDeps): SlashCommand {
+export function steerCommand({ manager, logger }: CommandDeps): SlashCommand {
   return {
     name: 'steer',
     scope: 'all',
@@ -186,7 +204,7 @@ export function steerCommand({ manager }: CommandDeps): SlashCommand {
       const words = parsed.words;
       if (words.length > 2) return '⚠️ 参数过多 · 用法: /help steer';
 
-      const target = resolveQueuedTarget(manager, scope, peerId, words);
+      const target = await resolveQueuedTarget(manager, cmdCtx, scope, peerId, words, '插话', logger);
       if (!target.ok) return target.text;
       const { record, exactId } = target;
       let itemId: string;
@@ -241,7 +259,7 @@ export function steerCommand({ manager }: CommandDeps): SlashCommand {
  * 只删这一条，不中止当前生成、不写当前指针。消息 id 由排队回执带过来；
  * 手输时省略则取消该会话最近一条排队消息。
  */
-export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
+export function unqueueCommand({ manager, logger }: CommandDeps): SlashCommand {
   return {
     name: 'unqueue',
     scope: 'all',
@@ -271,7 +289,7 @@ export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
       const words = parsed.words;
       if (words.length > 2) return '⚠️ 参数过多 · 用法: /help unqueue';
 
-      const target = resolveQueuedTarget(manager, scope, peerId, words);
+      const target = await resolveQueuedTarget(manager, cmdCtx, scope, peerId, words, '取消', logger);
       if (!target.ok) return target.text;
       const { record, exactId } = target;
 

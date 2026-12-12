@@ -27,10 +27,10 @@ import {
   steeredPromptReceipt,
 } from '../transport/session-source.ts';
 import { RECEIPT_TTL_MS, sendMarkdownChunked } from '../shared/send-helper.ts';
-import { resolveSessionTarget } from './sessions.ts';
+import { flattenGroups, resolveSessionTarget } from './sessions.ts';
 import { buildPromptBody } from '../transport/prompt-body.ts';
 import { takeQuote } from './quote.ts';
-import type { SessionRecord, WorkspaceGroup, WorkspaceSession } from '../session/index.ts';
+import type { SessionRecord, WorkspaceSession } from '../session/index.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 const USAGE = [
@@ -47,20 +47,6 @@ const USAGE = [
 
 /** 正文被切成多段时回绝：要么包引号，要么写在 `--` 之后 */
 const BODY_FORMAT = '⚠️ 正文只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help to';
-
-/** 把分组列表摊平成可解析的会话清单 */
-function flattenGroups(groups: readonly WorkspaceGroup[]): WorkspaceSession[] {
-  const seen = new Set<string>();
-  const out: WorkspaceSession[] = [];
-  for (const group of groups) {
-    for (const session of group.sessions) {
-      if (seen.has(session.id)) continue;
-      seen.add(session.id);
-      out.push(session);
-    }
-  }
-  return out;
-}
 
 /** 展示用 id：`#` + 8 位短 id */
 function displayId(id: string): string {
