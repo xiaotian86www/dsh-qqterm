@@ -16,7 +16,7 @@ import { visibleCommands } from '../../src/commands/availability.ts';
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
 vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (_ctx: unknown, content: string): Promise<void> => {
+  sendMarkdownChunked: async (content: string): Promise<void> => {
     state.sent.push(content);
   },
 }));
@@ -103,7 +103,8 @@ describe('/unqueue 命令声明', () => {
       canMutateQueue: vi.fn(() => canMutateQueue),
       presetsAvailable: vi.fn(() => true),
       worktreesAvailable: vi.fn(() => true),
-    teamsAvailable: vi.fn(() => true),
+      teamsAvailable: vi.fn(() => true),
+      workspaceRegistryAvailable: vi.fn(() => true),
     } as unknown as SessionManager;
     const commands = buildCommandList({ manager, config, logger });
     const namesOf = (list: typeof commands): string[] =>

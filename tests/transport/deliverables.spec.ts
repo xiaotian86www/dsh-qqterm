@@ -139,7 +139,7 @@ describe('DeliverablesDeliverer', () => {
     await deliverer.deliver(createRecord(), [{ path: join(dir, 'gone.txt') }]);
 
     const call = (sender.sendText as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(call?.[1]).toBe('s'); // sessionId：署名由发送端口按当前会话决定
+    expect(call?.[2]).toBe('s'); // sessionId：署名由发送端口按当前会话决定
     expect(call?.[0]).toContain('gone.txt');
   });
 });

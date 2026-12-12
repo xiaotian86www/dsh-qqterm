@@ -157,7 +157,7 @@ export function diffCommand({ manager, config, logger, git }: CommandDeps): Slas
     usage: USAGE,
     handler: async (cmdCtx) => {
       // 命令回复统一走发送层：标签规整与按上限切分，都不在这里做
-      const reply = (text: string): Promise<void> => sendMarkdownChunked(cmdCtx, text);
+      const reply = (text: string): Promise<void> => sendMarkdownChunked(text);
 
       // 整行都是路径：带空格的路径不用引号也对，写了引号就去掉
       const raw = parseRest(cmdCtx.command?.raw ?? '');

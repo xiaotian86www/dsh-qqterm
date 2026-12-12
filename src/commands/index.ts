@@ -4,6 +4,7 @@
  * 每个命令拆分为独立文件，此处仅编排。工厂函数注入依赖，统一导出命令列表。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
+import { sendMarkdownChunked } from '../shared/send-helper.ts';
 import { newCommand, resetCommand, compactCommand } from './session.ts';
 import { teamCommand, worktreeCommand } from './session-mode.ts';
 import { goalCommand } from './goal.ts';
@@ -63,5 +64,22 @@ export function buildCommandList(deps: CommandDeps): SlashCommand[] {
   // help 需要访问完整列表（含自身），通过闭包惰性引用
   commands.push(helpCommand(deps, () => commands));
 
-  return commands;
+  return commands.map(withQueuedReply);
+}
+
+/**
+ * 命令返回字符串时由宿主直接发——那是唯一绕过发送层的出站路径。
+ * 统一改成：返回字符串就走发送层（无会话队列 + 回执有效期）并发 noop，
+ * 命令表里没有哪条命令能把正文交给宿主代发。
+ */
+function withQueuedReply(command: SlashCommand): SlashCommand {
+  return {
+    ...command,
+    handler: async (cmdCtx) => {
+      const result = await command.handler(cmdCtx);
+      if (typeof result !== 'string') return result;
+      await sendMarkdownChunked(result);
+      return { kind: 'noop' };
+    },
+  };
 }

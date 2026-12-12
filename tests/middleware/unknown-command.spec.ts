@@ -102,13 +102,25 @@ function makeHarness(content: string, options: HarnessOptions = {}): Harness {
   };
 }
 
+function markdownOn(harness: Harness, body: string): void {
+  harness.markdown.push(body);
+}
+
 async function run(content: string, options: HarnessOptions = {}): Promise<Harness> {
   const harness = makeHarness(content, options);
+  let first = true;
   const guard = rejectUnknownCommands({
     commandNames: COMMANDS,
-    // 端口只说「这句话」，收件目标由装配处绑定
+    // 端口只说「这句话」，收件目标由装配处绑定；实现先试 markdown，失败再退纯文本
     sendText: async (body) => {
-      await harness.ctx.bot.sendMarkdown({ scope: 'c2c', targetId: 'u1' } as never, body);
+      if (first) {
+        first = false;
+        if (options.markdownFails === true) throw new Error('markdown denied');
+        markdownOn(harness, body);
+        return;
+      }
+      if (options.textFails === true) throw new Error('text denied');
+      harness.text.push(body);
     },
   });
   await guard(harness.ctx, harness.next);

@@ -15,7 +15,8 @@ import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
 vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (_ctx: unknown, content: string): Promise<void> => {
+  RECEIPT_TTL_MS: 2 * 60 * 1000,
+  sendMarkdownChunked: async (content: string): Promise<void> => {
     state.sent.push(content);
   },
 }));

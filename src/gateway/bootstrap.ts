@@ -14,7 +14,8 @@ import type { RawSessionEvent } from '../transport/events.ts';
 import { ReplyStore } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
 import type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
-import { createOutbound, createTextSender, type Outbound, type SendText } from '../transport/send.ts';
+import { createOutbound, type Outbound, type SendText } from '../transport/send.ts';
+import { installSendText } from '../shared/send-helper.ts';
 import { Outbox } from '../transport/outbox.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
 import { ApprovalChannel, type ApprovalChannelContext } from '../features/approval-channel.ts';
@@ -133,9 +134,13 @@ export async function bootstrapGateway(
     outbox,
   });
   senderHolder.current = sender;
-  // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）用轻量端口：
-  // 与 Outbound 同一条 content → channel → delivery，不署名、不排队。
-  const sendText: SendText = createTextSender(bot, { peer: config.access.owner, logger });
+  // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：与 Outbound 同一条
+  // content → channel → delivery，不署名，进统一队列（UNSCOPED_KEY）。
+  const sendText: SendText = async (body, ttlMs) => {
+    await sender.sendText(body, ttlMs);
+  };
+  // 命令层拿不到发送端口，装配时把同一条路径注册进去
+  installSendText(sendText);
 
   // 热重载能力：hmr 是可选服务，profile 未启用时命令只提示、不做任何事
   const reloader = createReloader(ctx, logger, { notify: sendText });
@@ -195,9 +200,6 @@ export async function bootstrapGateway(
     }
     // 能收到消息就说明通道通了：先把上次没发出去的补发掉，再处理这一条
     void outbound.flushPending();
-    // 挂起的提问 / 审批卡不走消息队列，靠这里补发（只补没送出去的那些）
-    void manager.questionChannel?.replayUndelivered();
-    void manager.approvalChannel?.replayUndelivered();
     await handleInbound(mCtx, manager, logger, sendText);
   });
 
@@ -261,10 +263,8 @@ export async function bootstrapGateway(
     gateway.markConnected();
     logger.info(`Bot ${event} appId=${config.appId}`);
 
-    // 通道恢复：补发断线期间积压的消息（按会话、按原顺序），以及没送出去的提问 / 审批卡
+    // 通道恢复：补发断线期间积压的消息（按会话、按原顺序），卡片也在同一条队列里
     void outbound.flushPending();
-    void manager.questionChannel?.replayUndelivered();
-    void manager.approvalChannel?.replayUndelivered();
 
     // 启动恢复：把上次的会话接回来，避免「/status 说未建立、下一条消息又能接回」。
     // 失败时主动推一条带重试入口的消息——重启后没有入站消息，只能发给持久化的

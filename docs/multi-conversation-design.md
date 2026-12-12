@@ -198,8 +198,9 @@ class SessionManager {
 ### 6.5 超时 / 取消
 
 - 问题超时：发 `⚠️ 提问已超时，未收到回答。`，reject `ASK_ABORTED`；不自动转 Web。
-- 卡片投递失败不结束提问：先登记待答再发，失败就挂起；网关 `ready` 或新入站消息时补发没送出去的卡，期间用户仍可作答。
-- 重试卡与确认卡不过期：重发的是上一条消息、`/clear` 什么时候确认都成立，发新卡或会话释放才作废旧卡。
+- 卡片与正文走同一条发送层队列，按 sessionId 串行；提问卡有效期与询问超时同源。
+- 卡片投递失败不结束提问：先登记待答再发，临时失败交给队列补发；卡片过期即失效，期间用户仍可作答。
+- 重试卡与确认卡不过期：重发的是上一条消息、`/clear` 什么时候确认都成立，发新卡或会话释放后旧卡不再受理。
 - 会话 dispose/archive：`cancelPending(sessionId)`，reject 对应 pending；只清该会话。
 - 同一 sessionId 新问题顶掉旧问题（理论上同一轮不会发生）。
 
@@ -212,7 +213,7 @@ class SessionManager {
 - 按钮 `button_data` 带 `s: sessionId` + `n: nonce`；`handleInteraction` 按 `s` 找 pending，校验点击者是该会话的 QQ 用户后再 settle。
 - 旧卡片没有 `s` 时退回 current，兼容升级前发出的卡片；nonce 不匹配仍拒绝。
 - 审批没有纯文本回答，不需要 `/to` 链接。
-- 先登记待答再发；发送失败只挂起，不退回宿主 answerer：网关 `ready` 或新入站消息时补发没送出去的卡（重试一次由发送端口负责）。挂起不设插件侧超时，跟随 `request.signal`；渠道释放 / 插件卸载时 `handoffPending` 交还宿主 answerer。
+- 先登记待答再发；发送失败只挂起，不退回宿主 answerer：临时失败交给发送层队列补发。审批卡不过期，跟随 `request.signal`；渠道释放 / 插件卸载时 `handoffPending` 交还宿主 answerer。
 
 ---
 

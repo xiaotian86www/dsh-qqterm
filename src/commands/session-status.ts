@@ -230,14 +230,11 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
         parsed = parseArgs((cmdCtx.command?.raw ?? '').trim(), { command: 'status' });
       } catch (error) {
         if (!(error instanceof ArgError)) throw error;
-        await sendMarkdownChunked(cmdCtx, error.message);
+        await sendMarkdownChunked(error.message);
         return { kind: 'noop' as const };
       }
       if (parsed.words.length > 1) {
-        await sendMarkdownChunked(
-          cmdCtx,
-          '⚠️ 只能看一个会话 · 用法: /help status',
-        );
+        await sendMarkdownChunked('⚠️ 只能看一个会话 · 用法: /help status');
         return { kind: 'noop' as const };
       }
 
@@ -251,15 +248,12 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
         }));
         const target = matchSessionTarget(candidates, targetArg);
         if (!target.ok) {
-          await sendMarkdownChunked(cmdCtx, `⚠️ ${target.error}`);
+          await sendMarkdownChunked(`⚠️ ${target.error}`);
           return { kind: 'noop' as const };
         }
         sessionId = target.entry.record.sessionId;
         if (manager.getSessionRecord(scope, peerId, sessionId) === undefined) {
-          await sendMarkdownChunked(
-            cmdCtx,
-            `⚠️ 没有这个会话: ${sessionTargetLabel(sessionId)}`,
-          );
+          await sendMarkdownChunked(`⚠️ 没有这个会话: ${sessionTargetLabel(sessionId)}`);
           return { kind: 'noop' as const };
         }
       }
@@ -274,7 +268,7 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
       }
 
       // 统一走 markdown 通道：否则 `###` 与 `**` 会成为字面文本
-      await sendMarkdownChunked(cmdCtx, text);
+      await sendMarkdownChunked(text);
       return { kind: 'noop' as const };
     },
   };

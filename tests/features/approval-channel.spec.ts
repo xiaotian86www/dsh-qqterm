@@ -376,22 +376,14 @@ describe('ApprovalChannel.cancelPending', () => {
     await expect(p).resolves.toBe('cancelled');
   });
 
-  it('QQ 投递失败时挂起审批，恢复后补发而不是退回宿主', async () => {
+  it('QQ 投递进了队列也保持审批挂起，不退回宿主', async () => {
     const sent: SentMessage[] = [];
-    let down = true;
     const logger = createLogger();
     const ch = new ApprovalChannel(
       createManager({ findBySessionId: (id) => (id === 'sess-qq' ? makeRecord(sessionKey('c2c', 'peer-qq')) : undefined) }),
       {
         sendText: vi.fn(async () => ({ state: 'delivered' as const })),
-        sendCard: vi.fn(async (
-          text: string,
-          keyboard: Parameters<ChannelSender['sendCard']>[1],
-        ) => {
-          if (down) throw new Error('network down');
-          sent.push({ text, opts: { keyboard } });
-          return { state: 'delivered' as const };
-        }),
+        sendCard: vi.fn(async () => ({ state: 'queued' as const })),
       },
       makeConfig(),
       logger,
@@ -403,14 +395,10 @@ describe('ApprovalChannel.cancelPending', () => {
     await sleep(20);
     expect(sent).toHaveLength(0);
     expect(delegated).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
 
-    down = false;
-    await ch.replayUndelivered();
-    expect(sent).toHaveLength(1);
-
-    expect(ch.handleInteraction(makeEvent(buttonDataOf(sent, 'allow'), { user: 'peer-qq' }))).toBe(true);
-    await expect(p).resolves.toBe('allowed-once');
+    ch.cancelPending(sessionKey('c2c', 'peer-qq'));
+    await expect(p).resolves.toBe('cancelled');
     expect(delegated).not.toHaveBeenCalled();
   });
 });

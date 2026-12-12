@@ -99,7 +99,7 @@ export function helpCommand(
           return buildUnknownCommandReply(candidate, suggestion, { context: 'help' }).markdown;
         }
 
-        await sendMarkdownChunked(cmdCtx, usagePage(target));
+        await sendMarkdownChunked(usagePage(target));
         return { kind: 'noop' as const };
       }
 
@@ -120,7 +120,7 @@ export function helpCommand(
       const rest = commands.filter((cmd) => !listed.has(primaryName(cmd)));
       if (rest.length > 0) lines.push('', ...rest.map(indexLine));
 
-      await sendMarkdownChunked(cmdCtx, lines.join('\n'));
+      await sendMarkdownChunked(lines.join('\n'));
       return { kind: 'noop' as const };
     },
   };

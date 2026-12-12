@@ -26,7 +26,7 @@ interface SentMessage {
  */
 function createSender(
   sent: SentMessage[],
-  opts?: { failKeyboard?: boolean; failAll?: boolean; current?: boolean; title?: string },
+  opts?: { failKeyboard?: boolean; failAll?: boolean; queued?: boolean; current?: boolean; title?: string },
 ): ChannelSender {
   const decorate = (body: string, sessionId: string | undefined, withFooter: boolean): string => (
     sessionId !== undefined && opts?.current === false
@@ -34,7 +34,7 @@ function createSender(
       : body
   );
   return {
-    sendText: vi.fn(async (text: string, session?: string) => {
+    sendText: vi.fn(async (text: string, _ttlMs?: number, session?: string) => {
       if (opts?.failAll) return { state: 'undelivered' as const, reason: 'transient' as const };
       sent.push({ text: decorate(text, session, true) });
       return { state: 'delivered' as const };
@@ -42,10 +42,12 @@ function createSender(
     sendCard: vi.fn(async (
       text: string,
       keyboard: Parameters<ChannelSender['sendCard']>[1],
+      _ttlMs?: number,
       session?: string,
       fallback?: string,
     ) => {
       if (opts?.failAll) return { state: 'undelivered' as const, reason: 'transient' as const };
+      if (opts?.queued) return { state: 'queued' as const };
       if (opts?.failKeyboard) {
         // 键盘通道不可用：端口改发纯文本兜底，并标记降级
         if (fallback === undefined) return { state: 'undelivered' as const, reason: 'blocked' as const };
@@ -85,11 +87,12 @@ function makeRecord(opts?: {
 function createChannel(
   record: RetrySessionRecordLike | undefined,
   sent: SentMessage[],
-  opts?: { current?: boolean; title?: string; enabled?: boolean; failKeyboard?: boolean; failAll?: boolean },
+  opts?: { current?: boolean; title?: string; enabled?: boolean; failKeyboard?: boolean; failAll?: boolean; queued?: boolean },
 ) {
   const sender = createSender(sent, {
     failKeyboard: opts?.failKeyboard,
     failAll: opts?.failAll,
+    queued: opts?.queued,
     current: opts?.current,
     title: opts?.title,
   });
@@ -160,6 +163,17 @@ describe('RetryChannel.offer', () => {
     // 没有按钮可点：不登记待确认，点旧卡不会重发
     expect(channel.handleInteraction(click('qqterm:app:chat', 'resend'))).toBe(false);
     expect(record.agent.followup).not.toHaveBeenCalled();
+  });
+
+  it('卡片还在队列里时也算交给队列：按钮到达后仍能点', async () => {
+    const sent: SentMessage[] = [];
+    const record = makeRecord({ sessionId: 'sess-a' });
+    const { channel } = createChannel(record, sent, { queued: true });
+    expect(await channel.offer(record, failure, 1)).toBe(true);
+    expect(sent).toHaveLength(0);
+
+    expect(channel.handleInteraction(click('sess-a', 'resend'))).toBe(true);
+    expect(record.agent.followup).toHaveBeenCalledTimes(1);
   });
 
   it('两条通道都发不出去时返回 false，让调用方兜底', async () => {

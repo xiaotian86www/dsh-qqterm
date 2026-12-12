@@ -79,7 +79,9 @@ export interface ReplyStoreOptions {
 }
 
 const EVENT_PREFIX = 'INTERACTION_CREATE:';
-const DEFAULT_TTL_MS = 30 * 60 * 1000;
+/** 被动回复窗口：平台给 60 分钟，取一半留余量；命令回执的有效期也用它 */
+export const REPLY_WINDOW_MS = 30 * 60 * 1000;
+const DEFAULT_TTL_MS = REPLY_WINDOW_MS;
 const DEFAULT_LIMIT = 4;
 const DEFAULT_KEEP_PER_TARGET = 3;
 const DEFAULT_MAX_TARGETS = 200;

@@ -40,7 +40,7 @@ export function costCommand({ manager }: CommandDeps): SlashCommand {
         if (stats.cacheWrite > 0) lines.push(`缓存写 ${num(stats.cacheWrite)}`);
       }
 
-      await sendMarkdownChunked(cmdCtx, lines.join('\n'));
+      await sendMarkdownChunked(lines.join('\n'));
       return { kind: 'noop' as const };
     },
   };

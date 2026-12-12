@@ -86,7 +86,7 @@ export function modelCommand({ manager, config, logger }: CommandDeps): SlashCom
 
         lines.push('', '手动指定: `/model provider/model`');
 
-        await sendMarkdownChunked(cmdCtx, lines.join('\n'));
+        await sendMarkdownChunked(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 
