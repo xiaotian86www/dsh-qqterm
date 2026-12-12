@@ -11,6 +11,7 @@ import { NO_TTL, type Outbound, type SessionView } from './send.ts';
 import type { Fate } from './delivery.ts';
 import { sessionDiffLink } from './session-source.ts';
 import type { DiscardReason } from './outbox.ts';
+import { imageNotice } from './channel.ts';
 import { formatToolResult, type ToolsRegistryLike, type ToolResultData } from './tool-presenter.ts';
 import type { DeliverablesDelivererLike } from './deliverables.ts';
 import {
@@ -259,12 +260,12 @@ class OutboundRouter {
 
   /** 图片补发时被丢弃：内容类失败说一句哪张没送到，其余只记日志 */
   private announceImageDrop(record: SessionRecord, fault: DiscardReason): void {
-    const why = fault === 'oversize' ? '超过平台上限' : fault === 'blocked' ? '被 QQ 拦截' : undefined;
-    if (why === undefined) {
+    const notice = imageNotice(fault);
+    if (notice === undefined) {
       this.logger.warn(`qqterm: 图片补发时被丢弃（会话 ${record.sessionId}，${fault}）`);
       return;
     }
-    this.fire('images', this.sender.sendText(`❌ 图片未送达（${why}）。`, NO_TTL, record.sessionId));
+    this.fire('images', this.sender.sendText(notice, NO_TTL, record.sessionId));
   }
 
   /** 提交到端口即返回：结局由端口记录，这里只兜住未预期异常 */

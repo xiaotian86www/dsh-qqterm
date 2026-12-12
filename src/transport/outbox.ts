@@ -35,8 +35,17 @@ export const UNSCOPED_KEY = '';
 /** 每条队列最多留多少条：溢出时先清过期的，再丢最旧的一条 */
 const MAX_PENDING = 200;
 
-/** deliver 的结果：只有 sent/queued 是正常路径，其余交给调用方降级 */
-export type DeliveryOutcome = 'sent' | 'queued' | 'expired' | 'oversize' | 'blocked' | 'broken';
+/**
+ * deliver 的结果：只有 sent/queued 是正常路径，其余交给调用方降级。
+ * 渠道失效就叫 unavailable——与 ChannelFault 同名同义，不为同一个事实再起一个名字。
+ */
+export type DeliveryOutcome =
+  | 'sent'
+  | 'queued'
+  | 'expired'
+  | 'oversize'
+  | 'blocked'
+  | 'unavailable';
 
 /** 队列丢掉一条的原因：内容类失败、过期、队列溢出 */
 export type DiscardReason = ChannelFault | 'expired' | 'overflow';
@@ -271,11 +280,11 @@ export class Outbox {
     this.logger.warn(`qqterm: ${item.label} discarded (${reason})`);
   }
 
-  private breakChannel(err: unknown): 'broken' {
+  private breakChannel(err: unknown): 'unavailable' {
     const reason = errorText(err);
     this.logger.error(`qqterm: QQ channel is no longer usable (${reason})`);
     this.queues.clear();
     this.onChannelBroken?.(reason);
-    return 'broken';
+    return 'unavailable';
   }
 }

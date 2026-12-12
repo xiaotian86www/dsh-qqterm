@@ -22,7 +22,8 @@ import type { Logger, ReplyTarget } from '../types.ts';
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import { renderPrompt, renderText, type Frame } from './content.ts';
 import { classifyDeliveryError, noticeFor, type Channel, type ChannelFault } from './channel.ts';
-import { UNSCOPED_KEY, type DiscardNotice, type DiscardReason, type Outbox } from './outbox.ts';
+import { UNSCOPED_KEY } from './outbox.ts';
+import type { DeliveryOutcome, DiscardNotice, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
 import { errorMessage } from '../shared/utils.ts';
 
@@ -121,13 +122,18 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     retryOnce(() => channel.send(target, frame), label);
 
   /** 内容类失败：把「为什么还超长」的证据留进日志。卡片同样要有，它不可切分 */
-  const diagnose = (fault: ChannelFault, frame: Frame, label: string): void => {
+  const diagnose = (fault: ChannelFault, frames: readonly Frame[], index: number, label: string): void => {
     if (fault !== 'oversize') return;
+    const frame = frames[index];
+    if (frame === undefined) return;
+    // 剩下的片也要看：超长常常是后面某片里的一条长链接或长标签造成的
+    const rest = frames.slice(index).map((piece) => piece.markdown).join('\n');
     logger?.warn(
       `qqterm: ${label} still too long after splitting `
       + `(piece ${frame.markdown.length} chars, capacity ${channel.capacity}, `
-      + `longest inline tag ${longestInlineTag(frame.markdown)}, `
-      + `longest link ${longestLink(frame.markdown)})`,
+      + `remaining ${frames.length - index - 1} piece(s), `
+      + `longest inline tag ${longestInlineTag(rest)}, `
+      + `longest link ${longestLink(rest)})`,
     );
   };
 
@@ -154,26 +160,20 @@ export function createDelivery(options: DeliveryOptions): Delivery {
   /** 逐片发完一段正文；失败时抛出，由队列决定补发还是丢弃 */
   const framesRun = (target: ReplyTarget, frames: readonly Frame[], label: string) => {
     let sent = 0;
-    let rejected: Frame | undefined;
     const run = async (): Promise<void> => {
       while (sent < frames.length) {
-        const frame = frames[sent]!;
-        try {
-          await sendFrame(target, frame, label);
-        } catch (err) {
-          rejected = frame;
-          throw err;
-        }
+        await sendFrame(target, frames[sent]!, label);
         sent += 1;
       }
     };
-    return { run, rejected: () => rejected ?? frames[sent] };
+    // 失败只会停在 sent 这一片：发出去的片不再重发，重试从断点继续
+    return { run, failedAt: () => sent };
   };
 
-  const outcomeFate = (outcome: 'sent' | 'queued' | 'expired' | 'oversize' | 'blocked' | 'broken'): Fate => {
+  /** 队列结局就是端口结局：只有 sent / queued 是好结局，其余原样当「没送到」的原因 */
+  const outcomeFate = (outcome: DeliveryOutcome): Fate => {
     if (outcome === 'sent') return { state: 'delivered' };
     if (outcome === 'queued') return { state: 'queued' };
-    if (outcome === 'broken') return { state: 'undelivered', reason: 'unavailable' };
     return { state: 'undelivered', reason: outcome };
   };
 
@@ -184,7 +184,7 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     const frames = renderText(request.text, channel.capacity);
     if (frames.length === 0) return { state: 'delivered' };
 
-    const { run, rejected } = framesRun(target, frames, label);
+    const { run, failedAt } = framesRun(target, frames, label);
     const outcome = await outbox.deliver(request.sessionId ?? UNSCOPED_KEY, label, run, {
       ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
       onDiscard: onQueuedDiscard(target),
@@ -193,7 +193,7 @@ export function createDelivery(options: DeliveryOptions): Delivery {
 
     // 内容类失败（或入队前已过期）：这条消息到此为止，剩下的片不再发
     if (outcome === 'oversize' || outcome === 'blocked') {
-      diagnose(outcome, rejected()!, label);
+      diagnose(outcome, frames, failedAt(), label);
       await tell(target, outcome);
     }
     return outcomeFate(outcome);
@@ -217,7 +217,7 @@ export function createDelivery(options: DeliveryOptions): Delivery {
       } catch (err) {
         const fault = classifyDeliveryError(err);
         if (fault === 'transient') throw err;
-        diagnose(fault, frame, label);
+        diagnose(fault, [frame], 0, label);
         if (request.fallback === undefined) throw err;
         // 键盘通道不可用时正文仍要有下一步（例如「发 /retry」），不能静默丢消息
         logger?.warn(`qqterm: ${label} keyboard failed, falling back to text: ${errorMessage(err)}`);

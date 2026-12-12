@@ -4,7 +4,8 @@
  * 它提供三件事，都在这一层收口：
  *   1. 发一条已经成形的消息（带不带键盘只是同一个动作的两种形态）；
  *   2. 一次能装多少字（容量是通道事实，对上层只体现为 `capacity`）；
- *   3. 把平台异常翻译成通道语言（ChannelFault），并给出这条失败该对用户说什么。
+ *   3. 把平台异常翻译成通道语言（ChannelFault），并给出这条失败该对用户说的一句话
+ *      ——整条消息一句，单张图片另有一句。
  *
  * 分类与措辞是纯函数：一条部署只有一份答案，不随建了几个连接而变，所以不挂在
  * 连接对象上。不切分、不改写内容、不重试、不判成败——那些在内容层与传输层。
@@ -60,6 +61,20 @@ const NOTICES: Record<ChannelFault, string | undefined> = {
 /** 这条失败该对用户说什么；没有就 undefined */
 export function noticeFor(fault: ChannelFault): string | undefined {
   return NOTICES[fault];
+}
+
+/**
+ * 图片自己没送到：与「上一条消息」分开说，由发起方按件讲清哪一张。
+ * 键也可以来自队列的丢弃原因（过期、溢出），不在这张表里就返回 undefined，只记日志。
+ */
+const IMAGE_NOTICES: Readonly<Record<string, string>> = {
+  blocked: '❌ 图片未送达（被 QQ 拦截）。',
+  oversize: '❌ 图片未送达（超过平台上限）。',
+};
+
+/** 这张图片的失败该对用户说什么；没有就 undefined */
+export function imageNotice(reason: string): string | undefined {
+  return IMAGE_NOTICES[reason];
 }
 
 /** 一条连接：能装多少字、怎么发一条。失败原样抛出，由调用方分类 */
