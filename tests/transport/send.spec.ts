@@ -323,6 +323,88 @@ describe('sendCard：交互', () => {
   });
 });
 
+describe('sendMedia：与正文同一套失败策略', () => {
+  it('成功送达一次', async () => {
+    const { sender } = makeOutbound();
+    const task = vi.fn(async () => {});
+
+    const fate = await sender.sendMedia('sess-1', task);
+
+    expect(fate).toEqual({ state: 'delivered' });
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it('网络类失败重试一次后成功', async () => {
+    const { sender } = makeOutbound();
+    const task = vi.fn()
+      .mockRejectedValueOnce(netError('ECONNRESET'))
+      .mockResolvedValueOnce(undefined);
+
+    const fate = await sender.sendMedia('sess-1', task);
+
+    expect(fate).toEqual({ state: 'delivered' });
+    expect(task).toHaveBeenCalledTimes(2);
+  });
+
+  it('内容类失败不重试，结局如实返回', async () => {
+    const { sender } = makeOutbound();
+    const task = vi.fn(async () => { throw apiError(40034006); });
+
+    const fate = await sender.sendMedia('sess-1', task);
+
+    expect(fate).toEqual({ state: 'undelivered', reason: 'blocked' });
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it('两次网络失败：整项入队，恢复后补发', async () => {
+    const { sender, outbox } = makeOutbound();
+    const task = vi.fn()
+      .mockRejectedValueOnce(netError('ECONNRESET'))
+      .mockRejectedValueOnce(netError('ECONNRESET'))
+      .mockResolvedValueOnce(undefined);
+
+    const fate = await sender.sendMedia('sess-1', task);
+
+    expect(fate).toEqual({ state: 'queued' });
+    expect(outbox.pendingCount('sess-1')).toBe(1);
+
+    await sender.flush();
+
+    expect(task).toHaveBeenCalledTimes(3);
+    expect(outbox.pendingCount()).toBe(0);
+  });
+
+  it('补发时被判内容类失败：丢弃这一项并让调用方说清', async () => {
+    const { sender, outbox } = makeOutbound();
+    const task = vi.fn()
+      .mockRejectedValueOnce(netError('ECONNRESET'))
+      .mockRejectedValueOnce(netError('ECONNRESET'))
+      .mockRejectedValueOnce(apiError(40034006));
+    const onDrop = vi.fn();
+
+    const fate = await sender.sendMedia('sess-1', task, onDrop);
+    expect(fate).toEqual({ state: 'queued' });
+
+    await sender.flush();
+
+    expect(onDrop).toHaveBeenCalledWith('blocked');
+    expect(outbox.pendingCount()).toBe(0);
+  });
+
+  it('没有队列时失败不入队：重试一次后如实说没送到', async () => {
+    const { bot } = makeBot();
+    const sender = createOutbound({ bot, peer: 'u1', limit: 20, logger });
+    const task = vi.fn()
+      .mockRejectedValueOnce(netError('ECONNRESET'))
+      .mockRejectedValueOnce(netError('ECONNRESET'));
+
+    const fate = await sender.sendMedia('sess-1', task);
+
+    expect(fate).toEqual({ state: 'undelivered', reason: 'transient' });
+    expect(task).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('createTextSender', () => {
   it('与 send 同一条分片路径，不署名也不入队', async () => {
     const { bot, calls } = makeBot([netError('EAI_AGAIN')]);

@@ -161,24 +161,4 @@ describe('Outbox', () => {
     expect(order).toEqual(['a:start', 'a:end', 'b']);
   });
 
-  it('order 排在同一条会话时间线上：队里有积压就排到队尾', async () => {
-    const outbox = new Outbox({ logger: createLogger() });
-    let down = true;
-    await outbox.deliver('s1', 'text', async () => { if (down) throw new Error('timeout'); });
-
-    const file = vi.fn(async () => {});
-    await expect(outbox.order('s1', 'files', file)).resolves.toBe('queued');
-    expect(file).not.toHaveBeenCalled();
-
-    down = false;
-    await outbox.flush();
-    expect(file).toHaveBeenCalledTimes(1);
-  });
-
-  it('order 无积压时直接执行并返回 sent', async () => {
-    const outbox = new Outbox({ logger: createLogger() });
-    const file = vi.fn(async () => {});
-    await expect(outbox.order('s1', 'files', file)).resolves.toBe('sent');
-    expect(file).toHaveBeenCalledTimes(1);
-  });
 });

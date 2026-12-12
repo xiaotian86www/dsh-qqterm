@@ -8,7 +8,9 @@ import type { SessionManager, SessionRecord } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import type { Outbound, SessionView } from './send.ts';
+import type { Fate } from './delivery.ts';
 import { sessionDiffLink } from './session-source.ts';
+import type { ChannelFault } from './channel.ts';
 import { formatToolResult, type ToolsRegistryLike, type ToolResultData } from './tool-presenter.ts';
 import type { DeliverablesDelivererLike } from './deliverables.ts';
 import {
@@ -175,7 +177,7 @@ class OutboundRouter {
         this.logger.warn(`qqterm: 模型正文的围栏没有闭合，已补上收尾（会话 ${record.sessionId}）`);
         return { ...segment, text };
       });
-    this.queueSegments(record.sessionId, record, segments);
+    this.queueSegments(record, segments);
   }
 
   /**
@@ -190,12 +192,11 @@ class OutboundRouter {
       this.onMessage(record, { type: 'assistant/message', content: [...delivery.content] });
     }
     if (delivery.files.length === 0 || this.deliverer === undefined) return;
-    const deliverer = this.deliverer;
-    this.fire('files', this.sender.sendMedia(record.sessionId, () => deliverer.deliver(record, [...delivery.files])));
+    this.fire('files', this.deliverer.deliver(record, [...delivery.files]));
   }
 
   /** 按顺序把片段排进发送链：文本段各发一条，图片组交给图片转发器 */
-  private queueSegments(sessionId: string, record: SessionRecord, segments: readonly MessageSegment[]): void {
+  private queueSegments(record: SessionRecord, segments: readonly MessageSegment[]): void {
     // 差异入口只挂在整条消息的最末一段正文，图片分隔出的多个文本段不各挂一遍
     const lastText = segments.reduce(
       (last, segment, index) => (segment.kind === 'text' && segment.text.trim() !== '' ? index : last),
@@ -203,33 +204,66 @@ class OutboundRouter {
     );
     for (const [index, segment] of segments.entries()) {
       if (segment.kind === 'image') {
-        this.queueImages(sessionId, segment.refs);
+        this.queueImages(record, segment.refs);
         continue;
       }
       if (segment.kind === 'image-file') {
-        this.queueImageFiles(sessionId, segment.paths);
+        this.queueImageFiles(record, segment.paths);
         continue;
       }
       if (segment.text.trim() === '') continue;
       this.fire('text', this.sender.sendText(
         this.replyBody(record, segment.text, index === lastText),
-        sessionId,
+        record.sessionId,
       ));
     }
   }
 
-  /** 把图片发送排到本次文本之后（文本可能为空：只有图片的消息也要发出去） */
-  private queueImages(sessionId: string, refs: readonly ImageAttachmentLike[]): void {
+  /**
+   * 把图片逐张排到本次文本之后（文本可能为空：只有图片的消息也要发出去）。
+   * 每张是队列里的一项：一张失败不拖累别的图片，也不重发能看到的那些。
+   */
+  private queueImages(record: SessionRecord, refs: readonly ImageAttachmentLike[]): void {
     const sender = this.images;
-    if (refs.length === 0 || sender === undefined) return;
-    this.fire('images', this.sender.sendMedia(sessionId, () => sender.send(refs)));
+    if (sender === undefined) return;
+    for (const ref of refs) {
+      this.trackImageSend(record, this.sender.sendMedia(
+        record.sessionId,
+        () => sender.send(ref),
+        (fault) => this.announceImageDrop(record, fault),
+      ));
+    }
   }
 
-  /** 正文里引用的本地图片：路径已验真，交给图片转发器按本地文件发送 */
-  private queueImageFiles(sessionId: string, paths: readonly string[]): void {
+  /** 正文里引用的本地图片：路径已验真，逐张交给图片转发器按本地文件发送 */
+  private queueImageFiles(record: SessionRecord, paths: readonly string[]): void {
     const sender = this.images;
-    if (paths.length === 0 || sender === undefined) return;
-    this.fire('images', this.sender.sendMedia(sessionId, () => sender.sendPaths(paths)));
+    if (sender === undefined) return;
+    for (const path of paths) {
+      this.trackImageSend(record, this.sender.sendMedia(
+        record.sessionId,
+        () => sender.sendPath(path),
+        (fault) => this.announceImageDrop(record, fault),
+      ));
+    }
+  }
+
+  /** 当场没送出去的图片同样要说一声；入队后被丢弃的情况由 onDrop 负责 */
+  private trackImageSend(record: SessionRecord, job: Promise<Fate>): void {
+    this.fire('images', job.then((fate) => {
+      if (fate.state === 'undelivered') this.announceImageDrop(record, fate.reason);
+      return fate;
+    }));
+  }
+
+  /** 图片补发时被丢弃：内容类失败说一句哪张没送到，其余只记日志 */
+  private announceImageDrop(record: SessionRecord, fault: ChannelFault): void {
+    const why = fault === 'oversize' ? '超过平台上限' : fault === 'blocked' ? '被 QQ 拦截' : undefined;
+    if (why === undefined) {
+      this.logger.warn(`qqterm: 图片补发时被丢弃（会话 ${record.sessionId}，${fault}）`);
+      return;
+    }
+    this.fire('images', this.sender.sendText(`❌ 图片未送达（${why}）。`, record.sessionId));
   }
 
   /** 提交到端口即返回：结局由端口记录，这里只兜住未预期异常 */
@@ -313,7 +347,7 @@ class OutboundRouter {
         await this.reportFailure(record, failure, retries);
       }
       if (files.length > 0 && deliverer !== undefined) {
-        this.fire('files', this.sender.sendMedia(sessionId, () => deliverer.deliver(record, [...files])));
+        this.fire('files', deliverer.deliver(record, [...files]));
       }
       this.logger.debug(`qqterm: turn/end sessionId=${sessionId}`);
     } catch (err) {

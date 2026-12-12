@@ -509,7 +509,6 @@ pnpm dev
 
 ## 延伸阅读
 
-- [入站 / 出站路径](./docs/inbound-outbound-paths.md)
 - [多会话设计](./docs/multi-conversation-design.md)
 - [文案风格](./docs/copy-style.md)
 - [变更记录与已知限制](./CHANGELOG.md)

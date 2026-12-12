@@ -490,7 +490,6 @@ Tests live in the top-level `tests/` directory, mirror `src/` by module, and nev
 
 ## Further reading
 
-- [Inbound / outbound paths](./docs/inbound-outbound-paths.md)
 - [Multi-session design](./docs/multi-conversation-design.md)
 - [Copy style](./docs/copy-style.md)
 - [Changelog and known limitations](./CHANGELOG_EN.md)

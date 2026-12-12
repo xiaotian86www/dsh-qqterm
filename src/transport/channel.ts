@@ -35,6 +35,20 @@ export const TEXT_CHUNK_LIMIT = 16_000;
  */
 export type ChannelFault = 'transient' | 'blocked' | 'oversize' | 'unavailable';
 
+/**
+ * 发送方已经知道失败原因时（媒体上传、文件缺失等），直接把通道语言带在错误上，
+ * 不再让分类器从码表或文案里猜。
+ */
+export class ChannelError extends Error {
+  public readonly channelFault: ChannelFault;
+
+  public constructor(message: string, fault: ChannelFault) {
+    super(message);
+    this.name = 'ChannelError';
+    this.channelFault = fault;
+  }
+}
+
 /** 内容类失败只写事实，不把 Web 会话当兜底；其余失败没有面向用户的措辞 */
 const NOTICES: Record<ChannelFault, string | undefined> = {
   blocked: '❌ 上一条消息被 QQ 拦截，未送达。',
@@ -110,6 +124,13 @@ const AUTH_CODES = new Set([40054016, 11253, 11254, 11265]);
 const RETRY_BIZ_CODES = new Set([40034100, 40034004, 50055002]);
 
 const TOO_LONG_RE = /(too|exceed)\w*\s*(long|length)|length\s*(limit|exceed)|超长|过长|长度\s*(超|限)|消息\s*过长/i;
+
+/** 媒体体积超限：平台按文件大小拒收，切分与重发都改变不了结果 */
+const MEDIA_OVERSIZE_RE = /(?:file|image|video|media|upload)[^.。]{0,40}(?:too large|exceed|size limit)|(?:文件|图片|视频|媒体)[^。]{0,20}(?:过大|太大|超出|超过)|(?:大小|体积)[^。]{0,10}(?:超|限)/i;
+
+/** 媒体格式不支持：换编码才有意义，重发没有 */
+const MEDIA_UNSUPPORTED_RE = /(?:unsupported|invalid|unknown)[^.。]{0,30}(?:format|file ?type|extension|mime)|(?:格式|文件类型|扩展名)[^。]{0,10}(?:不支持|不合法|错误|非法)/i;
+
 const BLOCKED_RE = /(sensitive|violat|forbidden|blocked|risk)|审核|风控|敏感|违规|拦截|拒收/i;
 
 /**
@@ -153,6 +174,9 @@ function codeOf(err: unknown, depth = 0): string | undefined {
  * 不会把可恢复的失败判死。
  */
 export function classifyDeliveryError(err: unknown): ChannelFault {
+  // 发送方已经给出判定：媒体层与文件层比码表更清楚这条失败意味着什么
+  if (err instanceof ChannelError) return err.channelFault;
+
   const codes = numbersOf(err);
 
   // 先判死的：业务码比 HTTP 状态更具体（内容违规也是 400）
@@ -170,6 +194,8 @@ export function classifyDeliveryError(err: unknown): ChannelFault {
 
   const message = errorMessage(err);
   if (TOO_LONG_RE.test(message)) return 'oversize';
+  if (MEDIA_OVERSIZE_RE.test(message)) return 'oversize';
+  if (MEDIA_UNSUPPORTED_RE.test(message)) return 'blocked';
   if (BLOCKED_RE.test(message)) return 'blocked';
   return 'transient';
 }

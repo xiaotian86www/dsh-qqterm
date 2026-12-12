@@ -70,7 +70,7 @@ describe('OutboundImages.send', () => {
       'user1',
     );
 
-    await images.send([ref]);
+    await images.send(ref);
 
     expect(bot.sendImage).toHaveBeenCalledWith(
       { scope: 'c2c', targetId: 'user1' },
@@ -90,25 +90,18 @@ describe('OutboundImages.send', () => {
       'user1',
     );
 
-    await images.send([ref]);
+    await images.send(ref);
 
     const source = bot.sendImage.mock.calls[0]?.[1] as { buffer?: Buffer };
     expect(source.buffer?.equals(Buffer.from([1, 2, 3]))).toBe(true);
   });
 
-  it('单张失败只记日志，后续图片继续发', async () => {
-    const logger = createLogger();
-    const bot = {
-      sendImage: vi.fn()
-        .mockRejectedValueOnce(new Error('boom'))
-        .mockResolvedValueOnce({}),
-    };
-    const images = new OutboundImages(bot, { imageHostPath: () => '/tmp/a.png' }, logger, 'user1');
+  it('发送失败原样抛出，交给发送端口分类与重试', async () => {
+    const bot = { sendImage: vi.fn().mockRejectedValue(new Error('boom')) };
+    const images = new OutboundImages(bot, { imageHostPath: () => '/tmp/a.png' }, createLogger(), 'user1');
 
-    await images.send([ref, { ...ref, attachmentId: 'a2' }]);
-
-    expect(bot.sendImage).toHaveBeenCalledTimes(2);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('图片发送失败 attachmentId=a1: boom'));
+    await expect(images.send(ref)).rejects.toThrow('boom');
+    expect(bot.sendImage).toHaveBeenCalledTimes(1);
   });
 
   it('没有附件服务或定位不到附件时跳过', async () => {
@@ -116,8 +109,8 @@ describe('OutboundImages.send', () => {
     const noStore = new OutboundImages(bot, undefined, createLogger(), 'user1');
     const noPath = new OutboundImages(bot, { imageHostPath: () => undefined }, createLogger(), 'user1');
 
-    await noStore.send([ref]);
-    await noPath.send([ref]);
+    await noStore.send(ref);
+    await noPath.send(ref);
 
     expect(bot.sendImage).not.toHaveBeenCalled();
   });
@@ -159,22 +152,24 @@ describe('splitMarkdownImages', () => {
   });
 });
 
-describe('OutboundImages.sendPaths', () => {
-  it('按本地路径逐张发送，单张失败只记日志', async () => {
-    const logger = createLogger();
-    const bot = {
-      sendImage: vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({}),
-    };
-    const images = new OutboundImages(bot, undefined, logger, 'user1');
+describe('OutboundImages.sendPath', () => {
+  it('按本地路径发送一张', async () => {
+    const bot = { sendImage: vi.fn().mockResolvedValue({}) };
+    const images = new OutboundImages(bot, undefined, createLogger(), 'user1');
 
-    await images.sendPaths(['/tmp/a.png', '/tmp/b.png']);
+    await images.sendPath('/tmp/a.png');
 
-    expect(bot.sendImage).toHaveBeenCalledTimes(2);
-    expect(bot.sendImage).toHaveBeenLastCalledWith(
+    expect(bot.sendImage).toHaveBeenCalledWith(
       { scope: 'c2c', targetId: 'user1' },
-      { localPath: '/tmp/b.png' },
+      { localPath: '/tmp/a.png' },
     );
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('图片发送失败 path=/tmp/a.png: boom'));
+  });
+
+  it('发送失败原样抛出', async () => {
+    const bot = { sendImage: vi.fn().mockRejectedValue(new Error('boom')) };
+    const images = new OutboundImages(bot, undefined, createLogger(), 'user1');
+
+    await expect(images.sendPath('/tmp/a.png')).rejects.toThrow('boom');
   });
 });
 

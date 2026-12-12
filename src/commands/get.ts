@@ -17,7 +17,8 @@ import { parseRest } from './args.ts';
 import { sessionAdminAuth } from './sessions.ts';
 import { resolveLsTarget } from './ls.ts';
 import { execRoot } from '../shell/local-exec.ts';
-import { createMediaSender, type MediaSenderLike } from '../media/send-media.ts';
+import { createMediaSender, type MediaSenderLike, type SendMediaResult } from '../media/send-media.ts';
+import { errorMessage } from '../shared/utils.ts';
 
 const USAGE = [
   '### 📖 /get 用法',
@@ -55,15 +56,14 @@ export function getCommand({ config, bot, logger }: CommandDeps): SlashCommand {
       }
       if (!isFile) return `⚠️ 不是文件: \`${target}\``;
 
-      const result = await media.send(target);
-      switch (result.outcome) {
-        case 'sent':
-          return { kind: 'noop' as const };
-        case 'missing':
-          return `⚠️ 文件不存在: \`${target}\``;
-        default:
-          return `❌ 发送失败: ${basename(target)}\n${result.error}`;
+      let result: SendMediaResult;
+      try {
+        result = await media.send(target);
+      } catch (err) {
+        return `❌ 发送失败: ${basename(target)}\n${errorMessage(err)}`;
       }
+      if (result.outcome === 'missing') return `⚠️ 文件不存在: \`${target}\``;
+      return { kind: 'noop' as const };
     },
   };
 }
