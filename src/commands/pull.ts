@@ -14,17 +14,15 @@
  * 冷会话先按 `/to` 同一条路接回已获取集合（不切指针，也不新建会话）；接不回来
  * 就如实回绝。
  */
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, optionValue, parseArgs } from './args.ts';
 import type { CommandSpec } from './args.ts';
-import { getScopePeer } from '../shared/index.ts';
+import { getScopePeer, replyTargetOf } from '../shared/index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { pickPullUnits } from '../session/pull.ts';
 import { sessionTargetLabel, UNNAMED_SESSION_TITLE } from '../transport/session-source.ts';
-import { resolveSessionTarget } from './sessions.ts';
-import type { ReplyTarget } from '../types.ts';
-import type { SessionRecord, SwitchSessionOutcome, WorkspaceGroup, WorkspaceSession } from '../session/index.ts';
+import { flattenGroups, resolveSessionTarget } from './sessions.ts';
+import type { SessionRecord, SwitchSessionOutcome, WorkspaceSession } from '../session/index.ts';
 
 const USAGE = [
   '### 📖 /pull 用法',
@@ -69,26 +67,6 @@ const STALE_APPROVAL = '❌ 这条审批不在本进程，无法回放';
 const STALE_QUESTION = '❌ 这个问题不在本进程，无法回放';
 const NO_REPLAY = '❌ 回放失败：出站通道不可用';
 const REOPEN_FAILED = '❌ 回放失败：会话没接回来';
-
-/** 命令上下文里的投递目标：SDK 通常已注入，缺失时按当前私聊补 */
-function replyTargetOf(cmdCtx: SlashCommandHandlerContext, peerId: string): ReplyTarget {
-  const injected = (cmdCtx as unknown as { replyTarget?: ReplyTarget }).replyTarget;
-  return injected ?? { scope: 'c2c', targetId: peerId };
-}
-
-/** 把分组列表摊平成可解析的会话清单 */
-function flattenGroups(groups: readonly WorkspaceGroup[]): WorkspaceSession[] {
-  const seen = new Set<string>();
-  const out: WorkspaceSession[] = [];
-  for (const group of groups) {
-    for (const session of group.sessions) {
-      if (seen.has(session.id)) continue;
-      seen.add(session.id);
-      out.push(session);
-    }
-  }
-  return out;
-}
 
 /** 接回失败：冷会话只报原因，不新建、不替人取消归档 */
 function openFailure(outcome: SwitchSessionOutcome): string {

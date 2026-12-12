@@ -4,6 +4,9 @@
  * 当前聊天会话的「现场」：会话标题与 id、生成状态、所在工作区、模型（含思考强度）/
  * preset / 权限、上下文占用。
  *
+ * 带 id 时目标取自 /sessions 的同一份清单：没获取的会话当作存在，读现场前接回来；
+ * 已归档的不接。
+ *
  * 与其它状态类命令的分工：
  *   - `/cost` 只看计费口径（累计 token 与缓存命中率）；
  *   - `/status` 是会话相关的完整状态，想知道「这个会话现在什么样」看它。
@@ -11,8 +14,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionContextUsage, SessionManager, SessionTurnProgress } from '../session/index.ts';
 import type { ChatScope } from '../types.ts';
-import { getScopePeer, num, sendMarkdownChunked } from '../shared/index.ts';
-import { commandLink } from '../shared/inline.ts';
+import { getScopePeer, num, replyTargetOf, sendMarkdownChunked } from '../shared/index.ts';
 import {
   sessionDiffLink,
   sessionLinkRow,
@@ -25,9 +27,16 @@ import {
 } from '../transport/session-source.ts';
 import { effortLabel } from '../model/effort-label.ts';
 import { presetLabel } from './permission.ts';
-import { matchSessionTarget, RUNNING_MARK, WAITING_MARK, sessionActivity } from './sessions.ts';
+import {
+  openNamedSession,
+  resolveNamedSession,
+  RUNNING_MARK,
+  WAITING_MARK,
+  sessionActivity,
+} from './sessions.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { errorMessage } from '../shared/utils.ts';
+import { commandLink } from '../shared/inline.ts';
 
 /** 上下文占用：占用 / 窗口 / 剩余（窗口没上报时只给占用量） */
 function renderContext(ctx: SessionContextUsage): string | undefined {
@@ -238,24 +247,31 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
         return { kind: 'noop' as const };
       }
 
-      // 目标按 /sessions 的同一份规则匹配已获取会话：状态读的就是这些记录的现场
+      // 目标按 /sessions 的同一份清单解析：列表里看得到的会话都能看状态，不只已获取的那些
       let sessionId: string | undefined;
       const targetArg = parsed.words[0];
       if (targetArg !== undefined) {
-        const candidates = manager.listAcquiredSessions().map((record) => ({
-          id: record.sessionId,
-          record,
-        }));
-        const target = matchSessionTarget(candidates, targetArg);
+        const target = await resolveNamedSession(manager, scope, peerId, targetArg, logger);
         if (!target.ok) {
-          await sendMarkdownChunked(`⚠️ ${target.error}`);
+          await sendMarkdownChunked(`⚠️ ${target.text}`);
           return { kind: 'noop' as const };
         }
-        sessionId = target.entry.record.sessionId;
-        if (manager.getSessionRecord(scope, peerId, sessionId) === undefined) {
-          await sendMarkdownChunked(`⚠️ 没有这个会话: ${sessionTargetLabel(sessionId)}`);
+        // 状态卡只能读记录：冷会话不接回来，读到的就是部署默认值，不是它的现场
+        const opened = await openNamedSession(
+          manager,
+          scope,
+          peerId,
+          cmdCtx.message.senderId ?? peerId,
+          replyTargetOf(cmdCtx, peerId),
+          target.entry,
+          '读取会话状态',
+          logger,
+        );
+        if (!opened.ok) {
+          await sendMarkdownChunked(opened.text);
           return { kind: 'noop' as const };
         }
+        sessionId = target.entry.id;
       }
 
       let text: string;

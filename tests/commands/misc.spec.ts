@@ -39,12 +39,20 @@ function makeManager(over: {
   outcome?: { cancelled: boolean; jobs: number };
   allOutcome?: { cancelled: string[]; jobs: number };
   acquired?: SessionRecord[];
+  groups?: unknown[];
+  switchOutcome?: { ok: boolean; reason?: string; message?: string };
 } = {}) {
   return {
-    getSessionRecord: vi.fn(() => over.current),
+    getSessionRecord: vi.fn((_scope, _peer, sessionId?: string) => sessionId === undefined
+      ? over.current
+      : [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
+        .find((record) => record.sessionId === sessionId)),
     stopSessionActivity: vi.fn(() => over.outcome ?? { cancelled: false, jobs: 0 }),
     stopAllActivity: vi.fn(() => over.allOutcome ?? { cancelled: [], jobs: 0 }),
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
+    listWorkspaceGroups: vi.fn(async () => over.groups
+      ?? [{ sessions: (over.acquired ?? []).map((record) => ({ id: record.sessionId })) }]),
+    switchSession: vi.fn(async () => over.switchOutcome ?? { ok: true as const }),
   } as unknown as SessionManager;
 }
 
@@ -117,8 +125,9 @@ describe('/stop <id>', () => {
 
     expect(await run(manager, '04de1556')).toBe('⛔ 已中止「修登录」 · #04de1556');
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
-    // 目标命令不碰当前指针，也不批量停止
-    expect(manager.getSessionRecord).not.toHaveBeenCalled();
+    // 目标命令只按目标 id 读记录，不碰当前指针，也不批量停止
+    const recordCalls = (manager.getSessionRecord as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    expect(recordCalls.every((call) => call[2] === OTHER)).toBe(true);
     expect(manager.stopAllActivity).not.toHaveBeenCalled();
   });
 
@@ -152,6 +161,25 @@ describe('/stop <id>', () => {
       .toBe('⚠️ 没有进行中的生成或后台任务 · #04de1556');
   });
 
+  it('只在列表里、QQ 还没获取的会话先接回来再停，不切指针', async () => {
+    const { value } = record('running', { sessionId: OTHER, title: '修登录' });
+    const over = {
+      acquired: [] as SessionRecord[],
+      groups: [{ sessions: [{ id: OTHER, title: '修登录' }] }],
+      outcome: { cancelled: true, jobs: 0 },
+    };
+    const manager = makeManager(over);
+    (manager.switchSession as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      over.acquired.push(value);
+      return { ok: true };
+    });
+
+    expect(await run(manager, '04de1556')).toBe('⛔ 已中止「修登录」 · #04de1556');
+    const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
+    expect(switchCalls[0]?.[5]).toEqual({ openOnly: true });
+    expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
+  });
+
   it('找不到目标时只回答原因，不停止任何会话', async () => {
     const { value } = record('running', { sessionId: OTHER });
     const manager = makeManager({ acquired: [value] });
@@ -166,7 +194,7 @@ describe('/stop <id>', () => {
 
     expect(await run(manager, 'now'))
       .toBe('⚠️ id 至少 4 位，列表里的 8 位短 id 直接可用');
-    expect(manager.listAcquiredSessions).toHaveBeenCalledWith();
+    expect(manager.listWorkspaceGroups).toHaveBeenCalledWith('c2c', PEER);
   });
 });
 
