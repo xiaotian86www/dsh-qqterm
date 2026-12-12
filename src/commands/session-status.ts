@@ -4,8 +4,8 @@
  * 当前聊天会话的「现场」：会话标题与 id、生成状态、所在工作区、模型（含思考强度）/
  * preset / 权限、上下文占用。
  *
- * 带 id 时先按 /sessions 的同一份清单找目标；只在列表里、QQ 还没获取的会话
- * 先按 /pull、/to 那条路接回来（不切当前会话），再看它的现场。已归档的不接。
+ * 带 id 时目标取自 /sessions 的同一份清单：没获取的会话当作存在，读现场前接回来；
+ * 已归档的不接。
  *
  * 与其它状态类命令的分工：
  *   - `/cost` 只看计费口径（累计 token 与缓存命中率）；
@@ -256,7 +256,7 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
           await sendMarkdownChunked(`⚠️ ${target.text}`);
           return { kind: 'noop' as const };
         }
-        // 状态卡读的是记录的现场：冷会话先接回来（不切指针），否则只能拿部署默认值冒充它
+        // 状态卡只能读记录：冷会话不接回来，读到的就是部署默认值，不是它的现场
         const opened = await openNamedSession(
           manager,
           scope,

@@ -16,10 +16,9 @@ export function getScopePeer(cmdCtx: SlashCommandHandlerContext): { scope: 'c2c'
 }
 
 /**
- * 从命令上下文提取投递目标
+ * 从命令上下文提取投递目标：SDK 通常已注入，缺失时按当前私聊补。
  *
- * SDK 通常已把 replyTarget 注进上下文；缺失时按当前私聊补。
- * 接回冷会话时要把它写进会话记录：之后的输出照着它发回 QQ。
+ * 接回冷会话要把它写进记录，之后的输出照着它发回 QQ。
  */
 export function replyTargetOf(cmdCtx: SlashCommandHandlerContext, peerId: string): ReplyTarget {
   const injected = (cmdCtx as unknown as { replyTarget?: ReplyTarget }).replyTarget;

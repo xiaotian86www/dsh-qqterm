@@ -3,8 +3,8 @@
  *
  * - /steer：把一条排队消息改成插话（不中止当前生成）
  * - /unqueue：取消一条排队消息（不中止当前生成）
- * - /stop：中止当前生成并停止其后台任务；`/stop <id>` 对指定会话（没获取的
- *   先接回来）；`/stop all` 对全部已获取会话
+ * - /stop：中止当前生成并停止其后台任务；`/stop <id>` 对指定会话（没获取的也算存在）；
+ *   `/stop all` 对全部已获取会话
  */
 import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import type { CommandDeps, SlashCommand } from './types.ts';
@@ -104,8 +104,7 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
           : `⛔ 已停止 ${outcome.jobs} 个后台任务`;
       }
 
-      // 目标按 /sessions 的同一份清单找，不限于当前指针；只在列表里、QQ 还没获取的
-      // 会话先接回来再停（不切指针），不把「没获取」当成「没有」
+      // 目标是 /sessions 里任一会话，不限于当前指针；不把「没获取」当成「没有」
       const target = await resolveNamedSession(manager, scope, peerId, arg, logger);
       if (!target.ok) return `⚠️ ${target.text}`;
       const opened = await openNamedSession(
@@ -128,8 +127,7 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
 /**
  * /steer 与 /unqueue 共用的目标解析。
  *
- * 0 段取当前会话；1-2 段先按 /sessions 的同一份规则找会话（没获取过的先接回来），
- * 第二段原样当消息 id。两段以上在调用方先回绝。
+ * 0 段取当前会话；1-2 段取目标会话与消息 id。两段以上在调用方回绝。
  */
 async function resolveQueuedTarget(
   manager: SessionManager,
@@ -146,7 +144,7 @@ async function resolveQueuedTarget(
     // 没有记录就是新会话：不回「没打开」，只回答没有排队消息
     return { ok: false, text: '⚠️ 新会话没有排队消息' };
   }
-  // 目标按 /sessions 的同一份清单找；没获取过的先接回来再读队列（不切指针）
+  // 同 /stop：目标不限于已获取会话，没获取的读队列前先接回来
   const target = await resolveNamedSession(manager, scope, peerId, words[0]!, logger);
   if (!target.ok) return { ok: false, text: `⚠️ ${target.text}` };
   const opened = await openNamedSession(

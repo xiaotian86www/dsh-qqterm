@@ -162,12 +162,7 @@ export function resolveSessionTarget(
   return matchSessionTarget(entries, raw);
 }
 
-/**
- * 把分组列表摊平成可解析的会话清单（按 id 去重）。
- *
- * 列表按工作区分组，解析与批量目标都按全量清单找：同一会话可能出现在多个组里，
- * 摊平后只留第一条。
- */
+/** 同一会话可能出现在多个工作区分组里，只能算一次。 */
 export function flattenGroups(groups: readonly WorkspaceGroup[]): WorkspaceSession[] {
   const seen = new Set<string>();
   const out: WorkspaceSession[] = [];
@@ -181,18 +176,17 @@ export function flattenGroups(groups: readonly WorkspaceGroup[]): WorkspaceSessi
   return out;
 }
 
-/** 用户指名的会话：宿主清单里的一条，标题可能取不到 */
+/** 用户指名的会话；标题可能取不到 */
 export interface NamedSession {
   id: string;
   title?: string;
 }
 
 /**
- * 按短 id 解析用户指名的会话：先查宿主全量清单（与 /sessions 同一份），
- * 清单读不到时退回已获取集合。
+ * 按短 id 解析用户指名的会话。
  *
- * 只在列表里出现、QQ 还没获取的会话也算「存在」：命令要读现场时再调用
- * openNamedSession 接回来，不把「没获取」当成「没有」。
+ * 「没获取」不等于「不存在」：只在列表里的会话也参与匹配，读现场前由
+ * openNamedSession 接回来。列举失败退回已获取集合，命令不能因此整个失效。
  */
 export async function resolveNamedSession(
   manager: SessionManager,
@@ -214,10 +208,7 @@ export async function resolveNamedSession(
 }
 
 /**
- * 读会话现场前先接回来：还没获取的按 /pull、/to 同一条路接进已获取集合
- * （`openOnly`，不切指针）。已归档的不接，交回执去说。
- *
- * @param verb 这条命令在做的事（「读取会话状态」「停止」「插话」），只用于失败文案
+ * 读会话现场前先接回来：没获取的接进已获取集合，不切当前指针；已归档的不接。
  */
 export async function openNamedSession(
   manager: SessionManager,
