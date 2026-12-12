@@ -15,7 +15,7 @@ import type { Logger } from '../types.ts';
 import type { MediaSender } from '../media/send-media.ts';
 import { ChannelError } from './channel.ts';
 import type { PresentedFileRef } from './events.ts';
-import type { Outbound } from './send.ts';
+import { NO_TTL, type Outbound } from './send.ts';
 
 /** 交付物只需要「按会话发一段提示」与「排进同一时间线」：署名、分片、入队都在发送端口里 */
 export type DeliverablesSender = Pick<Outbound, 'sendText' | 'sendMedia'>;
@@ -71,7 +71,7 @@ export class DeliverablesDeliverer implements DeliverablesDelivererLike {
         },
         (fault) => {
           this.logger.warn(`qqterm: 交付物补发时被丢弃 ${display} (${fault})`);
-          void this.sender.sendText(missedText([display]), record.sessionId);
+          void this.sender.sendText(missedText([display]), NO_TTL, record.sessionId);
         },
       );
       if (fate.state === 'undelivered') {
@@ -81,7 +81,7 @@ export class DeliverablesDeliverer implements DeliverablesDelivererLike {
     }
 
     if (missed.length > 0) {
-      const fate = await this.sender.sendText(missedText(missed), record.sessionId);
+      const fate = await this.sender.sendText(missedText(missed), NO_TTL, record.sessionId);
       if (fate.state === 'undelivered') {
         this.logger.error(`qqterm: deliverables notice not delivered (${fate.reason})`);
       }

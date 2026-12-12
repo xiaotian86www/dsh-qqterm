@@ -1,18 +1,24 @@
 /**
- * Outbox — 出站队列：一条会话一条 FIFO
+ * Outbox — 出站队列：一条会话一条 FIFO，没有会话的共用一条
  *
- * 出站的两个问题其实是一个——「同一会话的消息不能交错」与「发不出去的消息不能
- * 丢」。所以顺序与补发都由队列管，路由器不再另维护一条发送链：
+ * 所有发到 QQ 的文本都经过这里：顺序、有效期与补发都由队列管，调用方不再自己
+ * 判断「现在能不能发」。
  *
- *   1. 所有发送都排进所属会话的 FIFO：前一条没结束，后一条等着；
+ *   1. 同一会话（或同属「没有会话」）的消息按提交顺序串行：前一条没结束，后一条等着；
  *   2. 队里没有积压就试一次；暂不可用就留在队里，按原顺序等信号补发
  *      （网络抖动的重试在传输层，队列不再重试一遍）；
  *   3. 队里有积压时，新消息直接排到队尾（不再试着发，避免越过积压）；
  *   4. flush 也在同一条 FIFO 上补发，不会与在途消息交错。
  *
+ * 有效期由生产者给：入队时算死截止时间，之后不再延长。两个判定点：
+ *   - 入队瞬间已经过期：直接丢弃，返回 expired，不占队列；
+ *   - 每次出队准备发送前：跳过过期项、继续下一条，不阻塞队首。
+ * 过期只记日志并回调 onDiscard('expired')，不发用户提示——几分钟后才说「这条
+ * 没送到」比不说更吵。
+ *
  * 确定性失败不入队：内容类（超长 / 风控）原样交给调用方降级；鉴权类说明整条
  * 渠道失效，交给 onChannelBroken 释放全部持有的会话。补发时才被判死的那条，
- * 由 onDrop 告知用户（消息本身送不到了，但事实不能也吞掉）。
+ * 由 onDiscard 告知用户（消息本身送不到了，但事实不能也吞掉）。
  *
  * 「什么错误算哪一类」属于通道，码表在 channel.ts；这里只消费分类结果。
  */
@@ -23,17 +29,36 @@ import { classifyDeliveryError, type ChannelFault } from './channel.ts';
 /** 失败分类与码表在通道层；再导出一次，供队列的使用方（含测试）拿同一份 */
 export { classifyDeliveryError, type ChannelFault } from './channel.ts';
 
-/** deliver 的结果：只有 sent/queued 是正常路径，其余交给调用方降级 */
-export type DeliveryOutcome = 'sent' | 'queued' | 'oversize' | 'blocked' | 'broken';
+/** 没有会话归属的消息（命令回复、公告、入站兜底）共用的队列键 */
+export const UNSCOPED_KEY = '';
 
-/** 一条消息注定送不到时的告知（用它自己的投递目标说一句事实） */
-export type DropNotice = (fault: ChannelFault) => Promise<void> | void;
+/** 每条队列最多留多少条：溢出时先清过期的，再丢最旧的一条 */
+const MAX_PENDING = 200;
+
+/** deliver 的结果：只有 sent/queued 是正常路径，其余交给调用方降级 */
+export type DeliveryOutcome = 'sent' | 'queued' | 'expired' | 'oversize' | 'blocked' | 'broken';
+
+/** 队列丢掉一条的原因：内容类失败、过期、队列溢出 */
+export type DiscardReason = ChannelFault | 'expired' | 'overflow';
+
+/** 一条消息在队列里被丢掉时的告知（用它自己的投递目标说一句事实） */
+export type DiscardNotice = (reason: DiscardReason) => Promise<void> | void;
+
+/** 一次投递的队列选项 */
+export interface DeliverOptions {
+  /** 从这次投递算起的有效期；到了就丢，不再发 */
+  ttlMs?: number;
+  /** 队列侧丢弃（过期、溢出、补发时判死）时回调 */
+  onDiscard?: DiscardNotice;
+}
 
 /** 排队等待补发的一条 */
 interface QueuedSend {
-  tag: string;
+  label: string;
   run: () => Promise<unknown>;
-  onDrop?: DropNotice;
+  /** 入队时算死的截止时间；undefined 表示不过期 */
+  expiresAt?: number;
+  onDiscard?: DiscardNotice;
 }
 
 export interface OutboxOptions {
@@ -48,11 +73,16 @@ function errorText(err: unknown): string {
   return errorMessage(err);
 }
 
+function isExpired(item: QueuedSend, now: number): boolean {
+  return item.expiresAt !== undefined && now >= item.expiresAt;
+}
+
 /**
  * 出站投递队列。
  *
- * 队列在内存里（重启即丢），键是会话 id：同一会话的消息保持原顺序，不同会话
- * 互不阻塞。它是「这条消息还没送到」，不是「会话状态」，所以不落盘。
+ * 队列在内存里（重启即丢），键是会话 id（没有会话用 UNSCOPED_KEY）：同一会话的
+ * 消息保持原顺序，不同会话互不阻塞。它是「这条消息还没送到」，不是「会话状态」，
+ * 所以不落盘。
  */
 export class Outbox {
   private readonly queues = new Map<string, QueuedSend[]>();
@@ -75,37 +105,33 @@ export class Outbox {
     return this.pendingCount(key) > 0;
   }
 
-  /** 直接排队，不尝试发送（前一条已经证明网络不通） */
-  private enqueue(key: string, tag: string, run: () => Promise<unknown>, onDrop?: DropNotice): void {
-    const item: QueuedSend = onDrop === undefined ? { tag, run } : { tag, run, onDrop };
-    const queue = this.queues.get(key);
-    if (queue === undefined) {
-      this.queues.set(key, [item]);
-    } else {
-      queue.push(item);
-    }
-  }
-
   /**
    * 发送一条：排在所属会话 FIFO 上；队里已有积压就直接排到队尾。
-   * 成功返回 sent；暂不可用入队返回 queued；内容类失败原样返回，由调用方决定
-   * 切分还是发替代消息；鉴权失败触发渠道释放。
+   * 成功返回 sent；暂不可用或队尾有积压返回 queued；过期返回 expired；
+   * 内容类失败原样返回，由调用方决定切分还是发替代消息；鉴权失败触发渠道释放。
    */
   public deliver(
     key: string,
-    tag: string,
+    label: string,
     run: () => Promise<unknown>,
-    onDrop?: DropNotice,
+    options: DeliverOptions = {},
   ): Promise<DeliveryOutcome> {
-    return this.onChain(key, () => this.attempt(key, tag, run, onDrop));
+    const expiresAt = options.ttlMs === undefined ? undefined : Date.now() + options.ttlMs;
+    const item: QueuedSend = {
+      label,
+      run,
+      ...(expiresAt === undefined ? {} : { expiresAt }),
+      ...(options.onDiscard === undefined ? {} : { onDiscard: options.onDiscard }),
+    };
+    return this.onChain(key, () => this.attempt(key, item));
   }
 
   /**
    * 冲刷队列：按会话、按原顺序补发。
    *
-   * 遇到仍然暂不可用就停在这条上（网络没回来，继续发只会更糟）；内容类失败
-   * 单条丢弃、不挡后面的消息，并让这条消息的 onDrop 说一句事实。鉴权失败直接
-   * 清队并释放渠道。
+   * 遇到仍然暂不可用就停在这条上（网络没回来，继续发只会更糟）；内容类失败或
+   * 过期单条丢弃、不挡后面的消息，并让这条消息的 onDiscard 说一句事实。鉴权失败
+   * 直接清队并释放渠道。
    */
   public async flush(): Promise<void> {
     if (this.flushing || this.queues.size === 0) return;
@@ -147,30 +173,61 @@ export class Outbox {
   }
 
   /** 在当前 FIFO 位置上真正尝试一次投递 */
-  private async attempt(
-    key: string,
-    tag: string,
-    run: () => Promise<unknown>,
-    onDrop?: DropNotice,
-  ): Promise<DeliveryOutcome> {
+  private async attempt(key: string, item: QueuedSend): Promise<DeliveryOutcome> {
+    // 入队前就过期：不占队列，也不试发
+    if (isExpired(item, Date.now())) {
+      this.logDiscard(item, 'expired');
+      await item.onDiscard?.('expired');
+      return 'expired';
+    }
     if (this.hasPending(key)) {
-      this.enqueue(key, tag, run, onDrop);
+      await this.enqueue(key, item);
       return 'queued';
     }
 
     try {
-      await run();
+      await item.run();
       return 'sent';
     } catch (err) {
       const failure = this.classify(err);
       if (failure === 'unavailable') return this.breakChannel(err);
       if (failure !== 'transient') {
-        this.logger.warn(`qqterm: ${tag} not delivered (${failure}): ${errorText(err)}`);
+        this.logger.warn(`qqterm: ${item.label} not delivered (${failure}): ${errorText(err)}`);
         return failure;
       }
-      this.logger.error(`qqterm: ${tag} failed, queued until the channel recovers: ${errorText(err)}`);
-      this.enqueue(key, tag, run, onDrop);
+      this.logger.error(`qqterm: ${item.label} failed, queued until the channel recovers: ${errorText(err)}`);
+      await this.enqueue(key, item);
       return 'queued';
+    }
+  }
+
+  /** 排队：先清过期项，再按上限丢最旧的，最后追加到队尾 */
+  private async enqueue(key: string, item: QueuedSend): Promise<void> {
+    let queue = this.queues.get(key);
+    if (queue === undefined) {
+      queue = [];
+      this.queues.set(key, queue);
+    }
+    await this.purgeExpired(queue);
+    if (queue.length >= MAX_PENDING) {
+      const dropped = queue.shift();
+      if (dropped !== undefined) {
+        this.logDiscard(dropped, 'overflow');
+        await dropped.onDiscard?.('overflow');
+      }
+    }
+    queue.push(item);
+  }
+
+  /** 清掉已经过期的条目；只从队列里删，不删空的 key（后面还要 push） */
+  private async purgeExpired(queue: QueuedSend[]): Promise<void> {
+    const now = Date.now();
+    for (let i = queue.length - 1; i >= 0; i -= 1) {
+      const item = queue[i]!;
+      if (!isExpired(item, now)) continue;
+      queue.splice(i, 1);
+      this.logDiscard(item, 'expired');
+      await item.onDiscard?.('expired');
     }
   }
 
@@ -180,6 +237,12 @@ export class Outbox {
     if (queue === undefined) return;
     while (queue.length > 0) {
       const item = queue[0]!;
+      if (isExpired(item, Date.now())) {
+        queue.shift();
+        this.logDiscard(item, 'expired');
+        await item.onDiscard?.('expired');
+        continue;
+      }
       try {
         await item.run();
         queue.shift();
@@ -191,17 +254,21 @@ export class Outbox {
         }
         if (failure === 'oversize' || failure === 'blocked') {
           queue.shift();
-          this.logger.error(`qqterm: ${item.tag} dropped after recovery (${failure}): ${errorText(err)}`);
-          await item.onDrop?.(failure);
+          this.logger.error(`qqterm: ${item.label} dropped after recovery (${failure}): ${errorText(err)}`);
+          await item.onDiscard?.(failure);
           continue;
         }
         this.logger.warn(
-          `qqterm: ${item.tag} still failing (${queue.length} message(s) waiting): ${errorText(err)}`,
+          `qqterm: ${item.label} still failing (${queue.length} message(s) waiting): ${errorText(err)}`,
         );
         break;
       }
     }
     if (queue.length === 0) this.queues.delete(key);
+  }
+
+  private logDiscard(item: QueuedSend, reason: DiscardReason): void {
+    this.logger.warn(`qqterm: ${item.label} discarded (${reason})`);
   }
 
   private breakChannel(err: unknown): 'broken' {

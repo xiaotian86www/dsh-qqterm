@@ -65,7 +65,7 @@ describe('Outbox', () => {
     expect(outbox.pendingCount()).toBe(1);
   });
 
-  it('补发时才被判死的消息交给 onDrop 告知用户', async () => {
+  it('补发时才被判死的消息交给 onDiscard 告知用户', async () => {
     const logger = createLogger();
     const outbox = new Outbox({ logger });
     const onDrop = vi.fn();
@@ -73,7 +73,7 @@ describe('Outbox', () => {
       .mockRejectedValueOnce(new Error('timeout'))
       .mockRejectedValueOnce(new Error('message too long'));
 
-    await expect(outbox.deliver('s1', 'sendMarkdown', run, onDrop)).resolves.toBe('queued');
+    await expect(outbox.deliver('s1', 'sendMarkdown', run, { onDiscard: onDrop })).resolves.toBe('queued');
     expect(onDrop).not.toHaveBeenCalled();
 
     await outbox.flush();
@@ -138,6 +138,49 @@ describe('Outbox', () => {
     await expect(outbox.deliver('s1', 'sendMarkdown', run)).resolves.toBe('oversize');
     expect(run).toHaveBeenCalledTimes(1);
     expect(outbox.pendingCount()).toBe(0);
+  });
+
+  it('入队前就过期的消息不发、不排队，回调 onDiscard(expired)', async () => {
+    const outbox = new Outbox({ logger: createLogger() });
+    const run = vi.fn(async () => {});
+    const onDiscard = vi.fn();
+
+    await expect(outbox.deliver('s1', 'receipt', run, { ttlMs: 0, onDiscard })).resolves.toBe('expired');
+    expect(run).not.toHaveBeenCalled();
+    expect(onDiscard).toHaveBeenCalledWith('expired');
+    expect(outbox.pendingCount()).toBe(0);
+  });
+
+  it('出队时过期：跳过这一条继续后面的，不挡住队首', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000);
+      const order: string[] = [];
+      const outbox = new Outbox({ logger: createLogger() });
+      const onDiscard = vi.fn();
+      let down = true;
+
+      // 第一条试发失败后入队，有效期 50ms
+      await expect(outbox.deliver('s1', 'receipt', async () => {
+        if (down) throw new Error('timeout');
+        order.push('expired');
+      }, { ttlMs: 50, onDiscard })).resolves.toBe('queued');
+      // 第二条没有有效期，排在它后面
+      await expect(outbox.deliver('s1', 'notice', async () => {
+        if (down) throw new Error('timeout');
+        order.push('notice');
+      })).resolves.toBe('queued');
+
+      down = false;
+      vi.setSystemTime(1_100);
+      await outbox.flush();
+
+      expect(order).toEqual(['notice']);
+      expect(onDiscard).toHaveBeenCalledWith('expired');
+      expect(outbox.pendingCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('同一会话的发送串行：前一条没结束，后一条不发', async () => {

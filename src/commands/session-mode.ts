@@ -107,7 +107,7 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
           commandLinkRaw(`/${mode.name} on`, `/${mode.name} 开${view.current ? ' ✅' : ''}`),
           commandLinkRaw(`/${mode.name} off`, `/${mode.name} 关${view.current ? '' : ' ✅'}`),
         );
-        await sendMarkdownChunked(cmdCtx, lines.join('\n'));
+        await sendMarkdownChunked(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

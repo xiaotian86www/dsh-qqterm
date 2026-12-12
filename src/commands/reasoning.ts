@@ -80,7 +80,7 @@ export function reasoningCommand({ manager, config, logger }: CommandDeps): Slas
           );
         }
 
-        await sendMarkdownChunked(cmdCtx, lines.join('\n'));
+        await sendMarkdownChunked(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

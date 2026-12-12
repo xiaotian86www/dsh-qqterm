@@ -69,7 +69,7 @@ export function presetCommand({ manager, config, logger }: CommandDeps): SlashCo
           lines.push(commandLinkRaw(command, `/preset ${display}${checked ? ' ✅' : ''}`));
         }
 
-        await sendMarkdownChunked(cmdCtx, lines.join('\n'));
+        await sendMarkdownChunked(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

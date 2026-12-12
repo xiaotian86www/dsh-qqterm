@@ -1,28 +1,25 @@
 /**
- * 传输层：把一段已经成形的话交给通道，并决定「没送到」之后怎么办。
+ * 传输层：把一段已经成形的话交给队列，并决定「没送到」之后怎么办。
  *
- * 它只认请求里的东西：正文、可选键盘与兜底、哪条会话、是哪种话（sendText 可排队 /
- * sendCard 不可排队）。容量来自 Channel，异常分类与失败措辞来自 channel.ts 的纯函数，
- * 这一层不解析平台错误码，也不再改一个字的内容。
+ * 它只认请求里的东西：正文、可选键盘与兜底、哪条会话、是哪种话、这条话能活多久。
+ * 容量来自 Channel，异常分类与失败措辞来自 channel.ts 的纯函数，这一层不解析平台
+ * 错误码，也不再改一个字的内容。
  *
- * 补发只有一条规则：能等的等。属于某个会话的正文失败就入队，**一条消息是一个队列项**，
- * 恢复后从断点续发——已经送达的片不重发；没有会话的正文（命令回复、公告、路由提示）
- * 不补发，它回的是当下这句话，几分钟后才冒出来是噪声。一次交互（sendCard）同样不能
- * 补发：重连后按钮对应的状态早就不在了，失败必须回到调用方。键盘不可达时若调用方给了
- * 兜底正文，就发兜底并标成降级——用户至少拿到了下一步。
+ * 所有话都走队列：会话输出排在该会话的 FIFO 上；没有会话的（命令回复、公告、
+ * 入站兜底）共用 UNSCOPED_KEY 那一条 FIFO。队列是发送层唯一的入口与断点——
+ * 先试发，只有暂不可用才真的排队；成功不额外等待。
  *
- * 内容类失败（超长、风控）不重试、不补发：把证据留进日志，说一次事实，这条消息到此
- * 为止——同一段正文的后续分片多半撞同一处限制，逐片重说一遍只是刷屏。
+ * 有效期由发起方给（ttlMs），队列只执行：入队时已过期就不排，出队前过期就跳过。
+ * 卡片同样排队，键盘不可达时的纯文本兜底在一个队列项里完成，不会变成两条消息。
  *
- * 顺序上有一个刻意的例外：卡片不受会话 FIFO 约束，正文还压在队列里时也立刻发。卡片的
- * 有效期由发起方掌握（提问会被超时取消、确认卡对应一个动作），晚到的按钮等于让用户对着
- * 作废的东西点；宁可让来龙去脉（还在队列里的正文）后到，也不让动作入口迟到。
+ * 内容类失败（超长、风控）不重试、不补发：把证据留进日志，说一次事实，这条消息
+ * 到此为止——同一段正文的后续分片多半撞同一处限制，逐片重说一遍只是刷屏。
  */
 import type { Logger, ReplyTarget } from '../types.ts';
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import { renderPrompt, renderText, type Frame } from './content.ts';
 import { classifyDeliveryError, noticeFor, type Channel, type ChannelFault } from './channel.ts';
-import type { Outbox } from './outbox.ts';
+import { UNSCOPED_KEY, type DiscardReason, type Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
 import { errorMessage } from '../shared/utils.ts';
 
@@ -37,8 +34,10 @@ export type DeliveryRequest =
     readonly kind: 'text';
     readonly target: ReplyTarget;
     readonly text: string;
-    /** 保序与补发用的会话键；没有会话就不排队，只直发 */
+    /** 保序用的会话键；没有会话就进统一队列 */
     readonly sessionId?: string;
+    /** 有效期；不填表示不过期 */
+    readonly ttlMs?: number;
   }
   | {
     readonly kind: 'card';
@@ -47,27 +46,30 @@ export type DeliveryRequest =
     readonly keyboard: InlineKeyboard;
     /** 键盘不可达时改发的正文 */
     readonly fallback?: string;
-    /** 只用来定位日志 */
+    /** 保序用的会话键；没有会话就进统一队列 */
     readonly sessionId?: string;
+    /** 有效期；不填表示不过期（提问卡用提问超时） */
+    readonly ttlMs?: number;
   };
 
 /**
  * 一次投递的结局：调用方要判的不是「有没有抛错」，而是「用户看到没有」。
  *
+ * queued 表示已经交给队列、会按顺序补发，调用方不得再自己补发一条。
  * degraded 是卡片专属的事实：按钮没送到，改发的正文送到了。发起方据此决定还要不要
  * 等一个点击（等一个不存在的按钮没有意义）。
  */
 export type Fate =
   | { readonly state: 'delivered'; readonly degraded?: 'keyboard' }
   | { readonly state: 'queued' }
-  | { readonly state: 'undelivered'; readonly reason: ChannelFault };
+  | { readonly state: 'undelivered'; readonly reason: ChannelFault | 'expired' };
 
 export interface DeliveryOptions {
   readonly channel: Channel;
-  /** 失败日志；命令回复路径可以不给 */
+  /** 失败日志 */
   readonly logger?: Logger;
-  /** 给了才能入队；命令回复不需要 */
-  readonly outbox?: Outbox;
+  /** 出站队列；所有投递都经过它 */
+  readonly outbox: Outbox;
 }
 
 export interface Delivery {
@@ -124,35 +126,17 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     }
   };
 
-  /** 直发：逐片发，失败留证据、说一次事实后如实返回 */
-  const direct = async (
-    target: ReplyTarget,
-    frames: readonly Frame[],
-    label: string,
-  ): Promise<Fate> => {
-    for (const frame of frames) {
-      try {
-        await sendFrame(target, frame, label);
-      } catch (err) {
-        const fault = classifyDeliveryError(err);
-        diagnose(fault, frame, label);
-        await tell(target, fault);
-        return { state: 'undelivered', reason: fault };
-      }
-    }
-    return { state: 'delivered' };
+  /**
+   * 队列侧丢弃：内容类失败要告诉用户；过期与溢出只记日志（队列已记），不发提示。
+   * 这条回调只在消息真的排队之后才可能触发。
+   */
+  const onQueuedDiscard = (target: ReplyTarget) => async (reason: DiscardReason): Promise<void> => {
+    if (reason === 'expired' || reason === 'overflow') return;
+    await tell(target, reason);
   };
 
-  /**
-   * 排队：一个队列项就是一条消息。重试与补发都执行同一个 run，从断点继续，
-   * 已送达的片不会再发一遍；内容类失败终止这条消息并说一次事实。
-   */
-  const sendQueued = async (
-    target: ReplyTarget,
-    frames: readonly Frame[],
-    sessionId: string,
-    label: string,
-  ): Promise<Fate> => {
+  /** 逐片发完一段正文；失败时抛出，由队列决定补发还是丢弃 */
+  const framesRun = (target: ReplyTarget, frames: readonly Frame[], label: string) => {
     let sent = 0;
     let rejected: Frame | undefined;
     const run = async (): Promise<void> => {
@@ -167,54 +151,76 @@ export function createDelivery(options: DeliveryOptions): Delivery {
         sent += 1;
       }
     };
-    // 补发时被判死的那条由队列丢弃，用户仍要收到一次事实说明
-    const onDrop = (fault: ChannelFault) => tell(target, fault);
-    const outcome = await outbox!.deliver(sessionId, label, run, onDrop);
+    return { run, rejected: () => rejected ?? frames[sent] };
+  };
+
+  const outcomeFate = (outcome: 'sent' | 'queued' | 'expired' | 'oversize' | 'blocked' | 'broken'): Fate => {
     if (outcome === 'sent') return { state: 'delivered' };
     if (outcome === 'queued') return { state: 'queued' };
     if (outcome === 'broken') return { state: 'undelivered', reason: 'unavailable' };
-
-    // 内容类失败：这条消息到此为止，剩下的片不再发
-    diagnose(outcome, rejected ?? frames[sent]!, label);
-    await tell(target, outcome);
     return { state: 'undelivered', reason: outcome };
   };
 
-  /** 一张卡：不排队、不等重连；失败留证据，给了兜底就改发正文 */
+  /** 一段正文：一个队列项就是一条消息，重试从断点继续，不重发已送达的片 */
+  const sendText = async (request: DeliveryRequest & { kind: 'text' }): Promise<Fate> => {
+    const { target } = request;
+    const label = labelOf(request);
+    const frames = renderText(request.text, channel.capacity);
+    if (frames.length === 0) return { state: 'delivered' };
+
+    const { run, rejected } = framesRun(target, frames, label);
+    const outcome = await outbox.deliver(request.sessionId ?? UNSCOPED_KEY, label, run, {
+      ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
+      onDiscard: onQueuedDiscard(target),
+    });
+    if (outcome === 'sent' || outcome === 'queued') return outcomeFate(outcome);
+
+    // 内容类失败（或入队前已过期）：这条消息到此为止，剩下的片不再发
+    if (outcome === 'oversize' || outcome === 'blocked') {
+      diagnose(outcome, rejected()!, label);
+      await tell(target, outcome);
+    }
+    return outcomeFate(outcome);
+  };
+
+  /**
+   * 一张卡：与正文同一条队列，键盘不可达时在同一个队列项里改发兜底正文。
+   * 卡不切分（renderPrompt 只取第一片），所以一次尝试就是一条消息。
+   */
   const sendCard = async (request: DeliveryRequest & { kind: 'card' }): Promise<Fate> => {
     const { target } = request;
     const label = labelOf(request);
     const frame = renderPrompt(request.text, channel.capacity, request.keyboard)[0]!;
+    let degraded = false;
 
-    try {
-      await sendFrame(target, frame, label);
-      return { state: 'delivered' };
-    } catch (err) {
-      const fault = classifyDeliveryError(err);
-      diagnose(fault, frame, label);
-      if (request.fallback === undefined) return { state: 'undelivered', reason: fault };
-      // 键盘通道不可用时正文仍要有下一步（例如「发 /retry」），不能静默丢消息
-      logger?.warn(`qqterm: ${label} keyboard failed, falling back to text: ${errorMessage(err)}`);
-      const fallback = await direct(target, renderText(request.fallback, channel.capacity), label);
-      return fallback.state === 'delivered' ? { state: 'delivered', degraded: 'keyboard' } : fallback;
-    }
+    const run = async (): Promise<void> => {
+      try {
+        await sendFrame(target, frame, label);
+      } catch (err) {
+        const fault = classifyDeliveryError(err);
+        if (fault === 'transient') throw err;
+        diagnose(fault, frame, label);
+        if (request.fallback === undefined) throw err;
+        // 键盘通道不可用时正文仍要有下一步（例如「发 /retry」），不能静默丢消息
+        logger?.warn(`qqterm: ${label} keyboard failed, falling back to text: ${errorMessage(err)}`);
+        for (const fallback of renderText(request.fallback, channel.capacity)) {
+          await sendFrame(target, fallback, label);
+        }
+        degraded = true;
+      }
+    };
+
+    const outcome = await outbox.deliver(request.sessionId ?? UNSCOPED_KEY, label, run, {
+      ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
+      onDiscard: onQueuedDiscard(target),
+    });
+    if (outcome === 'sent') return degraded ? { state: 'delivered', degraded: 'keyboard' } : { state: 'delivered' };
+    return outcomeFate(outcome);
   };
 
-  const deliver = async (request: DeliveryRequest): Promise<Fate> => {
-    // 卡片有意插队：它是「现在要一个动作」，不是一段可以等的话
-    if (request.kind === 'card') return sendCard(request);
-
-    const { target, text } = request;
-    const label = labelOf(request);
-    const frames = renderText(text, channel.capacity);
-    if (frames.length === 0) return { state: 'delivered' };
-
-    // 只有能等的话才入队：没有会话的正文回的是当下这句话
-    if (outbox !== undefined && request.sessionId !== undefined) {
-      return sendQueued(target, frames, request.sessionId, label);
-    }
-    return direct(target, frames, label);
+  return {
+    deliver: async (request) => (
+      request.kind === 'card' ? sendCard(request) : sendText(request)
+    ),
   };
-
-  return { deliver };
 }

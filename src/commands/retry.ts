@@ -11,7 +11,7 @@ import {
   sessionTitleOf,
   steeredPromptReceipt,
 } from '../transport/session-source.ts';
-import { sendMarkdownChunked } from '../shared/send-helper.ts';
+import { RECEIPT_TTL_MS, sendMarkdownChunked } from '../shared/send-helper.ts';
 
 /** 新会话没有上一条可重发 */
 const NO_PROMPT = '⚠️ 没有可重发的消息';
@@ -38,7 +38,7 @@ export function retryCommand({ manager }: CommandDeps): SlashCommand {
             manager.canMutateQueue(),
           )
           : steeredPromptReceipt(outcome.sessionId, title, current);
-        await sendMarkdownChunked(cmdCtx, text);
+        await sendMarkdownChunked(text, RECEIPT_TTL_MS);
         return { kind: 'noop' as const };
       }
       if (outcome.reason === 'no-session' || outcome.reason === 'no-prompt') return NO_PROMPT;

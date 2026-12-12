@@ -7,10 +7,10 @@
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import type { Outbound, SessionView } from './send.ts';
+import { NO_TTL, type Outbound, type SessionView } from './send.ts';
 import type { Fate } from './delivery.ts';
 import { sessionDiffLink } from './session-source.ts';
-import type { ChannelFault } from './channel.ts';
+import type { DiscardReason } from './outbox.ts';
 import { formatToolResult, type ToolsRegistryLike, type ToolResultData } from './tool-presenter.ts';
 import type { DeliverablesDelivererLike } from './deliverables.ts';
 import {
@@ -214,6 +214,7 @@ class OutboundRouter {
       if (segment.text.trim() === '') continue;
       this.fire('text', this.sender.sendText(
         this.replyBody(record, segment.text, index === lastText),
+        NO_TTL,
         record.sessionId,
       ));
     }
@@ -257,13 +258,13 @@ class OutboundRouter {
   }
 
   /** 图片补发时被丢弃：内容类失败说一句哪张没送到，其余只记日志 */
-  private announceImageDrop(record: SessionRecord, fault: ChannelFault): void {
+  private announceImageDrop(record: SessionRecord, fault: DiscardReason): void {
     const why = fault === 'oversize' ? '超过平台上限' : fault === 'blocked' ? '被 QQ 拦截' : undefined;
     if (why === undefined) {
       this.logger.warn(`qqterm: 图片补发时被丢弃（会话 ${record.sessionId}，${fault}）`);
       return;
     }
-    this.fire('images', this.sender.sendText(`❌ 图片未送达（${why}）。`, record.sessionId));
+    this.fire('images', this.sender.sendText(`❌ 图片未送达（${why}）。`, NO_TTL, record.sessionId));
   }
 
   /** 提交到端口即返回：结局由端口记录，这里只兜住未预期异常 */
@@ -373,6 +374,7 @@ class OutboundRouter {
     const canRetry = RETRYABLE_FAILURE_CODES.has(failure.code) && (record.lastPrompt ?? '').trim() !== '';
     await this.sender.sendText(
       this.compose(record, formatTurnFailure(failure, canRetry)),
+      NO_TTL,
       record.sessionId,
     );
   }
@@ -400,7 +402,7 @@ class OutboundRouter {
 
   /** 统一发送：组装 → 交给发送端口（署名 / 分片 / 保序 / 入队重试都在端口里） */
   private async send(record: SessionRecord, text: string): Promise<void> {
-    await this.sender.sendText(this.compose(record, text), record.sessionId);
+    await this.sender.sendText(this.compose(record, text), NO_TTL, record.sessionId);
   }
 
   /** 网络恢复：把积压在队列里的消息按原顺序补发 */

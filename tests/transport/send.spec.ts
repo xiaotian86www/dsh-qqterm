@@ -5,7 +5,7 @@
  * 记录器：分片、署名、降级、入队都是端口的职责，单测某一层看不出它们怎么合起来。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { createOutbound, createTextSender, type QQBotSender, type SendText } from '../../src/transport/send.ts';
+import { createOutbound, NO_TTL, type Outbound, type QQBotSender } from '../../src/transport/send.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
 
@@ -47,17 +47,17 @@ function makeOutbound(script: Array<Error | undefined> = [], current = true, lim
 
 const KEYBOARD = { content: { rows: [] } } as never;
 
-/** sendText 的参数元组：正文 + 可选会话 */
-function asText(text: string, session?: string): [string, string | undefined] {
-  return [text, session];
+/** sendText 的参数元组：正文 + 有效期（NO_TTL 表示不过期）+ 会话 */
+function asText(text: string, session?: string): [string, number, string?] {
+  return session === undefined ? [text, NO_TTL] : [text, NO_TTL, session];
 }
 
-/** sendCard 的参数元组：正文 + 键盘 + 可选会话 + 可选兜底 */
+/** sendCard 的参数元组：正文 + 键盘 + 有效期（NO_TTL 表示不过期）+ 会话 + 兜底正文 */
 function asCard(
   text: string,
   extra: { fallback?: string; session?: string } = {},
-): [string, never, string | undefined, string | undefined] {
-  return [text, KEYBOARD, extra.session, extra.fallback];
+): [string, Parameters<Outbound['sendCard']>[1], number, string?, string?] {
+  return [text, KEYBOARD, NO_TTL, extra.session, extra.fallback];
 }
 
 describe('sendText：可切分的正文', () => {
@@ -242,11 +242,27 @@ describe('session：署名与补发', () => {
     expect(outbox.pendingCount()).toBe(0);
   });
 
-  it('没有会话归属的正文不入队：重试一次后如实说没送到', async () => {
-    const { sender, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
+  it('ttlMs 为 -1 表示不过期：网络失败后照常入队补发', async () => {
+    const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
+    const fate = await sender.sendText('正文', NO_TTL, 'sess-1');
+    expect(fate).toEqual({ state: 'queued' });
+    expect(outbox.pendingCount('sess-1')).toBe(1);
+
+    await sender.flush();
+
+    expect(calls.map(call => call.body)).toEqual(['正文']);
+    expect(outbox.pendingCount('sess-1')).toBe(0);
+  });
+
+  it('没有会话归属的正文进统一队列，恢复后补发', async () => {
+    const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
     const fate = await sender.sendText(...asText('正文'));
-    // 回的是当下这句话：几分钟后才补发出来只会让人莫名其妙
-    expect(fate).toEqual({ state: 'undelivered', reason: 'transient' });
+    expect(fate).toEqual({ state: 'queued' });
+    expect(outbox.pendingCount('')).toBe(1);
+
+    await sender.flush();
+
+    expect(calls.map(call => call.body)).toEqual(['正文']);
     expect(outbox.pendingCount()).toBe(0);
   });
 
@@ -307,11 +323,17 @@ describe('sendCard：交互', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('capacity 20'));
   });
 
-  it('网络失败也不入队：交互补发时按钮已经过期', async () => {
-    const { sender, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
+  it('网络失败与正文一样入队，恢复后补发', async () => {
+    const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
     const fate = await sender.sendCard(...asCard('卡片正文', { session: 'sess-1' }));
-    expect(fate).toEqual({ state: 'undelivered', reason: 'transient' });
-    expect(outbox.pendingCount('sess-1')).toBe(0);
+    expect(fate).toEqual({ state: 'queued' });
+    expect(outbox.pendingCount('sess-1')).toBe(1);
+
+    await sender.flush();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toBe('卡片正文');
+    expect(calls[0]?.keyboard).toBe(KEYBOARD);
   });
 
   it('非当前会话只加来源行，不带尾部动作行', async () => {
@@ -391,27 +413,4 @@ describe('sendMedia：与正文同一套失败策略', () => {
     expect(outbox.pendingCount()).toBe(0);
   });
 
-  it('没有队列时失败不入队：重试一次后如实说没送到', async () => {
-    const { bot } = makeBot();
-    const sender = createOutbound({ bot, peer: 'u1', limit: 20, logger });
-    const task = vi.fn()
-      .mockRejectedValueOnce(netError('ECONNRESET'))
-      .mockRejectedValueOnce(netError('ECONNRESET'));
-
-    const fate = await sender.sendMedia('sess-1', task);
-
-    expect(fate).toEqual({ state: 'undelivered', reason: 'transient' });
-    expect(task).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe('createTextSender', () => {
-  it('与 send 同一条分片路径，不署名也不入队', async () => {
-    const { bot, calls } = makeBot([netError('EAI_AGAIN')]);
-    const send: SendText = createTextSender(bot, { peer: 'u1', limit: 20 });
-    await send(['第一行内容比较长一些', '第二行内容比较长一些'].join('\n'));
-    expect(calls.length).toBeGreaterThan(1);
-    expect(calls.every(call => call.body.length <= 20)).toBe(true);
-    expect(calls.every(call => call.keyboard === undefined)).toBe(true);
-  });
 });

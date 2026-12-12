@@ -26,7 +26,7 @@ import {
   sessionTitleOf,
   steeredPromptReceipt,
 } from '../transport/session-source.ts';
-import { sendMarkdownChunked } from '../shared/send-helper.ts';
+import { RECEIPT_TTL_MS, sendMarkdownChunked } from '../shared/send-helper.ts';
 import { resolveSessionTarget } from './sessions.ts';
 import { buildPromptBody } from '../transport/prompt-body.ts';
 import { takeQuote } from './quote.ts';
@@ -190,7 +190,7 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
                 manager.canMutateQueue(),
               )
               : steeredPromptReceipt(sessionId, title, current);
-            await sendMarkdownChunked(cmdCtx, body);
+            await sendMarkdownChunked(body, RECEIPT_TTL_MS);
             return { kind: 'noop' as const };
           }
           case 'answered':
@@ -212,7 +212,7 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
             sessionStopLink(sessionId),
           ].join(' · ')
           : sessionLinkRow(sessionId, false, true, referenceable);
-        await sendMarkdownChunked(cmdCtx, `${receipt}\n\n${links}`);
+        await sendMarkdownChunked(`${receipt}\n\n${links}`);
         return { kind: 'noop' as const };
       }
 

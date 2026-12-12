@@ -16,7 +16,7 @@ import { lsCommand, resolveLsTarget } from '../../src/commands/ls.ts';
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
 vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (_ctx: unknown, content: string): Promise<void> => {
+  sendMarkdownChunked: async (content: string): Promise<void> => {
     state.sent.push(content);
   },
 }));

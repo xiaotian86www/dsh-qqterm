@@ -109,7 +109,7 @@ export function runCommand({ config, logger }: CommandDeps): SlashCommand {
         ? await execute(config, parsed.request, logger)
         : parsed.text;
 
-      await sendMarkdownChunked(cmdCtx, text);
+      await sendMarkdownChunked(text);
       return { kind: 'noop' as const };
     },
   };

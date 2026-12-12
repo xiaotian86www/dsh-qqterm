@@ -14,7 +14,7 @@ import type { ChatScope, Logger } from '../types.ts';
 import { isOwner, errorMessage } from '../shared/utils.ts';
 import { decodeButtonData } from './button-utils.ts';
 import { buildApprovalKeyboard, buildApprovalText } from './approval-renderer.ts';
-import type { ChannelSender } from '../transport/send.ts';
+import { NO_TTL, type ChannelSender } from '../transport/send.ts';
 
 // ── 最小契约（对齐 dsh-user-approval，避免硬依赖） ──
 
@@ -89,7 +89,6 @@ interface PendingApproval {
   nonce: string;
   onAbort?: () => void;
   /** 卡片是否已经发出去：没发出去的才在重连 / 新入站消息时补发 */
-  delivered: boolean;
   /** 交回宿主 answerer（渠道释放时用） */
   handoff?: () => Promise<ApprovalOutcome>;
 }
@@ -253,7 +252,6 @@ export class ApprovalChannel {
         request,
         resolve,
         nonce,
-        delivered: false,
         handoff: delegate,
       };
       if (request.signal) {
@@ -271,32 +269,25 @@ export class ApprovalChannel {
   }
 
   /**
-   * 投递审批卡；失败只记日志，审批仍留在 pending 里等重连重发。
+   * 投递审批卡；失败只记日志，审批仍留在 pending 里等点击或取消。
    *
-   * 卡不进消息队列：审批卡背后是活着的请求，入队补发时请求可能已经作废。
+   * 暂不可用时卡片在队列里等恢复。
    */
   private async deliver(entry: PendingApproval): Promise<void> {
     const sessionId = entry.record.sessionId;
-    entry.delivered = false;
     try {
       // 不给纯文本兜底：没有按钮的审批卡无法作答，发出去只会误导
       const fate = await this.sender.sendCard(
         buildApprovalText(entry.request, commandOf(entry.request)),
         buildApprovalKeyboard(entry.nonce, sessionId),
+        NO_TTL,
         sessionId,
       );
       if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
-      entry.delivered = true;
       this.logger.info(`qqterm: approval sent to QQ, waiting for decision sessionId=${sessionId}`);
     } catch (err) {
       this.logger.warn(`qqterm: approval send failed, keeping it pending sessionId=${sessionId}: ${errorMessage(err)}`);
     }
-  }
-
-  /** 补发没送出去的审批卡（网关就绪 / 收到新入站消息时）；已送达的不重发 */
-  public async replayUndelivered(): Promise<void> {
-    const pending = [...this.pending.values()].filter((entry) => !entry.delivered);
-    for (const entry of pending) await this.deliver(entry);
   }
 
   /**
@@ -308,18 +299,13 @@ export class ApprovalChannel {
   async replayPending(sessionId: string): Promise<'sent' | 'absent'> {
     const entry = this.pending.get(sessionId);
     if (!entry) return 'absent';
-    try {
-      const fate = await this.sender.sendCard(
-        buildApprovalText(entry.request, commandOf(entry.request)),
-        buildApprovalKeyboard(entry.nonce, sessionId),
-        sessionId,
-      );
-      if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
-      entry.delivered = true;
-    } catch (err) {
-      entry.delivered = false;
-      throw err;
-    }
+    const fate = await this.sender.sendCard(
+      buildApprovalText(entry.request, commandOf(entry.request)),
+      buildApprovalKeyboard(entry.nonce, sessionId),
+      NO_TTL,
+      sessionId,
+    );
+    if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
     return 'sent';
   }
 

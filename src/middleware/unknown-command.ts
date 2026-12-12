@@ -202,7 +202,7 @@ async function sendReply(
   }
 
   try {
-    await ctx.bot.sendText(ctx.replyTarget, reply.text);
+    await sendText(reply.text);
     return true;
   } catch (err) {
     ctx.log.error(`[qqterm] unknown-command text reply failed: ${errorMessage(err)}`);

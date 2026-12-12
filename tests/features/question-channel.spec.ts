@@ -25,13 +25,14 @@ interface SentMessage {
 /** 发送端口的最小替身：键盘被拒时按端口约定改发兜底正文 */
 function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean }): ChannelSender {
   return {
-    sendText: vi.fn(async (text: string, session?: string) => {
+    sendText: vi.fn(async (text: string, _ttlMs?: number, session?: string) => {
       sent.push({ text, session });
       return { state: 'delivered' as const };
     }),
     sendCard: vi.fn(async (
       text: string,
       keyboard: Parameters<ChannelSender['sendCard']>[1],
+      _ttlMs?: number,
       session?: string,
       fallback?: string,
     ) => {
@@ -283,36 +284,22 @@ describe('QuestionChannel.askViaQQ', () => {
     await p;
   });
 
-  it('does not reject when the question cannot be delivered yet: keeps it pending for replay', async () => {
-    let down = true;
+  it('网络失败交给队列：提问保持待答，不 reject', async () => {
     const sent: SentMessage[] = [];
     const ch = new QuestionChannel(
       createManager(),
       {
-        sendText: vi.fn(async () => ({ state: 'delivered' as const })),
-        sendCard: vi.fn(async (
-          text: string,
-          keyboard: Parameters<ChannelSender['sendCard']>[1],
-          session?: string,
-        ) => {
-          if (down) throw new Error('network down');
-          sent.push({ text, opts: { keyboard }, session });
-          return { state: 'delivered' as const };
-        }),
+        sendText: vi.fn(async () => ({ state: 'queued' as const })),
+        sendCard: vi.fn(async () => ({ state: 'queued' as const })),
       },
       { askTimeoutMs: 60_000, access: { owner: 'U1' } },
       createLogger(),
     );
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
-    p.catch(() => {});
     await sleep(20);
     expect(sent).toHaveLength(0);
 
-    down = false;
-    await ch.replayUndelivered();
-    expect(sent).toHaveLength(1);
-
-    ch.tryAnswer('c2c', 'U1', '1');
+    expect(ch.tryAnswer('c2c', 'U1', '1')).toBe(true);
     await expect(p).resolves.toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
   });
 
@@ -566,7 +553,7 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     expect(next).toHaveBeenCalledTimes(1); // QQ 路径不再委托
   });
 
-  it('投递失败留在待答队列，补发成功后再作答，不退回宿主', async () => {
+  it('投递进了队列也留在待答队列，可正常作答，不退回宿主', async () => {
     const sent: SentMessage[] = [];
     const record = makeRecord(sessionKey('c2c', 'u9'));
     (record as { sessionId?: string }).sessionId = 'sess-qq';
@@ -575,23 +562,11 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
       getSessionRecord: () => record,
     });
     const logger = createLogger();
-    let down = true;
     const ch = new QuestionChannel(
       manager,
       {
-        sendText: vi.fn(async () => {
-          if (down) throw new Error('network down');
-          return { state: 'delivered' as const };
-        }),
-        sendCard: vi.fn(async (
-          text: string,
-          keyboard: Parameters<ChannelSender['sendCard']>[1],
-          session?: string,
-        ) => {
-          if (down) throw new Error('network down');
-          sent.push({ text, opts: { keyboard }, session });
-          return { state: 'delivered' as const };
-        }),
+        sendText: vi.fn(async () => ({ state: 'queued' as const })),
+        sendCard: vi.fn(async () => ({ state: 'queued' as const })),
       },
       { askTimeoutMs: 60_000, access: { owner: 'U1' } },
       logger,
@@ -603,12 +578,7 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     await sleep(10);
     expect(sent).toHaveLength(0);
     expect(next).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalled();
-
-    down = false;
-    await ch.replayUndelivered();
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.session).toBe('sess-qq');
+    expect(logger.warn).not.toHaveBeenCalled();
 
     expect(ch.tryAnswer('c2c', 'u9', '1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
@@ -654,10 +624,10 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
         sendCard: vi.fn(async (
           text: string,
           keyboard: Parameters<ChannelSender['sendCard']>[1],
-          session?: string,
+          options?: { session?: string },
         ) => {
-          if (down) return { state: 'undelivered' as const, reason: 'unavailable' as const };
-          sent.push({ text, opts: { keyboard }, session });
+          if (down) return { state: 'queued' as const };
+          sent.push({ text, opts: { keyboard }, session: options?.session });
           return { state: 'delivered' as const };
         }),
       },
@@ -682,11 +652,7 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     await sleep(10);
     expect(sent).toHaveLength(1);
     expect(next).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalled();
-
-    down = false;
-    await ch.replayUndelivered();
-    expect(sent).toHaveLength(2);
+    expect(logger.warn).not.toHaveBeenCalled();
 
     expect(ch.tryAnswer('c2c', 'u9', '2')).toBe(true);
     expect(await p).toEqual({ answers: [

@@ -20,7 +20,7 @@ import type { InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import type { ChatScope, Logger } from '../types.ts';
 import { isOwner, shortSessionId, errorMessage } from '../shared/utils.ts';
 import { sourceTitle } from '../transport/session-source.ts';
-import type { ChannelSender } from '../transport/send.ts';
+import { NO_TTL, type ChannelSender } from '../transport/send.ts';
 import { parseAnswer } from './answer-parser.ts';
 import { buildKeyboard, formatQuestion } from './question-renderer.ts';
 import { decodeButtonData } from './button-utils.ts';
@@ -120,7 +120,6 @@ interface PendingEntry {
   /** 已收集的答案 */
   collected: UserQuestionAnswer[];
   /** 当前这题是否已经发出去：没发出去的才在重连 / 新入站消息时补发 */
-  delivered: boolean;
   /** 交回宿主 answerer（渠道释放时用；非 QQ 会话没有这一步） */
   handoff?: () => Promise<UserQuestionResult>;
 }
@@ -384,7 +383,6 @@ export class QuestionChannel {
         reject,
         index: 0,
         collected: [],
-        delivered: false,
         handoff: nextFn,
       };
       if (request.signal) {
@@ -406,19 +404,17 @@ export class QuestionChannel {
   }
 
   /**
-   * 投递当前这题；失败只记日志，问题仍留在 pending 里。
+   * 投递当前这题；失败只记日志，问题仍留在 pending 里等超时或取消。
    *
-   * 卡不进消息队列（入队等于用户点开时可能已经作废），所以投递失败不能算
-   * 「这题没了」：通道恢复或下一条入站消息时由 replayUndelivered 补发。
+   * 暂不可用时卡片留在队列里（带提问超时的有效期），出队前过期就丢弃；
+   * 这里不再自己补发，避免同一题出现两张卡。
    */
   private async deliver(entry: PendingEntry): Promise<void> {
     const sessionId = entry.record.sessionId;
     const question = entry.request.questions[entry.index];
     if (question === undefined) return;
-    entry.delivered = false;
     try {
       await this.sendQuestion(entry.record, question);
-      entry.delivered = true;
       this.logger.info(`qqterm: question sent to QQ, waiting for answer sessionId=${sessionId}`);
     } catch (err) {
       this.logger.warn(`qqterm: question send failed, keeping it pending sessionId=${sessionId}: ${errorMessage(err)}`);
@@ -451,13 +447,16 @@ export class QuestionChannel {
     // 提问卡不给「切换」：答案走 /to 直达会话，与是否当前无关。键盘只放选项按钮，
     // 没有按钮时正文只给一个「回答」入口；有按钮时给「直接回复」入口。
     const keyboard = buildKeyboard(question, sessionId);
+    // 有效期与提问超时同源：超时之后这张卡已经答不了，送到也没有意义
+    const ttlMs = this.config.askTimeoutMs > 0 ? this.config.askTimeoutMs : undefined;
     // 有按钮：一张卡，另给键盘不可达时的纯文本替身；没有按钮：就是一段等回复的
     // 正文，交给 sendText 按容量成形（卡必须单条，正文可以分片）
     const fate = keyboard === undefined
-      ? await this.sender.sendText(formatQuestion(question, false, sessionId), sessionId)
+      ? await this.sender.sendText(formatQuestion(question, false, sessionId), ttlMs ?? NO_TTL, sessionId)
       : await this.sender.sendCard(
         formatQuestion(question, true, sessionId),
         keyboard,
+        ttlMs ?? NO_TTL,
         sessionId,
         formatQuestion(question, false, sessionId),
       );
@@ -475,20 +474,8 @@ export class QuestionChannel {
     if (!entry) return 'absent';
     const question = entry.request.questions[entry.index];
     if (question === undefined) return 'absent';
-    try {
-      await this.sendQuestion(entry.record, question);
-      entry.delivered = true;
-    } catch (err) {
-      entry.delivered = false;
-      throw err;
-    }
+    await this.sendQuestion(entry.record, question);
     return 'sent';
-  }
-
-  /** 补发没送出去的题（网关就绪 / 收到新入站消息时）；已送达的不重发，避免重复卡片 */
-  public async replayUndelivered(): Promise<void> {
-    const pending = [...this.pending.values()].filter((entry) => !entry.delivered);
-    for (const entry of pending) await this.deliver(entry);
   }
 
   private onTimeout(sessionId: string): void {
@@ -498,7 +485,7 @@ export class QuestionChannel {
     this.clearAnswerTargets(sessionId);
     this.removeAbort(entry);
     entry.timer = undefined;
-    void this.sender.sendText('⚠️ 提问已超时，未收到回答。', sessionId).catch(() => {});
+    void this.sender.sendText('⚠️ 提问已超时，未收到回答。', NO_TTL, sessionId).catch(() => {});
     entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
   }
 

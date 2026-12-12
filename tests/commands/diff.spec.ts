@@ -13,6 +13,7 @@ import type { Logger } from '../../src/types.ts';
 import type { GitResult, GitRunner } from '../../src/shell/git.ts';
 import type { SessionManager, WorkspaceSession } from '../../src/session/index.ts';
 import { diffCommand } from '../../src/commands/diff.ts';
+import { installSendText } from '../../src/shared/send-helper.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -50,6 +51,9 @@ function sessionRepoManager(id: string, dir: string): SessionManager {
 }
 
 function ctx(raw: string, sent: string[]): SlashCommandHandlerContext {
+  installSendText(async (content) => {
+    sent.push(String(content));
+  });
   return {
     message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
     command: { raw },

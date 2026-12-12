@@ -12,7 +12,7 @@
 import type { InlineKeyboard, InteractionEvent } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { isOwner, errorMessage } from '../shared/utils.ts';
-import type { ChannelSender } from '../transport/send.ts';
+import { NO_TTL, type ChannelSender } from '../transport/send.ts';
 import { callbackButton, decodeButtonData } from './button-utils.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
@@ -105,7 +105,11 @@ export class SessionConfirmChannel {
     const nonce = `${Date.now().toString(36)}-${(nonceSeq++).toString(36)}`;
     try {
       // 不给纯文本兜底：没有按钮的确认卡点了也不会执行，发出去只会误导
-      const fate = await this.sender.sendCard(confirmText(request.action), buildConfirmKeyboard(nonce));
+      const fate = await this.sender.sendCard(
+        confirmText(request.action),
+        buildConfirmKeyboard(nonce),
+        NO_TTL,
+      );
       if (fate.state === 'undelivered') throw new Error(`undelivered (${fate.reason})`);
     } catch (err) {
       const message = errorMessage(err);
