@@ -343,6 +343,15 @@ describe('sendCard：交互', () => {
     expect(calls[0]?.body).not.toContain('show="切换"');
     expect(calls[0]?.body).not.toContain('/to #abcd1234');
   });
+
+  it('空卡片不发，直接算送达', async () => {
+    const { sender, calls } = makeOutbound();
+
+    const fate = await sender.sendCard(...asCard(''));
+
+    expect(fate).toEqual({ state: 'delivered' });
+    expect(calls).toHaveLength(0);
+  });
 });
 
 describe('sendMedia：与正文同一套失败策略', () => {
@@ -369,13 +378,15 @@ describe('sendMedia：与正文同一套失败策略', () => {
   });
 
   it('内容类失败不重试，结局如实返回', async () => {
-    const { sender } = makeOutbound();
+    const { sender, calls } = makeOutbound();
     const task = vi.fn(async () => { throw apiError(40034006); });
 
     const fate = await sender.sendMedia('sess-1', task);
 
     expect(fate).toEqual({ state: 'undelivered', reason: 'blocked' });
     expect(task).toHaveBeenCalledTimes(1);
+    // 端口不替发起方说失败：媒体失败的措辞归调用方（交付物 / 图片）
+    expect(calls).toHaveLength(0);
   });
 
   it('两次网络失败：整项入队，恢复后补发', async () => {

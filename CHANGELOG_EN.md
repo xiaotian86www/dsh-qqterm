@@ -9,6 +9,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 ### Changed
 
 - `/diff` receipts now prefix each file with a letter for its change type (A added, M modified, D deleted, R renamed), note the original path on renames, and render single files the same way as session change lists.
+- Media (images, files) now share the text failure policy: one retry on network errors, queuing while the channel is unavailable, and an honest result for content failures; retry and outcome live in one place in the delivery layer.
 
 - In `/sessions`, each session's quick actions now sit on their own line, so their position no longer shifts with title length.
 

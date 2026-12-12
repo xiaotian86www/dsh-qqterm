@@ -16,7 +16,7 @@
  *
  * 底下三层：
  *   content.ts   内容：按容量成形（纯函数）
- *   delivery.ts  传输：补发 / 降级 / 结局（Fate）
+ *   delivery.ts  传输：重试 / 补发 / 降级 / 结局（Fate），正文、卡片与媒体共用
  *   channel.ts   通道：发一条、容量、异常分类、内容类失败的措辞
  *
  * 署名是呈现，只对会话输出成立，所以留在端口：非当前会话的 sendText 加来源行与
@@ -24,10 +24,9 @@
  */
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger, ReplyTarget } from '../types.ts';
-import { classifyDeliveryError, createChannel, type QQBotSender } from './channel.ts';
+import { createChannel, type QQBotSender } from './channel.ts';
 import { createDelivery, type Fate } from './delivery.ts';
 import type { DiscardNotice, Outbox } from './outbox.ts';
-import { errorMessage } from '../shared/utils.ts';
 import { decorateSessionMessage } from './session-source.ts';
 
 export type { QQBotSender } from './channel.ts';
@@ -119,32 +118,6 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
     );
   };
 
-  /** 媒体任务的一次尝试：与正文一样只重试网络类失败；其余失败原样交给发送层 */
-  const attemptMedia = async (task: () => Promise<unknown>): Promise<void> => {
-    try {
-      await task();
-    } catch (err) {
-      if (classifyDeliveryError(err) !== 'transient') throw err;
-      logger?.warn(`qqterm: media 发送失败，重试一次: ${errorMessage(err)}`);
-      await task();
-    }
-  };
-
-  /** 媒体投递：结局用与 sendText 相同的说法 */
-  const deliverMedia = async (
-    sessionId: string,
-    task: () => Promise<unknown>,
-    onDiscard?: DiscardNotice,
-  ): Promise<Fate> => {
-    const outcome = await outbox.deliver(sessionId, 'media', () => attemptMedia(task), {
-      ...(onDiscard === undefined ? {} : { onDiscard }),
-    });
-    if (outcome === 'sent') return { state: 'delivered' };
-    if (outcome === 'queued') return { state: 'queued' };
-    if (outcome === 'broken') return { state: 'undelivered', reason: 'unavailable' };
-    return { state: 'undelivered', reason: outcome };
-  };
-
   return {
     sendText: async (text, ttlMs = NO_TTL, session) => delivery.deliver({
       target,
@@ -162,7 +135,13 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
       ...(fallback === undefined ? {} : { fallback: present(fallback, session, false) }),
       ...(ttlMs >= 0 ? { ttlMs } : {}),
     }),
-    sendMedia: (sessionId, task, onDiscard) => deliverMedia(sessionId, task, onDiscard),
+    sendMedia: (sessionId, task, onDiscard) => delivery.deliver({
+      target,
+      kind: 'media',
+      sessionId,
+      task,
+      ...(onDiscard === undefined ? {} : { onDiscard }),
+    }),
     flush: async () => {
       await outbox.flush();
     },
