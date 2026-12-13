@@ -15,11 +15,10 @@ import { visibleCommands } from '../../src/commands/availability.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (content: string): Promise<void> => {
-    state.sent.push(content);
-  },
-}));
+/** 命令回复统一走这里：测试只关心最终发出去的文本 */
+const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
+  state.sent.push(content);
+};
 
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -85,7 +84,7 @@ function makeCtx(raw: string): SlashCommandHandlerContext {
 
 async function run(manager: SessionManager, raw = ''): Promise<string> {
   state.sent.length = 0;
-  const command = unqueueCommand({ manager, config, logger });
+  const command = unqueueCommand({ manager, config, logger, sendText });
   const result = await command.handler(makeCtx(raw));
   return typeof result === 'string' ? result : state.sent.at(-1) ?? '';
 }
@@ -97,7 +96,7 @@ beforeEach(() => {
 
 describe('/unqueue 命令声明', () => {
   it('可见、不限作用域，帮助里能查到', () => {
-    const command = unqueueCommand({ manager: makeManager(), config, logger });
+    const command = unqueueCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toBe('unqueue');
     expect(command.scope).toBe('all');
     expect(command.hidden).toBeUndefined();

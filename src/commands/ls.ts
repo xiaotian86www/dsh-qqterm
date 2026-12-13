@@ -20,7 +20,6 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
-import { sendMarkdownChunked } from '../shared/index.ts';
 import { commandLinkRaw } from '../shared/inline.ts';
 import { sessionAdminAuth } from './sessions.ts';
 import { readdirSync, statSync } from 'node:fs';
@@ -45,7 +44,7 @@ type Listing =
   | { ok: false; reason: 'missing' | 'not-directory' | 'denied' };
 
 /** /ls — 列出目录里的子目录 */
-export function lsCommand({ config, logger }: CommandDeps): SlashCommand {
+export function lsCommand({ config, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'ls',
     // 列目录 = 暴露文件系统结构：与 /run、/get 同一权限面
@@ -59,7 +58,7 @@ export function lsCommand({ config, logger }: CommandDeps): SlashCommand {
       const text = renderListing(arg);
 
       // 统一走 markdown 通道：否则 `###` 与 <qqbot-cmd-input> 会成为字面文本
-      await sendMarkdownChunked(text);
+      await sendText(text);
       return { kind: 'noop' as const };
     },
   };

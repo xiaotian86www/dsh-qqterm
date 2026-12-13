@@ -9,8 +9,8 @@ import type { QQTermConfig } from '../config.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
-import type { OutboundHandlers } from '../transport/outbound.ts';
-import type { Outbound } from '../transport/send.ts';
+import type { OutboundFeature } from '../features/outbound.ts';
+import type { Send, SendText } from '../ports/send.ts';
 import type { GitRunner } from '../shell/git.ts';
 
 export interface CommandDeps {
@@ -24,9 +24,11 @@ export interface CommandDeps {
   /** 插件安装能力：宿主没有 pluginManager 时缺省，单测可注入假实现 */
   installer?: PluginInstaller;
   /** 出站重发入口（\/pull 用）：网关注入真实出站链，单测可缺省 */
-  replay?: Pick<OutboundHandlers, 'replayDelivery'>;
+  replay?: Pick<OutboundFeature, 'replayDelivery'>;
+  /** 无会话归属的回复：命令文本统一从这里发出 */
+  sendText: SendText;
   /** 发送端口（\/get 的文件）：与正文共用同一条队列，单测可缺省 */
-  send?: Outbound['send'];
+  send?: Send;
   /** 只读 git 执行器：/diff 用；缺省走真实 git，单测注入假实现 */
   git?: GitRunner;
 }

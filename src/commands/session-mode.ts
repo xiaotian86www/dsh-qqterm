@@ -9,7 +9,7 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager } from '../session/index.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
+import { getScopePeer } from '../shared/index.ts';
 import type { ChatScope } from '../types.ts';
 import { commandLinkRaw } from '../shared/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
@@ -60,7 +60,7 @@ const MODES: Record<'worktree' | 'team', FlagMode> = {
 };
 
 function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
-  const { manager, config, logger } = deps;
+  const { manager, config, logger, sendText } = deps;
   return {
     name: mode.name,
     // 管理类指令：只允许唯一绑定用户
@@ -107,7 +107,7 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
           commandLinkRaw(`/${mode.name} on`, `/${mode.name} 开${view.current ? ' ✅' : ''}`),
           commandLinkRaw(`/${mode.name} off`, `/${mode.name} 关${view.current ? '' : ' ✅'}`),
         );
-        await sendMarkdownChunked(lines.join('\n'));
+        await sendText(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

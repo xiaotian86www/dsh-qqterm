@@ -1,65 +1,19 @@
-// 发送端口：出站唯一对外的门；发给谁在装配处绑定，调用点看不到。
-// 内容只回答「说什么」，队列键只回答「算到哪条会话」；署名在调用之前由功能层成形（装配时注入 decorate）。
-import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
+// 发送端口实现：出站唯一对外的门；发给谁在装配处绑定，调用点看不到。
+// 正文与文件之外的载荷形状（卡片、ack、面板）各归各的生命周期，不再走这里。
+import { basename } from 'node:path';
 import type { Logger } from '../types.ts';
 import type { ChatPort } from './chat-port.ts';
-import { createDelivery, type SendResult } from './delivery.ts';
+import { createDelivery } from './delivery.ts';
 import type { Outbox } from './outbox.ts';
+import type { Send } from '../ports/send.ts';
 
 export type { QQBotSender } from './chat-port.ts';
-export type { SendResult, DropReason } from './delivery.ts';
-
-export interface SessionView {
-  isCurrent(sessionId: string): boolean;
-  titleOf(sessionId: string): string | undefined;
-  canArchive(): boolean;
-  canReference?(): boolean;
-}
-
-export type SendText = (body: string, ttlMs?: number) => Promise<void>;
-
-/** 队列归属：只有一条不透明的键，投递层不知道它是不是宿主会话。 */
-export interface Origin {
-  readonly key: string;
-}
-
-/** 会话 id 只是队列键的一种来源；没有归属的动作传 undefined。 */
-export function originOf(sessionId: string | undefined): Origin | undefined {
-  return sessionId === undefined ? undefined : { key: sessionId };
-}
-
-export type Content =
-  | { readonly kind: 'text'; readonly markdown: string }
-  | {
-    readonly kind: 'card';
-    readonly markdown: string;
-    readonly keyboard: InlineKeyboard;
-  }
-  | {
-    readonly kind: 'media';
-    /** 用户看到的名字（文件名 / 「图片」），只用于丢弃告知与日志 */
-    readonly name: string;
-    readonly run: () => Promise<unknown>;
-  }
-  | {
-    readonly kind: 'action';
-    readonly name: string;
-    readonly run: () => Promise<unknown>;
-  };
-
-export interface SendOptions {
-  /** 不填表示不过期（卡片等要一直能点） */
-  readonly ttlMs?: number;
-}
-
-export interface Send {
-  send(origin: Origin | undefined, content: Content, options?: SendOptions): Promise<SendResult>;
-}
-
-export type ChannelSender = Pick<Outbound, 'send'>;
+export type { DropReason, Send, SendResult, SendText } from '../ports/send.ts';
 
 export interface Outbound extends Send {
+  /** 通道恢复后补发积压；生命周期由装配处持有，功能层不调。 */
   flush(): Promise<void>;
+  /** 通道永久失效时丢弃积压；生命周期由装配处持有，功能层不调。 */
   drop(): void;
 }
 
@@ -68,11 +22,15 @@ export interface CreateOutboundOptions {
   logger?: Logger;
   outbox: Outbox;
   /** 非当前会话的来源行与尾部动作：由功能层提供，投递层只调用，不判会话状态。 */
-  decorate?: (origin: Origin, content: Content) => Content;
+  decorate?: (sessionId: string, markdown: string, withFooter: boolean) => string;
+  /** 本地文件的真实发送；missing 表示路径已经不可用 */
+  sendFile: (path: string) => Promise<'sent' | 'missing'>;
+  /** 图片的真实发送；mediaType 只作元数据，不参与 SDK 调用 */
+  sendImage: (mediaType: string, bytes: Uint8Array) => Promise<void>;
 }
 
 export function createOutbound(options: CreateOutboundOptions): Outbound {
-  const { chat, logger, outbox, decorate } = options;
+  const { chat, logger, outbox, decorate, sendFile, sendImage } = options;
   const delivery = createDelivery({
     chat,
     outbox,
@@ -80,13 +38,28 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
   });
 
   return {
-    send: async (origin, content, sendOptions) => {
-      const shown = origin !== undefined && decorate !== undefined ? decorate(origin, content) : content;
-      const ttlMs = sendOptions?.ttlMs;
-      return delivery.deliver({
-        content: shown,
-        ...(origin === undefined ? {} : { origin }),
+    text: async (sessionId, markdown, keyboard, ttlMs) => {
+      // 卡片不带署名尾部：尾部动作会混进键盘上方的正文
+      const shown = sessionId !== undefined && decorate !== undefined
+        ? decorate(sessionId, markdown, keyboard === undefined)
+        : markdown;
+      return delivery.text({
+        markdown: shown,
+        ...(keyboard === undefined ? {} : { keyboard }),
         ...(ttlMs === undefined || ttlMs < 0 ? {} : { ttlMs }),
+        ...(sessionId === undefined ? {} : { sessionId }),
+      });
+    },
+    file: async (sessionId, path) => delivery.file({
+      name: basename(path),
+      run: () => sendFile(path),
+      ...(sessionId === undefined ? {} : { sessionId }),
+    }),
+    image: async (sessionId, mediaType, bytes) => {
+      return delivery.file({
+        name: '图片',
+        run: () => sendImage(mediaType, bytes),
+        ...(sessionId === undefined ? {} : { sessionId }),
       });
     },
     flush: async () => {

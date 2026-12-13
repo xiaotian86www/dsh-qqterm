@@ -13,7 +13,6 @@ import type { Logger } from '../../src/types.ts';
 import type { GitResult, GitRunner } from '../../src/shell/git.ts';
 import type { SessionManager, WorkspaceSession } from '../../src/session/index.ts';
 import { diffCommand } from '../../src/commands/diff.ts';
-import { installSendText } from '../../src/shared/send-helper.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -50,10 +49,7 @@ function sessionRepoManager(id: string, dir: string): SessionManager {
   } as unknown as SessionManager;
 }
 
-function ctx(raw: string, sent: string[]): SlashCommandHandlerContext {
-  installSendText(async (content) => {
-    sent.push(String(content));
-  });
+function ctx(raw: string): SlashCommandHandlerContext {
   return {
     message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
     command: { raw },
@@ -91,8 +87,16 @@ let command: ReturnType<typeof diffCommand>;
 
 async function run(git: GitRunner, raw: string, manager = noSessionManager()): Promise<string> {
   const sent: string[] = [];
-  command = diffCommand({ config: config(), logger, git, manager });
-  await command.handler(ctx(raw, sent));
+  command = diffCommand({
+    config: config(),
+    logger,
+    git,
+    manager,
+    sendText: async (content) => {
+      sent.push(String(content));
+    },
+  });
+  await command.handler(ctx(raw));
   return sent.join('');
 }
 

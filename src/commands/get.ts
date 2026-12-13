@@ -12,13 +12,11 @@
  * 「是不是普通文件」由发送前检查。
  */
 import { statSync } from 'node:fs';
-import { basename } from 'node:path';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
 import { sessionAdminAuth } from './sessions.ts';
 import { resolveLsTarget } from './ls.ts';
 import { execRoot } from '../shell/local-exec.ts';
-import { createMediaSender, type MediaSenderLike } from '../media/send-media.ts';
 
 const USAGE = [
   '### 📖 /get 用法',
@@ -28,7 +26,7 @@ const USAGE = [
   '路径相对当前目录（dsh 进程启动时所在的位置），也可用绝对路径或 `~`',
 ].join('\n');
 
-export function getCommand({ config, bot, logger, send }: CommandDeps): SlashCommand {
+export function getCommand({ config, logger, send }: CommandDeps): SlashCommand {
   return {
     name: 'get',
     // 发文件等于让人取走这台电脑上的文件：与 /ls 同一权限面
@@ -41,11 +39,9 @@ export function getCommand({ config, bot, logger, send }: CommandDeps): SlashCom
       const raw = parseRest(cmdCtx.command?.raw ?? '');
       if (raw === '') return '⚠️ 缺少文件路径 · 用法: /help get';
 
-      const sender = bot as unknown as MediaSenderLike | undefined;
-      if (sender === undefined || send === undefined) return '⚠️ 发送通道不可用';
+      if (send === undefined) return '⚠️ 发送通道不可用';
 
-      // 只发给唯一绑定用户：目标在媒体发送器里绑定，这里只说发哪个文件
-      const media = createMediaSender(sender, config.access.owner);
+      // 只发给唯一绑定用户：目标在发送端口里绑定，这里只说发哪个文件
       const target = resolveLsTarget(execRoot(), raw);
 
       let isFile = false;
@@ -56,18 +52,8 @@ export function getCommand({ config, bot, logger, send }: CommandDeps): SlashCom
       }
       if (!isFile) return `⚠️ 不是文件: \`${target}\``;
 
-      const name = basename(target);
-      let missing = false;
-      await send(undefined, {
-        kind: 'media',
-        name,
-        run: async () => {
-          const outcome = await media.send(target);
-          // 声明后到送达前被删或挪走：补发也不会好，如实回「文件不存在」
-          if (outcome.outcome === 'missing') missing = true;
-        },
-      });
-      if (missing) return `⚠️ 文件不存在: \`${target}\``;
+      // 文件在声明后、排队轮到时消失，是投递层内部的事：它记日志并结束，不再回问命令
+      await send.file(undefined, target);
       return { kind: 'noop' as const };
     },
   };

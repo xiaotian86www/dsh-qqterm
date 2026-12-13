@@ -23,7 +23,6 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import type { Logger } from '../types.ts';
 import { ArgError, optionValue, parseArgs, parseRest } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
-import { sendMarkdownChunked } from '../shared/index.ts';
 import { sessionAdminAuth } from './sessions.ts';
 import { errorMessage } from '../shared/utils.ts';
 import {
@@ -95,7 +94,7 @@ const RUN_SPEC: CommandSpec = {
 };
 
 /** /run — 在当前目录执行一条本地命令 */
-export function runCommand({ config, logger }: CommandDeps): SlashCommand {
+export function runCommand({ config, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'run',
     // 执行本地命令 = 目标机上的一切：与 /ls、/get 同一权限面
@@ -109,7 +108,7 @@ export function runCommand({ config, logger }: CommandDeps): SlashCommand {
         ? await execute(config, parsed.request, logger)
         : parsed.text;
 
-      await sendMarkdownChunked(text);
+      await sendText(text);
       return { kind: 'noop' as const };
     },
   };

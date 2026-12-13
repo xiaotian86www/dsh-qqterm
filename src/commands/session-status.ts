@@ -14,7 +14,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionContextUsage, SessionManager, SessionTurnProgress } from '../session/index.ts';
 import type { ChatScope } from '../types.ts';
-import { getScopePeer, num, replyTargetOf, sendMarkdownChunked } from '../shared/index.ts';
+import { getScopePeer, num, replyTargetOf } from '../shared/index.ts';
 import {
   sessionDiffLink,
   sessionLinkRow,
@@ -225,7 +225,7 @@ async function renderStatus(
 }
 
 /** /status — 查看当前或指定会话的完整状态 */
-export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCommand {
+export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'status',
     scope: 'all',
@@ -239,11 +239,11 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
         parsed = parseArgs((cmdCtx.command?.raw ?? '').trim(), { command: 'status' });
       } catch (error) {
         if (!(error instanceof ArgError)) throw error;
-        await sendMarkdownChunked(error.message);
+        await sendText(error.message);
         return { kind: 'noop' as const };
       }
       if (parsed.words.length > 1) {
-        await sendMarkdownChunked('⚠️ 只能看一个会话 · 用法: /help status');
+        await sendText('⚠️ 只能看一个会话 · 用法: /help status');
         return { kind: 'noop' as const };
       }
 
@@ -253,7 +253,7 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
       if (targetArg !== undefined) {
         const target = await resolveNamedSession(manager, scope, peerId, targetArg, logger);
         if (!target.ok) {
-          await sendMarkdownChunked(`⚠️ ${target.text}`);
+          await sendText(`⚠️ ${target.text}`);
           return { kind: 'noop' as const };
         }
         // 状态卡只能读记录：冷会话不接回来，读到的就是部署默认值，不是它的现场
@@ -268,7 +268,7 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
           logger,
         );
         if (!opened.ok) {
-          await sendMarkdownChunked(opened.text);
+          await sendText(opened.text);
           return { kind: 'noop' as const };
         }
         sessionId = target.entry.id;
@@ -284,7 +284,7 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
       }
 
       // 统一走 markdown 通道：否则 `###` 与 `**` 会成为字面文本
-      await sendMarkdownChunked(text);
+      await sendText(text);
       return { kind: 'noop' as const };
     },
   };

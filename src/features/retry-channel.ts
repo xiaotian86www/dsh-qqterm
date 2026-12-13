@@ -12,8 +12,8 @@
 import type { ChatScope, Logger } from '../types.ts';
 import { createQQUserMessage } from '../session/user-message.ts';
 import { errorMessage } from '../shared/utils.ts';
-import { originOf, type ChannelSender } from '../transport/send.ts';
-import type { Ask } from '../transport/ask.ts';
+import type { Send as ChannelSender } from '../ports/send.ts';
+import type { Ask } from '../ports/ask.ts';
 import { buildRetryKeyboard, formatRetryOffer, type TurnFailureInfo } from './retry-renderer.ts';
 
 // ── 依赖接口（结构化，便于单测） ──
@@ -86,9 +86,8 @@ export class RetryChannel {
     });
     void this.ask.ask({
       kind: 'retry',
-      origin: originOf(sessionId),
+      sessionId,
       content: {
-        kind: 'card',
         markdown: formatRetryOffer(failure, retries),
         keyboard: buildRetryKeyboard(),
       },
@@ -120,7 +119,7 @@ export class RetryChannel {
   public cancelPending(sessionId: string): void {
     if (!this.pending.has(sessionId)) return;
     this.pending.delete(sessionId);
-    this.ask.cancel(originOf(sessionId)!);
+    this.ask.cancel(sessionId);
   }
 
   /** 卸载：清掉全部待确认状态 */
@@ -150,7 +149,7 @@ export class RetryChannel {
 
   private send(sessionId: string, body: string): Promise<void> {
     return this.sender
-      .send(originOf(sessionId), { kind: 'text', markdown: body })
+      .text(sessionId, body)
       .then(() => {})
       .catch((err: unknown) => {
         this.logger.error(`qqterm: retry reply send failed: ${errorMessage(err)}`);

@@ -12,8 +12,7 @@ import type { EventOptions } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { buildApprovalKeyboard, buildApprovalText } from './approval-renderer.ts';
-import { originOf } from '../transport/send.ts';
-import type { Ask, AskResponse } from '../transport/ask.ts';
+import type { Ask, AskResponse } from '../ports/ask.ts';
 
 // ── 最小契约（对齐 dsh-user-approval，避免硬依赖） ──
 
@@ -157,7 +156,7 @@ export class ApprovalChannel {
     if (!entry) return;
     this.pending.delete(sessionId);
     this.removeAbort(entry);
-    this.ask.cancel(originOf(sessionId)!);
+    this.ask.cancel(sessionId);
     entry.resolve('cancelled');
   }
 
@@ -171,7 +170,7 @@ export class ApprovalChannel {
     if (entry === undefined) return;
     this.pending.delete(sessionId);
     this.removeAbort(entry);
-    this.ask.cancel(originOf(sessionId)!);
+    this.ask.cancel(sessionId);
     if (entry.handoff === undefined) {
       entry.resolve('cancelled');
       return;
@@ -192,7 +191,7 @@ export class ApprovalChannel {
    */
   public async replayPending(sessionId: string): Promise<'sent' | 'absent'> {
     if (!this.pending.has(sessionId)) return 'absent';
-    return this.ask.replay(originOf(sessionId)!, 'approval');
+    return this.ask.replay(sessionId, 'approval');
   }
 
   /** 走 QQ 通道：先登记待批，再投递卡片；投递失败留在队列里，等重连重发 */
@@ -211,19 +210,17 @@ export class ApprovalChannel {
         const onAbort = (): void => {
           if (this.pending.get(sessionId) !== entry) return;
           this.pending.delete(sessionId);
-          this.ask.cancel(originOf(sessionId)!);
+          this.ask.cancel(sessionId);
           resolve('cancelled');
         };
         entry.onAbort = onAbort;
         request.signal.addEventListener('abort', onAbort, { once: true });
       }
       this.pending.set(sessionId, entry);
-      const origin = originOf(sessionId)!;
       void this.ask.ask({
         kind: 'approval',
-        origin,
+        sessionId,
         content: {
-          kind: 'card',
           markdown: buildApprovalText(request, commandOf(request)),
           keyboard: buildApprovalKeyboard(),
         },

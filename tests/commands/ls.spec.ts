@@ -15,11 +15,10 @@ import { lsCommand, resolveLsTarget } from '../../src/commands/ls.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (content: string): Promise<void> => {
-    state.sent.push(content);
-  },
-}));
+/** 命令回复统一走这里：测试只关心最终发出去的文本 */
+const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
+  state.sent.push(content);
+};
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -44,7 +43,7 @@ function makeCtx(raw: string, senderId = 'user1'): SlashCommandHandlerContext {
 
 async function run(raw = '', senderId = 'user1'): Promise<string> {
   state.sent.length = 0;
-  const command = lsCommand({ config: makeConfig(), logger });
+  const command = lsCommand({ config: makeConfig(), logger, sendText });
   const result = await command.handler(makeCtx(raw, senderId));
   expect(result).toEqual({ kind: 'noop' });
   return state.sent.at(-1) ?? '';
@@ -71,7 +70,7 @@ afterEach(() => {
 
 describe('/ls 命令声明', () => {
   it('只允许私聊，且要求白名单', () => {
-    const command = lsCommand({ config: makeConfig(), logger });
+    const command = lsCommand({ config: makeConfig(), logger, sendText });
     expect(command.name).toBe('ls');
     expect(command.scope).toBe('c2c');
     const allowed = command.authorized as (ctx: { message: { senderId?: string } }) => boolean | string;

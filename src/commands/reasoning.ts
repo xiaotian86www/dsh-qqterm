@@ -8,7 +8,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
+import { getScopePeer } from '../shared/index.ts';
 import { commandLinkRaw } from '../shared/inline.ts';
 import { effortLabel } from '../model/effort-label.ts';
 import type { EffortOption } from '../model/types.ts';
@@ -24,7 +24,7 @@ const REASONING_SPEC = {
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-export function reasoningCommand({ manager, config, logger }: CommandDeps): SlashCommand {
+export function reasoningCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: ['reasoning', 'think'],
     scope: 'all',
@@ -80,7 +80,7 @@ export function reasoningCommand({ manager, config, logger }: CommandDeps): Slas
           );
         }
 
-        await sendMarkdownChunked(lines.join('\n'));
+        await sendText(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

@@ -14,12 +14,10 @@ import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-vi.mock('../../src/shared/send-helper.ts', () => ({
-  RECEIPT_TTL_MS: 2 * 60 * 1000,
-  sendMarkdownChunked: async (content: string): Promise<void> => {
-    state.sent.push(content);
-  },
-}));
+/** 命令回复统一走这里：测试只关心最终发出去的文本 */
+const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
+  state.sent.push(content);
+};
 
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -91,7 +89,7 @@ function makeCtx(raw: string, quote?: InboundQuoteState): SlashCommandHandlerCon
 
 async function run(manager: SessionManager, raw: string, quote?: InboundQuoteState): Promise<string> {
   state.sent.length = 0;
-  const command = toCommand({ manager, config, logger });
+  const command = toCommand({ manager, config, logger, sendText });
   const result = await command.handler(makeCtx(raw, quote));
   return typeof result === 'string' ? result : state.sent.at(-1) ?? '';
 }

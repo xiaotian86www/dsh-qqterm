@@ -14,7 +14,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
+import { getScopePeer } from '../shared/index.ts';
 import { commandLinkRaw } from '../shared/inline.ts';
 import type { PermissionPresetEntry } from '../session/index.ts';
 
@@ -43,7 +43,7 @@ export function presetLabel(id: string, entry?: PermissionPresetEntry): string {
   return label === id ? id : `${label} (${id})`;
 }
 
-export function permissionCommand({ manager, config, logger }: CommandDeps): SlashCommand {
+export function permissionCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'permission',
     // 管理类指令：只允许唯一绑定用户
@@ -93,7 +93,7 @@ export function permissionCommand({ manager, config, logger }: CommandDeps): Sla
           lines.push(commandLinkRaw(`/permission ${entry.id}`, `/permission ${label}${suffix}`));
         }
 
-        await sendMarkdownChunked(lines.join('\n'));
+        await sendText(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

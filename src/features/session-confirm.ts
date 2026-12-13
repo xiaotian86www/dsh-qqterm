@@ -9,8 +9,8 @@
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { ChannelSender } from '../transport/send.ts';
-import type { Ask } from '../transport/ask.ts';
+import type { Send as ChannelSender } from '../ports/send.ts';
+import type { Ask } from '../ports/ask.ts';
 import { callbackButton } from './button-utils.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
@@ -105,7 +105,6 @@ export class SessionConfirmChannel {
     void this.ask.ask({
       kind: 'confirm',
       content: {
-        kind: 'card',
         markdown: confirmText(request.action),
         keyboard: buildConfirmKeyboard(),
       },
@@ -157,7 +156,7 @@ export class SessionConfirmChannel {
 
   private reply(text: string): Promise<void> {
     return this.sender
-      .send(undefined, { kind: 'text', markdown: text })
+      .text(undefined, text)
       .then(() => {})
       .catch((err: unknown) => {
         this.logger.error(`qqterm: session confirm reply failed: ${errorMessage(err)}`);

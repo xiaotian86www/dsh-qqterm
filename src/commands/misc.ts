@@ -18,7 +18,6 @@ import {
   steeredPromptReceipt,
   unqueuedPromptReceipt,
 } from '../transport/session-source.ts';
-import { sendMarkdownChunked } from '../shared/send-helper.ts';
 import { ArgError, parseArgs, parseRest } from './args.ts';
 import { openNamedSession, resolveNamedSession } from './sessions.ts';
 import { unavailableCommandReply } from './availability.ts';
@@ -172,7 +171,7 @@ async function resolveQueuedTarget(
  * 只改落点，不中止当前生成、不写当前指针。消息 id 由排队回执带过来，
  * 手输时省略则取该会话最近一条排队消息。
  */
-export function steerCommand({ manager, logger }: CommandDeps): SlashCommand {
+export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'steer',
     scope: 'all',
@@ -239,7 +238,7 @@ export function steerCommand({ manager, logger }: CommandDeps): SlashCommand {
         );
         // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown
         if (manager.isCurrentSession(record.sessionId)) return text;
-        await sendMarkdownChunked(text);
+        await sendText(text);
         return { kind: 'noop' as const };
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';
@@ -257,7 +256,7 @@ export function steerCommand({ manager, logger }: CommandDeps): SlashCommand {
  * 只删这一条，不中止当前生成、不写当前指针。消息 id 由排队回执带过来；
  * 手输时省略则取消该会话最近一条排队消息。
  */
-export function unqueueCommand({ manager, logger }: CommandDeps): SlashCommand {
+export function unqueueCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'unqueue',
     scope: 'all',
@@ -320,7 +319,7 @@ export function unqueueCommand({ manager, logger }: CommandDeps): SlashCommand {
         );
         // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown
         if (manager.isCurrentSession(record.sessionId)) return text;
-        await sendMarkdownChunked(text);
+        await sendText(text);
         return { kind: 'noop' as const };
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';

@@ -8,7 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { decorateSessionMessage } from '../../src/transport/session-source.ts';
 import { RetryChannel, type RetrySessionRecordLike } from '../../src/features/retry-channel.ts';
 import type { ChatScope, Logger } from '../../src/types.ts';
-import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
+import type { ChannelSender } from '../../src/transport/send.ts';
 import type { Ask } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
@@ -30,19 +30,20 @@ function createSender(
       ? decorateSessionMessage(body, sessionId, opts.title, false, false, withFooter)
       : body
   );
-  const send = vi.fn(async (origin: Origin | undefined, content: Content) => {
-    const session = origin?.key;
-    if (opts?.failAll) return { accepted: false as const, reason: 'transient' as const };
-    if (content.kind === 'card') {
-      if (opts?.queued) return { accepted: true as const, sent: false as const };
-      if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
-      sent.push({ text: decorate(content.markdown, session, false), opts: { keyboard: content.keyboard } });
+  return {
+    text: vi.fn(async (session: string | undefined, markdown: string, keyboard?: unknown) => {
+      if (opts?.failAll) return { accepted: false as const, reason: 'transient' as const };
+      if (keyboard !== undefined) {
+        if (opts?.queued) return { accepted: true as const, sent: false as const };
+        if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
+        sent.push({ text: decorate(markdown, session, false), opts: { keyboard } });
+        return { accepted: true as const, sent: true as const };
+      }
+      sent.push({ text: decorate(markdown, session, true) });
       return { accepted: true as const, sent: true as const };
-    }
-    sent.push({ text: decorate(content.kind === 'media' ? content.name : content.markdown, session, true) });
-    return { accepted: true as const, sent: true as const };
-  });
-  return { send };
+    }),
+    file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
+  };
 }
 
 const failure = { code: 'RATE_LIMIT', message: '429: {"type":"server_error"}' };

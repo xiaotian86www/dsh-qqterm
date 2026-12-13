@@ -17,7 +17,7 @@ import { findRepoRoot, readWorktreeStateFrom, type WorktreeState } from '../shel
 import { fileDiff } from '../transport/file-diff.ts';
 import { renderChangeLine, renderGitSummary } from '../transport/git-summary.ts';
 import { sessionTargetLabel } from '../transport/session-source.ts';
-import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
+import { getScopePeer } from '../shared/index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import type { SessionManager, WorkspaceSession } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
@@ -146,7 +146,7 @@ async function sessionDiff(
   );
 }
 
-export function diffCommand({ manager, config, logger, git }: CommandDeps): SlashCommand {
+export function diffCommand({ manager, config, logger, git, sendText }: CommandDeps): SlashCommand {
   const runner = git ?? runGit;
   return {
     name: 'diff',
@@ -157,7 +157,7 @@ export function diffCommand({ manager, config, logger, git }: CommandDeps): Slas
     usage: USAGE,
     handler: async (cmdCtx) => {
       // 命令回复统一走发送层：标签规整与按上限切分，都不在这里做
-      const reply = (text: string): Promise<void> => sendMarkdownChunked(text);
+      const reply = (text: string): Promise<void> => sendText(text);
 
       // 整行都是路径：带空格的路径不用引号也对，写了引号就去掉
       const raw = parseRest(cmdCtx.command?.raw ?? '');

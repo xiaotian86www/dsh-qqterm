@@ -8,7 +8,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
+import { getScopePeer } from '../shared/index.ts';
 import { commandLinkRaw } from '../shared/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
 
@@ -17,7 +17,7 @@ const PRESET_SPEC = {
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-export function presetCommand({ manager, config, logger }: CommandDeps): SlashCommand {
+export function presetCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'preset',
     // 管理类指令：私聊可用，但仅限绑定用户（复用审批的 owner 语义）
@@ -69,7 +69,7 @@ export function presetCommand({ manager, config, logger }: CommandDeps): SlashCo
           lines.push(commandLinkRaw(command, `/preset ${display}${checked ? ' ✅' : ''}`));
         }
 
-        await sendMarkdownChunked(lines.join('\n'));
+        await sendText(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

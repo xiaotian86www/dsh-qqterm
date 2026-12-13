@@ -7,112 +7,57 @@ import {
   segmentMessageContent,
   splitMarkdownImages,
 } from '../../src/transport/outbound-images.ts';
-import type { Logger } from '../../src/types.ts';
 
-function createLogger(): Logger {
-  return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-}
-
-const ref = { attachmentId: 'a1', mediaType: 'image/png' };
+const ref = { bytes: new Uint8Array([1, 2, 3]), mediaType: 'image/png' };
 
 describe('segmentMessageContent', () => {
-  it('跳过 offloaded 与引用不完整的块', () => {
+  it('跳过没有已解析图片的块', () => {
     const blocks = [
-      { type: 'image', offloaded: true, attachment: { attachmentId: 'a1', mediaType: 'image/png' } },
+      { type: 'image', offloaded: true },
       { type: 'image' },
-      { type: 'image', attachment: { mediaType: 'image/png' } },
-      { type: 'image', attachment: { attachmentId: '', mediaType: 'image/png' } },
+      { type: 'image', attachment: { attachmentId: 'a1' } },
     ];
 
     expect(segmentMessageContent(blocks)).toEqual([]);
   });
 
   it('按内容块顺序保留图片位置，相邻图片归一组', () => {
+    const first = { bytes: new Uint8Array([1]) };
+    const second = { bytes: new Uint8Array([2]) };
     const blocks = [
       { type: 'text', text: '第一段' },
-      { type: 'image', attachment: { attachmentId: 'a1', mediaType: 'image/png' } },
-      { type: 'image', attachment: { attachmentId: 'a2', mediaType: 'image/png' } },
+      { type: 'image', image: first },
+      { type: 'image', image: second },
       { type: 'text', text: '第二段' },
     ];
 
     expect(segmentMessageContent(blocks)).toEqual([
       { kind: 'text', text: '第一段' },
-      {
-        kind: 'image',
-        refs: [
-          { attachmentId: 'a1', mediaType: 'image/png' },
-          { attachmentId: 'a2', mediaType: 'image/png' },
-        ],
-      },
+      { kind: 'image', refs: [first, second] },
       { kind: 'text', text: '第二段' },
     ]);
-  });
-
-  it('重复引用只在第一次出现的位置发一次', () => {
-    const blocks = [
-      { type: 'text', text: 'a' },
-      { type: 'image', attachment: { attachmentId: 'a1', mediaType: 'image/png' } },
-      { type: 'text', text: 'b' },
-      { type: 'image', attachment: { attachmentId: 'a1', mediaType: 'image/png' } },
-    ];
-
-    expect(segmentMessageContent(blocks).map((segment) => segment.kind)).toEqual(['text', 'image', 'text']);
   });
 });
 
 describe('OutboundImages.send', () => {
-  it('优先用宿主文件路径发图', async () => {
+  it('把图片字节发给 owner', async () => {
     const bot = { sendImage: vi.fn().mockResolvedValue({}) };
-    const images = new OutboundImages(
-      bot,
-      { imageHostPath: () => '/tmp/a.png' },
-      createLogger(),
-      'user1',
-    );
+    const images = new OutboundImages(bot, 'user1');
 
-    await images.send(ref);
+    await images.send(ref.mediaType, ref.bytes);
 
     expect(bot.sendImage).toHaveBeenCalledWith(
       { scope: 'c2c', targetId: 'user1' },
-      { localPath: '/tmp/a.png' },
+      { buffer: Buffer.from([1, 2, 3]) },
     );
-  });
-
-  it('无宿主路径时退回附件字节', async () => {
-    const bot = { sendImage: vi.fn().mockResolvedValue({}) };
-    const images = new OutboundImages(
-      bot,
-      {
-        imageHostPath: () => undefined,
-        readImage: vi.fn().mockResolvedValue({ data: new Uint8Array([1, 2, 3]) }),
-      },
-      createLogger(),
-      'user1',
-    );
-
-    await images.send(ref);
-
-    const source = bot.sendImage.mock.calls[0]?.[1] as { buffer?: Buffer };
-    expect(source.buffer?.equals(Buffer.from([1, 2, 3]))).toBe(true);
   });
 
   it('发送失败原样抛出，交给发送端口分类与重试', async () => {
     const bot = { sendImage: vi.fn().mockRejectedValue(new Error('boom')) };
-    const images = new OutboundImages(bot, { imageHostPath: () => '/tmp/a.png' }, createLogger(), 'user1');
+    const images = new OutboundImages(bot, 'user1');
 
-    await expect(images.send(ref)).rejects.toThrow('boom');
+    await expect(images.send(ref.mediaType, ref.bytes)).rejects.toThrow('boom');
     expect(bot.sendImage).toHaveBeenCalledTimes(1);
-  });
-
-  it('没有附件服务或定位不到附件时跳过', async () => {
-    const bot = { sendImage: vi.fn().mockResolvedValue({}) };
-    const noStore = new OutboundImages(bot, undefined, createLogger(), 'user1');
-    const noPath = new OutboundImages(bot, { imageHostPath: () => undefined }, createLogger(), 'user1');
-
-    await noStore.send(ref);
-    await noPath.send(ref);
-
-    expect(bot.sendImage).not.toHaveBeenCalled();
   });
 });
 
@@ -151,25 +96,3 @@ describe('splitMarkdownImages', () => {
     expect(splitMarkdownImages('纯文本', dir)).toEqual([{ kind: 'text', text: '纯文本' }]);
   });
 });
-
-describe('OutboundImages.sendPath', () => {
-  it('按本地路径发送一张', async () => {
-    const bot = { sendImage: vi.fn().mockResolvedValue({}) };
-    const images = new OutboundImages(bot, undefined, createLogger(), 'user1');
-
-    await images.sendPath('/tmp/a.png');
-
-    expect(bot.sendImage).toHaveBeenCalledWith(
-      { scope: 'c2c', targetId: 'user1' },
-      { localPath: '/tmp/a.png' },
-    );
-  });
-
-  it('发送失败原样抛出', async () => {
-    const bot = { sendImage: vi.fn().mockRejectedValue(new Error('boom')) };
-    const images = new OutboundImages(bot, undefined, createLogger(), 'user1');
-
-    await expect(images.sendPath('/tmp/a.png')).rejects.toThrow('boom');
-  });
-});
-

@@ -9,7 +9,7 @@ import {
 import { buildKeyboard, formatQuestion } from '../../src/features/question-renderer.ts';
 import { parseAnswer } from '../../src/features/answer-parser.ts';
 import type { ChatScope, Logger } from '../../src/types.ts';
-import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
+import type { ChannelSender } from '../../src/transport/send.ts';
 import type { Ask } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
@@ -26,15 +26,19 @@ interface SentMessage {
 /** 发送端口的最小替身：键盘被拒就是没送到，端口不改发别的 */
 function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queued?: boolean }): ChannelSender {
   return {
-    send: vi.fn(async (origin: Origin | undefined, content: Content) => {
+    text: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
       if (opts?.queued) return { accepted: true as const, sent: false as const };
-      const session = origin?.key;
-      if (content.kind === 'card') {
+      if (keyboard !== undefined) {
         if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
-        sent.push({ text: content.markdown, opts: { keyboard: content.keyboard }, session });
+        sent.push({ text: markdown, opts: { keyboard }, session: sessionId });
         return { accepted: true as const, sent: true as const };
       }
-      sent.push({ text: content.kind === 'media' ? content.name : content.markdown, session });
+      sent.push({ text: markdown, session: sessionId });
+      return { accepted: true as const, sent: true as const };
+    }),
+    file: vi.fn(async (sessionId: string | undefined, name: string) => {
+      if (opts?.queued) return { accepted: true as const, sent: false as const };
+      sent.push({ text: name, session: sessionId });
       return { accepted: true as const, sent: true as const };
     }),
   };
@@ -546,12 +550,13 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
       manager,
       logger,
       sender: {
-        send: vi.fn(async (origin: Origin | undefined, content: Content) => {
-          if (content.kind !== 'card') return { accepted: true as const, sent: true as const };
+        text: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
+          if (keyboard === undefined) return { accepted: true as const, sent: true as const };
           if (down) return { accepted: true as const, sent: false as const };
-          sent.push({ text: content.markdown, opts: { keyboard: content.keyboard }, session: origin?.key });
+          sent.push({ text: markdown, opts: { keyboard }, session: sessionId });
           return { accepted: true as const, sent: true as const };
         }),
+        file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
       },
     });
     const { handler } = installChannel(ch);

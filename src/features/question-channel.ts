@@ -12,8 +12,8 @@
 import type { ChatScope, Logger } from '../types.ts';
 import { shortSessionId } from '../shared/utils.ts';
 import { sourceTitle } from '../transport/session-source.ts';
-import { originOf, type ChannelSender } from '../transport/send.ts';
-import type { Ask } from '../transport/ask.ts';
+import type { Send as ChannelSender } from '../ports/send.ts';
+import type { Ask } from '../ports/ask.ts';
 import { parseAnswer } from './answer-parser.ts';
 import { buildKeyboard, formatQuestion } from './question-renderer.ts';
 
@@ -158,7 +158,7 @@ export class QuestionChannel {
   public uninstall(): void {
     for (const [, entry] of this.pending) {
       this.removeAbort(entry);
-      this.ask.cancel(originOf(entry.record.sessionId)!);
+      this.ask.cancel(entry.record.sessionId);
       entry.reject(new QuestionChannelError('QQ question channel was unloaded before the user answered', ASK_ABORTED));
     }
     this.pending.clear();
@@ -172,7 +172,7 @@ export class QuestionChannel {
     if (!entry) return;
     this.pending.delete(sessionId);
     this.removeAbort(entry);
-    this.ask.cancel(originOf(sessionId)!);
+    this.ask.cancel(sessionId);
     entry.reject(new QuestionChannelError('ask_user_question was cancelled before the user answered', ASK_ABORTED));
   }
 
@@ -188,7 +188,7 @@ export class QuestionChannel {
     if (entry === undefined) return;
     this.pending.delete(sessionId);
     this.removeAbort(entry);
-    this.ask.cancel(originOf(sessionId)!);
+    this.ask.cancel(sessionId);
     if (entry.handoff === undefined) {
       entry.reject(new QuestionChannelError(
         'QQ question channel was released before the user answered',
@@ -216,7 +216,7 @@ export class QuestionChannel {
   public answer(sessionId: string, text: string): boolean {
     const entry = this.pending.get(sessionId);
     if (!entry || !text) return false;
-    return this.ask.answerText(originOf(sessionId)!, text);
+    return this.ask.answerText(sessionId, text);
   }
 
   /**
@@ -235,7 +235,7 @@ export class QuestionChannel {
       } else if (!text) {
         return false;
       } else {
-        return this.ask.answerText(originOf(explicit)!, text);
+        return this.ask.answerText(explicit, text);
       }
     }
 
@@ -243,7 +243,7 @@ export class QuestionChannel {
     const currentId = record?.sessionId;
     if (currentId) {
       const entry = this.pending.get(currentId);
-      if (entry && text) return this.ask.answerText(originOf(currentId)!, text);
+      if (entry && text) return this.ask.answerText(currentId, text);
     }
 
     // 当前会话没在等答案，但有别的已获取会话在等：提示路由，不转发给 current。
@@ -278,7 +278,7 @@ export class QuestionChannel {
         `⚠️ 有 ${sessionIds.length} 个会话在等回答，没有转发给当前会话`,
         '用各自问题里的按钮或 `/to <会话> --` 回答。',
       ].join('\n');
-    void this.sender.send(undefined, { kind: 'text', markdown: text }).catch(() => {});
+    void this.sender.text(undefined, text).catch(() => {});
   }
 
   /** 清理指向某会话的 answer target（整组结束/取消时） */
@@ -304,7 +304,7 @@ export class QuestionChannel {
     if (prev) {
       this.pending.delete(sessionId);
       this.removeAbort(prev);
-      this.ask.cancel(originOf(sessionId)!);
+      this.ask.cancel(sessionId);
       prev.reject(new QuestionChannelError('superseded by a new question', ASK_ABORTED));
     }
 
@@ -325,7 +325,7 @@ export class QuestionChannel {
         const onAbort = (): void => {
           if (this.pending.get(sessionId) !== entry) return;
           this.pending.delete(sessionId);
-          this.ask.cancel(originOf(sessionId)!);
+          this.ask.cancel(sessionId);
           reject(new QuestionChannelError('ask_user_question was aborted before the user answered', ASK_ABORTED));
         };
         entry.onAbort = onAbort;
@@ -346,18 +346,16 @@ export class QuestionChannel {
     const sessionId = entry.record.sessionId;
     const question = entry.request.questions[entry.index];
     if (question === undefined) return;
-    const origin = originOf(sessionId)!;
     const keyboard = buildKeyboard(question);
     // 有效期与提问超时同源：超时之后这张卡已经答不了，送到也没有意义
     const ttlMs = this.config.askTimeoutMs > 0 ? this.config.askTimeoutMs : undefined;
-    const options = ttlMs === undefined ? {} : { ttlMs };
     const response = await this.ask.ask({
       kind: 'question',
-      origin,
+      sessionId,
       content: keyboard === undefined
-        ? { kind: 'text', markdown: formatQuestion(question, false, sessionId) }
-        : { kind: 'card', markdown: formatQuestion(question, true, sessionId), keyboard },
-      ...options,
+        ? { markdown: formatQuestion(question, false, sessionId) }
+        : { markdown: formatQuestion(question, true, sessionId), keyboard },
+      ...(ttlMs === undefined ? {} : { ttlMs }),
       ...(this.config.askTimeoutMs > 0 ? { timeoutMs: this.config.askTimeoutMs } : {}),
       ...(keyboard === undefined ? {} : { choices: (question.options ?? []).map((option) => option.label) }),
       readText: (text) => {
@@ -394,10 +392,7 @@ export class QuestionChannel {
         this.pending.delete(sessionId);
         this.clearAnswerTargets(sessionId);
         this.removeAbort(entry);
-        void this.sender.send(origin, {
-          kind: 'text',
-          markdown: '⚠️ 提问已超时，未收到回答。',
-        }).catch(() => {});
+        void this.sender.text(sessionId, '⚠️ 提问已超时，未收到回答。').catch(() => {});
         entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
         return;
       }
@@ -445,7 +440,7 @@ export class QuestionChannel {
    */
   async replayPending(sessionId: string): Promise<'sent' | 'absent'> {
     if (!this.pending.has(sessionId)) return 'absent';
-    return this.ask.replay(originOf(sessionId)!, 'question');
+    return this.ask.replay(sessionId, 'question');
   }
 
   private removeAbort(entry: PendingEntry): void {

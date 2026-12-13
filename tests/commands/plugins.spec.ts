@@ -11,7 +11,6 @@ import type { Reloader } from '../../src/reload/index.ts';
 import type { BusySession, SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { pluginsCommand } from '../../src/commands/plugins.ts';
-import { installSendText } from '../../src/shared/send-helper.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
@@ -21,11 +20,6 @@ function bundle(over: Partial<BundleInfoLike> & { name: string }): BundleInfoLik
 }
 
 function makeCtx(raw: string, bot?: unknown): SlashCommandHandlerContext {
-  installSendText(async (content) => {
-    const markdown = (bot as { sendMarkdown?: (target: unknown, body: string) => Promise<unknown> } | undefined)
-      ?.sendMarkdown;
-    if (markdown !== undefined) await markdown({ scope: 'c2c', targetId: 'u1' }, String(content));
-  });
   return {
     message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
     command: { raw },
@@ -107,6 +101,9 @@ function harness(options?: {
       logger,
       installer,
       reloader,
+      sendText: async (content) => {
+        await bot.sendMarkdown({ scope: 'c2c', targetId: 'u1' }, String(content));
+      },
     }),
     announce,
     run,
