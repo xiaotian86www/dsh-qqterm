@@ -1,20 +1,19 @@
 /**
  * 网关组装 — 创建 bot、编排中间件、注册事件、出站、生命周期
  *
- * 将 QQ 消息平台作为 dsh 前端协议驱动：入站消息 → handleInbound → dsh agent，
+ * 将 QQ 消息平台作为 dsh 前端协议驱动：入站消息 → ChatPort → dsh agent，
  * dsh session/event → 功能层出站路由 → QQ 出站。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import { SessionManager, type DshAgentRegistry } from '../session/index.ts';
-import { handleInbound } from '../transport/index.ts';
 import { createOutboundRouter, sessionViewOf, type OutboundHost } from '../features/outbound.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
 import type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
 import { createOutbound, type Outbound } from '../transport/send.ts';
-import type { SendText } from '../ports/send.ts';
+import type { SendText } from '../ports.ts';
 import { createSessionPresenter } from '../transport/session-source.ts';
 import { Outbox } from '../transport/outbox.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
@@ -22,7 +21,9 @@ import { ApprovalChannel, type ApprovalChannelContext } from '../features/approv
 import { RetryChannel } from '../features/retry-channel.ts';
 import { SessionConfirmChannel } from '../features/session-confirm.ts';
 import { createAsk } from '../transport/ask.ts';
-import { createChatPort, type QQBotSender } from '../transport/chat-port.ts';
+import { createPlatformPort, type QQBotSender } from '../transport/platform-port.ts';
+import { createChatPort } from '../features/inbound.ts';
+import { toInboundMessage } from './inbound-adapter.ts';
 import { buildUserAgent, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
 import type { QQTermConfig } from '../config.ts';
@@ -110,7 +111,7 @@ export async function bootstrapGateway(
       manager.releaseAll(`auth: ${reason}`);
     },
   });
-  const chat = createChatPort(bot as unknown as QQBotSender, { owner: config.access.owner });
+  const chat = createPlatformPort(bot as unknown as QQBotSender, { owner: config.access.owner });
 
   // ── 附件发送适配器 ──
   // SDK 文件发送不支持 event_id，装饰器已按 msg_only 处理，这里直接复用实例。
@@ -135,15 +136,18 @@ export async function bootstrapGateway(
   senderHolder.current = sender;
   // 卡片的请求 id、点击配对、超时与终态都在 Ask 里；功能层不再各自解析按钮。
   const ask = createAsk({
-    send: sender,
+    sendCard: (sessionId, markdown, keyboard, ttlMs) => sender.card(sessionId, markdown, keyboard, ttlMs),
     logger,
     isOwner: (clicker) => chat.isOwner(clicker),
   });
   // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：同一个 Send，
   // 不署名，进统一队列（无归属键）。
   const sendText: SendText = async (body, ttlMs = REPLY_WINDOW_MS) => {
-    await sender.text(undefined, body, undefined, ttlMs);
+    await sender.text(undefined, body, ttlMs);
   };
+
+  // 入站端口：功能层拥有（回答 / 普通消息 / 按钮点击），这里只把依赖接上
+  const inbound = createChatPort({ manager, logger, sendText, ask });
 
   // 热重载能力：hmr 是可选服务，profile 未启用时命令只提示、不做任何事
   const reloader = createReloader(ctx, logger, { notify: sendText });
@@ -186,6 +190,7 @@ export async function bootstrapGateway(
     replay: outbound,
     sendText,
     send: sender,
+    inbound,
   });
   options.onCommandsReady?.(commands);
 
@@ -197,7 +202,7 @@ export async function bootstrapGateway(
     }
     // 能收到消息就说明通道通了：先把上次没发出去的补发掉，再处理这一条
     void sender.flush();
-    await handleInbound(mCtx, manager, logger, sendText);
+    await inbound.message(toInboundMessage(mCtx));
   });
 
   // ── 问答通道（ask_user_question → QQ 文本 + 按钮） ──
@@ -226,7 +231,7 @@ export async function bootstrapGateway(
     replyStore.recordEvent('c2c', event.user_openid, event.id);
 
     const raw = event.data?.resolved?.button_data;
-    const matched = raw !== undefined && ask.handleButton(raw, event.user_openid);
+    const matched = raw !== undefined && inbound.click({ data: raw, clicker: event.user_openid });
     // ack 是入站回执，不是出站消息：当场回，不进发送队列
     void bot.acknowledgeInteraction(event.id, matched ? 0 : 3).catch((err: unknown) => {
       logger.warn(`qqterm: interaction ack failed: ${errorMessage(err)}`);

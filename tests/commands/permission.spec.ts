@@ -5,7 +5,7 @@
  * 宿主侧真正写沙箱与审批策略的行为由 permission-presets.spec.ts 覆盖。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { PermissionPresetEntry, PermissionSwitchOutcome, SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
@@ -58,11 +58,8 @@ function makeManager(options: StubOptions = {}) {
   } as unknown as SessionManager;
 }
 
-function makeCtx(raw: string, senderId: string | undefined = 'owner'): SlashCommandHandlerContext {
-  return {
-    message: { senderId, kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string, senderId: string | undefined = 'owner'): CommandContext {
+  return { name: 'permission', raw, text: raw, senderId: senderId ?? '' };
 }
 
 /** 跑一次命令：查看类走 sendText，切换类直接返回文本 */
@@ -82,11 +79,11 @@ describe('/permission 命令声明与鉴权', () => {
     const command = permissionCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toBe('permission');
     expect(command.scope).toBe('all');
-    const authorized = command.authorized as (ctx: { message: { senderId?: string } }) => boolean | string;
+    const authorized = command.authorized as (ctx: CommandContext) => boolean | string;
     // 这是唯一能关沙箱的指令，始终按 owner 判定
-    expect(authorized({ message: { senderId: 'stranger' } })).toBeTypeOf('string');
-    expect(authorized({ message: { senderId: 'owner' } })).toBe(true);
-    expect(authorized({ message: {} })).toBeTypeOf('string');
+    expect(authorized({ senderId: 'stranger' } as CommandContext)).toBeTypeOf('string');
+    expect(authorized({ senderId: 'owner' } as CommandContext)).toBe(true);
+    expect(authorized({ senderId: '' } as CommandContext)).toBeTypeOf('string');
   });
 
   it('owner 为空时拒绝（fail-closed）', () => {
@@ -96,8 +93,8 @@ describe('/permission 命令声明与鉴权', () => {
       access: { owner: '' },
     } as QQTermConfig);
     const command = permissionCommand({ manager: makeManager(), config: empty, logger, sendText });
-    const authorized = command.authorized as (ctx: { message: { senderId?: string } }) => boolean | string;
-    expect(authorized({ message: { senderId: 'anyone' } })).toBeTypeOf('string');
+    const authorized = command.authorized as (ctx: CommandContext) => boolean | string;
+    expect(authorized({ senderId: 'anyone' } as CommandContext)).toBeTypeOf('string');
   });
 });
 

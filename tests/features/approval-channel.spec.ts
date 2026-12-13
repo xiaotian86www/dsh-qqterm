@@ -7,9 +7,9 @@ import {
   type ApprovalSessionRecordLike,
   type ApprovalChannelContext,
 } from '../../src/features/approval-channel.ts';
-import { buildApprovalKeyboard, buildApprovalText } from '../../src/features/approval-renderer.ts';
+import { buildApprovalText } from '../../src/features/approval-renderer.ts';
 import type { ChatScope, Logger } from '../../src/types.ts';
-import type { ChannelSender } from '../../src/transport/send.ts';
+import type { Outbound } from '../../src/transport/send.ts';
 import type { Ask } from '../../src/transport/ask.ts';
 import { createTestAsk, testLogger } from './test-ask.ts';
 
@@ -22,17 +22,16 @@ interface SentMessage {
   opts?: { keyboard?: unknown };
 }
 
-/** 发送端口的最小替身：拆出正文与键盘，结局一律「已送达」 */
-function createSender(sent: SentMessage[]): ChannelSender {
+/** 发送端口的最小替身：卡片落地成正文与键盘，结局一律「已送达」 */
+function createSender(sent: SentMessage[]): Pick<Outbound, 'card'> {
   return {
-    text: vi.fn(async (_sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
+    card: vi.fn(async (_sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
       sent.push({
         text: markdown,
         ...(keyboard === undefined ? {} : { opts: { keyboard } }),
       });
       return { accepted: true as const, sent: true as const };
     }),
-    file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
   };
 }
 
@@ -72,7 +71,8 @@ function makeRequest(opts?: {
 /** 从已发送卡片的 keyboard 提取指定决策的 button_data（含 Ask 注入的 a） */
 function extractButtonData(msg: SentMessage, d: 'allow' | 'deny'): string {
   const kb = msg.opts?.keyboard as { content: { rows: Array<{ buttons: Array<{ action: { data: string } }> }> } };
-  const button = kb.content.rows[0]!.buttons.find((b) => (JSON.parse(b.action.data) as { d: string }).d === d);
+  const index = d === 'allow' ? 0 : 1;
+  const button = kb.content.rows[index]?.buttons[0];
   if (!button) throw new Error(`button ${d} not found`);
   return button.action.data;
 }
@@ -115,7 +115,7 @@ function setup(opts?: {
   manager?: { findBySessionId: (id: string) => ApprovalSessionRecordLike | undefined };
   owner?: string;
   logger?: Logger;
-  sender?: ChannelSender;
+  sender?: Pick<Outbound, 'card'>;
 }): Harness {
   const sent = opts?.sent ?? [];
   const logger = opts?.logger ?? createLogger();
@@ -126,22 +126,6 @@ function setup(opts?: {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-describe('buildApprovalKeyboard', () => {
-  it('builds two mutually-exclusive buttons with type-tagged data', () => {
-    const kb = buildApprovalKeyboard();
-    const buttons = kb.content.rows[0]?.buttons ?? [];
-    expect(buttons).toHaveLength(2);
-
-    const allow = buttons[0]!;
-    expect(allow.action.type).toBe(1);
-    expect(allow.action.click_limit).toBe(1);
-    expect(JSON.parse(allow.action.data)).toEqual({ t: 'approval', d: 'allow' });
-
-    const deny = buttons[1]!;
-    expect(JSON.parse(deny.action.data)).toEqual({ t: 'approval', d: 'deny' });
-  });
-});
 
 describe('buildApprovalText', () => {
   it('renders tool name, gated command and reason', () => {
@@ -283,7 +267,7 @@ describe('ApprovalChannel.cancelPending', () => {
     const p = handler(makeRequest({ id: 'sess-qq' }), () => Promise.resolve('unavailable' as ApprovalOutcome));
     await sleep(20);
 
-    expect(ask.handleButton(JSON.stringify({ t: 'question', i: 0 }), 'peer-qq')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: 'nope', i: 0 }), 'peer-qq')).toBe(false);
     expect(ask.handleButton(buttonDataOf(sent, 'deny'), 'peer-qq')).toBe(true);
     await expect(p).resolves.toBe('rejected');
   });
@@ -306,8 +290,7 @@ describe('ApprovalChannel.cancelPending', () => {
       sent,
       logger,
       sender: {
-        text: vi.fn(async () => ({ accepted: true as const, sent: false as const })),
-        file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
+        card: vi.fn(async () => ({ accepted: true as const, sent: false as const })),
       },
     });
 

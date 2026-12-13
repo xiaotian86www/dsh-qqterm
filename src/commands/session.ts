@@ -238,8 +238,8 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
     },
     handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);
-      const senderId = cmdCtx.message.senderId;
-      const { arg, worktree, team, background, prompt, error } = parseNewArgs((cmdCtx.command?.raw ?? '').trim());
+      const senderId = cmdCtx.senderId;
+      const { arg, worktree, team, background, prompt, error } = parseNewArgs((cmdCtx.raw ?? '').trim());
 
       if (error !== undefined) return error;
 
@@ -299,7 +299,7 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
 
         const body = quote === undefined
           ? prompt!
-          : buildPromptBody({ quote: quote.quote, quoteFiles: quote.files, text: prompt ?? '' });
+          : buildPromptBody({ quote: quote.quote, text: prompt ?? '' });
 
         let started: {
           sessionId: string;
@@ -370,7 +370,7 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
       // 带提示词或引用：立刻开会话，把内容作为第一条消息发出（--worktree 的树也在这条上建）
       if (prompt !== undefined || quote !== undefined) {
         const body = buildPromptBody({
-          ...(quote === undefined ? {} : { quote: quote.quote, quoteFiles: quote.files }),
+          ...(quote === undefined ? {} : { quote: quote.quote }),
           text: prompt ?? '',
         });
         let started: {
@@ -463,8 +463,8 @@ export function resetCommand({ manager }: CommandDeps): SlashCommand {
       '`/clear all` 停止全部会话并新建',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      const arg = (cmdCtx.command?.raw ?? '').trim();
-      const name = cmdCtx.command?.name ?? 'clear';
+      const arg = (cmdCtx.raw ?? '').trim();
+      const name = cmdCtx.name ?? 'clear';
 
       if (arg !== '') {
         if (arg.toLowerCase() !== 'all') {
@@ -494,7 +494,7 @@ export function compactCommand({ manager }: CommandDeps): SlashCommand {
     scope: 'all',
     description: '压缩会话历史',
     handler: async (cmdCtx) => {
-      const msg = cmdCtx.message;
+      const msg = cmdCtx;
       const { scope, peerId } = getScopePeer(cmdCtx);
       // 没有活跃会话时从磁盘拉起：历史在磁盘上仍可压缩
       const record = await manager.getOrCreate(scope, peerId, msg.senderId, {

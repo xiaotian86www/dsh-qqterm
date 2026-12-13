@@ -36,7 +36,7 @@ export function modelCommand({ manager, config, logger, sendText }: CommandDeps)
 
       let parsed: ReturnType<typeof parseArgs>;
       try {
-        parsed = parseArgs(cmdCtx.command?.raw ?? '', MODEL_SPEC);
+        parsed = parseArgs(cmdCtx.raw ?? '', MODEL_SPEC);
       } catch (err) {
         if (err instanceof ArgError) return err.message;
         throw err;

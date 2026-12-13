@@ -6,7 +6,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   QUOTE_BEGIN,
-  QUOTE_CONTENT_LIMIT,
   QUOTE_END,
   CURRENT_MARK,
   REFERENCE_MARK,
@@ -20,28 +19,20 @@ import {
   quoteTextOf,
   renderMediaLine,
 } from '../../src/transport/prompt-body.ts';
-import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
-import type { DownloadedFile } from '../../src/transport/attachment.ts';
+import type { InboundAttachment, InboundQuote } from '../../src/ports.ts';
 
-function quote(over: Partial<InboundQuoteState> = {}): InboundQuoteState {
-  return { source: 'msg_elements', text: '被引用的原文', ...over };
+function quote(over: Partial<InboundQuote> = {}): InboundQuote {
+  return { text: '被引用的原文', truncated: false, attachments: [], ...over };
 }
 
-function downloaded(over: Partial<DownloadedFile> = {}): DownloadedFile {
-  return { filename: 'pic.jpg', contentType: 'image', localPath: '/tmp/pic.jpg', ...over };
+function image(over: Partial<InboundAttachment> = {}): InboundAttachment {
+  return { kind: 'image', filename: 'pic.jpg', localPath: '/tmp/pic.jpg', ...over };
 }
 
 describe('quoteTextOf', () => {
-  it('优先用 text，退回 entry.content', () => {
-    expect(quoteTextOf(quote({ entry: { content: '缓存里的原文' } }))).toBe('被引用的原文');
-    expect(quoteTextOf({ source: 'store', entry: { content: '缓存里的原文' } })).toBe('缓存里的原文');
-  });
-
-  it('SDK 的 [empty message] 当作没有正文', () => {
-    expect(quoteTextOf(quote({ text: '[empty message]' }))).toBe('');
-  });
-
-  it('没有引用时是空串', () => {
+  it('取引用正文；没有引用时是空串', () => {
+    expect(quoteTextOf(quote())).toBe('被引用的原文');
+    expect(quoteTextOf(quote({ text: '  ' }))).toBe('');
     expect(quoteTextOf(undefined)).toBe('');
   });
 });
@@ -49,11 +40,10 @@ describe('quoteTextOf', () => {
 describe('isQuoteResolvable', () => {
   it('有正文或有附件才可解析', () => {
     expect(isQuoteResolvable(quote())).toBe(true);
-    expect(isQuoteResolvable(quote({ text: '', attachments: [{ contentType: 'image/png', url: 'https://x/y.png' }] }))).toBe(true);
+    expect(isQuoteResolvable(quote({ text: '', attachments: [{ kind: 'image', filename: 'y.png', url: 'https://x/y.png' }] }))).toBe(true);
   });
 
-  it('source=none、空正文且无附件都算取不到', () => {
-    expect(isQuoteResolvable(quote({ source: 'none' }))).toBe(false);
+  it('空正文且无附件都算取不到', () => {
     expect(isQuoteResolvable(quote({ text: '' }))).toBe(false);
     expect(isQuoteResolvable(undefined)).toBe(false);
   });
@@ -81,15 +71,13 @@ describe('buildQuotePart', () => {
       .toBe(QUOTE_BEGIN + '\n被引用的原文\n' + QUOTE_END);
   });
 
-  it('store 命中的正文达到上限时补省略号', () => {
-    const full = 'x'.repeat(QUOTE_CONTENT_LIMIT);
-    const part = buildQuotePart({ source: 'store', entry: { content: full } }, { hasCurrentText: false });
-    expect(part).toContain('x'.repeat(QUOTE_CONTENT_LIMIT) + '…');
+  it('平台侧截断过就在正文后补省略号', () => {
+    const part = buildQuotePart(quote({ truncated: true }), { hasCurrentText: false });
+    expect(part).toContain('被引用的原文…');
   });
 
-  it('msg_elements 来源不补省略号', () => {
-    const full = 'x'.repeat(QUOTE_CONTENT_LIMIT);
-    expect(buildQuotePart(quote({ text: full }), { hasCurrentText: false })).not.toContain('…');
+  it('没有截断就不补省略号', () => {
+    expect(buildQuotePart(quote(), { hasCurrentText: false })).not.toContain('…');
   });
 
   it('没有正文就没有引用块', () => {
@@ -107,41 +95,39 @@ describe('quoteAttachmentLines', () => {
   it('语音只写 ASR 结果', () => {
     expect(quoteAttachmentLines(quote({
       text: '',
-      attachments: [{ contentType: 'audio/silk', filename: 'v.silk', asrText: '你好' }],
-    }), [])).toEqual([REFERENCE_MARK, '  - Voice: 你好']);
+      attachments: [{ kind: 'voice', filename: 'v.silk', transcript: '你好' }],
+    }))).toEqual([REFERENCE_MARK, '  - Voice: 你好']);
   });
 
   it('只有语音且没有 ASR 时不输出悬空标题', () => {
     expect(quoteAttachmentLines(quote({
       text: '',
-      attachments: [{ contentType: 'audio/silk', filename: 'v.silk' }],
-    }), [])).toEqual([]);
+      attachments: [{ kind: 'voice', filename: 'v.silk' }],
+    }))).toEqual([]);
   });
 
   it('图片用下载后的本地路径', () => {
-    expect(quoteAttachmentLines(quote({
-      text: '',
-      attachments: [{ contentType: 'image/jpeg', filename: 'pic.jpg', url: 'https://x/y.jpg' }],
-    }), [downloaded()])).toEqual([REFERENCE_MARK, '  - Image: /tmp/pic.jpg']);
+    expect(quoteAttachmentLines(quote({ text: '', attachments: [image()] })))
+      .toEqual([REFERENCE_MARK, '  - Image: /tmp/pic.jpg']);
   });
 
   it('下载失败的文件退回文件名与大小', () => {
     expect(quoteAttachmentLines(quote({
       text: '',
-      attachments: [{ contentType: 'application/pdf', filename: 'doc.pdf', url: 'https://x/y.pdf' }],
-    }), [])).toEqual([REFERENCE_MARK, '  - File: doc.pdf (0B)']);
+      attachments: [{ kind: 'file', filename: 'doc.pdf', url: 'https://x/y.pdf', size: 0 }],
+    }))).toEqual([REFERENCE_MARK, '  - File: doc.pdf (0B)']);
   });
 
   it('没有附件就没有附件段', () => {
-    expect(quoteAttachmentLines(quote(), [])).toEqual([]);
-    expect(buildQuoteAttachmentBlock(quote(), [])).toBe('');
+    expect(quoteAttachmentLines(quote())).toEqual([]);
+    expect(buildQuoteAttachmentBlock(quote())).toBe('');
   });
 
   it('附件段以空行收尾，方便拼在引用块前面', () => {
     const block = buildQuoteAttachmentBlock(quote({
       text: '',
-      attachments: [{ contentType: 'image/jpeg', filename: 'pic.jpg' }],
-    }), [downloaded()]);
+      attachments: [{ kind: 'image', filename: 'pic.jpg', localPath: '/tmp/pic.jpg' }],
+    }));
     expect(block).toBe(REFERENCE_MARK + '\n  - Image: /tmp/pic.jpg\n\n');
   });
 });
@@ -149,8 +135,7 @@ describe('quoteAttachmentLines', () => {
 describe('buildPromptBody', () => {
   it('顺序是附件段 → 引用块 → 命令文本', () => {
     const body = buildPromptBody({
-      quote: quote({ attachments: [{ contentType: 'image/jpeg', filename: 'pic.jpg' }] }),
-      quoteFiles: [downloaded()],
+      quote: quote({ attachments: [{ kind: 'image', filename: 'pic.jpg', localPath: '/tmp/pic.jpg' }] }),
       text: '继续修登录',
     });
     expect(body).toBe(

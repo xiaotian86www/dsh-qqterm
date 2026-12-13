@@ -1,11 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ownerOnlyAuth } from '../../src/commands/auth.ts';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 
-function makeCtx(senderId: string | undefined): SlashCommandHandlerContext {
-  return {
-    message: { senderId, kind: 'c2c' },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(senderId: string | undefined): CommandContext {
+  return { name: '', raw: '', text: '', senderId: senderId as string };
 }
 
 const bound = { access: { owner: 'u1' } };

@@ -160,7 +160,7 @@ export function diffCommand({ manager, config, logger, git, sendText }: CommandD
       const reply = (text: string): Promise<void> => sendText(text);
 
       // 整行都是路径：带空格的路径不用引号也对，写了引号就去掉
-      const raw = parseRest(cmdCtx.command?.raw ?? '');
+      const raw = parseRest(cmdCtx.raw ?? '');
       if (raw === '') {
         const currentId = manager.currentSessionId();
         if (currentId === undefined) return reply('⚠️ 当前没有会话');

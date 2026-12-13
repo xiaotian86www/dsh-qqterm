@@ -6,10 +6,11 @@ import {
   type UserQuestionResult,
   type QuestionSessionRecordLike,
 } from '../../src/features/question-channel.ts';
-import { buildKeyboard, formatQuestion } from '../../src/features/question-renderer.ts';
-import { parseAnswer } from '../../src/features/answer-parser.ts';
+import { formatQuestion, questionOptions } from '../../src/features/question-renderer.ts';
 import type { ChatScope, Logger } from '../../src/types.ts';
-import type { ChannelSender } from '../../src/transport/send.ts';
+import type { Outbound } from '../../src/transport/send.ts';
+
+type ChannelSender = Pick<Outbound, 'text' | 'file' | 'card'>;
 import type { Ask } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
@@ -26,13 +27,13 @@ interface SentMessage {
 /** 发送端口的最小替身：键盘被拒就是没送到，端口不改发别的 */
 function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queued?: boolean }): ChannelSender {
   return {
-    text: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
+    card: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard: unknown) => {
       if (opts?.queued) return { accepted: true as const, sent: false as const };
-      if (keyboard !== undefined) {
-        if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
-        sent.push({ text: markdown, opts: { keyboard }, session: sessionId });
-        return { accepted: true as const, sent: true as const };
-      }
+      if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
+      sent.push({ text: markdown, opts: { keyboard }, session: sessionId });
+      return { accepted: true as const, sent: true as const };
+    }),
+    text: vi.fn(async (sessionId: string | undefined, markdown: string) => {
       sent.push({ text: markdown, session: sessionId });
       return { accepted: true as const, sent: true as const };
     }),
@@ -181,53 +182,13 @@ describe('formatQuestion', () => {
   });
 });
 
-describe('buildKeyboard', () => {
-  it('lays out each option on its own row', () => {
-    const kb = buildKeyboard(q2());
-    expect(kb?.content.rows).toHaveLength(2);
-    expect(kb?.content.rows[0]?.buttons).toHaveLength(1);
-    expect(kb?.content.rows[1]?.buttons).toHaveLength(1);
-    const btn = kb?.content.rows[0]?.buttons[0];
-    expect(btn?.action.type).toBe(1);
-    expect(btn?.action.permission.type).toBe(2);
-    expect(btn?.action.click_limit).toBe(1);
-    expect(btn?.render_data.label).toBe('A');
-    expect(btn?.render_data.visited_label).toBe('✓ 已选');
-    expect(btn?.id).toBe('q-q-opt-0');
-    expect(JSON.parse(btn!.action.data)).toEqual({ t: 'question', i: 0 });
-  });
-
-  it('puts every option on its own row', () => {
-    const opts = [{ label: 'A' }, { label: 'B' }, { label: 'C' }, { label: 'D' }, { label: 'E' }];
-    const kb = buildKeyboard({ id: 'q', question: 't', options: opts });
-    expect(kb?.content.rows).toHaveLength(5);
-    expect(kb?.content.rows.every((row) => row.buttons.length === 1)).toBe(true);
-    expect(JSON.parse(kb!.content.rows[4]!.buttons[0]!.action.data)).toEqual({ t: 'question', i: 4 });
-  });
-
-  it('returns undefined for multi-select or no-options', () => {
-    expect(buildKeyboard({ ...q2(), multiSelect: true })).toBeUndefined();
-    expect(buildKeyboard({ id: 'q', question: 't' })).toBeUndefined();
-  });
-});
-
-describe('parseAnswer', () => {
-  it('maps numbers to option labels', () => {
-    expect(parseAnswer(q2(), '2')).toEqual({ id: 'q', selected: ['B'] });
-  });
-
-  it('supports multi-select numbers', () => {
-    const q: UserQuestion = { id: 'q', question: 't', options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }], multiSelect: true };
-    expect(parseAnswer(q, '1,3')).toEqual({ id: 'q', selected: ['A', 'C'] });
-  });
-
-  it('falls back to custom for free text and out-of-range', () => {
-    expect(parseAnswer(q2(), '9')).toEqual({ id: 'q', selected: [], custom: '9' });
-    expect(parseAnswer(q2(), '自定义')).toEqual({ id: 'q', selected: [], custom: '自定义' });
-  });
-
-  it('no options → custom', () => {
-    expect(parseAnswer({ id: 'q', question: 't' }, '小明')).toEqual({ id: 'q', selected: [], custom: '小明' });
+describe('questionOptions', () => {
+  it('每个选项一个按钮值，已选态成对', () => {
+    expect(questionOptions(q2())).toEqual([
+      { label: 'A', value: 'A', visitedLabel: '✓ 已选' },
+      { label: 'B', value: 'B', visitedLabel: '✓ 已选' },
+    ]);
+    expect(questionOptions({ id: 'q', question: 't' })).toEqual([]);
   });
 });
 
@@ -373,8 +334,8 @@ describe('QuestionChannel buttons（经 Ask）', () => {
     const p = startAsk(ch, 'c2c', 'U2', [q2()]);
     await sleep(20);
     expect(ask.handleButton('not-json', 'U2')).toBe(false);
-    expect(ask.handleButton(JSON.stringify({ t: 'question', i: 9 }), 'U2')).toBe(false);
-    expect(ask.handleButton(JSON.stringify({ t: 'question', i: 0 }), 'nobody')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 9 }), 'U2')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'nobody')).toBe(false);
     expect(ask.handleButton(buttonDataOf(sent), 'forwarded')).toBe(false);
     ch.tryAnswer('c2c', 'U2', '1');
     await p;
@@ -550,13 +511,12 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
       manager,
       logger,
       sender: {
-        text: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
-          if (keyboard === undefined) return { accepted: true as const, sent: true as const };
+        card: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard: unknown) => {
           if (down) return { accepted: true as const, sent: false as const };
           sent.push({ text: markdown, opts: { keyboard }, session: sessionId });
           return { accepted: true as const, sent: true as const };
         }),
-        file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
+        text: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
       },
     });
     const { handler } = installChannel(ch);

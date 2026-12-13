@@ -2,9 +2,10 @@
 // 补发遇到仍 transient 就停在这条上；内容类或过期单条丢弃、不挡后面的。队列在内存里，不落盘。
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
-import { classifyDeliveryError, type ChannelFault } from './chat-port.ts';
+import { classifyDeliveryError, type ChannelFault } from './platform-port.ts';
+import type { DropReason } from '../ports.ts';
 
-export { classifyDeliveryError, type ChannelFault } from './chat-port.ts';
+export { classifyDeliveryError, type ChannelFault } from './platform-port.ts';
 
 export const UNSCOPED_KEY = '';
 
@@ -18,7 +19,7 @@ export type DeliveryOutcome =
   | 'blocked'
   | 'unavailable';
 
-export type DiscardReason = ChannelFault | 'expired' | 'overflow';
+export type DiscardReason = DropReason;
 
 export type DiscardNotice = (reason: DiscardReason) => Promise<void> | void;
 

@@ -5,7 +5,7 @@
  * transport 的测试覆盖，这里只看命令层有没有把该做的事交出去。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
@@ -70,11 +70,8 @@ function makeManager(over: {
   return manager as unknown as SessionManager & typeof manager;
 }
 
-function makeCtx(raw: string): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string): CommandContext {
+  return { name: '', raw, text: '', senderId: 'user1' };
 }
 
 async function run(manager: SessionManager, raw: string, replay?: { replayDelivery: () => Promise<void> }) {

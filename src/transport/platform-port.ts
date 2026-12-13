@@ -1,9 +1,10 @@
-// ChatPort：唯一直接调用 QQ bot 的地方；目标在创建时绑定，调用点只交一帧。
+// PlatformPort：唯一直接调用 QQ bot 的地方；目标在创建时绑定，调用点只交一帧。
 // 平台层只发帧、只翻译异常，不切分、不改写、不重试、不判成败；身份校验也收在这里。
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { ReplyTarget } from '../types.ts';
 import { errorMessage, isOwner } from '../shared/utils.ts';
 import type { Frame } from './content.ts';
+import type { DropReason } from '../ports.ts';
 
 export interface QQBotSender {
   sendMarkdown(target: ReplyTarget, content: string, opts?: { keyboard?: InlineKeyboard }): Promise<unknown>;
@@ -13,7 +14,7 @@ export interface QQBotSender {
 export const TEXT_CHUNK_LIMIT = 16_000;
 
 // 通道语言：transient 还能再试；blocked / oversize 重发没有意义；unavailable 整条通道不可用。
-export type ChannelFault = 'transient' | 'blocked' | 'oversize' | 'unavailable';
+export type ChannelFault = Exclude<DropReason, 'expired' | 'overflow'>;
 
 export class ChannelError extends Error {
   public readonly channelFault: ChannelFault;
@@ -46,20 +47,20 @@ export function imageNotice(reason: string): string | undefined {
 }
 
 /** 帧里没有目标：发给谁由适配器在创建时绑定。 */
-export interface ChatPort {
+export interface PlatformPort {
   readonly capacity: number;
   send(frame: Frame): Promise<void>;
   /** 点击者校验：只有绑定用户能驱动交互 */
   isOwner(clicker: string | undefined): boolean;
 }
 
-export interface ChatPortOptions {
+export interface PlatformPortOptions {
   /** 唯一绑定用户；群消息在接入层拦掉，这里只发 C2C */
   owner: string;
   limit?: number;
 }
 
-export function createChatPort(bot: QQBotSender, options: ChatPortOptions): ChatPort {
+export function createPlatformPort(bot: QQBotSender, options: PlatformPortOptions): PlatformPort {
   const target: ReplyTarget = { scope: 'c2c', targetId: options.owner };
   return {
     capacity: options.limit ?? TEXT_CHUNK_LIMIT,

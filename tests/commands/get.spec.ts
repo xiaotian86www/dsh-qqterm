@@ -8,11 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
 import { getCommand } from '../../src/commands/get.ts';
-import type { CommandDeps } from '../../src/commands/types.ts';
+import type { CommandContext, CommandDeps } from '../../src/commands/types.ts';
 import type { SendResult } from '../../src/transport/send.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -30,12 +30,8 @@ function makeConfig(): QQTermConfig {
   } as QQTermConfig);
 }
 
-function makeCtx(raw: string): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-    replyTarget: { scope: 'c2c', targetId: 'user1' },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string): CommandContext {
+  return { name: 'get', raw, text: raw, senderId: 'user1' };
 }
 
 function makeSend(result: SendResult = { accepted: true, sent: true }): NonNullable<CommandDeps['send']> {

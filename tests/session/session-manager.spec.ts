@@ -10,7 +10,6 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import { compactCommand } from '../../src/commands/session.ts';
 import type { CommandDeps } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
@@ -474,9 +473,11 @@ describe('getOrCreate — E2 并发改写映射', () => {
 
     // /compact 走 slashCommand（在 concurrencyGuard 之前），与普通消息不串行
     const compacting = compactCommand({ manager } as unknown as CommandDeps).handler({
-      message: { senderId: PEER, kind: 'c2c', messageId: 'm1' },
-      command: { raw: '' },
-    } as unknown as SlashCommandHandlerContext);
+      name: 'compact',
+      raw: '',
+      text: '',
+      senderId: PEER,
+    });
     const messaging = manager.getOrCreate('c2c', PEER, PEER, REPLY);
     await vi.waitFor(() => expect(resumes).toHaveLength(1));
     const candidate = registry.resume.mock.calls[0]![0].resumeSessionId;

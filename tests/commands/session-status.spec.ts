@@ -5,7 +5,7 @@
  * 覆盖，计费口径由 /cost 负责。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { SessionManager, SessionTurnProgress } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
@@ -119,11 +119,8 @@ function makeManager(options: StubOptions = {}) {
   return manager;
 }
 
-function makeCtx(raw = ''): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw = ''): CommandContext {
+  return { name: '', raw, text: '', senderId: 'user1' };
 }
 
 /** 跑一次命令，返回实际发送的 markdown 文本 */

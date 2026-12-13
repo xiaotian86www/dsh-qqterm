@@ -10,7 +10,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import * as dns from 'node:dns';
-import type { Logger, QuotedAttachment, RawAttachment } from '../types.ts';
+import type { Logger, RawAttachment } from '../types.ts';
+import type { InboundAttachment } from '../ports.ts';
 import type { MediaConfig } from '../config.ts';
 import { MEDIA_ROOT } from '../media/media-cleaner.ts';
 import { errorMessage } from '../shared/utils.ts';
@@ -230,20 +231,19 @@ export async function downloadMediaAttachments(
  * 命令路径（/new、/to）在中间件之后才解析引用，也需要自己调这个函数。
  */
 export async function downloadQuoteAttachments(
-  quote: { attachments?: QuotedAttachment[] } | undefined,
+  attachments: readonly InboundAttachment[],
   media: MediaConfig,
   logger: Logger,
 ): Promise<DownloadedFile[]> {
-  const attachments = quote?.attachments ?? [];
   if (attachments.length === 0) return [];
 
   const raw = attachments
-    .filter(a => a.url)
+    .filter((a): a is InboundAttachment & { url: string } => a.url !== undefined)
     .map((a): RawAttachment => ({
-      content_type: a.contentType ?? '',
-      filename: a.filename ?? '',
-      size: 0,
-      url: a.url as string,
+      content_type: a.kind,
+      filename: a.filename,
+      size: a.size ?? 0,
+      url: a.url,
     }));
   return downloadMediaAttachments(raw, media, logger);
 }

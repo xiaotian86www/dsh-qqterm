@@ -8,11 +8,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ChannelError,
   classifyDeliveryError,
-  createChatPort,
+  createPlatformPort,
   noticeFor,
   TEXT_CHUNK_LIMIT,
   type QQBotSender,
-} from '../../src/transport/chat-port.ts';
+} from '../../src/transport/platform-port.ts';
 import type { ReplyTarget } from '../../src/types.ts';
 
 const TARGET: ReplyTarget = { scope: 'c2c', targetId: 'u1' };
@@ -28,7 +28,7 @@ function apiError(bizCode: number): Error {
 describe('ChatPort 接口', () => {
   it('不带键盘：只转发，目标在创建时绑定', async () => {
     const sendMarkdown = vi.fn(async () => ({}));
-    const chat = createChatPort(fakeBot(sendMarkdown), { owner: 'u1' });
+    const chat = createPlatformPort(fakeBot(sendMarkdown), { owner: 'u1' });
     const tag = '<qqbot-cmd-input text="/stop" show="停止"/>';
 
     await chat.send({ markdown: tag });
@@ -39,7 +39,7 @@ describe('ChatPort 接口', () => {
 
   it('带键盘：键盘原样交给 bot', async () => {
     const sendMarkdown = vi.fn(async () => ({}));
-    const chat = createChatPort(fakeBot(sendMarkdown), { owner: 'u1' });
+    const chat = createPlatformPort(fakeBot(sendMarkdown), { owner: 'u1' });
     const keyboard = { content: { rows: [] } } as never;
 
     await chat.send({ markdown: '卡片', keyboard });
@@ -48,13 +48,13 @@ describe('ChatPort 接口', () => {
   });
 
   it('容量默认是通道上限，可注入更小的值', () => {
-    expect(createChatPort(fakeBot(async () => ({})), { owner: 'u1' }).capacity).toBe(TEXT_CHUNK_LIMIT);
-    expect(createChatPort(fakeBot(async () => ({})), { owner: 'u1', limit: 20 }).capacity).toBe(20);
+    expect(createPlatformPort(fakeBot(async () => ({})), { owner: 'u1' }).capacity).toBe(TEXT_CHUNK_LIMIT);
+    expect(createPlatformPort(fakeBot(async () => ({})), { owner: 'u1', limit: 20 }).capacity).toBe(20);
   });
 
   it('失败原样抛出：不吞、不重试', async () => {
     let calls = 0;
-    const chat = createChatPort(fakeBot(async () => {
+    const chat = createPlatformPort(fakeBot(async () => {
       calls += 1;
       throw new Error('boom');
     }), { owner: 'u1' });
@@ -64,11 +64,11 @@ describe('ChatPort 接口', () => {
   });
 
   it('只认绑定用户：空 owner 谁都不认', () => {
-    const chat = createChatPort(fakeBot(async () => ({})), { owner: 'u1' });
+    const chat = createPlatformPort(fakeBot(async () => ({})), { owner: 'u1' });
     expect(chat.isOwner('u1')).toBe(true);
     expect(chat.isOwner('u2')).toBe(false);
     expect(chat.isOwner(undefined)).toBe(false);
-    expect(createChatPort(fakeBot(async () => ({})), { owner: '' }).isOwner('u1')).toBe(false);
+    expect(createPlatformPort(fakeBot(async () => ({})), { owner: '' }).isOwner('u1')).toBe(false);
   });
 });
 

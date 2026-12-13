@@ -5,7 +5,7 @@
  * 由 host/adapter.spec.ts 覆盖。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
@@ -75,11 +75,8 @@ function makeManager(over: {
   } as unknown as SessionManager;
 }
 
-function makeCtx(raw: string): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { name: 'steer', raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string): CommandContext {
+  return { name: 'steer', raw, text: '', senderId: 'user1' };
 }
 
 async function run(manager: SessionManager, raw = ''): Promise<string> {

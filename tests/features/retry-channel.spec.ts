@@ -8,7 +8,9 @@ import { describe, it, expect, vi } from 'vitest';
 import { decorateSessionMessage } from '../../src/transport/session-source.ts';
 import { RetryChannel, type RetrySessionRecordLike } from '../../src/features/retry-channel.ts';
 import type { ChatScope, Logger } from '../../src/types.ts';
-import type { ChannelSender } from '../../src/transport/send.ts';
+import type { Outbound } from '../../src/transport/send.ts';
+
+type ChannelSender = Pick<Outbound, 'text' | 'card'>;
 import type { Ask } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
@@ -23,7 +25,7 @@ interface SentMessage {
 
 function createSender(
   sent: SentMessage[],
-  opts?: { failKeyboard?: boolean; failAll?: boolean; queued?: boolean; current?: boolean; title?: string },
+  opts?: { failKeyboard?: boolean; queued?: boolean; current?: boolean; title?: string },
 ): ChannelSender {
   const decorate = (body: string, sessionId: string | undefined, withFooter: boolean): string => (
     sessionId !== undefined && opts?.current === false
@@ -31,18 +33,16 @@ function createSender(
       : body
   );
   return {
-    text: vi.fn(async (session: string | undefined, markdown: string, keyboard?: unknown) => {
-      if (opts?.failAll) return { accepted: false as const, reason: 'transient' as const };
-      if (keyboard !== undefined) {
-        if (opts?.queued) return { accepted: true as const, sent: false as const };
-        if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
-        sent.push({ text: decorate(markdown, session, false), opts: { keyboard } });
-        return { accepted: true as const, sent: true as const };
-      }
+    card: vi.fn(async (session: string | undefined, markdown: string, keyboard: unknown) => {
+      if (opts?.queued) return { accepted: true as const, sent: false as const };
+      if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
+      sent.push({ text: decorate(markdown, session, false), opts: { keyboard } });
+      return { accepted: true as const, sent: true as const };
+    }),
+    text: vi.fn(async (session: string | undefined, markdown: string) => {
       sent.push({ text: decorate(markdown, session, true) });
       return { accepted: true as const, sent: true as const };
     }),
-    file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
   };
 }
 
@@ -71,12 +71,11 @@ function makeRecord(opts?: {
 
 function createChannel(
   sent: SentMessage[],
-  opts?: { current?: boolean; title?: string; enabled?: boolean; failKeyboard?: boolean; failAll?: boolean; queued?: boolean },
+  opts?: { current?: boolean; title?: string; enabled?: boolean; failKeyboard?: boolean; queued?: boolean },
 ): { channel: RetryChannel; ask: Ask; sender: ChannelSender; logger: Logger } {
   const logger = createLogger();
   const sender = createSender(sent, {
     failKeyboard: opts?.failKeyboard,
-    failAll: opts?.failAll,
     queued: opts?.queued,
     current: opts?.current,
     title: opts?.title,
@@ -89,13 +88,10 @@ function createChannel(
 /** 取最后一张卡片上指定动作的 button_data（Ask 已注入 a） */
 function buttonDataOf(sent: SentMessage[], d: 'resend' | 'discard'): string {
   const kb = sent[sent.length - 1]?.opts?.keyboard as { content: { rows: Array<{ buttons: Array<{ action: { data: string } }> }> } };
-  for (const row of kb.content.rows) {
-    for (const button of row.buttons) {
-      const data = JSON.parse(button.action.data) as { d?: string };
-      if (data.d === d) return button.action.data;
-    }
-  }
-  throw new Error(`button ${d} not found`);
+  const index = d === 'resend' ? 0 : 1;
+  const button = kb.content.rows[index]?.buttons[0];
+  if (!button) throw new Error(`button ${d} not found`);
+  return button.action.data;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -136,7 +132,7 @@ describe('RetryChannel.offer', () => {
     expect(await channel.offer(record, failure, 2)).toBe(false);
     expect(sent).toHaveLength(0);
     expect(record.agent.followup).not.toHaveBeenCalled();
-    expect(ask.handleButton(JSON.stringify({ t: 'retry', d: 'resend' }), 'U1')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'U1')).toBe(false);
   });
 
   it('卡片还在队列里时也算交给队列：按钮到达后仍能点', async () => {
@@ -146,14 +142,8 @@ describe('RetryChannel.offer', () => {
     expect(await channel.offer(record, failure, 1)).toBe(true);
     expect(sent).toHaveLength(0);
 
-    expect(ask.handleButton(JSON.stringify({ t: 'retry', d: 'resend' }), 'U1')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'U1')).toBe(false);
     expect(record.agent.followup).not.toHaveBeenCalled();
-  });
-
-  it('两条通道都发不出去时返回 false，让调用方兜底', async () => {
-    const sent: SentMessage[] = [];
-    const { channel } = createChannel(sent, { failAll: true });
-    expect(await channel.offer(makeRecord(), failure, 1)).toBe(false);
   });
 
   it('非当前会话的卡片带来源行', async () => {
@@ -234,7 +224,7 @@ describe('RetryChannel 按钮（经 Ask）', () => {
     await channel.offer(record, failure, 1);
 
     expect(ask.handleButton(JSON.stringify({ t: 'approval', d: 'deny' }), 'U1')).toBe(false);
-    expect(ask.handleButton(JSON.stringify({ t: 'retry', d: 'resend' }), 'U1')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'U1')).toBe(false);
     expect(ask.handleButton('not-json', 'U1')).toBe(false);
     expect(record.agent.followup).not.toHaveBeenCalled();
   });

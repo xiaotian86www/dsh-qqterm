@@ -5,10 +5,9 @@
  * pending 清理的筛选由 session-manager.spec.ts 覆盖。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandDeps, CommandContext } from '../../src/commands/types.ts';
 import type { SessionManager } from '../../src/session/index.ts';
 import type { SessionRecord } from '../../src/session/types.ts';
-import type { CommandDeps } from '../../src/commands/types.ts';
 import { stopCommand } from '../../src/commands/misc.ts';
 
 const PEER = 'user1';
@@ -56,11 +55,8 @@ function makeManager(over: {
   } as unknown as SessionManager;
 }
 
-function makeCtx(raw: string): SlashCommandHandlerContext {
-  return {
-    message: { senderId: PEER, kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string): CommandContext {
+  return { name: '', raw, text: '', senderId: PEER };
 }
 
 async function run(manager: SessionManager, raw: string): Promise<string> {

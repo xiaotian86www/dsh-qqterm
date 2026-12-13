@@ -5,9 +5,9 @@
  * usage，并在标题下标出别名。
  */
 import { describe, expect, it, vi } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
-import type { CommandDeps, SlashCommand } from '../../src/commands/types.ts';
+import type { CommandContext, CommandDeps, SlashCommand } from '../../src/commands/types.ts';
 import { helpCommand } from '../../src/commands/help.ts';
 
 const config = ConfigSchema({
@@ -37,17 +37,8 @@ const COMMANDS: SlashCommand[] = [
 ];
 
 /** 捕获 sendMarkdown 发出的内容 */
-function makeCtx(raw: string): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-    replyTarget: { scope: 'c2c', targetId: 'user1' },
-    bot: {
-      sendMarkdown: vi.fn(async (_target: unknown, content: string) => {
-        sent.push(String(content));
-      }),
-    },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string): CommandContext {
+  return { name: 'help', raw, text: raw, senderId: 'user1' };
 }
 
 async function run(raw: string, commands: readonly SlashCommand[] = COMMANDS): Promise<string> {

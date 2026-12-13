@@ -2,7 +2,7 @@
  * /plugins 命令单测：列表 / 安装 / 更新 / 热重载 / 用法与占用保护
  */
 import { describe, expect, it, vi } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { PluginInstaller } from '../../src/plugins/index.ts';
 import type { PluginOpState, PluginUpdateCheck } from '../../src/plugins/state.ts';
@@ -19,13 +19,8 @@ function bundle(over: Partial<BundleInfoLike> & { name: string }): BundleInfoLik
   return { official: false, installed: true, enabled: true, update: 'registry', removable: true, ...over };
 }
 
-function makeCtx(raw: string, bot?: unknown): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-    replyTarget: { targetId: 'u1' },
-    ...(bot === undefined ? {} : { bot }),
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string): CommandContext {
+  return { name: 'plugins', raw, text: raw, senderId: 'user1' };
 }
 
 interface Harness {
@@ -102,7 +97,7 @@ function harness(options?: {
       installer,
       reloader,
       sendText: async (content) => {
-        await bot.sendMarkdown({ scope: 'c2c', targetId: 'u1' }, String(content));
+        await bot.sendMarkdown({ scope: 'c2c', targetId: 'user1' }, String(content));
       },
     }),
     announce,
@@ -173,7 +168,7 @@ describe('/plugins install', () => {
       action: 'install',
       target: 'dsh-x@1.2.0',
       spec: 'dsh-x@1.2.0',
-      notify: { targetId: 'u1' },
+      notify: { targetId: 'user1' },
     });
     expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe('🔄 正在安装 dsh-x@1.2.0…');
   });
@@ -245,7 +240,7 @@ describe('/plugins update', () => {
       action: 'update',
       target: 'dsh-x',
       version: '1.1.0',
-      notify: { targetId: 'u1' },
+      notify: { targetId: 'user1' },
     });
   });
 
@@ -267,7 +262,7 @@ describe('/plugins enable / disable', () => {
     expect(h.run).toHaveBeenCalledWith({
       action: 'enable',
       target: 'dsh-x',
-      notify: { targetId: 'u1' },
+      notify: { targetId: 'user1' },
     });
     expect(result).toEqual({ kind: 'noop' });
   });
@@ -280,7 +275,7 @@ describe('/plugins enable / disable', () => {
     expect(h.run).toHaveBeenCalledWith({
       action: 'disable',
       target: 'dsh-x',
-      notify: { targetId: 'u1' },
+      notify: { targetId: 'user1' },
     });
   });
 
@@ -374,14 +369,14 @@ describe('/plugins reload', () => {
 
     expect(h.order).toEqual(['reload-announce', 'ack', 'reload-run']);
     expect(h.reloadAnnounce).toHaveBeenCalled();
-    expect(h.reloadRun).toHaveBeenCalledWith({ targetId: 'u1' });
+    expect(h.reloadRun).toHaveBeenCalledWith({ targetId: 'user1' });
     expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe('🔄 正在应用插件变更…');
     expect(result).toEqual({ kind: 'noop' });
   });
 
-  it('没有 replyTarget 时不带投递目标', async () => {
+  it('没有发送者时不带投递目标', async () => {
     const h = harness();
-    const ctx = { ...makeCtx('reload', h.bot), replyTarget: undefined } as unknown as SlashCommandHandlerContext;
+    const ctx = { ...makeCtx('reload'), senderId: '' };
     await h.command.handler(ctx);
     expect(h.reloadRun).toHaveBeenCalledWith(undefined);
   });

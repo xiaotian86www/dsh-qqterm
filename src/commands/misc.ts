@@ -6,7 +6,7 @@
  * - /stop：中止当前生成并停止其后台任务；`/stop <id>` 对指定会话（没获取的也算存在）；
  *   `/stop all` 对全部已获取会话
  */
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from './types.ts';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { ChatScope } from '../types.ts';
 import type { SessionManager, SessionRecord } from '../session/index.ts';
@@ -78,7 +78,7 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
     ].join('\n'),
     handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);
-      const arg = parseRest(cmdCtx.command?.raw ?? '');
+      const arg = parseRest(cmdCtx.raw ?? '');
 
       if (arg === '') {
         const record = manager.getSessionRecord(scope, peerId);
@@ -110,8 +110,8 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
         manager,
         scope,
         peerId,
-        cmdCtx.message.senderId ?? peerId,
-        replyTargetOf(cmdCtx, peerId),
+        cmdCtx.senderId ?? peerId,
+        replyTargetOf(peerId),
         target.entry,
         '停止',
         logger,
@@ -130,7 +130,7 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
  */
 async function resolveQueuedTarget(
   manager: SessionManager,
-  cmdCtx: SlashCommandHandlerContext,
+  cmdCtx: CommandContext,
   scope: ChatScope,
   peerId: string,
   words: readonly string[],
@@ -150,8 +150,8 @@ async function resolveQueuedTarget(
     manager,
     scope,
     peerId,
-    cmdCtx.message.senderId ?? peerId,
-    replyTargetOf(cmdCtx, peerId),
+    cmdCtx.senderId ?? peerId,
+    replyTargetOf(peerId),
     target.entry,
     verb,
     logger,
@@ -193,7 +193,7 @@ export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashC
       const { scope, peerId } = getScopePeer(cmdCtx);
       let parsed;
       try {
-        parsed = parseArgs(cmdCtx.command?.raw ?? '', { command: 'steer' });
+        parsed = parseArgs(cmdCtx.raw ?? '', { command: 'steer' });
       } catch (error) {
         if (error instanceof ArgError) return error.message;
         throw error;
@@ -278,7 +278,7 @@ export function unqueueCommand({ manager, logger, sendText }: CommandDeps): Slas
       const { scope, peerId } = getScopePeer(cmdCtx);
       let parsed;
       try {
-        parsed = parseArgs(cmdCtx.command?.raw ?? '', { command: 'unqueue' });
+        parsed = parseArgs(cmdCtx.raw ?? '', { command: 'unqueue' });
       } catch (error) {
         if (error instanceof ArgError) return error.message;
         throw error;

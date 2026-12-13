@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   RETRYABLE_FAILURE_CODES,
-  buildRetryKeyboard,
+  buildRetryOptions,
   formatReason,
   formatRetryNotice,
   formatRetryOffer,
@@ -96,20 +96,11 @@ describe('formatRetryOffer', () => {
 
 });
 
-describe('buildRetryKeyboard', () => {
-  it('一行两个按钮，label 与 visited_label 成对', () => {
-    const keyboard = buildRetryKeyboard() as {
-      content: { rows: Array<{ buttons: Array<Record<string, unknown>> }> };
-    };
-    const buttons = keyboard.content.rows[0]?.buttons ?? [];
-    expect(buttons).toHaveLength(2);
-    expect(buttons[0]?.render_data).toMatchObject({ label: '🔁 重发', visited_label: '✓ 已重发' });
-    expect(buttons[1]?.render_data).toMatchObject({ label: '❌ 放弃', visited_label: '✓ 已放弃' });
-
-    const resend = JSON.parse(String((buttons[0]?.action as { data: string }).data));
-    const discard = JSON.parse(String((buttons[1]?.action as { data: string }).data));
-    // 请求 id 由 Ask 在投递时注入，键盘本身只带判别字段
-    expect(resend).toEqual({ t: 'retry', d: 'resend' });
-    expect(discard).toEqual({ t: 'retry', d: 'discard' });
+describe('buildRetryOptions', () => {
+  it('重发与放弃成对，放弃带警示样式', () => {
+    expect(buildRetryOptions()).toEqual([
+      { label: '🔁 重发', value: 'resend', visitedLabel: '✓ 已重发' },
+      { label: '❌ 放弃', value: 'discard', visitedLabel: '✓ 已放弃', danger: true },
+    ]);
   });
 });

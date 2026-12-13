@@ -12,10 +12,9 @@
 import type { ChatScope, Logger } from '../types.ts';
 import { shortSessionId } from '../shared/utils.ts';
 import { sourceTitle } from '../transport/session-source.ts';
-import type { Send as ChannelSender } from '../ports/send.ts';
-import type { Ask } from '../ports/ask.ts';
-import { parseAnswer } from './answer-parser.ts';
-import { buildKeyboard, formatQuestion } from './question-renderer.ts';
+import type { Send as ChannelSender } from '../ports.ts';
+import type { Ask } from '../ports.ts';
+import { formatQuestion, questionOptions } from './question-renderer.ts';
 
 // ── 最小契约（对齐 dsh-user-questions，避免硬依赖） ──
 
@@ -346,44 +345,32 @@ export class QuestionChannel {
     const sessionId = entry.record.sessionId;
     const question = entry.request.questions[entry.index];
     if (question === undefined) return;
-    const keyboard = buildKeyboard(question);
+    const options = questionOptions(question);
+    const withButtons = options.length > 0 && question.multiSelect !== true;
     // 有效期与提问超时同源：超时之后这张卡已经答不了，送到也没有意义
     const ttlMs = this.config.askTimeoutMs > 0 ? this.config.askTimeoutMs : undefined;
-    const response = await this.ask.ask({
-      kind: 'question',
+    const response = await this.ask.ask(
       sessionId,
-      content: keyboard === undefined
-        ? { markdown: formatQuestion(question, false, sessionId) }
-        : { markdown: formatQuestion(question, true, sessionId), keyboard },
-      ...(ttlMs === undefined ? {} : { ttlMs }),
-      ...(this.config.askTimeoutMs > 0 ? { timeoutMs: this.config.askTimeoutMs } : {}),
-      ...(keyboard === undefined ? {} : { choices: (question.options ?? []).map((option) => option.label) }),
-      readText: (text) => {
-        const parsed = parseAnswer(question, text);
-        if (parsed.selected.length === 0 && parsed.custom === undefined) return undefined;
-        return {
-          kind: 'question',
-          selected: parsed.selected,
-          ...(parsed.custom === undefined ? {} : { custom: parsed.custom }),
-        };
-      },
-      onDispatch: (result) => {
+      formatQuestion(question, withButtons, sessionId),
+      options,
+      question.multiSelect === true,
+      (result) => {
         if (result.accepted) {
           this.logger.info(`qqterm: question sent to QQ, waiting for answer sessionId=${sessionId}`);
         } else {
           this.logger.warn(`qqterm: question send failed sessionId=${sessionId}: undelivered (${result.reason})`);
         }
       },
-    });
+      ttlMs,
+    );
     // 期间被取消 / 换题：终态已经由那条路径处理
     if (this.pending.get(sessionId) !== entry) return;
 
     switch (response.state) {
       case 'answered': {
-        if (response.answer.kind !== 'question') return;
         this.advance(entry, sessionId, {
           id: question.id,
-          selected: [...response.answer.selected],
+          selected: [...response.answer.values],
           ...(response.answer.custom === undefined ? {} : { custom: response.answer.custom }),
         });
         return;
@@ -440,7 +427,7 @@ export class QuestionChannel {
    */
   async replayPending(sessionId: string): Promise<'sent' | 'absent'> {
     if (!this.pending.has(sessionId)) return 'absent';
-    return this.ask.replay(sessionId, 'question');
+    return this.ask.replay(sessionId);
   }
 
   private removeAbort(entry: PendingEntry): void {

@@ -44,7 +44,7 @@ export function reasoningCommand({ manager, config, logger, sendText }: CommandD
 
       let parsed: ReturnType<typeof parseArgs>;
       try {
-        parsed = parseArgs(cmdCtx.command?.raw ?? '', REASONING_SPEC);
+        parsed = parseArgs(cmdCtx.raw ?? '', REASONING_SPEC);
       } catch (err) {
         if (err instanceof ArgError) return err.message;
         throw err;

@@ -5,7 +5,7 @@
  * /new 与 /clear 不清）由 session-manager.spec.ts 覆盖。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
@@ -48,11 +48,8 @@ function makeManager(options: StubOptions = {}) {
   } as unknown as SessionManager;
 }
 
-function makeCtx(raw: string, senderId: string | undefined = 'owner'): SlashCommandHandlerContext {
-  return {
-    message: { senderId, kind: 'c2c', messageId: 'm1', content: raw },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string, senderId: string | undefined = 'owner'): CommandContext {
+  return { name: '', raw, text: raw, senderId: senderId as string };
 }
 
 async function run(
@@ -76,10 +73,10 @@ describe('/worktree 与 /team 声明与鉴权', () => {
     const manager = makeManager();
     for (const command of [worktreeCommand({ manager, config, logger, sendText }), teamCommand({ manager, config, logger, sendText })]) {
       expect(command.scope).toBe('all');
-      const authorized = command.authorized as (ctx: { message: { senderId?: string } }) => boolean | string;
-      expect(authorized({ message: { senderId: 'stranger' } })).toBeTypeOf('string');
-      expect(authorized({ message: { senderId: 'owner' } })).toBe(true);
-      expect(authorized({ message: {} })).toBeTypeOf('string');
+      const authorized = command.authorized as (ctx: CommandContext) => boolean | string;
+      expect(authorized({ senderId: 'stranger' } as CommandContext)).toBeTypeOf('string');
+      expect(authorized({ senderId: 'owner' } as CommandContext)).toBe(true);
+      expect(authorized({ senderId: undefined } as unknown as CommandContext)).toBeTypeOf('string');
     }
     expect(worktreeCommand({ manager, config, logger, sendText }).name).toBe('worktree');
     expect(teamCommand({ manager, config, logger, sendText }).name).toBe('team');

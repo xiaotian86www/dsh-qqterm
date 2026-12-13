@@ -9,11 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandDeps, CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
-import type { CommandDeps } from '../../src/commands/types.ts';
 import { buildCommandList } from '../../src/commands/index.ts';
 import { displayArg, parseRunArgs, runCommand } from '../../src/commands/run.ts';
 import {
@@ -62,11 +61,8 @@ function resultOf(patch: Partial<LocalExecResult> = {}): LocalExecResult {
   };
 }
 
-function makeCtx(raw: string, senderId = 'user1'): SlashCommandHandlerContext {
-  return {
-    message: { senderId, kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string, senderId = 'user1'): CommandContext {
+  return { name: '', raw, text: '', senderId };
 }
 
 /** 跑一次命令，返回真正发出去的文本与交给执行面的入参 */
@@ -108,9 +104,9 @@ describe('/run 命令声明', () => {
     const command = runCommand({ config: makeConfig(), logger, sendText });
     expect(command.name).toBe('run');
     expect(command.scope).toBe('c2c');
-    const allowed = command.authorized as (ctx: { message: { senderId?: string } }) => boolean | string;
-    expect(allowed({ message: { senderId: 'stranger' } })).toBeTypeOf('string');
-    expect(allowed({ message: { senderId: 'user1' } })).toBe(true);
+    const allowed = command.authorized as (ctx: CommandContext) => boolean | string;
+    expect(allowed({ senderId: 'stranger' } as CommandContext)).toBeTypeOf('string');
+    expect(allowed({ senderId: 'user1' } as CommandContext)).toBe(true);
   });
 });
 

@@ -6,7 +6,7 @@
  * 补发，见 src/plugins/index.ts。
  */
 import type { SlashCommand, CommandDeps } from './types.ts';
-import type { SendText } from '../ports/send.ts';
+import type { SendText } from '../ports.ts';
 import { errorText } from '../shared/index.ts';
 import { renderPluginCheck, renderPluginList } from '../plugins/format.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
@@ -45,14 +45,12 @@ export function pluginsCommand({ config, logger, installer, reloader, manager, s
       return usageFor(reloader?.available === true);
     },
     handler: async (cmdCtx) => {
-      const extras = cmdCtx as unknown as {
-        replyTarget?: { targetId?: string };
-      };
-      const targetId = extras.replyTarget?.targetId;
+      // 装完/更完要回话给发命令的人；通知目标就是 QQ 发送者
+      const notify = cmdCtx.senderId === '' ? undefined : { targetId: cmdCtx.senderId };
       // 切词按约定俗成：空格分隔，带空格的值用引号包起来；认不出的参数直接回绝
       let parsed;
       try {
-        parsed = parseArgs((cmdCtx.command?.raw ?? '').trim(), {
+        parsed = parseArgs((cmdCtx.raw ?? '').trim(), {
           command: 'plugins',
           options: [
             { name: 'allow-builds', kind: 'list', missing: ALLOW_BUILDS_MISSING },
@@ -65,7 +63,6 @@ export function pluginsCommand({ config, logger, installer, reloader, manager, s
       }
       const { words } = parsed;
       const sub = words[0] ?? '';
-      const notify = targetId === undefined || targetId === '' ? undefined : { targetId };
 
       try {
         // 无参 / list / 纯数字都进列表视图

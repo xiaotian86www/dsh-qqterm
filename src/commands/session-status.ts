@@ -236,7 +236,7 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
 
       let parsed: ReturnType<typeof parseArgs>;
       try {
-        parsed = parseArgs((cmdCtx.command?.raw ?? '').trim(), { command: 'status' });
+        parsed = parseArgs((cmdCtx.raw ?? '').trim(), { command: 'status' });
       } catch (error) {
         if (!(error instanceof ArgError)) throw error;
         await sendText(error.message);
@@ -261,8 +261,8 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
           manager,
           scope,
           peerId,
-          cmdCtx.message.senderId ?? peerId,
-          replyTargetOf(cmdCtx, peerId),
+          cmdCtx.senderId ?? peerId,
+          replyTargetOf(peerId),
           target.entry,
           '读取会话状态',
           logger,

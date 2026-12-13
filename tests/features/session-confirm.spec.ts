@@ -7,12 +7,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   SessionConfirmChannel,
-  buildConfirmKeyboard,
+  buildConfirmOptions,
   type SessionConfirmRequest,
 } from '../../src/features/session-confirm.ts';
-import { decodeButtonData } from '../../src/features/button-utils.ts';
 import type { Logger } from '../../src/types.ts';
-import type { ChannelSender } from '../../src/transport/send.ts';
+import type { Outbound } from '../../src/transport/send.ts';
+
+type ChannelSender = Pick<Outbound, 'text' | 'card'>;
 import type { Ask } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
@@ -27,15 +28,15 @@ interface SentMessage {
 
 function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSender {
   return {
-    text: vi.fn(async (_sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
+    card: vi.fn(async (_sessionId: string | undefined, markdown: string, keyboard: unknown) => {
       if (opts?.fail) return { accepted: false as const, reason: 'transient' as const };
-      sent.push({
-        text: markdown,
-        ...(keyboard === undefined ? {} : { opts: { keyboard } }),
-      });
+      sent.push({ text: markdown, opts: { keyboard } });
       return { accepted: true as const, sent: true as const };
     }),
-    file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
+    text: vi.fn(async (_sessionId: string | undefined, markdown: string) => {
+      sent.push({ text: markdown });
+      return { accepted: true as const, sent: true as const };
+    }),
   };
 }
 
@@ -62,30 +63,18 @@ function request(action: SessionConfirmRequest['action'] = 'reset', currentId?: 
 /** 从卡片上取某个按钮的 button_data */
 function buttonDataOf(keyboard: unknown, decision: 'yes' | 'no'): string {
   const rows = (keyboard as { content: { rows: { buttons: { action: { data: string } }[] }[] } }).content.rows;
-  const buttons = rows[0]!.buttons;
-  return decision === 'yes' ? buttons[0]!.action.data : buttons[1]!.action.data;
+  const index = decision === 'yes' ? 0 : 1;
+  return rows[index]!.buttons[0]!.action.data;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-describe('buildConfirmKeyboard', () => {
-  it('两个按钮都带 confirm 判别字段，确认是 primary、取消是 default', () => {
-    const keyboard = buildConfirmKeyboard();
-    const yes = decodeButtonData(buttonDataOf(keyboard, 'yes'));
-    const no = decodeButtonData(buttonDataOf(keyboard, 'no'));
-
-    expect(yes).toEqual({ t: 'confirm', d: 'yes' });
-    expect(no).toEqual({ t: 'confirm', d: 'no' });
-
-    const buttons = keyboard.content.rows[0]!.buttons;
-    expect(buttons[0]!.render_data.label).toBe('✅ 确认');
-    expect(buttons[0]!.render_data.style).toBe(1);
-    expect(buttons[1]!.render_data.label).toBe('❌ 取消');
-    expect(buttons[1]!.render_data.style).toBe(0);
-  });
-
-  it('按钮只写「确认」，重置范围由正文交代', () => {
-    expect(buildConfirmKeyboard().content.rows[0]!.buttons[0]!.render_data.label).toBe('✅ 确认');
+describe('buildConfirmOptions', () => {
+  it('确认与取消成对，取消带警示样式', () => {
+    expect(buildConfirmOptions()).toEqual([
+      { label: '✅ 确认', value: 'yes', visitedLabel: '✓ 已确认' },
+      { label: '❌ 取消', value: 'no', visitedLabel: '✓ 已取消', danger: true },
+    ]);
   });
 });
 
@@ -212,8 +201,8 @@ describe('SessionConfirmChannel 按钮（经 Ask）', () => {
 
   it('不是 confirm 的按钮 / 缺请求 id 一律忽略', async () => {
     const { ask } = createChannel([]);
-    expect(ask.handleButton(JSON.stringify({ t: 'retry', d: 'resend' }), 'U1')).toBe(false);
-    expect(ask.handleButton(JSON.stringify({ t: 'confirm', d: 'yes' }), 'U1')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'U1')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 1 }), 'U1')).toBe(false);
   });
 
   it('cancelPending 之后卡片失效', async () => {

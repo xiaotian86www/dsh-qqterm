@@ -5,7 +5,7 @@ import type { QQTermConfig } from '../config.ts';
 import type { SessionRecord } from '../session/index.ts';
 import type { Logger } from '../types.ts';
 import type { PresentedFileRef } from './events.ts';
-import type { Send } from '../ports/send.ts';
+import type { Send } from '../ports.ts';
 
 export type DeliverablesSender = Pick<Send, 'text' | 'file'>;
 
