@@ -263,7 +263,7 @@ class OutboundRouter {
     try {
       if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
         // 不要把它包进 order 的任务里：任务内部再进同一条链会等自己。
-        await this.reportFailure(record, failure, retries);
+        this.reportFailure(record, failure, retries);
       }
       if (files.length > 0 && deliverer !== undefined) {
         this.fire('files', deliverer.deliver(record, [...files]));
@@ -274,15 +274,14 @@ class OutboundRouter {
     }
   }
 
-  private async reportFailure(
+  private reportFailure(
     record: SessionRecord,
     failure: { code: string; message: string },
     retries: number,
-  ): Promise<void> {
+  ): void {
     const channel = this.manager.retryChannel;
-    if (channel !== undefined && RETRYABLE_FAILURE_CODES.has(failure.code)) {
-      if (await channel.offer(record, failure, retries)) return;
-    }
+    if (channel !== undefined && RETRYABLE_FAILURE_CODES.has(failure.code)
+      && channel.offer(record, failure, retries)) return;
     const canRetry = RETRYABLE_FAILURE_CODES.has(failure.code) && (record.lastPrompt ?? '').trim() !== '';
     this.sender.text(record.sessionId, this.compose(record, formatTurnFailure(failure, canRetry)));
   }

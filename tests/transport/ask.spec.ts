@@ -38,9 +38,10 @@ function setup(opts?: { owner?: string; results?: Array<DropReason | undefined> 
   return { ask, sendCard, sent, logger };
 }
 
-function dataOf(sent: Sent[], index = -1, row = 0): string {
+function dataOf(sent: Sent[], index = -1, button = 0): string {
   const keyboard = sent.at(index)!.keyboard as InlineKeyboard;
-  return (keyboard.content.rows[row]!.buttons[0]!.action as { data: string }).data;
+  const buttons = keyboard.content.rows.flatMap((row) => row.buttons);
+  return (buttons[button]!.action as { data: string }).data;
 }
 
 const sessionA = 'A';
@@ -61,11 +62,30 @@ describe('ask 生成卡片', () => {
     const { ask, sent } = setup();
     void ask.ask(sessionA, '允许执行？', OPTIONS, false);
     const keyboard = sent[0]!.keyboard as InlineKeyboard;
-    const allow = keyboard.content.rows[0]!.buttons[0]!;
-    const deny = keyboard.content.rows[1]!.buttons[0]!;
+    expect(keyboard.content.rows).toHaveLength(1);
+    const [allow, deny] = keyboard.content.rows[0]!.buttons;
 
-    expect(allow.render_data).toMatchObject({ label: '✅ 允许一次', visited_label: '✓ 已允许', style: 1 });
-    expect(deny.render_data).toMatchObject({ label: '❌ 拒绝', visited_label: '✓ 已拒绝', style: 0 });
+    expect(allow!.render_data).toMatchObject({ label: '✅ 允许一次', visited_label: '✓ 已允许', style: 1 });
+    expect(deny!.render_data).toMatchObject({ label: '❌ 拒绝', visited_label: '✓ 已拒绝', style: 0 });
+  });
+
+  it('按钮按内容宽度排布：一行最多两个，放不下就各占一行', async () => {
+    const { ask, sent } = setup();
+    void ask.ask(sessionA, '选一个', [
+      { label: 'A', value: 'a' },
+      { label: 'B', value: 'b' },
+      { label: 'C', value: 'c' },
+    ], false);
+    void ask.ask(sessionB, '选一个', [
+      { label: '一二三四五六七八', value: 'a' },
+      { label: '九十甲乙', value: 'b' },
+    ], false);
+
+    const short = (sent[0]!.keyboard as InlineKeyboard).content.rows;
+    expect(short.map((row) => row.buttons.length)).toEqual([2, 1]);
+
+    const long = (sent[1]!.keyboard as InlineKeyboard).content.rows;
+    expect(long.map((row) => row.buttons.length)).toEqual([1, 1]);
   });
 
   it('没有选项或多选时不发按钮，正文原样发出', async () => {
@@ -81,7 +101,7 @@ describe('ask 生成卡片', () => {
 
   it('ttlMs 透传给发送层', async () => {
     const { ask, sent } = setup();
-    void ask.ask(sessionA, '允许执行？', OPTIONS, false, undefined, 5000);
+    void ask.ask(sessionA, '允许执行？', OPTIONS, false, 5000);
     expect(sent[0]!.ttlMs).toBe(5000);
   });
 });
@@ -159,7 +179,7 @@ describe('answerText', () => {
 describe('超时与替换', () => {
   it('ttlMs 到点返回 timeout，卡片上的按钮随后失效', async () => {
     const { ask, sent } = setup();
-    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false, undefined, 10);
+    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false, 10);
     expect(await answer).toEqual({ state: 'timeout' });
     expect(ask.handleButton(dataOf(sent), 'U1')).toBe(false);
   });
@@ -184,28 +204,23 @@ describe('超时与替换', () => {
 });
 
 describe('投递结果', () => {
-  it('发送被拒时立即 dropped，并先告知 onDispatch', async () => {
+  it('发送被拒时按没问成结束，不记日志', async () => {
     const { ask, logger } = setup({ results: ['blocked'] });
-    const onDispatch = vi.fn();
-    const answer = await ask.ask(sessionA, '允许执行？', OPTIONS, false, onDispatch);
+    const answer = await ask.ask(sessionA, '允许执行？', OPTIONS, false);
 
-    expect(onDispatch).toHaveBeenCalledWith('blocked');
-    expect(answer).toEqual({ state: 'dropped', reason: 'blocked' });
+    expect(answer).toEqual({ state: 'not-asked' });
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  it('发送抛错按 transient 丢弃并记日志', async () => {
+  it('发送抛错按没问成结束并记日志', async () => {
     const logger = testLogger();
     const ask = createAsk({
       sendCard: vi.fn(async () => { throw new Error('socket gone'); }),
       logger,
       isOwner: () => true,
     });
-    const onDispatch = vi.fn();
 
-    expect(await ask.ask(sessionA, '允许执行？', OPTIONS, false, onDispatch))
-      .toEqual({ state: 'dropped', reason: 'transient' });
-    expect(onDispatch).toHaveBeenCalledWith('transient');
+    expect(await ask.ask(sessionA, '允许执行？', OPTIONS, false)).toEqual({ state: 'not-asked' });
     expect(logger.warn).toHaveBeenCalled();
   });
 
@@ -220,7 +235,7 @@ describe('投递结果', () => {
 describe('replay / cancel / dispose', () => {
   it('replay 用原请求 id 与 ttl 重发；没有挂起项返回 absent', async () => {
     const { ask, sent } = setup();
-    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false, undefined, 100);
+    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false, 100);
     const before = dataOf(sent);
 
     expect(await ask.replay(sessionA)).toBe('sent');

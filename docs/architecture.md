@@ -103,7 +103,7 @@ export interface AskAnswer {
 
 export type AskResponse =
   | { state: 'answered'; answer: AskAnswer }
-  | { state: 'dropped'; reason: DropReason }
+  | { state: 'not-asked' }             // 卡片没送到，用户根本没被问到
   | { state: 'timeout' }
   | { state: 'cancelled' };
 
@@ -113,7 +113,6 @@ export interface Ask {
     markdown: string,
     options: readonly AskOption[] | undefined,
     multiSelect: boolean,
-    onDispatch?: (dropped?: DropReason) => void, // 卡片没被接手时给判死原因
     ttlMs?: number,
   ): Promise<AskResponse>;
   handleButton(raw: string, clicker: string | undefined): boolean;
@@ -127,6 +126,8 @@ export interface Ask {
 只有一种提问，场景差异由 `options` 与 `multiSelect` 表达：审批、确认、重发都只是不同的选项，功能层不传场景名。`options` 有且单选时发按钮卡；有多项且 `multiSelect` 时不发按钮，正文按编号列出选项，等用户打字；`options` 为空时是纯文本提问。
 
 带 `options` 时文本只认编号（单选一个，多选可写数字列表）或与某个 `label` 完全一致（忽略大小写）；认不出就继续等，不把无关文本当成回答。没有 `options` 时任意非空文本都作为 `custom`。这条规则只在 `Ask` 里，功能层看不到原文。
+
+`not-asked` 表示卡片没离开投递层（被拦截、超长或发送抛错），用户根本没被问到；具体原因不在接口里，由投递层照自己的规则告知。功能层只决定「没问成」之后怎么办：审批按未决策结束，提问按失败结束，失败通知改发普通文案。
 
 `ttlMs` 不填表示卡片不过期；填了就是卡片有效期，也是回答截止时间，到点按 `timeout` 结束。请求 id 由投递层生成并写进按钮数据，同一会话只挂一张卡，新请求让旧的按 `cancelled` 结束。控制面只按会话定位，`replay` / `cancel` 不关心提问属于哪个场景；`dispose` 结束全部待答。
 

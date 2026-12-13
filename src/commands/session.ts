@@ -47,12 +47,12 @@ async function confirmOrRun(
   const risky = currentId !== undefined || (action === 'reset-all' && manager.size > 0);
   if (!channel || !risky) return run();
 
-  const offered = await channel.offer({
+  channel.offer({
     action,
     ...(currentId === undefined ? {} : { currentId }),
     run,
   });
-  return offered ? { kind: 'noop' as const } : '⚠️ 确认卡片没能发出';
+  return { kind: 'noop' as const };
 }
 
 /** `--dir` 后面没跟工作区 */

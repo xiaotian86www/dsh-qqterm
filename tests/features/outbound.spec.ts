@@ -415,7 +415,7 @@ describe('OutboundRouter: deliverables/presented', () => {
   });
 
   it('可重试失败交给重发通道，不再直出原始 code + JSON', async () => {
-    const offer = vi.fn().mockResolvedValue(true);
+    const offer = vi.fn().mockReturnValue(true);
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound, bot } = setup({ record, retryChannel: { offer } });
 
@@ -431,7 +431,7 @@ describe('OutboundRouter: deliverables/presented', () => {
   });
 
   it('llm/retry 的次数带进失败告知', async () => {
-    const offer = vi.fn().mockResolvedValue(true);
+    const offer = vi.fn().mockReturnValue(true);
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound } = setup({ record, retryChannel: { offer } });
     const session = { header: { id: 'sess-qq' } };
@@ -474,7 +474,7 @@ describe('OutboundRouter: deliverables/presented', () => {
   });
 
   it('配置类失败只给原因，不再指向 /retry', async () => {
-    const offer = vi.fn().mockResolvedValue(true);
+    const offer = vi.fn().mockReturnValue(true);
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound, bot } = setup({ record, retryChannel: { offer } });
 

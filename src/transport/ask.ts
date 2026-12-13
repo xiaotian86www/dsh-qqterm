@@ -31,13 +31,31 @@ interface PendingAsk {
   readonly options: readonly AskOption[];
   readonly multiSelect: boolean;
   readonly ttlMs?: number;
-  readonly onDispatch?: (dropped?: DropReason) => void;
   resolve(response: AskResponse): void;
   timer?: ReturnType<typeof setTimeout>;
 }
 
-/** QQ 按钮 label 有长度限制，超长截断（正文保留完整文本；按钮越窄能显示的字越少） */
+/** QQ 按钮 label 有长度限制，超长截断（正文保留完整文本） */
 const BUTTON_LABEL_MAX = 10;
+/** 一行按钮的文字宽度（半角为单位）：约 10 个汉字；两个按钮并排时按合计宽度判断 */
+const BUTTON_ROW_WIDTH = 20;
+/** 一行最多两个：再多每个按钮分到的宽度会小到读不清 */
+const MAX_BUTTONS_PER_ROW = 2;
+
+/** 全角（汉字 / 假名 / 全角符号）与 emoji 占两个半角 */
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]|[\u{1f000}-\u{1faff}\u{2600}-\u{27bf}]/u;
+
+function displayWidth(text: string): number {
+  let width = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    // 组合符号与变体选择符不占位
+    if (code === 0x200d || code === 0xfe0e || code === 0xfe0f) continue;
+    if (code >= 0x300 && code <= 0x36f) continue;
+    width += WIDE.test(char) ? 2 : 1;
+  }
+  return width;
+}
 
 function buttonLabel(text: string): string {
   const s = text.trim();
@@ -54,24 +72,45 @@ function parseButton(raw: string): { a?: unknown; i?: unknown } | undefined {
   }
 }
 
-/** 把请求 id 与选项下标写进按钮 data：点击时只靠它配对 */
+type KeyboardRows = InlineKeyboard['content']['rows'];
+type KeyboardButton = KeyboardRows[number]['buttons'][number];
+
+/** 请求 id 与选项下标只写进按钮 data：点击时只靠它配对 */
+function buttonOf(option: AskOption, index: number, id: string): KeyboardButton {
+  return {
+    id: `ask-${index}`,
+    render_data: {
+      label: buttonLabel(option.label),
+      visited_label: option.visitedLabel ?? '✓ 已选',
+      style: option.danger === true ? 0 : 1,
+    },
+    action: {
+      type: 1,
+      permission: { type: 2 },
+      click_limit: 1,
+      data: JSON.stringify({ a: id, i: index }),
+    },
+  };
+}
+
+/** 按钮按行等分宽度：两个 label 合计放得进一行才并排，否则各占一行。 */
 function buildKeyboard(options: readonly AskOption[], id: string): InlineKeyboard {
-  const rows: InlineKeyboard['content']['rows'] = options.map((option, index) => ({
-    buttons: [{
-      id: `ask-${index}`,
-      render_data: {
-        label: buttonLabel(option.label),
-        visited_label: option.visitedLabel ?? '✓ 已选',
-        style: option.danger === true ? 0 : 1,
-      },
-      action: {
-        type: 1,
-        permission: { type: 2 },
-        click_limit: 1,
-        data: JSON.stringify({ a: id, i: index }),
-      },
-    }],
-  }));
+  const rows: KeyboardRows = [];
+  let buttons: KeyboardButton[] = [];
+  let width = 0;
+  for (const [index, option] of options.entries()) {
+    const button = buttonOf(option, index, id);
+    const labelWidth = displayWidth(button.render_data.label);
+    if (buttons.length > 0
+      && (buttons.length >= MAX_BUTTONS_PER_ROW || width + labelWidth > BUTTON_ROW_WIDTH)) {
+      rows.push({ buttons });
+      buttons = [];
+      width = 0;
+    }
+    buttons.push(button);
+    width += labelWidth;
+  }
+  if (buttons.length > 0) rows.push({ buttons });
   return { content: { rows } };
 }
 
@@ -128,16 +167,14 @@ export function createAsk(options: CreateAskOptions): Ask {
       dropped = await sendCard(pending.sessionId, pending.markdown, pending.keyboard, pending.ttlMs);
     } catch (err) {
       logger.warn(`qqterm: ask send failed sessionId=${pending.sessionId ?? '-'}: ${errorMessage(err)}`);
-      pending.onDispatch?.('transient');
-      settle(pending, { state: 'dropped', reason: 'transient' });
+      settle(pending, { state: 'not-asked' });
       return;
     }
-    pending.onDispatch?.(dropped);
-    if (dropped !== undefined) settle(pending, { state: 'dropped', reason: dropped });
+    if (dropped !== undefined) settle(pending, { state: 'not-asked' });
   };
 
   return {
-    ask: (sessionId, markdown, options, multiSelect, onDispatch, ttlMs) => {
+    ask: (sessionId, markdown, options, multiSelect, ttlMs) => {
       const list = options ?? [];
       const slot = sessionId ?? '';
       const previous = bySlot.get(slot);
@@ -158,7 +195,6 @@ export function createAsk(options: CreateAskOptions): Ask {
         options: list,
         multiSelect,
         ...(ttlMs === undefined ? {} : { ttlMs }),
-        ...(onDispatch === undefined ? {} : { onDispatch }),
         resolve,
       };
       byId.set(id, pending);

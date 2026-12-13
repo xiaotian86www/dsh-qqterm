@@ -14,7 +14,7 @@ import { createQQUserMessage } from '../session/user-message.ts';
 import { errorMessage } from '../shared/utils.ts';
 import type { Send as ChannelSender } from '../ports.ts';
 import type { Ask } from '../ports.ts';
-import { buildRetryOptions, formatRetryOffer, type TurnFailureInfo } from './retry-renderer.ts';
+import { buildRetryOptions, formatRetryOffer, formatTurnFailure, type TurnFailureInfo } from './retry-renderer.ts';
 
 // ── 依赖接口（结构化，便于单测） ──
 
@@ -63,14 +63,14 @@ export class RetryChannel {
   /**
    * 询问是否重发上一条消息。
    *
-   * @returns true = 卡片已交给发送链（含排队）；false = 没有可重发原文 / 未启用 /
-   *          平台判死，调用方应改发普通失败文案。
+   * @returns true = 由本通道接手（卡片没送到时改发普通失败文案）；false = 没有可重发原文 /
+   *          未启用，调用方自己发普通失败文案。
    */
-  public async offer(
+  public offer(
     record: RetrySessionRecordLike,
     failure: TurnFailureInfo,
     retries: number,
-  ): Promise<boolean> {
+  ): boolean {
     if (!this.enabled) return false;
     const prompt = record.lastPrompt;
     if (prompt === undefined || prompt.trim() === '') return false;
@@ -80,36 +80,35 @@ export class RetryChannel {
     this.cancelPending(sessionId);
 
     const entry: PendingRetry = { record };
-    let settle!: (accepted: boolean) => void;
-    const dispatched = new Promise<boolean>((resolve) => {
-      settle = resolve;
-    });
+    this.pending.set(sessionId, entry);
     void this.ask.ask(
       sessionId,
       formatRetryOffer(failure, retries),
       buildRetryOptions(),
       false,
-      (dropped) => {
-        if (dropped === undefined) {
-          this.pending.set(sessionId, entry);
-          settle(true);
-          return;
-        }
-        this.logger.warn(`qqterm: retry notice send failed sessionId=${sessionId}: undelivered (${dropped})`);
-        settle(false);
-      },
     ).then((response) => {
       // 被新卡作废 / 会话回收 / 卸载：终态已由那条路径处理
       if (this.pending.get(sessionId) !== entry) return;
       this.pending.delete(sessionId);
-      if (response.state !== 'answered') return;
-      if (response.answer.values[0] === 'discard') {
-        this.send(sessionId, '✅ 已放弃重发');
-        return;
+      switch (response.state) {
+        case 'answered': {
+          if (response.answer.values[0] === 'discard') {
+            this.send(sessionId, '✅ 已放弃重发');
+            return;
+          }
+          this.resend(entry.record, sessionId);
+          return;
+        }
+        case 'not-asked': {
+          // 卡片没送到：这轮失败仍要告诉用户，改发普通失败文案。
+          this.send(sessionId, formatTurnFailure(failure, true));
+          return;
+        }
+        default:
+          return;
       }
-      this.resend(entry.record, sessionId);
     });
-    return dispatched;
+    return true;
   }
 
   /** 会话回收 / 卸载时清掉待确认状态，避免闭包泄漏 */
