@@ -36,7 +36,7 @@ export function getCommand({ config, logger, send }: CommandDeps): SlashCommand 
     usage: USAGE,
     handler: async (cmdCtx) => {
       // 整行都是路径：带空格的路径不用引号也对，写了引号就去掉
-      const raw = parseRest(cmdCtx.command?.raw ?? '');
+      const raw = parseRest(cmdCtx.raw ?? '');
       if (raw === '') return '⚠️ 缺少文件路径 · 用法: /help get';
 
       if (send === undefined) return '⚠️ 发送通道不可用';

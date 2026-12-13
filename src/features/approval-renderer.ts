@@ -3,9 +3,8 @@
  *
  * 单次审批：一次只渲染一个审批请求（每个会话同时只有一个 pending 审批）。
  */
-import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
+import type { AskOption } from '../ports.ts';
 import type { ApprovalRequest } from './approval-channel.ts';
-import { callbackButton } from './button-utils.ts';
 
 /** 把审批请求渲染成 QQ 文本（含被 gate 的命令回显） */
 export function buildApprovalText(request: ApprovalRequest, command?: string): string {
@@ -34,19 +33,9 @@ export function buildApprovalText(request: ApprovalRequest, command?: string): s
  * dsh 审批协议 outcome 是闭合集合（allowed-once/rejected/cancelled/unavailable），
  * 无 allow-always，因此只提供两个按钮。请求 id 由 Ask 注入，旧卡片点击找不到请求。
  */
-export function buildApprovalKeyboard(): InlineKeyboard {
-  const allow = callbackButton({
-    id: 'approval-allow',
-    label: '✅ 允许一次',
-    visitedLabel: '✓ 已允许',
-    data: { t: 'approval', d: 'allow' },
-  });
-  const deny = callbackButton({
-    id: 'approval-deny',
-    label: '❌ 拒绝',
-    visitedLabel: '✓ 已拒绝',
-    style: 0,
-    data: { t: 'approval', d: 'deny' },
-  });
-  return { content: { rows: [{ buttons: [allow, deny] }] } };
+export function buildApprovalOptions(): AskOption[] {
+  return [
+    { label: '✅ 允许一次', value: 'allow', visitedLabel: '✓ 已允许' },
+    { label: '❌ 拒绝', value: 'deny', visitedLabel: '✓ 已拒绝', danger: true },
+  ];
 }

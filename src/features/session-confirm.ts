@@ -6,12 +6,10 @@
  * 才执行闭包，点「取消」什么都不做。卡片不过期（`/clear` 什么时候确认都成立），
  * 发新命令 / 会话被释放都会作废旧卡片。卡片投递与点击配对在 Ask 里。
  */
-import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { Send as ChannelSender } from '../ports/send.ts';
-import type { Ask } from '../ports/ask.ts';
-import { callbackButton } from './button-utils.ts';
+import type { AskOption, Send as ChannelSender } from '../ports.ts';
+import type { Ask } from '../ports.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
 
@@ -48,21 +46,11 @@ function confirmText(action: SessionConfirmAction): string {
 }
 
 /** 两个按钮：确认 / 取消；请求 id 由 Ask 注入 */
-export function buildConfirmKeyboard(): InlineKeyboard {
-  const confirm = callbackButton({
-    id: 'confirm-yes',
-    label: '✅ 确认',
-    visitedLabel: '✓ 已确认',
-    data: { t: 'confirm', d: 'yes' },
-  });
-  const cancel = callbackButton({
-    id: 'confirm-no',
-    label: '❌ 取消',
-    visitedLabel: '✓ 已取消',
-    style: 0,
-    data: { t: 'confirm', d: 'no' },
-  });
-  return { content: { rows: [{ buttons: [confirm, cancel] }] } };
+export function buildConfirmOptions(): AskOption[] {
+  return [
+    { label: '✅ 确认', value: 'yes', visitedLabel: '✓ 已确认' },
+    { label: '❌ 取消', value: 'no', visitedLabel: '✓ 已取消', danger: true },
+  ];
 }
 
 export class SessionConfirmChannel {
@@ -102,14 +90,12 @@ export class SessionConfirmChannel {
     const dispatched = new Promise<boolean>((resolve) => {
       settle = resolve;
     });
-    void this.ask.ask({
-      kind: 'confirm',
-      content: {
-        markdown: confirmText(request.action),
-        keyboard: buildConfirmKeyboard(),
-      },
-      timeoutMs: 0,
-      onDispatch: (result) => {
+    void this.ask.ask(
+      undefined,
+      confirmText(request.action),
+      buildConfirmOptions(),
+      false,
+      (result) => {
         if (result.accepted) {
           this.pending = entry;
           settle(true);
@@ -118,12 +104,12 @@ export class SessionConfirmChannel {
         this.logger.warn(`qqterm: session confirm send failed: undelivered (${result.reason})`);
         settle(false);
       },
-    }).then((response) => {
+    ).then((response) => {
       // 旧卡被新命令作废 / 会话释放：终态已由那条路径处理
       if (this.pending !== entry) return;
       this.pending = undefined;
-      if (response.state !== 'answered' || response.answer.kind !== 'confirm') return;
-      if (response.answer.decision === 'no') {
+      if (response.state !== 'answered') return;
+      if (response.answer.values[0] === 'no') {
         void this.reply('✅ 已取消');
         return;
       }
@@ -135,7 +121,7 @@ export class SessionConfirmChannel {
   /** 会话释放 / 渠道回退 / 卸载：清掉待确认状态 */
   public cancelPending(): void {
     this.pending = undefined;
-    this.ask.cancelKind('confirm');
+    this.ask.cancel(undefined);
   }
 
   private async execute(pending: PendingConfirm): Promise<void> {

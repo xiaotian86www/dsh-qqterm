@@ -11,8 +11,8 @@
 import type { EventOptions } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
-import { buildApprovalKeyboard, buildApprovalText } from './approval-renderer.ts';
-import type { Ask, AskResponse } from '../ports/ask.ts';
+import { buildApprovalOptions, buildApprovalText } from './approval-renderer.ts';
+import type { Ask, AskResponse } from '../ports.ts';
 
 // ── 最小契约（对齐 dsh-user-approval，避免硬依赖） ──
 
@@ -107,9 +107,7 @@ function commandOf(req: ApprovalRequest): string | undefined {
 
 function outcomeOf(response: AskResponse): ApprovalOutcome {
   if (response.state !== 'answered') return 'cancelled';
-  return response.answer.kind === 'approval' && response.answer.decision === 'allow'
-    ? 'allowed-once'
-    : 'rejected';
+  return response.answer.values[0] === 'allow' ? 'allowed-once' : 'rejected';
 }
 
 export class ApprovalChannel {
@@ -191,7 +189,7 @@ export class ApprovalChannel {
    */
   public async replayPending(sessionId: string): Promise<'sent' | 'absent'> {
     if (!this.pending.has(sessionId)) return 'absent';
-    return this.ask.replay(sessionId, 'approval');
+    return this.ask.replay(sessionId);
   }
 
   /** 走 QQ 通道：先登记待批，再投递卡片；投递失败留在队列里，等重连重发 */
@@ -217,22 +215,19 @@ export class ApprovalChannel {
         request.signal.addEventListener('abort', onAbort, { once: true });
       }
       this.pending.set(sessionId, entry);
-      void this.ask.ask({
-        kind: 'approval',
+      void this.ask.ask(
         sessionId,
-        content: {
-          markdown: buildApprovalText(request, commandOf(request)),
-          keyboard: buildApprovalKeyboard(),
-        },
-        timeoutMs: 0,
-        onDispatch: (result) => {
+        buildApprovalText(request, commandOf(request)),
+        buildApprovalOptions(),
+        false,
+        (result) => {
           if (result.accepted) {
             this.logger.info(`qqterm: approval sent to QQ, waiting for decision sessionId=${sessionId}`);
           } else {
             this.logger.warn(`qqterm: approval send failed sessionId=${sessionId}: undelivered (${result.reason})`);
           }
         },
-      }).then((response) => {
+      ).then((response) => {
         if (this.pending.get(sessionId) !== entry) return;
         this.pending.delete(sessionId);
         this.removeAbort(entry);

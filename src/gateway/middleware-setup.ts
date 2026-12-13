@@ -22,21 +22,21 @@ import type { SessionManager } from '../session/index.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
-import type { Send, SendText } from '../ports/send.ts';
+import type { ChatPort, Send, SendText } from '../ports.ts';
 import { buildCommandList } from '../commands/index.ts';
 import { visibleCommands } from '../commands/availability.ts';
 import type { CommandDeps, SlashCommand } from '../commands/types.ts';
 import { attachmentProcessor } from '../middleware/attachment.ts';
 import { questionAnswer } from '../middleware/question-answer.ts';
 import { replyRecorder } from '../middleware/reply-recorder.ts';
-import { preserveMultilineCommands, restoreMultilineCommands } from '../middleware/multiline-command.ts';
+import { preserveMultilineCommands } from '../middleware/multiline-command.ts';
 import {
   collectCommandNames,
   rejectUnknownCommands,
   type UnknownCommandSend,
 } from '../middleware/unknown-command.ts';
 import type { ReplyStore } from '../transport/reply-store.ts';
-import { QUOTE_CONTENT_LIMIT } from '../transport/prompt-body.ts';
+import { QUOTE_CONTENT_LIMIT, toSdkCommands } from './inbound-adapter.ts';
 
 /** setupMiddlewares 的依赖（位置参数一多就会数错，收成一个对象） */
 export interface MiddlewareSetupOptions {
@@ -53,10 +53,12 @@ export interface MiddlewareSetupOptions {
   replay?: CommandDeps['replay'];
   /** 发送端口（/get 的文件，bootstrap 注入出站链） */
   send?: Send;
+  /** 入站端口（回答截获用；功能层拥有，装配处实现） */
+  inbound: ChatPort;
 }
 
 export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[] {
-  const { bot, config, manager, logger, replyStore, reloader, installer, sendText, replay, send } = options;
+  const { bot, config, manager, logger, replyStore, reloader, installer, sendText, replay, send, inbound } = options;
   // 1. 错误兜底（最外层洋葱皮）
   bot.use(errorHandler());
 
@@ -109,9 +111,8 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[
 
   // 6. 斜杠命令（在 concurrencyGuard 之前，命令匹配后不排队直接响应）
   // 命令 handler 执行前把换行占位符还原（见 middleware/multiline-command.ts）
-  const commandList = restoreMultilineCommands(
-    buildCommandList({ manager, config, logger, bot, reloader, installer, replay, sendText, send }),
-  );
+  const commandList = buildCommandList({ manager, config, logger, reloader, installer, replay, sendText, send });
+  const sdkCommands = toSdkCommands(commandList);
   const commandNames = collectCommandNames(commandList);
   // 守卫白名单现取可见命令：命令表是注册期快照，能力晚到/卸载都要立刻反映。
   const visibleCommandNames = (): string[] => collectCommandNames(visibleCommands(commandList));
@@ -121,7 +122,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[
     autoHelp: false,
     // 全角 ／ 与半角 / 等价：中文输入法下很难打出半角斜杠
     prefixes: ['/', '／'],
-    commands: commandList,
+    commands: sdkCommands,
   });
   // 6.1. 多行指令：SDK 的匹配正则不跨行，先把正文里的换行换成占位符（出栈还原），
   //      否则 /new、/to 这类带换行的命令会漏成普通提问。
@@ -129,7 +130,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[
   bot.use(slash.middleware);
 
   // 6.5. 待答问题截获（在 concurrencyGuard 之前，答案消息不排队直接作答）
-  bot.use(questionAnswer(manager));
+  bot.use(questionAnswer(inbound.answer));
 
   // 6.6. 未知指令兜底（在 questionAnswer 之后：答案优先，别被守卫吃掉）
   //      拼错的 /xxx 直接回「没有这个指令」，不再当成提问转发给大模型
@@ -140,7 +141,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[
 
   // 7. 入站派发串行（同 peer 短暂排队，避免并发创建会话 / 同时写 followup）
   //    守卫只管到「消息交给宿主」为止，不等本轮 turn 结束：会话内的先后由宿主
-  //    inbox 的 next-turn 队列保证，跨会话因此互不阻塞（见 transport/inbound.ts）。
+  //    inbox 的 next-turn 队列保证，跨会话因此互不阻塞（见 features/inbound.ts）。
   bot.use(concurrencyGuard({
     strategy: 'merge',
     maxQueue: config.maxQueue,

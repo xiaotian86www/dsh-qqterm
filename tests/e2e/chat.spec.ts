@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { TEXT_CHUNK_LIMIT } from '../../src/transport/chat-port.ts';
+import { TEXT_CHUNK_LIMIT } from '../../src/transport/platform-port.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -28,10 +28,11 @@ vi.mock('../../src/model/settings-reader.ts', () => ({
 }));
 
 const { SessionManager } = await import('../../src/session/session-manager.ts');
-const { handleInbound } = await import('../../src/transport/inbound.ts');
+const { createChatPort } = await import('../../src/features/inbound.ts');
+const { toInboundMessage } = await import('../../src/gateway/inbound-adapter.ts');
 const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
-const { createChatPort } = await import('../../src/transport/chat-port.ts');
+const { createPlatformPort } = await import('../../src/transport/platform-port.ts');
 const { Outbox } = await import('../../src/transport/outbox.ts');
 const { sessionDiffLink, createSessionPresenter } = await import('../../src/transport/session-source.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
@@ -54,7 +55,7 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const bot = fakeQQBot();
   const manager = new SessionManager(host.ctx, host.agents, host.config, host.logger);
   const sender = createOutbound({
-    chat: createChatPort(bot, { owner: host.config.access.owner }),
+    chat: createPlatformPort(bot, { owner: host.config.access.owner }),
     logger: host.logger,
     decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox: new Outbox({ logger: host.logger }),
@@ -78,10 +79,16 @@ async function inbound(host: Host, manager: Manager, bot: Bot, text: string): Pr
       rawEventType: 'C2C_MESSAGE_CREATE',
     },
     state: {},
-  } as unknown as Parameters<typeof handleInbound>[0];
-  await handleInbound(mCtx, manager, host.logger, async (body) => {
-    await bot.sendMarkdown({ scope: 'c2c', targetId: OWNER } as never, body);
+  } as unknown as Parameters<typeof toInboundMessage>[0];
+  const port = createChatPort({
+    manager,
+    logger: host.logger,
+    sendText: async (body) => {
+      await bot.sendMarkdown({ scope: 'c2c', targetId: OWNER } as never, body);
+    },
+    ask: { handleButton: () => false } as never,
   });
+  await port.message(toInboundMessage(mCtx));
 }
 
 /** 宿主 assistant/message 事件（正文是一个 text 内容块） */

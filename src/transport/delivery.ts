@@ -1,16 +1,16 @@
-// 投递层：切分、排队、重试、失败告知与终态都在这里；不解析平台码（分类在 chat-port），不知道会话语义。
+// 投递层：切分、排队、重试、失败告知与终态都在这里；不解析平台码（分类在 platform-port），不知道会话语义。
 // 内容类失败（超长/风控）不重试、不补发，说一次事实就到此为止；告知不重新入队，避免同一条链等自己。
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { renderPrompt, renderText, type Frame } from './content.ts';
-import { classifyDeliveryError, noticeFor, type ChannelFault, type ChatPort } from './chat-port.ts';
+import { classifyDeliveryError, noticeFor, type ChannelFault, type PlatformPort } from './platform-port.ts';
 import { UNSCOPED_KEY } from './outbox.ts';
 import type { DeliveryOutcome, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { DropReason, SendResult } from '../ports/send.ts';
+import type { DropReason, SendResult } from '../ports.ts';
 
-export type { DropReason, SendResult } from '../ports/send.ts';
+export type { DropReason, SendResult } from '../ports.ts';
 
 interface RequestBase {
   readonly sessionId?: string;
@@ -29,7 +29,7 @@ export interface FileDeliveryRequest extends RequestBase {
 }
 
 export interface DeliveryOptions {
-  readonly chat: ChatPort;
+  readonly chat: PlatformPort;
   readonly logger?: Logger;
   readonly outbox: Outbox;
 }

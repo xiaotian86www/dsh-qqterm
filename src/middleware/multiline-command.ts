@@ -11,12 +11,11 @@
  * 修法都在 SDK 外面，分两步：
  * 1. preserveMultilineCommands：在 slashCommand 之前把正文里的换行换成哨兵，
  *    让匹配正则能过；出栈后把 ctx.message.content 还原成原文。
- * 2. restoreMultilineCommands：handler 拿到的 command.raw / args 里还是哨兵，
- *    执行前换回换行。
+ * 2. 适配器在把上下文交给命令前，用 restoreText 把命令参数里的哨兵换回换行。
  *
  * 选哨兵而不是折成空格：/to 这类原样转发正文的命令要保住用户写的换行与代码块。
  */
-import type { Middleware, SlashCommand } from '@tencent-connect/qqbot-nodejs';
+import type { Middleware } from '@tencent-connect/qqbot-nodejs';
 import { parseCommandCandidate } from './unknown-command.ts';
 
 /**
@@ -63,28 +62,6 @@ export function preserveMultilineCommands(commandNames: readonly string[]): Midd
 }
 
 /** 把占位符换回换行 */
-function restoreText(text: string): string {
+export function restoreText(text: string): string {
   return text.includes(NEWLINE_MARK) ? text.split(NEWLINE_MARK).join('\n') : text;
-}
-
-/**
- * 命令 handler 执行前把 command.raw / args 里的占位符换回换行
- *
- * 就地改 ParsedCommand（与 ctx.state.command 是同一个对象），命令读到的就是
- * 用户原样写的正文。原地包装而不浅拷贝：usage 是 getter，浅拷贝会把它冻成
- * 启动那一刻的值。
- */
-export function restoreMultilineCommands(commands: SlashCommand[]): SlashCommand[] {
-  for (const command of commands) {
-    const handler = command.handler;
-    command.handler = (ctx) => {
-      const parsed = ctx.command;
-      if (parsed !== undefined) {
-        parsed.raw = restoreText(parsed.raw);
-        parsed.args = parsed.args.map(restoreText);
-      }
-      return handler(ctx);
-    };
-  }
-  return commands;
 }

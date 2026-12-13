@@ -5,7 +5,7 @@
  * 宿主文本自带标题行，所以只给第一行加状态图标。
  */
 import { describe, it, expect, vi } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import type { SessionManager } from '../../src/session/index.ts';
 import type { HostCommandRun } from '../../src/session/types.ts';
 import type { Logger } from '../../src/types.ts';
@@ -24,11 +24,8 @@ const GOAL_VIEW = [
   'Commands: /goal edit <objective>, /goal pause, /goal clear',
 ].join('\n');
 
-function makeCtx(raw = ''): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw = ''): CommandContext {
+  return { name: '', raw, text: '', senderId: 'user1' };
 }
 
 function makeManager(run: HostCommandRun) {

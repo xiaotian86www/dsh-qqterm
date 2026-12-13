@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import { createOutbound, type Outbound } from '../../src/transport/send.ts';
-import { createChatPort, type QQBotSender } from '../../src/transport/chat-port.ts';
+import { createPlatformPort, type QQBotSender } from '../../src/transport/platform-port.ts';
 import { createSessionPresenter } from '../../src/transport/session-source.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
@@ -46,7 +46,7 @@ function makeOutbound(script: Array<Error | undefined> = [], current = true, lim
   const outbox = new Outbox({ logger });
   const sendFile = vi.fn(async (_path: string): Promise<'sent' | 'missing'> => 'sent');
   const sender = createOutbound({
-    chat: createChatPort(bot, { owner: 'u1', limit }),
+    chat: createPlatformPort(bot, { owner: 'u1', limit }),
     logger,
     decorate: createSessionPresenter(view(current)),
     outbox,
@@ -286,11 +286,9 @@ describe('会话归属：署名与补发', () => {
 });
 
 describe('卡片', () => {
-  const card = (markdown: string) => ({ kind: 'card', markdown, keyboard: KEYBOARD } as const);
-
   it('带键盘发出', async () => {
     const { sender, calls } = makeOutbound();
-    const result = await sender.text(undefined, '卡片正文', KEYBOARD);
+    const result = await sender.card(undefined, '卡片正文', KEYBOARD);
     expect(result).toEqual({ accepted: true, sent: true });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('卡片正文');
@@ -299,7 +297,7 @@ describe('卡片', () => {
 
   it('键盘送不到：不改发纯文本，按拦截如实判未送达并告知', async () => {
     const { sender, calls } = makeOutbound([apiError(40034006)]);
-    const result = await sender.text(undefined, '卡片正文', KEYBOARD);
+    const result = await sender.card(undefined, '卡片正文', KEYBOARD);
     expect(result).toEqual({ accepted: false, reason: 'blocked' });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('❌ 上一条消息被 QQ 拦截，未送达。');
@@ -308,7 +306,7 @@ describe('卡片', () => {
 
   it('卡片超长：日志留下片长与容量，并告知未送达', async () => {
     const { sender, calls } = makeOutbound([apiError(40054007)], true, 20);
-    const result = await sender.text(undefined, '卡片正文'.repeat(6), KEYBOARD);
+    const result = await sender.card(undefined, '卡片正文'.repeat(6), KEYBOARD);
     expect(result).toEqual({ accepted: false, reason: 'oversize' });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，未送达。');
@@ -317,7 +315,7 @@ describe('卡片', () => {
 
   it('网络失败与正文一样入队，恢复后补发', async () => {
     const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
-    const result = await sender.text('sess-1', '卡片正文', KEYBOARD);
+    const result = await sender.card('sess-1', '卡片正文', KEYBOARD);
     expect(result).toEqual({ accepted: true, sent: false });
     expect(outbox.pendingCount('sess-1')).toBe(1);
 
@@ -330,7 +328,7 @@ describe('卡片', () => {
 
   it('非当前会话只加来源行，不带尾部动作行', async () => {
     const { sender, calls } = makeOutbound([], false);
-    await sender.text('abcd1234-xyz', '卡片正文', KEYBOARD);
+    await sender.card('abcd1234-xyz', '卡片正文', KEYBOARD);
     expect(calls[0]?.body.startsWith('> `#abcd1234` · 标题\n\n卡片正文')).toBe(true);
     expect(calls[0]?.body).not.toContain('show="切换"');
     expect(calls[0]?.body).not.toContain('/to #abcd1234');
@@ -340,7 +338,7 @@ describe('卡片', () => {
   it('空卡片不发，直接算送达', async () => {
     const { sender, calls } = makeOutbound();
 
-    const result = await sender.text(undefined, '', KEYBOARD);
+    const result = await sender.card(undefined, '', KEYBOARD);
 
     expect(result).toEqual({ accepted: true, sent: true });
     expect(calls).toHaveLength(0);

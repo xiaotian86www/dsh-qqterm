@@ -5,7 +5,7 @@
  * 由 session-manager.spec.ts 覆盖。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { PresetEntry, SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
@@ -79,11 +79,8 @@ function makeManager(options: StubOptions = {}) {
   } as unknown as SessionManager;
 }
 
-function makeCtx(raw = ''): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'owner', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw = ''): CommandContext {
+  return { name: '', raw, text: '', senderId: 'owner' };
 }
 
 /** 跑一次命令：查看类走 sendText，切换类直接返回文本 */

@@ -5,12 +5,13 @@
  * session-admin.spec.ts / question-channel.spec.ts 覆盖。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { toCommand } from '../../src/commands/to.ts';
 import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
+import type { InboundQuote } from '../../src/ports.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -79,12 +80,19 @@ function makeManager(over: {
   } as unknown as SessionManager;
 }
 
-function makeCtx(raw: string, quote?: InboundQuoteState): SlashCommandHandlerContext {
+function makeCtx(raw: string, quote?: InboundQuoteState): CommandContext {
   return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-    state: quote === undefined ? {} : { quote },
-  } as unknown as SlashCommandHandlerContext;
+    name: '',
+    raw,
+    text: '',
+    senderId: 'user1',
+    ...(quote === undefined ? {} : { quote: inboundQuoteOf(quote) }),
+  };
+}
+
+/** 测试只关心引用正文：平台侧状态折成功能层引用 */
+function inboundQuoteOf(quote: InboundQuoteState): InboundQuote {
+  return { text: quote.text ?? quote.entry?.content ?? '', truncated: false, attachments: [] };
 }
 
 async function run(manager: SessionManager, raw: string, quote?: InboundQuoteState): Promise<string> {

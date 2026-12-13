@@ -92,12 +92,12 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
     usage: USAGE,
     handler: async (cmdCtx) => {
       const { scope, peerId } = getScopePeer(cmdCtx);
-      const replyTarget = replyTargetOf(cmdCtx, peerId);
+      const replyTarget = replyTargetOf(peerId);
 
       let words: string[];
       let count: number;
       try {
-        const parsed = parseArgs(cmdCtx.command?.raw ?? '', PULL_SPEC);
+        const parsed = parseArgs(cmdCtx.raw ?? '', PULL_SPEC);
         words = parsed.words;
         count = optionValue<number>(parsed, 'count') ?? 1;
       } catch (err) {
@@ -159,7 +159,7 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
             scope,
             peerId,
             sessionId,
-            cmdCtx.message.senderId ?? peerId,
+            cmdCtx.senderId ?? peerId,
             replyTarget,
             { openOnly: true },
           );

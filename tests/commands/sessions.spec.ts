@@ -6,7 +6,7 @@
  * 所以断言看捕获到的 markdown 文本，而不是 handler 返回值。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { SessionManager, WorkspaceGroup, WorkspaceSession } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
@@ -76,11 +76,8 @@ function makeManager(over: ManagerStub = {}) {
   } as unknown as SessionManager;
 }
 
-function makeCtx(raw: string): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw: string): CommandContext {
+  return { name: '', raw, text: '', senderId: 'user1' };
 }
 
 /** 跑一次命令，返回实际发送的 markdown 文本 */
@@ -1590,15 +1587,15 @@ describe('sessionAdminAuth', () => {
   } as QQTermConfig);
 
   it('绑定用户放行', () => {
-    expect(sessionAdminAuth(withAllow)({ message: { senderId: 'user1' } })).toBe(true);
+    expect(sessionAdminAuth(withAllow)({ senderId: 'user1' } as CommandContext)).toBe(true);
   });
 
   it('其他用户拒绝', () => {
-    expect(sessionAdminAuth(withAllow)({ message: { senderId: 'stranger' } })).not.toBe(true);
+    expect(sessionAdminAuth(withAllow)({ senderId: 'stranger' } as CommandContext)).not.toBe(true);
   });
 
   it('未配置 owner 时 fail-closed', () => {
-    const denied = sessionAdminAuth(config)({ message: { senderId: 'user1' } });
+    const denied = sessionAdminAuth(config)({ senderId: 'user1' } as CommandContext);
     expect(denied).toBe('⚠️ 无权限执行此命令');
   });
 });

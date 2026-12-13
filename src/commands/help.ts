@@ -79,7 +79,7 @@ export function helpCommand(
       // 参数走共用解析器：只收一个指令名，多写一段按参数错误回绝
       let parsed;
       try {
-        parsed = parseArgs(cmdCtx.command?.raw ?? '', { command: 'help' });
+        parsed = parseArgs(cmdCtx.raw ?? '', { command: 'help' });
       } catch (error) {
         if (error instanceof ArgError) return error.message;
         throw error;

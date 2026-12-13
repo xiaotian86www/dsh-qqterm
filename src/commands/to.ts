@@ -99,7 +99,7 @@ export function toCommand({ manager, config, logger, sendText }: CommandDeps): S
 
       // 目标是一个位置参数，正文是一段参数或 `--` 之后的整段：回复链接已经带好
       // `--`，点开补正文即可
-      const parsed = parseToArgs(cmdCtx.command?.raw ?? '');
+      const parsed = parseToArgs(cmdCtx.raw ?? '');
       if (!parsed.ok) return parsed.error;
       const targetArg = parsed.target;
       const text = parsed.text;
@@ -147,12 +147,12 @@ export function toCommand({ manager, config, logger, sendText }: CommandDeps): S
       }
       const body = quote === undefined
         ? text
-        : buildPromptBody({ quote: quote.quote, quoteFiles: quote.files, text });
+        : buildPromptBody({ quote: quote.quote, text });
 
       const outcome = await manager.sendTo(
         scope,
         peerId,
-        cmdCtx.message.senderId ?? peerId,
+        cmdCtx.senderId ?? peerId,
         sessionId,
         body,
         { scope, targetId: peerId },

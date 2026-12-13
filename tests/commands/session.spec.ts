@@ -5,7 +5,7 @@
  * 再动会话**，路径写错不能把当前会话弄丢。
  */
 import { describe, it, expect, vi } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import { WorktreeError, type SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
@@ -13,7 +13,7 @@ import type { CommandDeps } from '../../src/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../src/commands/session.ts';
 import { sessionDiffLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../src/transport/session-source.ts';
 import type { SessionConfirmRequest } from '../../src/features/session-confirm.ts';
-import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
+import type { InboundQuote } from '../../src/ports.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -58,30 +58,26 @@ function makeCtx(
   raw: string,
   senderId = 'user1',
   name = 'new',
-  quote?: InboundQuoteState,
-): SlashCommandHandlerContext {
+  quote?: InboundQuote,
+): CommandContext {
   return {
-    message: { senderId, kind: 'c2c', messageId: 'm1' },
-    command: { name, raw },
-    state: quote === undefined ? {} : { quote },
-  } as unknown as SlashCommandHandlerContext;
+    name,
+    raw,
+    text: raw,
+    senderId,
+    ...(quote === undefined ? {} : { quote }),
+  } as CommandContext;
 }
 
 async function run(
   manager: ManagerStub,
   raw = '',
   senderId = 'user1',
-  quote?: InboundQuoteState,
+  quote?: InboundQuote,
 ): Promise<string> {
   // 带端内指令的回执走 markdown 通道：把发出去的分片收起来当返回值断言
   const sent: string[] = [];
-  const ctx = makeCtx(raw, senderId, 'new', quote) as unknown as Record<string, unknown>;
-  ctx.bot = {
-    sendMarkdown: async (_target: unknown, text: string) => {
-      sent.push(text);
-    },
-  };
-  ctx.replyTarget = { scope: 'c2c', targetId: senderId };
+  const ctx = makeCtx(raw, senderId, 'new', quote);
   const command = newCommand({
     manager: manager as unknown as SessionManager,
     config,
@@ -90,7 +86,7 @@ async function run(
       sent.push(String(content));
     },
   });
-  const result = await command.handler(ctx as unknown as SlashCommandHandlerContext);
+  const result = await command.handler(ctx);
   return sent.length > 0 ? sent.join('\n') : (typeof result === 'string' ? result : '');
 }
 
@@ -934,7 +930,8 @@ describe('/new --background', () => {
 });
 
 describe('/new 带引用', () => {
-  const QUOTE: InboundQuoteState = { source: 'msg_elements', text: '被引用的原文' };
+  const QUOTE: InboundQuote = { text: '被引用的原文', truncated: false, attachments: [] };
+  const NO_QUOTE: InboundQuote = { text: '', truncated: false, attachments: [] };
 
   it('提示词与引用一起作为新会话首条消息', async () => {
     const manager = makeManager();
@@ -973,7 +970,7 @@ describe('/new 带引用', () => {
   it('引用取不到时什么都不动', async () => {
     const manager = makeManager();
 
-    const text = await run(manager, '修一下', 'user1', { source: 'none' });
+    const text = await run(manager, '修一下', 'user1', NO_QUOTE);
 
     expect(text).toBe('❌ 引用内容取不到，没有执行');
     expect(manager.remove).not.toHaveBeenCalled();

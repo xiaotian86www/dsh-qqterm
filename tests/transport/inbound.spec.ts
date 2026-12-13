@@ -1,38 +1,35 @@
 /**
- * 入站处理器：消息必须立刻交给目标会话，不能挂在「本轮结束」上
+ * 入站端口：消息必须立刻交给目标会话，不能挂在「本轮结束」上
  *
  * 回归点：处理函数等 `whenIdle()` 会让 concurrencyGuard（以 QQ 用户为键）一直
  * 占着锁，正在生成的会话因此挡住另一个空闲会话，用户看到的是「发给空闲会话的
  * prompt 在排队」。会话内的先后由宿主 next-turn inbox 保证，这里只验证派发。
  */
 import { describe, expect, it, vi } from 'vitest';
-import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
-import { handleInbound } from '../../src/transport/inbound.ts';
+import { createChatPort } from '../../src/features/inbound.ts';
 import { WorktreeError } from '../../src/session/worktree.ts';
 import { createQQUserMessage } from '../../src/session/user-message.ts';
 import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
-import type { Logger, ReplyTarget } from '../../src/types.ts';
+import type { InboundMessage } from '../../src/ports.ts';
+import type { Logger } from '../../src/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
-function makeCtx(content = 'hi', messageId = 'm1'): MiddlewareContext {
-  return {
-    bot: { sendMarkdown: vi.fn(async () => ({ id: 'm2' })) },
-    message: { content, senderId: 'u1', kind: 'c2c', messageId },
-    replyTarget: { scope: 'c2c', targetId: 'u1', msgId: messageId },
-    state: {},
-    log: logger,
-    stop: vi.fn(),
-    receivedAt: Date.now(),
-  } as unknown as MiddlewareContext;
+const ASK = { handleButton: () => false } as never;
+
+function messageOf(text = 'hi', quote?: InboundMessage['quote']): InboundMessage {
+  return { senderId: 'u1', text, attachments: [], ...(quote ? { quote } : {}) };
 }
 
-/** 提示文本发送：用例仍按 bot.sendMarkdown 的调用断言 */
-function sendTextOf(ctx: MiddlewareContext): (body: string) => Promise<void> {
-  return async (body) => {
-    // 端口按唯一绑定用户发：这里固定成 owner 的私聊目标，便于沿用 bot.sendMarkdown 断言
-    await ctx.bot.sendMarkdown({ scope: 'c2c', targetId: 'u1' } as never, body);
-  };
+/** 走一遍入站端口：功能层只认 InboundMessage */
+async function deliver(
+  manager: SessionManager,
+  sendText: (body: string) => Promise<void>,
+  text = 'hi',
+  quote?: InboundMessage['quote'],
+): Promise<void> {
+  const port = createChatPort({ manager, logger, sendText, ask: ASK });
+  await port.message(messageOf(text, quote));
 }
 
 /**
@@ -95,13 +92,19 @@ function textOf(message: unknown): string {
   return content.map(block => block.text ?? '').join('');
 }
 
-describe('handleInbound：派发不等待本轮 turn', () => {
+const sendTextOf = (): ReturnType<typeof vi.fn> => vi.fn(async (_body: string) => {});
+
+/** 提示文本发送的调用参数 */
+function sentTexts(sendText: ReturnType<typeof vi.fn>): string[] {
+  return sendText.mock.calls.map((call) => String(call[0]));
+}
+
+describe('入站端口：派发不等待本轮 turn', () => {
   it('会话生成中也立即返回，不等 whenIdle', async () => {
     const { record, followup, whenIdle } = makeRecord('session-a');
     const manager = managerOf([record]);
-    const ctx = makeCtx('继续');
 
-    await handleInbound(ctx, manager, logger, sendTextOf(ctx));
+    await deliver(manager, sendTextOf(), '继续');
 
     expect(followup).toHaveBeenCalledTimes(1);
     expect(textOf(followup.mock.calls[0]?.[0])).toBe('继续');
@@ -114,10 +117,9 @@ describe('handleInbound：派发不等待本轮 turn', () => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
     const sendText = vi.fn(() => pending);
-    const ctx = makeCtx('继续');
 
     const returned = await Promise.race([
-      handleInbound(ctx, manager, logger, sendText as never).then(() => true),
+      deliver(manager, sendText as never, '继续').then(() => true),
       new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), 100); }),
     ]);
     expect(returned).toBe(true);
@@ -134,13 +136,12 @@ describe('handleInbound：派发不等待本轮 turn', () => {
   it('核心设为插话：回执说已插话，并仍立即返回', async () => {
     const { record } = makeRecord('session-a');
     const manager = managerOf([record], 'steered', false);
-    const sendText = vi.fn(async () => {});
+    const sendText = vi.fn(async (_body: string) => {});
 
-    await handleInbound(makeCtx('继续'), manager, logger, sendText as never);
+    await deliver(manager, sendText, '继续');
 
     expect(record.agent.followup).toHaveBeenCalledTimes(1);
-    const body = String(sendText.mock.calls[0]?.[0]);
-    expect(body).toBe('✅ 已插话');
+    expect(sendText.mock.calls[0]?.[0]).toBe('✅ 已插话');
   });
 
   it('空闲会话的消息马上进 followup，不被另一个生成中的会话挡住', async () => {
@@ -149,10 +150,8 @@ describe('handleInbound：派发不等待本轮 turn', () => {
     const manager = managerOf([busy.record, idle.record]);
 
     // 第一条把「当前会话」推进生成中；第二条目标已是空闲会话
-    const first = makeCtx('第一条');
-    await handleInbound(first, manager, logger, sendTextOf(first));
-    const second = makeCtx('第二条');
-    await handleInbound(second, manager, logger, sendTextOf(second));
+    await deliver(manager, sendTextOf(), '第一条');
+    await deliver(manager, sendTextOf(), '第二条');
 
     expect(busy.followup).toHaveBeenCalledTimes(1);
     expect(idle.followup).toHaveBeenCalledTimes(1);
@@ -163,135 +162,98 @@ describe('handleInbound：派发不等待本轮 turn', () => {
     const { record, followup } = makeRecord('session-a');
     const manager = managerOf([record]);
 
-    const first = makeCtx('一');
-    await handleInbound(first, manager, logger, sendTextOf(first));
-    const second = makeCtx('二');
-    await handleInbound(second, manager, logger, sendTextOf(second));
+    await deliver(manager, sendTextOf(), '一');
+    await deliver(manager, sendTextOf(), '二');
 
     expect(followup).toHaveBeenCalledTimes(2);
     expect(followup.mock.calls.map(call => textOf(call[0]))).toEqual(['一', '二']);
   });
 });
 
-describe('handleInbound：工作树', () => {
-  /** 取出 bot.sendMarkdown 的调用参数 */
-  function sent(ctx: ReturnType<typeof makeCtx>): Array<[unknown, string]> {
-    return (ctx.bot.sendMarkdown as unknown as { mock: { calls: Array<[unknown, string]> } }).mock.calls;
-  }
-
+describe('入站端口：工作树', () => {
   function failingManager(error: unknown): SessionManager {
     return { getOrCreate: vi.fn(async () => { throw error; }) } as unknown as SessionManager;
   }
 
   it('建树失败：说清会话没创建，重发会重新尝试', async () => {
-    const ctx = makeCtx('hi');
+    const sendText = sendTextOf();
 
-    await handleInbound(
-      ctx,
-      failingManager(new WorktreeError('create', 'fatal: cannot lock ref')),
-      logger,
-      sendTextOf(ctx),
-    );
+    await deliver(failingManager(new WorktreeError('create', 'fatal: cannot lock ref')), sendText, 'hi');
 
-    expect(sent(ctx).at(-1)?.[1]).toBe(
-      '❌ 没能建工作树: fatal: cannot lock ref',
-    );
+    expect(sentTexts(sendText).at(-1)).toBe('❌ 没能建工作树: fatal: cannot lock ref');
     expect(logger.error).toHaveBeenCalledWith('ERROR creating session: fatal: cannot lock ref');
   });
 
   it('建树失败且读到了父分支：点明从哪个分支拉', async () => {
-    const ctx = makeCtx('hi');
+    const sendText = sendTextOf();
 
-    await handleInbound(
-      ctx,
-      failingManager(new WorktreeError('create', 'fatal: bad revision', undefined, 'main')),
-      logger,
-      sendTextOf(ctx),
-    );
+    await deliver(failingManager(new WorktreeError('create', 'fatal: bad revision', undefined, 'main')), sendText, 'hi');
 
-    expect(sent(ctx).at(-1)?.[1]).toBe(
-      '❌ 没能从 `main` 建工作树: fatal: bad revision',
-    );
+    expect(sentTexts(sendText).at(-1)).toBe('❌ 没能从 `main` 建工作树: fatal: bad revision');
   });
 
   it('读不到基点提交：会话没创建，不降级到主检出', async () => {
-    const ctx = makeCtx('hi');
+    const sendText = sendTextOf();
 
-    await handleInbound(
-      ctx,
-      failingManager(new WorktreeError('base', '没能读到当前分支的提交')),
-      logger,
-      sendTextOf(ctx),
-    );
+    await deliver(failingManager(new WorktreeError('base', '没能读到当前分支的提交')), sendText, 'hi');
 
-    expect(sent(ctx).at(-1)?.[1]).toBe(
-      '❌ 没能读到当前分支的提交',
-    );
+    expect(sentTexts(sendText).at(-1)).toBe('❌ 没能读到当前分支的提交');
   });
 
   it('工作树重建失败：只说原因，不谎称会话没了', async () => {
-    const ctx = makeCtx('hi');
-    await handleInbound(
-      ctx,
-      failingManager(new WorktreeError('restore', 'fatal: path exists')),
-      logger,
-      sendTextOf(ctx),
-    );
+    const sendText = sendTextOf();
+    await deliver(failingManager(new WorktreeError('restore', 'fatal: path exists')), sendText, 'hi');
 
-    expect(sent(ctx).at(-1)?.[1]).toBe(
-      '❌ 工作树重建失败: fatal: path exists',
-    );
+    expect(sentTexts(sendText).at(-1)).toBe('❌ 工作树重建失败: fatal: path exists');
   });
 
   it('非工作树错误仍然走通用兜底', async () => {
-    const ctx = makeCtx('hi');
+    const sendText = sendTextOf();
 
-    await handleInbound(ctx, failingManager(new Error('EIO')), logger, sendTextOf(ctx));
+    await deliver(failingManager(new Error('EIO')), sendText, 'hi');
 
-    expect(sent(ctx).at(-1)?.[1]).toBe('⚠️ 处理消息时出现异常');
+    expect(sentTexts(sendText).at(-1)).toBe('⚠️ 处理消息时出现异常');
   });
 
   it('新会话建了树：回执只发一次，之后不再重复', async () => {
     const { record } = makeRecord('session-a');
     record.worktreeReceipt = { baseCommit: '6b1f02c0ffee', parent: 'main' };
     const manager = managerOf([record]);
-    const first = makeCtx('一');
+    const first = sendTextOf();
 
-    await handleInbound(first, manager, logger, sendTextOf(first));
+    await deliver(manager, first, '一');
 
-    expect(sent(first).some(([, text]) => text === '✅ 已开启新会话（从 `main` 拉出新工作树）')).toBe(true);
+    expect(sentTexts(first)).toContain('✅ 已开启新会话（从 `main` 拉出新工作树）');
     expect(record.worktreeReceipt).toBeUndefined();
 
-    const second = makeCtx('二');
-    await handleInbound(second, manager, logger, sendTextOf(second));
-    expect(sent(second)).toHaveLength(0);
+    const second = sendTextOf();
+    await deliver(manager, second, '二');
+    expect(sentTexts(second)).toHaveLength(0);
   });
 
   it('团队模式没开成：补一句，也只发一次', async () => {
     const { record } = makeRecord('session-a');
     record.teamError = 'agentTeams 未启用';
     const manager = managerOf([record]);
-    const first = makeCtx('一');
+    const first = sendTextOf();
 
-    await handleInbound(first, manager, logger, sendTextOf(first));
+    await deliver(manager, first, '一');
 
-    expect(sent(first).some(([, text]) => text === '⚠️ 团队模式没开: agentTeams 未启用')).toBe(true);
+    expect(sentTexts(first)).toContain('⚠️ 团队模式没开: agentTeams 未启用');
     expect(record.teamError).toBeUndefined();
 
-    const second = makeCtx('二');
-    await handleInbound(second, manager, logger, sendTextOf(second));
-    expect(sent(second)).toHaveLength(0);
+    const second = sendTextOf();
+    await deliver(manager, second, '二');
+    expect(sentTexts(second)).toHaveLength(0);
   });
 });
 
-describe('handleInbound：引用消息', () => {
+describe('入站端口：引用消息', () => {
   it('引用块在前、当前正文在后，只投递一条消息', async () => {
     const { record, followup } = makeRecord('session-a');
     const manager = managerOf([record]);
-    const ctx = makeCtx('新文本');
-    ctx.state.quote = { source: 'msg_elements', text: '旧文本' } as never;
 
-    await handleInbound(ctx, manager, logger, sendTextOf(ctx));
+    await deliver(manager, sendTextOf(), '新文本', { text: '旧文本', truncated: false, attachments: [] });
 
     expect(followup).toHaveBeenCalledTimes(1);
     expect(textOf(followup.mock.calls[0]?.[0])).toBe(
@@ -302,10 +264,8 @@ describe('handleInbound：引用消息', () => {
   it('只有引用没有正文也照常投递：整条消息就是引用块', async () => {
     const { record, followup } = makeRecord('session-a');
     const manager = managerOf([record]);
-    const ctx = makeCtx('');
-    ctx.state.quote = { source: 'msg_elements', text: '旧文本' } as never;
 
-    await handleInbound(ctx, manager, logger, sendTextOf(ctx));
+    await deliver(manager, sendTextOf(), '', { text: '旧文本', truncated: false, attachments: [] });
 
     expect(followup).toHaveBeenCalledTimes(1);
     expect(textOf(followup.mock.calls[0]?.[0])).toBe(
@@ -316,17 +276,12 @@ describe('handleInbound：引用消息', () => {
   it('引用附件段排在引用块前面', async () => {
     const { record, followup } = makeRecord('session-a');
     const manager = managerOf([record]);
-    const ctx = makeCtx('新文本');
-    ctx.state.quote = {
-      source: 'msg_elements',
-      text: '旧文本',
-      attachments: [{ contentType: 'image/jpeg', filename: 'pic.jpg', url: 'https://x/y.jpg' }],
-    } as never;
-    ctx.state.downloadedQuoteFiles = [
-      { filename: 'pic.jpg', contentType: 'image', localPath: '/tmp/pic.jpg' },
-    ] as never;
 
-    await handleInbound(ctx, manager, logger, sendTextOf(ctx));
+    await deliver(manager, sendTextOf(), '新文本', {
+      text: '旧文本',
+      truncated: false,
+      attachments: [{ kind: 'image', filename: 'pic.jpg', url: 'https://x/y.jpg', localPath: '/tmp/pic.jpg' }],
+    });
 
     expect(textOf(followup.mock.calls[0]?.[0])).toBe(
       '[Reference attachments]\n  - Image: /tmp/pic.jpg\n\n'
@@ -337,10 +292,8 @@ describe('handleInbound：引用消息', () => {
   it('引用取不到又没有正文：整条丢弃，不投递空消息', async () => {
     const { record, followup } = makeRecord('session-a');
     const manager = managerOf([record]);
-    const ctx = makeCtx('');
-    ctx.state.quote = { source: 'none' } as never;
 
-    await handleInbound(ctx, manager, logger, sendTextOf(ctx));
+    await deliver(manager, sendTextOf(), '', { text: '', truncated: false, attachments: [] });
 
     expect(followup).not.toHaveBeenCalled();
   });

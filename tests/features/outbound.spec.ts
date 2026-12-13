@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createOutboundRouter, sessionViewOf } from '../../src/features/outbound.ts';
 import { sessionTitleOf } from '../../src/transport/session-source.ts';
-import type { QQBotSender } from '../../src/transport/chat-port.ts';
-import { createChatPort } from '../../src/transport/chat-port.ts';
+import type { QQBotSender } from '../../src/transport/platform-port.ts';
+import { createPlatformPort } from '../../src/transport/platform-port.ts';
 import { createOutbound } from '../../src/transport/send.ts';
 import { createSessionPresenter } from '../../src/transport/session-source.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
@@ -84,7 +84,7 @@ function setup(opts?: {
   });
   const sendFile = vi.fn(async (_path: string): Promise<'sent' | 'missing'> => 'sent');
   const sender = createOutbound({
-    chat: createChatPort(bot, { owner: config.access.owner }),
+    chat: createPlatformPort(bot, { owner: config.access.owner }),
     logger,
     decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox,
@@ -356,7 +356,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     const logger = createLogger();
     const config = createConfig();
     const sender = createOutbound({
-      chat: createChatPort(bot, { owner: config.access.owner }),
+      chat: createPlatformPort(bot, { owner: config.access.owner }),
       logger,
       decorate: createSessionPresenter(sessionViewOf(manager)),
       outbox: new Outbox({ logger }),

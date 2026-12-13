@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
 import type { GitResult, GitRunner } from '../../src/shell/git.ts';
@@ -49,17 +49,8 @@ function sessionRepoManager(id: string, dir: string): SessionManager {
   } as unknown as SessionManager;
 }
 
-function ctx(raw: string): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-    replyTarget: { scope: 'c2c', targetId: 'user1' },
-    bot: {
-      sendMarkdown: vi.fn(async (_target: unknown, body: string) => {
-        sent.push(body);
-      }),
-    },
-  } as unknown as SlashCommandHandlerContext;
+function ctx(raw: string): CommandContext {
+  return { name: 'diff', raw, text: raw, senderId: 'user1' };
 }
 
 interface Repo {

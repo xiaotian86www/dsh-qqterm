@@ -6,7 +6,7 @@
  * 压缩后的真实占用要等下一轮请求才更新，所以不估算占比。
  */
 import { describe, it, expect, vi } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import type { SessionManager } from '../../src/session/index.ts';
 import type { HostCommandRun } from '../../src/session/types.ts';
 import type { Logger } from '../../src/types.ts';
@@ -15,11 +15,8 @@ import { compactCommand } from '../../src/commands/session.ts';
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const AGENT = { id: 's1' };
 
-function makeCtx(): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
-    command: { raw: '' },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(): CommandContext {
+  return { name: '', raw: '', text: '', senderId: 'user1' };
 }
 
 function makeManager(run: HostCommandRun) {

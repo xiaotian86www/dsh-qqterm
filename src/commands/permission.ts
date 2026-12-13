@@ -63,7 +63,7 @@ export function permissionCommand({ manager, config, logger, sendText }: Command
 
       let parsed: ReturnType<typeof parseArgs>;
       try {
-        parsed = parseArgs(cmdCtx.command?.raw ?? '', PERMISSION_SPEC);
+        parsed = parseArgs(cmdCtx.raw ?? '', PERMISSION_SPEC);
       } catch (err) {
         if (err instanceof ArgError) return err.message;
         throw err;

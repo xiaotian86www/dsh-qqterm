@@ -571,7 +571,7 @@ export function sessionsCommand({ manager, config, logger, sendText }: CommandDe
       // 由 parseArgs 直接回绝
       let parsed: CommandArgs;
       try {
-        parsed = parseArgs((cmdCtx.command?.raw ?? '').trim(), {
+        parsed = parseArgs((cmdCtx.raw ?? '').trim(), {
           command: 'sessions',
           // 标题写到 `--` 之后时整段原样；其余子命令照旧
           terminator: true,
@@ -680,7 +680,7 @@ export function sessionsCommand({ manager, config, logger, sendText }: CommandDe
               scope,
               peerId,
               target.entry.id,
-              cmdCtx.message.senderId ?? peerId,
+              cmdCtx.senderId ?? peerId,
               { scope, targetId: peerId },
             );
             if (outcome.ok) {
@@ -726,7 +726,7 @@ export function sessionsCommand({ manager, config, logger, sendText }: CommandDe
               title,
               scope,
               peerId,
-              cmdCtx.message.senderId ?? peerId,
+              cmdCtx.senderId ?? peerId,
               { scope, targetId: peerId },
             );
             if (outcome.ok) {

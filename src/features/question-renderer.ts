@@ -1,42 +1,19 @@
 /**
- * QQ 问答的文本渲染与按钮键盘构建（纯函数，便于单测）。
+ * QQ 问答的文本渲染与选项映射（纯函数，便于单测）。
  *
  * 逐题渲染：一次只渲染一个问题（多题时由状态机逐题推进）。
  */
-import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
+import type { AskOption } from '../ports.ts';
 import type { UserQuestion } from './question-channel.ts';
 import { sessionReplyLink } from '../transport/session-source.ts';
-import { BUTTONS_PER_ROW, callbackButton } from './button-utils.ts';
 
-/**
- * 为问题构建内联键盘；没有可点内容时返回 undefined。
- *
- * 每个选项独占一行：模型给的选项内容普遍较长，两列布局会把按钮文字压到看不清。
- *
- * button_data 只编码 `{"t":"question","i":<选项下标>}`；请求 id 由 Ask 注入，
- * 旧题按钮因请求已结束而自然失效，不需要再带会话与题号。
- */
-export function buildKeyboard(question: UserQuestion): InlineKeyboard | undefined {
-  const opts = question.options ?? [];
-  const rows: InlineKeyboard['content']['rows'] = [];
-  if (opts.length > 0 && !question.multiSelect) {
-    for (let i = 0; i < opts.length; i += BUTTONS_PER_ROW) {
-      rows.push({
-        buttons: opts.slice(i, i + BUTTONS_PER_ROW).map((o, offset) => {
-          const idx = i + offset;
-          // 互斥交给状态机：首答即结算，后续点击因 pending 已清或问题 id
-          // 不匹配而被忽略，不需要键盘层面的分组约束。
-          return callbackButton({
-            id: `q-${question.id}-opt-${idx}`,
-            label: o.label,
-            visitedLabel: '✓ 已选',
-            data: { t: 'question', i: idx },
-          });
-        }),
-      });
-    }
-  }
-  return rows.length === 0 ? undefined : { content: { rows } };
+/** 把题目选项映射成 Ask 的选项；按钮形态与编号由 Ask 决定。 */
+export function questionOptions(question: UserQuestion): AskOption[] {
+  return (question.options ?? []).map((option) => ({
+    label: option.label,
+    value: option.label,
+    visitedLabel: '✓ 已选',
+  }));
 }
 
 /** 把单个问题渲染成 QQ 文本 */

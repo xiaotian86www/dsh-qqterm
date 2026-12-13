@@ -5,7 +5,7 @@
  * 点击按钮后切到哪一个。这里用 manager 替身验证文案与按钮参数。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
+import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { SessionManager } from '../../src/session/index.ts';
 import type { ModelEntry, ModelRoute } from '../../src/model/index.ts';
@@ -86,11 +86,8 @@ function makeManager(
   } as unknown as SessionManager;
 }
 
-function makeCtx(raw = ''): SlashCommandHandlerContext {
-  return {
-    message: { senderId: 'owner', kind: 'c2c', messageId: 'm1' },
-    command: { raw },
-  } as unknown as SlashCommandHandlerContext;
+function makeCtx(raw = ''): CommandContext {
+  return { name: '', raw, text: '', senderId: 'owner' };
 }
 
 /** 跑一次命令：查看类走 sendText，切换类直接返回文本 */

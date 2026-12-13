@@ -4,7 +4,7 @@
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import type { Send } from '../ports/send.ts';
+import type { Send } from '../ports.ts';
 import { sessionDiffLink, type SessionView } from '../transport/session-source.ts';
 import { formatToolResult, type ToolsRegistryLike, type ToolResultData } from '../transport/tool-presenter.ts';
 import type { DeliverablesDelivererLike } from '../transport/deliverables.ts';

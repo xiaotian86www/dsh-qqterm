@@ -24,7 +24,7 @@ import {
   type LoaderLike,
 } from '../shared/index.ts';
 import type { Logger } from '../types.ts';
-import type { SendText } from '../transport/send.ts';
+import type { SendText } from '../ports.ts';
 import {
   describePluginOpState,
   pluginOpStatePath,

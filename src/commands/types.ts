@@ -1,24 +1,22 @@
 /**
- * 命令依赖类型
+ * 命令面类型 — 插件自己定义，命令文件不认 SDK
  *
- * 每个命令工厂函数接收 CommandDeps，由 commands/index.ts 统一注入。
+ * 命令只拿到这条消息的事实：命令名、原文、正文、发送者与引用的内容。
+ * 平台事件怎么变成这些字段，由 gateway 的适配器负责。
  */
-import type { QQBot, SlashCommand as SdkSlashCommand } from '@tencent-connect/qqbot-nodejs';
+import type { InboundQuote, Send, SendText } from '../ports.ts';
 import type { SessionManager } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
 import type { OutboundFeature } from '../features/outbound.ts';
-import type { Send, SendText } from '../ports/send.ts';
 import type { GitRunner } from '../shell/git.ts';
 
 export interface CommandDeps {
   manager: SessionManager;
   config: QQTermConfig;
   logger?: Logger;
-  /** QQBot 实例：指令面板这类要直连 OpenAPI 的命令用，单测可缺省 */
-  bot?: QQBot;
   /** 热重载能力：profile 未启用 HMR 时 available=false，单测可缺省 */
   reloader?: Reloader;
   /** 插件安装能力：宿主没有 pluginManager 时缺省，单测可注入假实现 */
@@ -33,8 +31,26 @@ export interface CommandDeps {
   git?: GitRunner;
 }
 
-/** 斜杠命令（SDK 类型 + 插件登记字段，统一从本模块转出，命令文件不用直接依赖宿主包） */
-export type SlashCommand = SdkSlashCommand & {
+export interface CommandContext {
+  /** 命令名，不含前缀 */
+  readonly name: string;
+  /** 整行原文，含命令名 */
+  readonly raw: string;
+  /** 这条消息的正文 */
+  readonly text: string;
+  readonly senderId: string;
+  /** 随消息一起来的引用；没引用就是缺省 */
+  readonly quote?: InboundQuote;
+}
+
+export type CommandResult = string | { kind: 'noop' } | void;
+
+export interface SlashCommand {
+  name: string | string[];
+  description?: string;
+  usage?: string;
+  hidden?: boolean;
+  scope?: 'c2c' | 'group' | 'all';
   /**
    * 这条命令会把随消息一起来的引用并进 prompt（见 commands/quote.ts）。
    * 只有需要引用内容的命令才标：其它命令无视引用，不做「取不到」判断。
@@ -45,4 +61,6 @@ export type SlashCommand = SdkSlashCommand & {
    * 缺失只让命令按未知指令处理，不解释、不提示；不填表示始终可用。
    */
   available?: () => boolean;
-};
+  handler(ctx: CommandContext): CommandResult | Promise<CommandResult>;
+  authorized?(ctx: CommandContext): boolean | string;
+}

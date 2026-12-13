@@ -54,7 +54,7 @@ export function lsCommand({ config, logger, sendText }: CommandDeps): SlashComma
     usage: USAGE,
     handler: async (cmdCtx) => {
       // 整行都是路径：带空格的路径不用引号也对，写了引号就去掉
-      const arg = parseRest(cmdCtx.command?.raw ?? '');
+      const arg = parseRest(cmdCtx.raw ?? '');
       const text = renderListing(arg);
 
       // 统一走 markdown 通道：否则 `###` 与 <qqbot-cmd-input> 会成为字面文本

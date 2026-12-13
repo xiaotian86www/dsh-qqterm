@@ -1,6 +1,5 @@
 import { buildUnknownCommandReply, parseCommandCandidate } from '../middleware/unknown-command.ts';
-import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
-import type { SlashCommand } from './types.ts';
+import type { CommandContext, SlashCommand } from './types.ts';
 
 /**
  * 可选能力门控：命令始终注册，但「现在能不能用」必须在每个使用点现算。
@@ -20,8 +19,8 @@ export function visibleCommands(commands: readonly SlashCommand[]): SlashCommand
  * 能力翻转后不可用的命令仍被 SDK 派发到 handler；复用未知指令回复保持文案逐字一致。
  * 候选指令按真实入站文本构造，才能给出正确的「未知指令名」与相近指令建议。
  */
-export function unavailableCommandReply(ctx: SlashCommandHandlerContext, name: string): string {
-  const candidate = parseCommandCandidate(ctx.message?.content ?? '') ?? {
+export function unavailableCommandReply(ctx: CommandContext, name: string): string {
+  const candidate = parseCommandCandidate(ctx.text ?? '') ?? {
     raw: name,
     name,
     prefix: '/' as const,

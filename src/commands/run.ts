@@ -103,7 +103,7 @@ export function runCommand({ config, logger, sendText }: CommandDeps): SlashComm
     description: '执行本地命令',
     usage: USAGE,
     handler: async (cmdCtx) => {
-      const parsed = parseRunArgs(cmdCtx.command?.raw ?? '');
+      const parsed = parseRunArgs(cmdCtx.raw ?? '');
       const text = parsed.ok
         ? await execute(config, parsed.request, logger)
         : parsed.text;

@@ -84,7 +84,7 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
 
       let parsed: ReturnType<typeof parseArgs>;
       try {
-        parsed = parseArgs(cmdCtx.command?.raw ?? '', { command: mode.name });
+        parsed = parseArgs(cmdCtx.raw ?? '', { command: mode.name });
       } catch (err) {
         if (err instanceof ArgError) return err.message;
         throw err;

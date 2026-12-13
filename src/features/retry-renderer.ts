@@ -4,8 +4,7 @@
  * 宿主把原始错误码和 JSON 一起塞进 turn/end，直接转给用户既读不懂也没有下一步；
  * 这里统一成「原因 + 下一步」两到三行，可重试的失败再挂两个按钮。
  */
-import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
-import { callbackButton, type KeyboardRows } from './button-utils.ts';
+import type { AskOption } from '../ports.ts';
 
 /** 值得询问「是否重发」的失败码（瞬时故障；鉴权/参数类错误重发也不会变好） */
 export const RETRYABLE_FAILURE_CODES: ReadonlySet<string> = new Set([
@@ -95,24 +94,9 @@ export function formatRetryOffer(failure: TurnFailureInfo, retries: number): str
  *
  * button_data 只编码决策；请求 id 由 Ask 注入并按会话配对。
  */
-export function buildRetryKeyboard(): InlineKeyboard {
-  const rows: KeyboardRows = [
-    {
-      buttons: [
-        callbackButton({
-          id: 'retry-resend',
-          label: '🔁 重发',
-          visitedLabel: '✓ 已重发',
-          data: { t: 'retry', d: 'resend' },
-        }),
-        callbackButton({
-          id: 'retry-discard',
-          label: '❌ 放弃',
-          visitedLabel: '✓ 已放弃',
-          data: { t: 'retry', d: 'discard' },
-        }),
-      ],
-    },
+export function buildRetryOptions(): AskOption[] {
+  return [
+    { label: '🔁 重发', value: 'resend', visitedLabel: '✓ 已重发' },
+    { label: '❌ 放弃', value: 'discard', visitedLabel: '✓ 已放弃', danger: true },
   ];
-  return { content: { rows } };
 }

@@ -12,9 +12,9 @@
 import type { ChatScope, Logger } from '../types.ts';
 import { createQQUserMessage } from '../session/user-message.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { Send as ChannelSender } from '../ports/send.ts';
-import type { Ask } from '../ports/ask.ts';
-import { buildRetryKeyboard, formatRetryOffer, type TurnFailureInfo } from './retry-renderer.ts';
+import type { Send as ChannelSender } from '../ports.ts';
+import type { Ask } from '../ports.ts';
+import { buildRetryOptions, formatRetryOffer, type TurnFailureInfo } from './retry-renderer.ts';
 
 // ── 依赖接口（结构化，便于单测） ──
 
@@ -84,15 +84,12 @@ export class RetryChannel {
     const dispatched = new Promise<boolean>((resolve) => {
       settle = resolve;
     });
-    void this.ask.ask({
-      kind: 'retry',
+    void this.ask.ask(
       sessionId,
-      content: {
-        markdown: formatRetryOffer(failure, retries),
-        keyboard: buildRetryKeyboard(),
-      },
-      timeoutMs: 0,
-      onDispatch: (result) => {
+      formatRetryOffer(failure, retries),
+      buildRetryOptions(),
+      false,
+      (result) => {
         if (result.accepted) {
           this.pending.set(sessionId, entry);
           settle(true);
@@ -101,12 +98,12 @@ export class RetryChannel {
         this.logger.warn(`qqterm: retry notice send failed sessionId=${sessionId}: undelivered (${result.reason})`);
         settle(false);
       },
-    }).then((response) => {
+    ).then((response) => {
       // 被新卡作废 / 会话回收 / 卸载：终态已由那条路径处理
       if (this.pending.get(sessionId) !== entry) return;
       this.pending.delete(sessionId);
-      if (response.state !== 'answered' || response.answer.kind !== 'retry') return;
-      if (response.answer.decision === 'discard') {
+      if (response.state !== 'answered') return;
+      if (response.answer.values[0] === 'discard') {
         void this.send(sessionId, '✅ 已放弃重发');
         return;
       }
@@ -124,8 +121,8 @@ export class RetryChannel {
 
   /** 卸载：清掉全部待确认状态 */
   public uninstall(): void {
+    for (const sessionId of [...this.pending.keys()]) this.ask.cancel(sessionId);
     this.pending.clear();
-    this.ask.cancelKind('retry');
   }
 
   /** 重发原文：唯一的「开新一轮」入口 */

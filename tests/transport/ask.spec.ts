@@ -4,221 +4,182 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
-import { createAsk, type AskRequest } from '../../src/transport/ask.ts';
-import type { Send, SendResult } from '../../src/transport/send.ts';
-import { createTestAsk, testLogger } from '../features/test-ask.ts';
+import { createAsk, type SendCard } from '../../src/transport/ask.ts';
+import type { AskOption, SendResult } from '../../src/ports.ts';
+import { testLogger } from '../features/test-ask.ts';
 
 interface Sent {
   sessionId: string | undefined;
   markdown: string;
-  keyboard?: unknown;
+  keyboard?: InlineKeyboard;
   ttlMs?: number;
 }
 
-function card(label = '✅ 允许'): InlineKeyboard {
-  return {
-    content: {
-      rows: [{
-        buttons: [{
-          id: 'b1',
-          render_data: { label, style: 1 },
-          action: { type: 2, data: JSON.stringify({ t: 'approval', d: 'allow' }), permission: { type: 2 } },
-        }],
-      }],
-    },
-  } as unknown as InlineKeyboard;
-}
-
-function dataOf(sent: Sent[], index = -1): string {
-  const keyboard = sent.at(index)!.keyboard as InlineKeyboard;
-  return (keyboard.content.rows[0]!.buttons[0]!.action as { data: string }).data;
-}
+const OPTIONS: AskOption[] = [
+  { label: '✅ 允许一次', value: 'allow', visitedLabel: '✓ 已允许' },
+  { label: '❌ 拒绝', value: 'deny', visitedLabel: '✓ 已拒绝', danger: true },
+];
 
 function setup(opts?: { owner?: string; results?: SendResult[] }) {
   const sent: Sent[] = [];
   const results = [...(opts?.results ?? [])];
-  const send: Send = {
-    text: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard?: unknown, ttlMs?: number) => {
-      sent.push({
-        sessionId,
-        markdown,
-        ...(keyboard === undefined ? {} : { keyboard }),
-        ...(ttlMs === undefined ? {} : { ttlMs }),
-      });
-      return results.shift() ?? ({ accepted: true as const, sent: true as const });
-    }),
-    file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
-  };
+  const sendCard: SendCard = vi.fn(async (sessionId, markdown, keyboard, ttlMs) => {
+    sent.push({
+      sessionId,
+      markdown,
+      ...(keyboard === undefined ? {} : { keyboard }),
+      ...(ttlMs === undefined ? {} : { ttlMs }),
+    });
+    return results.shift() ?? { accepted: true as const, sent: true as const };
+  });
   const logger = testLogger();
-  const ask = createTestAsk(send, { owner: opts?.owner ?? 'U1', logger });
-  return { ask, send, sent, logger };
+  const owner = opts?.owner ?? 'U1';
+  const ask = createAsk({ sendCard, logger, isOwner: (clicker) => clicker === owner });
+  return { ask, sendCard, sent, logger };
+}
+
+function dataOf(sent: Sent[], index = -1, row = 0): string {
+  const keyboard = sent.at(index)!.keyboard as InlineKeyboard;
+  return (keyboard.content.rows[row]!.buttons[0]!.action as { data: string }).data;
 }
 
 const sessionA = 'A';
 const sessionB = 'B';
 
-function request(overrides: Partial<AskRequest> = {}): AskRequest {
-  return {
-    kind: 'approval',
-    sessionId: sessionA,
-    content: { markdown: '允许执行？', keyboard: card() },
-    ...overrides,
-  };
-}
-
-describe('createAsk 注入请求 id', () => {
-  it('每个卡片按钮的 data 都带上本次请求的 a，原字段保留', async () => {
+describe('ask 生成卡片', () => {
+  it('每个按钮的 data 只带本次请求 id 与选项下标', async () => {
     const { ask, sent } = setup();
-    void ask.ask(request());
+    void ask.ask(sessionA, '允许执行？', OPTIONS, false);
 
-    const data = JSON.parse(dataOf(sent));
-    expect(data.t).toBe('approval');
-    expect(data.d).toBe('allow');
-    expect(typeof data.a).toBe('string');
+    const first = JSON.parse(dataOf(sent, 0, 0));
+    const second = JSON.parse(dataOf(sent, 0, 1));
+    expect(first).toEqual({ a: expect.any(String), i: 0 });
+    expect(second).toEqual({ a: first.a, i: 1 });
   });
 
-  it('两次请求的 id 不同；文本内容不带键盘、原样发出', async () => {
+  it('选项决定按钮 label、visited_label 与 danger 样式', async () => {
     const { ask, sent } = setup();
-    void ask.ask(request());
-    void ask.ask(request({ sessionId: sessionB }));
-    void ask.ask(request({ kind: 'question', content: { markdown: '说说看' } }));
+    void ask.ask(sessionA, '允许执行？', OPTIONS, false);
+    const keyboard = sent[0]!.keyboard as InlineKeyboard;
+    const allow = keyboard.content.rows[0]!.buttons[0]!;
+    const deny = keyboard.content.rows[1]!.buttons[0]!;
 
-    expect(dataOf(sent, 0)).not.toBe(dataOf(sent, 1));
-    expect(sent[2]!.markdown).toBe('说说看');
-    expect(sent[2]!.keyboard).toBeUndefined();
-    expect(sent[2]!.sessionId).toBe(sessionA);
+    expect(allow.render_data).toMatchObject({ label: '✅ 允许一次', visited_label: '✓ 已允许', style: 1 });
+    expect(deny.render_data).toMatchObject({ label: '❌ 拒绝', visited_label: '✓ 已拒绝', style: 0 });
+  });
+
+  it('没有选项或多选时不发按钮，正文原样发出', async () => {
+    const { ask, sent } = setup();
+    void ask.ask(sessionA, '说说看', undefined, false);
+    void ask.ask(sessionB, '选哪些', OPTIONS, true);
+
+    expect(sent[0]!.keyboard).toBeUndefined();
+    expect(sent[1]!.keyboard).toBeUndefined();
+    expect(sent[0]!.markdown).toBe('说说看');
+    expect(sent[1]!.sessionId).toBe(sessionB);
   });
 
   it('ttlMs 透传给发送层', async () => {
     const { ask, sent } = setup();
-    void ask.ask(request({ ttlMs: 5000 }));
+    void ask.ask(sessionA, '允许执行？', OPTIONS, false, undefined, 5000);
     expect(sent[0]!.ttlMs).toBe(5000);
   });
 });
 
 describe('handleButton', () => {
-  it('点中带 a 的按钮按 kind 解析答案并只消费一次', async () => {
+  it('点中按钮按选项下标结算，只消费一次', async () => {
     const { ask, sent } = setup();
-    const answer = ask.ask(request());
-    const data = JSON.parse(dataOf(sent));
+    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false);
+    const data = dataOf(sent);
 
-    expect(ask.handleButton(JSON.stringify({ ...data, d: 'deny' }), 'U1')).toBe(true);
-    expect(await answer).toEqual({ state: 'answered', answer: { kind: 'approval', decision: 'deny' } });
-    expect(ask.handleButton(JSON.stringify(data), 'U1')).toBe(false);
+    expect(ask.handleButton(data, 'U1')).toBe(true);
+    expect(await answer).toEqual({ state: 'answered', answer: { values: ['allow'] } });
+    expect(ask.handleButton(data, 'U1')).toBe(false);
   });
 
-  it('非 owner、缺点击者、坏 JSON、缺 a、kind 不匹配一律拒绝', async () => {
+  it('非 owner、缺点击者、坏 JSON、缺 a、下标非法一律拒绝', async () => {
     const { ask, sent } = setup();
-    const answer = ask.ask(request());
+    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false);
     const data = JSON.parse(dataOf(sent));
 
     expect(ask.handleButton(JSON.stringify(data), 'U2')).toBe(false);
     expect(ask.handleButton(JSON.stringify(data), undefined)).toBe(false);
     expect(ask.handleButton('not json', 'U1')).toBe(false);
-    expect(ask.handleButton(JSON.stringify({ t: 'approval', d: 'allow' }), 'U1')).toBe(false);
-    expect(ask.handleButton(JSON.stringify({ ...data, t: 'retry', d: 'resend' }), 'U1')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ i: 0 }), 'U1')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: data.a, i: 9 }), 'U1')).toBe(false);
+    expect(ask.handleButton(JSON.stringify({ a: data.a, i: '0' }), 'U1')).toBe(false);
     expect(ask.handleButton(JSON.stringify(data), 'U1')).toBe(true);
     expect(await answer).toMatchObject({ state: 'answered' });
-  });
-
-  it('提问按钮按下标取完整选项文本，下标越界或不是数字不认', async () => {
-    const { ask, sent } = setup();
-    const answer = ask.ask(request({
-      kind: 'question',
-      content: { markdown: '选一个', keyboard: card('✅ 很长的选项') },
-      choices: ['✅ 很长的选项', '另一个'],
-    }));
-    const data = JSON.parse(dataOf(sent));
-    // 键盘里写的是下标，答案用 choices 还原
-    expect(ask.handleButton(JSON.stringify({ ...data, t: 'question', i: 1 }), 'U1')).toBe(true);
-    expect(await answer).toEqual({
-      state: 'answered',
-      answer: { kind: 'question', selected: ['另一个'] },
-    });
-  });
-
-  it('提问下标越界不消费', () => {
-    const { ask, sent } = setup();
-    void ask.ask(request({
-      kind: 'question',
-      content: { markdown: '选一个', keyboard: card() },
-      choices: ['唯一'],
-    }));
-    const data = JSON.parse(dataOf(sent));
-    expect(ask.handleButton(JSON.stringify({ ...data, t: 'question', i: 3 }), 'U1')).toBe(false);
-    expect(ask.handleButton(JSON.stringify({ ...data, t: 'question', i: '0' }), 'U1')).toBe(false);
-  });
-
-  it('确认与重发的决策值按各自 kind 解析', async () => {
-    const { ask, sent } = setup();
-    const confirm = ask.ask(request({ kind: 'confirm', content: { markdown: '确认？', keyboard: card() } }));
-    expect(ask.handleButton(JSON.stringify({ ...JSON.parse(dataOf(sent)), t: 'confirm', d: 'yes' }), 'U1')).toBe(true);
-    expect(await confirm).toEqual({ state: 'answered', answer: { kind: 'confirm', decision: 'yes' } });
-
-    const retry = ask.ask(request({ kind: 'retry', content: { markdown: '重发？', keyboard: card() } }));
-    expect(ask.handleButton(JSON.stringify({ ...JSON.parse(dataOf(sent)), t: 'retry', d: 'discard' }), 'U1')).toBe(true);
-    expect(await retry).toEqual({ state: 'answered', answer: { kind: 'retry', decision: 'discard' } });
   });
 });
 
 describe('answerText', () => {
-  it('只认同会话、同 kind 且有 readText 的提问', async () => {
+  it('带选项时认编号与完整 label，无关文本保留待答', async () => {
     const { ask } = setup();
-    const answer = ask.ask(request({
-      kind: 'question',
-      content: { markdown: '说说看' },
-      readText: (text) => ({ kind: 'question', selected: [], custom: text }),
-    }));
+    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false);
 
-    expect(ask.answerText(sessionB, '不在这个会话')).toBe(false);
-    expect(ask.answerText(sessionA, '选 B')).toBe(true);
-    expect(await answer).toEqual({
-      state: 'answered',
-      answer: { kind: 'question', selected: [], custom: '选 B' },
-    });
+    expect(ask.answerText(sessionB, '1')).toBe(false);
+    expect(ask.answerText(sessionA, '随便聊聊')).toBe(false);
+    expect(ask.answerText(sessionA, '2')).toBe(true);
+    expect(await answer).toEqual({ state: 'answered', answer: { values: ['deny'] } });
   });
 
-  it('没有 readText 的提问拒绝文本作答', async () => {
+  it('完整 label 忽略大小写', async () => {
     const { ask } = setup();
-    void ask.ask(request({ kind: 'question', content: { markdown: '选吧' } }));
-    expect(ask.answerText(sessionA, '随便')).toBe(false);
+    const options: AskOption[] = [{ label: 'Approve', value: 'allow' }];
+    const answer = ask.ask(sessionA, '允许执行？', options, false);
+    expect(ask.answerText(sessionA, 'approve')).toBe(true);
+    expect(await answer).toEqual({ state: 'answered', answer: { values: ['allow'] } });
   });
 
-  it('readText 认不出时保留待答', async () => {
+  it('多选认数字列表并按编号取选项值', async () => {
     const { ask } = setup();
-    void ask.ask(request({
-      kind: 'question',
-      content: { markdown: '选吧' },
-      readText: (text) => (text === '1' ? { kind: 'question', selected: ['一'] } : undefined),
-    }));
-    expect(ask.answerText(sessionA, '乱写')).toBe(false);
+    const answer = ask.ask(sessionA, '选哪些', OPTIONS, true);
+    expect(ask.answerText(sessionA, '1, 2')).toBe(true);
+    expect(await answer).toEqual({ state: 'answered', answer: { values: ['allow', 'deny'] } });
+  });
+
+  it('单选不接受多个编号，越界不结算', async () => {
+    const { ask } = setup();
+    void ask.ask(sessionA, '允许执行？', OPTIONS, false);
+    expect(ask.answerText(sessionA, '1,2')).toBe(false);
+    expect(ask.answerText(sessionA, '9')).toBe(false);
     expect(ask.answerText(sessionA, '1')).toBe(true);
+  });
+
+  it('没有选项时任意非空文本作为自定义回答', async () => {
+    const { ask } = setup();
+    const answer = ask.ask(sessionA, '说说看', undefined, false);
+    expect(ask.answerText(sessionA, '   ')).toBe(false);
+    expect(ask.answerText(sessionA, '选 B')).toBe(true);
+    expect(await answer).toEqual({ state: 'answered', answer: { values: [], custom: '选 B' } });
   });
 });
 
 describe('超时与替换', () => {
-  it('timeoutMs 到点返回 timeout，卡片上的按钮随后失效', async () => {
+  it('ttlMs 到点返回 timeout，卡片上的按钮随后失效', async () => {
     const { ask, sent } = setup();
-    const answer = ask.ask(request({ timeoutMs: 10 }));
+    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false, undefined, 10);
     expect(await answer).toEqual({ state: 'timeout' });
     expect(ask.handleButton(dataOf(sent), 'U1')).toBe(false);
   });
 
-  it('同一会话同一 kind 的新请求把旧请求按取消结束', async () => {
+  it('同一会话的新提问把旧提问按取消结束，不同会话互不影响', async () => {
     const { ask } = setup();
-    const first = ask.ask(request());
-    void ask.ask(request());
-    expect(await first).toEqual({ state: 'cancelled' });
-  });
+    const first = ask.ask(sessionA, '允许执行？', OPTIONS, false);
+    const other = ask.ask(sessionB, '允许执行？', OPTIONS, false);
+    void ask.ask(sessionA, '换一个问题', OPTIONS, false);
 
-  it('不同会话或不同 kind 互不影响', async () => {
-    const { ask } = setup();
-    void ask.ask(request());
-    const other = ask.ask(request({ sessionId: sessionB }));
-    void ask.ask(request({ kind: 'confirm' }));
-    expect(ask.handleButton(JSON.stringify({ t: 'approval', d: 'allow', a: 'nope' }), 'U1')).toBe(false);
+    expect(await first).toEqual({ state: 'cancelled' });
     ask.cancel(sessionB);
     expect(await other).toEqual({ state: 'cancelled' });
+  });
+
+  it('没有会话归属的提问共用一个槽位', async () => {
+    const { ask } = setup();
+    const first = ask.ask(undefined, '确认？', OPTIONS, false);
+    void ask.ask(undefined, '再确认？', OPTIONS, false);
+    expect(await first).toEqual({ state: 'cancelled' });
   });
 });
 
@@ -226,7 +187,7 @@ describe('投递结果', () => {
   it('发送被拒时立即 dropped，并先告知 onDispatch', async () => {
     const { ask, logger } = setup({ results: [{ accepted: false, reason: 'blocked' }] });
     const onDispatch = vi.fn();
-    const answer = await ask.ask(request({ onDispatch }));
+    const answer = await ask.ask(sessionA, '允许执行？', OPTIONS, false, onDispatch);
 
     expect(onDispatch).toHaveBeenCalledWith({ accepted: false, reason: 'blocked' });
     expect(answer).toEqual({ state: 'dropped', reason: 'blocked' });
@@ -234,83 +195,85 @@ describe('投递结果', () => {
   });
 
   it('发送抛错按 transient 丢弃并记日志', async () => {
-    const send = { text: vi.fn(async () => { throw new Error('socket gone'); }) } as unknown as Send;
     const logger = testLogger();
-    const ask = createAsk({ send, logger, isOwner: () => true });
+    const ask = createAsk({
+      sendCard: vi.fn(async () => { throw new Error('socket gone'); }),
+      logger,
+      isOwner: () => true,
+    });
     const onDispatch = vi.fn();
 
-    expect(await ask.ask(request({ onDispatch }))).toEqual({ state: 'dropped', reason: 'transient' });
+    expect(await ask.ask(sessionA, '允许执行？', OPTIONS, false, onDispatch))
+      .toEqual({ state: 'dropped', reason: 'transient' });
     expect(onDispatch).toHaveBeenCalledWith({ accepted: false, reason: 'transient' });
     expect(logger.warn).toHaveBeenCalled();
   });
 
   it('已接受但进了队列（sent:false）仍等待用户作答', async () => {
-    const { ask } = setup({ results: [{ accepted: true, sent: false }] });
-    const answer = ask.ask(request());
-    const onDispatch = vi.fn();
-    void answer;
-    expect(ask.handleButton(JSON.stringify({ t: 'approval', d: 'allow', a: 'x' }), 'U1')).toBe(false);
+    const { ask, sent } = setup({ results: [{ accepted: true, sent: false }] });
+    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false);
+    expect(ask.handleButton(dataOf(sent), 'U1')).toBe(true);
+    expect(await answer).toEqual({ state: 'answered', answer: { values: ['allow'] } });
   });
 });
 
 describe('replay / cancel / dispose', () => {
   it('replay 用原请求 id 与 ttl 重发；没有挂起项返回 absent', async () => {
     const { ask, sent } = setup();
-    const answer = ask.ask(request({ ttlMs: 100 }));
+    const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false, undefined, 100);
     const before = dataOf(sent);
 
-    expect(await ask.replay(sessionA, 'approval')).toBe('sent');
+    expect(await ask.replay(sessionA)).toBe('sent');
     expect(sent[1]!.ttlMs).toBe(100);
     expect({ markdown: sent[1]!.markdown, keyboard: sent[1]!.keyboard })
       .toEqual({ markdown: sent[0]!.markdown, keyboard: sent[0]!.keyboard });
     expect(dataOf(sent, 1)).toBe(before);
-    expect(await ask.replay(sessionB, 'approval')).toBe('absent');
+    expect(await ask.replay(sessionB)).toBe('absent');
     // 重发不产生第二次结果
     expect(ask.handleButton(before, 'U1')).toBe(true);
     expect(await answer).toMatchObject({ state: 'answered' });
-    expect(await ask.replay(sessionA, 'approval')).toBe('absent');
+    expect(await ask.replay(sessionA)).toBe('absent');
   });
 
   it('replay 被平台拒绝时抛 undelivered，原请求仍挂起', async () => {
     const { ask, sent } = setup({ results: [{ accepted: true, sent: true }, { accepted: false, reason: 'oversize' }] });
-    void ask.ask(request());
+    void ask.ask(sessionA, '允许执行？', OPTIONS, false);
 
-    await expect(ask.replay(sessionA, 'approval')).rejects.toThrow('undelivered (oversize)');
+    await expect(ask.replay(sessionA)).rejects.toThrow('undelivered (oversize)');
     expect(ask.handleButton(dataOf(sent), 'U1')).toBe(true);
   });
 
-  it('cancel 只结束该会话的挂起项，其它会话不受影响', async () => {
+  it('cancel 只结束该会话的挂起项', async () => {
     const { ask } = setup();
-    const a = ask.ask(request());
-    const b = ask.ask(request({ sessionId: sessionB }));
+    const a = ask.ask(sessionA, '允许执行？', OPTIONS, false);
+    const b = ask.ask(sessionB, '允许执行？', OPTIONS, false);
 
     ask.cancel(sessionA);
     expect(await a).toEqual({ state: 'cancelled' });
-    expect(ask.handleButton(JSON.stringify({ t: 'approval', d: 'allow', a: 'x' }), 'U1')).toBe(false);
     ask.cancel(sessionB);
     expect(await b).toEqual({ state: 'cancelled' });
   });
 
-  it('cancelKind 只结束指定类别（重发卡、确认卡没有会话归属）', async () => {
-    const { ask } = setup();
-    const retry = ask.ask(request({ kind: 'retry', sessionId: undefined }));
-    const confirm = ask.ask(request({ kind: 'confirm', sessionId: undefined }));
+  it('cancel(undefined) 只结束没有会话归属的卡片', async () => {
+    const { ask, sent } = setup();
+    const confirm = ask.ask(undefined, '确认？', OPTIONS, false);
+    const session = ask.ask(sessionA, '允许执行？', OPTIONS, false);
 
-    ask.cancelKind('retry');
-    expect(await retry).toEqual({ state: 'cancelled' });
-    expect(ask.handleButton(JSON.stringify({ t: 'confirm', d: 'yes', a: 'x' }), 'U1')).toBe(false);
-    ask.dispose();
+    ask.cancel(undefined);
     expect(await confirm).toEqual({ state: 'cancelled' });
+    expect(ask.handleButton(dataOf(sent, 0), 'U1')).toBe(false);
+    expect(ask.handleButton(dataOf(sent, 1), 'U1')).toBe(true);
+    expect(await session).toMatchObject({ state: 'answered' });
   });
 
   it('dispose 结束全部挂起项，之后 replay 均 absent', async () => {
     const { ask } = setup();
-    const a = ask.ask(request());
-    const b = ask.ask(request({ sessionId: sessionB }));
+    const a = ask.ask(sessionA, '允许执行？', OPTIONS, false);
+    const b = ask.ask(sessionB, '允许执行？', OPTIONS, false);
     ask.dispose();
 
     expect(await a).toEqual({ state: 'cancelled' });
     expect(await b).toEqual({ state: 'cancelled' });
-    expect(await ask.replay(sessionA, 'approval')).toBe('absent');
+    expect(await ask.replay(sessionA)).toBe('absent');
   });
 });
