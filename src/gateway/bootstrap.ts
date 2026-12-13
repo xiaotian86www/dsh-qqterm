@@ -2,21 +2,20 @@
  * 网关组装 — 创建 bot、编排中间件、注册事件、出站、生命周期
  *
  * 将 QQ 消息平台作为 dsh 前端协议驱动：入站消息 → handleInbound → dsh agent，
- * dsh session/event → createOutboundHandler → QQ 出站。
+ * dsh session/event → 功能层出站路由 → QQ 出站。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import { SessionManager, type DshAgentRegistry } from '../session/index.ts';
-import { handleInbound, createOutboundHandler } from '../transport/index.ts';
-import { sessionViewOf, type SessionLike } from '../transport/outbound.ts';
-import type { RawSessionEvent } from '../transport/events.ts';
-import { ReplyStore } from '../transport/reply-store.ts';
+import { handleInbound } from '../transport/index.ts';
+import { createOutboundRouter, sessionViewOf, type OutboundHost } from '../features/outbound.ts';
+import { ReplyStore, REPLY_WINDOW_MS } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
 import type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
-import { createOutbound, type Outbound, type SendText } from '../transport/send.ts';
+import { createOutbound, type Outbound } from '../transport/send.ts';
+import type { SendText } from '../ports/send.ts';
 import { createSessionPresenter } from '../transport/session-source.ts';
-import { installSendText } from '../shared/send-helper.ts';
 import { Outbox } from '../transport/outbox.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
 import { ApprovalChannel, type ApprovalChannelContext } from '../features/approval-channel.ts';
@@ -34,7 +33,8 @@ import { createGatewaySession } from './gateway-session.ts';
 import { createGatewaySupervisor } from './supervisor.ts';
 import { startMediaCleanup } from '../media/media-cleaner.ts';
 import { createMediaSender, type MediaSenderLike } from '../media/send-media.ts';
-import { OutboundImages, type AttachmentReaderLike, type ImageSenderLike } from '../transport/outbound-images.ts';
+import { OutboundImages, type ImageSenderLike } from '../transport/outbound-images.ts';
+import { createEventImagePreparer, type AttachmentReaderLike } from './image-source.ts';
 import { DeliverablesDeliverer } from '../transport/deliverables.ts';
 import { formatPanelSummary, syncCommandPanels } from '../features/command-panel.ts';
 import { syncCommandMenu } from '../features/command-menu.ts';
@@ -111,12 +111,26 @@ export async function bootstrapGateway(
     },
   });
   const chat = createChatPort(bot as unknown as QQBotSender, { owner: config.access.owner });
+
+  // ── 附件发送适配器 ──
+  // SDK 文件发送不支持 event_id，装饰器已按 msg_only 处理，这里直接复用实例。
+  const mediaSender = createMediaSender(bot as unknown as MediaSenderLike, config.access.owner);
+
+  // 助手消息里的 image 内容块 → QQ 图片（宿主在这里把附件读成字节）
+  const outboundImages = new OutboundImages(bot as unknown as ImageSenderLike, config.access.owner);
+  const prepareEvent = createEventImagePreparer(
+    (ctx as unknown as { attachments?: AttachmentReaderLike }).attachments,
+    logger,
+  );
+
   const sender: Outbound = createOutbound({
     chat,
     logger,
     // 非当前会话的署名由功能层提供，投递层只调用
     decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox,
+    sendFile: async (path) => (await mediaSender.send(path)).outcome,
+    sendImage: (mediaType, bytes) => outboundImages.send(mediaType, bytes),
   });
   senderHolder.current = sender;
   // 卡片的请求 id、点击配对、超时与终态都在 Ask 里；功能层不再各自解析按钮。
@@ -127,11 +141,9 @@ export async function bootstrapGateway(
   });
   // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：同一个 Send，
   // 不署名，进统一队列（无归属键）。
-  const sendText: SendText = async (body, ttlMs) => {
-    await sender.send(undefined, { kind: 'text', markdown: body }, ttlMs === undefined ? {} : { ttlMs });
+  const sendText: SendText = async (body, ttlMs = REPLY_WINDOW_MS) => {
+    await sender.text(undefined, body, undefined, ttlMs);
   };
-  // 命令层拿不到发送端口，装配时把同一条路径注册进去
-  installSendText(sendText);
 
   // 热重载能力：hmr 是可选服务，profile 未启用时命令只提示、不做任何事
   const reloader = createReloader(ctx, logger, { notify: sendText });
@@ -142,32 +154,25 @@ export async function bootstrapGateway(
   // tools 服务（工具结果结构化展示）
   const toolsRegistry = (ctx as unknown as { tools?: ToolsRegistryLike }).tools;
 
-  // ── 附件发送适配器（交付物投递使用） ──
-  // SDK 文件发送不支持 event_id，装饰器已按 msg_only 处理，这里直接复用实例。
-  const mediaSender = createMediaSender(bot as unknown as MediaSenderLike, config.access.owner);
-
-  // 助手消息里的 image 内容块 → QQ 图片（走宿主 attachment 服务取字节）
-  const outboundImages = new OutboundImages(
-    bot as unknown as ImageSenderLike,
-    (ctx as unknown as { attachments?: AttachmentReaderLike }).attachments,
-    logger,
-    config.access.owner,
-  );
-
   // 交付物投递：present 声明的文件在轮末发送到当前会话（outbound 路由触发）
   // 非当前会话的来源头 + 尾部链接行由发送端口统一加，这里不再重复
-  const deliverablesDeliverer = new DeliverablesDeliverer(sender, mediaSender, config, logger);
+  const deliverablesDeliverer = new DeliverablesDeliverer(sender, config, logger);
 
   // 先于中间件链创建：`/pull` 的重发要复用这条链，命令表构造时需要
-  const outbound = createOutboundHandler(
+  const outbound = createOutboundRouter(
     manager,
     sender,
     config,
     logger,
     toolsRegistry,
     deliverablesDeliverer,
-    outboundImages,
   );
+  // 功能层自己注册宿主回调；装配处只把订阅入口交进来。
+  const host = ctx as unknown as OutboundHost;
+  outbound.install({
+    on: (event, handler, options) => host.on(event, handler, options),
+    prepareEvent,
+  });
 
   // ── 中间件链 ──
   const commands = setupMiddlewares({
@@ -180,7 +185,7 @@ export async function bootstrapGateway(
     installer,
     replay: outbound,
     sendText,
-    send: sender.send,
+    send: sender,
   });
   options.onCommandsReady?.(commands);
 
@@ -191,18 +196,9 @@ export async function bootstrapGateway(
       logger.debug(`← message (post-middleware): ${JSON.stringify(msg, null, 2).slice(0, 500)}`);
     }
     // 能收到消息就说明通道通了：先把上次没发出去的补发掉，再处理这一条
-    void outbound.flushPending();
+    void sender.flush();
     await handleInbound(mCtx, manager, logger, sendText);
   });
-
-  // session/event 按 agent 作用域派发；带 global 才能收到所有已获取会话的事件，
-  // 不只当前会话（多会话输出都要回 QQ）。运行期 `cd`（working-directory/change）
-  // 只动会话的运行目录，不改聊天工作区，这里不拦。
-  (ctx as unknown as {
-    on(event: string, handler: (...args: unknown[]) => void, options?: { global?: boolean }): void;
-  }).on('session/event', ((session: SessionLike, event: RawSessionEvent) => {
-    outbound.routeSessionEvent(session, event);
-  }) as (...args: unknown[]) => void, { global: true });
 
   // ── 问答通道（ask_user_question → QQ 文本 + 按钮） ──
   const questionChannel = new QuestionChannel(manager, ask, sender, config, logger);
@@ -231,11 +227,9 @@ export async function bootstrapGateway(
 
     const raw = event.data?.resolved?.button_data;
     const matched = raw !== undefined && ask.handleButton(raw, event.user_openid);
-    // ack 也是平台动作：与正文同一条队列（无会话队列），不绕过出站
-    void sender.send(undefined, {
-      kind: 'action',
-      name: 'ack',
-      run: () => bot.acknowledgeInteraction(event.id, matched ? 0 : 3),
+    // ack 是入站回执，不是出站消息：当场回，不进发送队列
+    void bot.acknowledgeInteraction(event.id, matched ? 0 : 3).catch((err: unknown) => {
+      logger.warn(`qqterm: interaction ack failed: ${errorMessage(err)}`);
     });
   });
 
@@ -252,7 +246,7 @@ export async function bootstrapGateway(
       logger.error(`Bot disconnected permanently (${detail}), giving up`);
       // 不会自动重连了：积压消息已经没有送达路径，先丢掉再释放全部持有。
       // 会话不 cancel、不 dispose，仍可在 Web 端继续；重新扫码后由用户手动接回。
-      outbound.clearPending();
+      sender.drop();
       manager.releaseAll('gateway');
     }
   });
@@ -262,7 +256,7 @@ export async function bootstrapGateway(
     logger.info(`Bot ${event} appId=${config.appId}`);
 
     // 通道恢复：补发断线期间积压的消息（按会话、按原顺序），卡片也在同一条队列里
-    void outbound.flushPending();
+    void sender.flush();
 
     // 启动恢复：把上次的会话接回来，避免「/status 说未建立、下一条消息又能接回」。
     // 失败时主动推一条带重试入口的消息——重启后没有入站消息，只能发给持久化的
@@ -295,29 +289,29 @@ export async function bootstrapGateway(
     // 指令面板：连上后把当前命令推到私聊全局面板。
     // 每次连接（含续传）都同步一次，面板被外部删掉也能自愈；总开关关闭或没选命令时
     // 删除归属面板，避免旧内容残留。失败只记 warn（OpenAPI 未开通时这里会拿到 4xx）。
-    void sender.send(undefined, {
-      kind: 'action',
-      name: 'panel',
-      run: async () => {
+    void (async () => {
+      try {
         const results = await syncCommandPanels(bot.api, commands, {
           enabled: config.panel.enabled,
           shown: config.panel.commands,
           logger,
         });
         logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
-      },
-    });
+      } catch (err) {
+        logger.warn(`qqterm: 指令面板同步失败: ${errorMessage(err)}`);
+      }
+    })();
 
     // 自定义菜单：单聊窗口底部的固定入口（四个按钮 + 权限 / 思考两个子菜单）
     if (config.menu.autoSync) {
-      void sender.send(undefined, {
-        kind: 'action',
-        name: 'menu',
-        run: async () => {
+      void (async () => {
+        try {
           const result = await syncCommandMenu(bot.api, logger);
           logger.info(`自定义菜单已同步: ${result.count} 项`);
-        },
-      });
+        } catch (err) {
+          logger.warn(`qqterm: 自定义菜单同步失败: ${errorMessage(err)}`);
+        }
+      })();
     }
   });
 

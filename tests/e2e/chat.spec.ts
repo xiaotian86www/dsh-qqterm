@@ -29,7 +29,7 @@ vi.mock('../../src/model/settings-reader.ts', () => ({
 
 const { SessionManager } = await import('../../src/session/session-manager.ts');
 const { handleInbound } = await import('../../src/transport/inbound.ts');
-const { createOutboundHandler, sessionViewOf } = await import('../../src/transport/outbound.ts');
+const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
 const { createChatPort } = await import('../../src/transport/chat-port.ts');
 const { Outbox } = await import('../../src/transport/outbox.ts');
@@ -41,7 +41,7 @@ type Host = ReturnType<typeof createHostFixture>;
 type Manager = InstanceType<typeof SessionManager>;
 type Bot = ReturnType<typeof fakeQQBot>;
 type Agent = ReturnType<typeof fakeAgent>;
-type RawEvent = Parameters<ReturnType<typeof createOutboundHandler>['routeSessionEvent']>[1];
+type RawEvent = Parameters<ReturnType<typeof createOutboundRouter>['routeSessionEvent']>[1];
 
 /** 让出站发送链（fire-and-forget 的 Promise 链）跑完 */
 async function settle(): Promise<void> {
@@ -58,14 +58,11 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
     logger: host.logger,
     decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox: new Outbox({ logger: host.logger }),
+    sendFile: async () => 'sent',
+    sendImage: async () => {},
   });
-  const outbound = createOutboundHandler(manager, sender, host.config, host.logger);
-  const bus = host.ctx as unknown as {
-    on(name: string, handler: (...args: unknown[]) => void, options?: { global?: boolean }): void;
-  };
-  bus.on('session/event', ((session: Parameters<typeof outbound.routeSessionEvent>[0], event: RawEvent): void => {
-    outbound.routeSessionEvent(session, event);
-  }) as (...args: unknown[]) => void, { global: true });
+  const outbound = createOutboundRouter(manager, sender, host.config, host.logger);
+  outbound.install(host.ctx as unknown as Parameters<typeof outbound.install>[0]);
   return { host, bot, manager };
 }
 

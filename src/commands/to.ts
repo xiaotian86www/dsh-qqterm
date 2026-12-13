@@ -26,7 +26,7 @@ import {
   sessionTitleOf,
   steeredPromptReceipt,
 } from '../transport/session-source.ts';
-import { RECEIPT_TTL_MS, sendMarkdownChunked } from '../shared/send-helper.ts';
+import { RECEIPT_TTL_MS } from '../shared/receipt.ts';
 import { flattenGroups, resolveSessionTarget } from './sessions.ts';
 import { buildPromptBody } from '../transport/prompt-body.ts';
 import { takeQuote } from './quote.ts';
@@ -87,7 +87,7 @@ function parseToArgs(raw: string): ToParse {
   return { ok: true, target, text: extra[0] ?? '' };
 }
 
-export function toCommand({ manager, config, logger }: CommandDeps): SlashCommand {
+export function toCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'to',
     scope: 'c2c',
@@ -176,7 +176,7 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
                 manager.canMutateQueue(),
               )
               : steeredPromptReceipt(sessionId, title, current);
-            await sendMarkdownChunked(body, RECEIPT_TTL_MS);
+            await sendText(body, RECEIPT_TTL_MS);
             return { kind: 'noop' as const };
           }
           case 'answered':
@@ -198,7 +198,7 @@ export function toCommand({ manager, config, logger }: CommandDeps): SlashComman
             sessionStopLink(sessionId),
           ].join(' · ')
           : sessionLinkRow(sessionId, false, true, referenceable);
-        await sendMarkdownChunked(`${receipt}\n\n${links}`);
+        await sendText(`${receipt}\n\n${links}`);
         return { kind: 'noop' as const };
       }
 

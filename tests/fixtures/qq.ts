@@ -5,7 +5,7 @@
  * 「插件决定发什么、按什么顺序发、失败后怎么收场」，发送这一步是记录器。
  */
 import type { ReplyTarget } from '../../src/types.ts';
-import type { QQBotSender } from '../../src/transport/outbound.ts';
+import type { QQBotSender } from '../../src/transport/chat-port.ts';
 
 /** 一次成功的 sendMarkdown */
 export interface SentMarkdown {

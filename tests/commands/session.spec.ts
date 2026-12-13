@@ -12,7 +12,6 @@ import type { Logger } from '../../src/types.ts';
 import type { CommandDeps } from '../../src/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../src/commands/session.ts';
 import { sessionDiffLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../src/transport/session-source.ts';
-import { installSendText } from '../../src/shared/send-helper.ts';
 import type { SessionConfirmRequest } from '../../src/features/session-confirm.ts';
 import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
 
@@ -82,11 +81,15 @@ async function run(
       sent.push(text);
     },
   };
-  installSendText(async (content) => {
-    sent.push(String(content));
-  });
   ctx.replyTarget = { scope: 'c2c', targetId: senderId };
-  const command = newCommand({ manager: manager as unknown as SessionManager, config, logger });
+  const command = newCommand({
+    manager: manager as unknown as SessionManager,
+    config,
+    logger,
+    sendText: async (content) => {
+      sent.push(String(content));
+    },
+  });
   const result = await command.handler(ctx as unknown as SlashCommandHandlerContext);
   return sent.length > 0 ? sent.join('\n') : (typeof result === 'string' ? result : '');
 }

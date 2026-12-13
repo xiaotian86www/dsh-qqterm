@@ -64,35 +64,34 @@ export interface Frame { readonly markdown: string; readonly keyboard?: Keyboard
 
 ```ts
 export interface Send {
-  send(origin: Origin | undefined, content: Content, options?: { ttlMs?: number }): Promise<SendResult>;
+  text(
+    sessionId: string | undefined, // 队列归属；没有归属传 undefined
+    markdown: string,
+    keyboard?: Keyboard,           // 有键盘就是卡片：整帧不切分，等用户点击
+    ttlMs?: number,                // 不填表示不过期
+  ): Promise<SendResult>;
+  file(sessionId: string | undefined, path: string): Promise<SendResult>;
+  image(
+    sessionId: string | undefined,
+    mediaType: string,             // 图片 MIME
+    bytes: Uint8Array,             // 图片内容
+  ): Promise<SendResult>;
 }
 ```
 
-`Origin` 只有一个不透明队列键：
+图片在端口上直接平铺成 `mediaType` 与 `bytes`，不再包一层类型。宿主层在事件进入功能层前把附件读成这个形状；投递层只负责发出，不再回读附件服务或本地路径。
 
-```ts
-export interface Origin { readonly key: string }
-```
+`text` / `file` / `image` 分别回答「发一段正文」「发一个文件」「发一张图片」：正文带键盘时按卡片整帧发出；文件只给路径，文件名由投递层取，功能层先判文件是否存在，排队轮到时文件已不在由投递层记日志并按已接手结束，不回报 `missing`；图片只给已读好的字节，MIME 只作元数据，投递层直接发出，功能层与投递层都不碰附件存储。图片只出现在出站路由对 `assistant/message` 的转发路径上，不在正文里夹带。
 
-`Content` 是地址无关的四种内容；媒体的 `run` 由调用方给，投递层只负责在排队后调用它：
-
-```ts
-export type Content =
-  | { kind: 'text'; markdown: string }
-  | { kind: 'card'; markdown: string; keyboard: Keyboard }
-  | { kind: 'media'; name: string; run: () => Promise<unknown> }
-  | { kind: 'action'; name: string; run: () => Promise<unknown> };
-```
-
-`SendResult` 只回答「现在发出去了吗」：
+`SendResult` 只回答「投递层有没有接手」：
 
 ```ts
 export type SendResult =
-  | { accepted: true; sent: boolean }   // sent=false：已转交队列，等通道恢复
-  | { accepted: false; reason: DropReason };
+  | { accepted: true; sent: boolean }   // sent=false：已转交队列，或按规则静默结束（如文件已不在）
+  | { accepted: false; reason: DropReason };  // 内容被拒，功能层可据此改说法
 ```
 
-署名、来源行、尾部动作在调用 `send` 之前由功能层成形（装配时注入 `decorate`）；`send` 只负责切分、排队、重试、告知。装配处额外拿到的 `flush()` / `drop()` 是通道恢复与渠道失效的入口，不在功能层的接口上。
+署名、来源行、尾部动作在调用 `text` 之前由功能层成形（装配时注入 `decorate`）；`text` / `file` / `image` 只负责切分、排队、重试、告知。装配处额外拿到的 `flush()` / `drop()` 是通道恢复与渠道失效的入口，不在功能层的接口上。点击 ack、面板与菜单同步是平台动作，由装配处直接调用，不进发送队列。
 
 ### 3.4 Ask：交互门面
 
@@ -105,7 +104,7 @@ export interface Ask {
 ```ts
 export interface AskRequest {
   readonly kind: AskKind;
-  readonly origin?: Origin;
+  readonly sessionId?: string;
   readonly content: AskContent;        // 卡片或正文（提问可以不配按钮）
   readonly ttlMs?: number;
   readonly timeoutMs?: number;         // 不填表示不会自动超时
@@ -130,7 +129,8 @@ export type AskResponse =
 ## 4. 依赖方向
 
 ```
-功能层（命令 / 路由 / 呈现）
+功能层（命令 / 出站路由 / 呈现）
+ ├─ 注册宿主 session/event 回调
  ├─ HostPort ──────────────► 宿主
  ├─ Send ──┐
  ├─ Ask ───┴─► 投递层 ─────► ChatPort ──► QQ
@@ -138,6 +138,7 @@ export type AskResponse =
 ```
 
 - 投递层同时实现 `Send` 与 `Ask`，向上只暴露这两个窄接口；生命周期（订阅断线、卸载交还）由装配处持有。
+- 出站路由属于功能层：它自己通过装配处交进来的订阅入口注册 `session/event` 全局回调，判断事件、成形消息，再调 `Send`；装配处不代它转发事件。装配处只把宿主附件图片读成字节与 MIME 后交给功能层，投递层不接触宿主附件服务。
 - 连接恢复后由装配处调 `Outbound.flush()` 补发积压；永久断线时调 `drop()` 丢弃积压并释放会话，功能层不调这两个动作。
 - 网关适配器订阅入站事件：消息交给功能层，点击交给 `Ask`，连接状态交给装配处。
 
@@ -152,8 +153,8 @@ export type AskResponse =
 
 ## 5. 判定规则
 
-1. 所有出站都经 `Send`，包括媒体、ack、面板与菜单同步；无归属传 `undefined`。
-2. 功能层只 import `Send` / `Ask` 的类型与 `HostAdapter`，不 import `transport/` 内部（`outbox`、`chunker`、`chat-port`、`delivery`），也不读宿主服务。
+1. 所有发给用户的正文、文件与图片都经 `Send`，包括卡片与媒体；无归属传 `undefined`。点击 ack、面板与菜单同步是平台动作，由装配处直接调用。
+2. 功能层只 import `Send` / `Ask` 的类型与 `HostAdapter`；可以 import 纯呈现与事件解析（成形、链接改写、内容分段），不得 import 投递实现（`outbox`、`chunker`、`chat-port`、`delivery`、`send`），也不读宿主服务。
 3. 投递层不 import `host/`、`session/`、`commands/`。
 4. `ChatPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。
 5. 告知（拦截、超长、丢弃）只由投递层发，功能层不重复播报。

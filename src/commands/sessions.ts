@@ -21,7 +21,7 @@
  * 会话目标写 id 前缀（至少 4 位，8 位短 id 正好）或完整 id；多个目标用英文逗号
  * 分隔，一次最多 10 个，逐个执行、逐个报告，单个失败不影响其它。
  *
- * 输出统一走 sendMarkdownChunked（与 /model、/preset 一致）：普通字符串回复
+ * 输出统一走 sendText（与 /model、/preset 一致）：普通字符串回复
  * 不会按 markdown 渲染，`###` 和 `<qqbot-cmd-input>` 会原样显示成文本。
  * 列表里每条会话渲染成可点击命令，点一下就把对应子命令填进输入框；
  * 工作区组标题只把路径做成这样的命令（填入 `/new --dir <路径> -- `），名字保持纯文本。
@@ -41,7 +41,7 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import { ownerOnlyAuth } from './auth.ts';
 import { ArgError, parseArgs, quoteArg } from './args.ts';
 import type { CommandArgs } from './args.ts';
-import { getScopePeer, formatRelativeTime, sendMarkdownChunked, shortSessionId } from '../shared/index.ts';
+import { getScopePeer, formatRelativeTime, shortSessionId } from '../shared/index.ts';
 import { cleanInline, clip, commandLink, commandLinkRaw } from '../shared/inline.ts';
 import {
   sessionDiffLink,
@@ -555,7 +555,7 @@ function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable:
   return links.join(' · ');
 }
 
-export function sessionsCommand({ manager, config, logger }: CommandDeps): SlashCommand {
+export function sessionsCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: ['sessions', 'session'],
     // 会话里可能含其它 chat 的历史标题，归档会影响所有人的列表：只允许私聊 + 唯一绑定用户
@@ -579,7 +579,7 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
       } catch (error) {
         if (!(error instanceof ArgError)) throw error;
         // 参数写错也要走 markdown 通道（与 render 的返回同一出口）
-        await sendMarkdownChunked(error.message);
+        await sendText(error.message);
         return { kind: 'noop' as const };
       }
       const words = [...parsed.words];
@@ -881,7 +881,7 @@ export function sessionsCommand({ manager, config, logger }: CommandDeps): Slash
       };
 
       // 统一走 markdown 通道：否则 `###` 与 <qqbot-cmd-input> 会成为字面文本
-      await sendMarkdownChunked(await render());
+      await sendText(await render());
       return { kind: 'noop' as const };
     },
   };

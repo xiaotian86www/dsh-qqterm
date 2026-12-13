@@ -13,11 +13,10 @@ import { teamCommand, worktreeCommand } from '../../src/commands/session-mode.ts
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (content: string): Promise<void> => {
-    state.sent.push(content);
-  },
-}));
+/** 命令回复统一走这里：测试只关心最终发出去的文本 */
+const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
+  state.sent.push(content);
+};
 
 const config = ConfigSchema({
   appId: 'app',
@@ -63,7 +62,7 @@ async function run(
   senderId: string | undefined = 'owner',
 ): Promise<string> {
   state.sent.length = 0;
-  const command = mode === 'worktree' ? worktreeCommand({ manager, config, logger }) : teamCommand({ manager, config, logger });
+  const command = mode === 'worktree' ? worktreeCommand({ manager, config, logger, sendText }) : teamCommand({ manager, config, logger, sendText });
   const result = await command.handler(makeCtx(raw, senderId));
   return typeof result === 'string' ? result : state.sent.at(-1) ?? '';
 }
@@ -75,21 +74,21 @@ beforeEach(() => {
 describe('/worktree 与 /team 声明与鉴权', () => {
   it('两个命令都私聊可用，鉴权只认唯一绑定用户', () => {
     const manager = makeManager();
-    for (const command of [worktreeCommand({ manager, config, logger }), teamCommand({ manager, config, logger })]) {
+    for (const command of [worktreeCommand({ manager, config, logger, sendText }), teamCommand({ manager, config, logger, sendText })]) {
       expect(command.scope).toBe('all');
       const authorized = command.authorized as (ctx: { message: { senderId?: string } }) => boolean | string;
       expect(authorized({ message: { senderId: 'stranger' } })).toBeTypeOf('string');
       expect(authorized({ message: { senderId: 'owner' } })).toBe(true);
       expect(authorized({ message: {} })).toBeTypeOf('string');
     }
-    expect(worktreeCommand({ manager, config, logger }).name).toBe('worktree');
-    expect(teamCommand({ manager, config, logger }).name).toBe('team');
+    expect(worktreeCommand({ manager, config, logger, sendText }).name).toBe('worktree');
+    expect(teamCommand({ manager, config, logger, sendText }).name).toBe('team');
   });
 
   it('能力服务不在时声明为不可用', () => {
     const manager = makeManager({ worktrees: false, teams: false });
-    expect(worktreeCommand({ manager, config, logger }).available?.()).toBe(false);
-    expect(teamCommand({ manager, config, logger }).available?.()).toBe(false);
+    expect(worktreeCommand({ manager, config, logger, sendText }).available?.()).toBe(false);
+    expect(teamCommand({ manager, config, logger, sendText }).available?.()).toBe(false);
   });
 });
 

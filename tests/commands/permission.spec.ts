@@ -13,11 +13,10 @@ import { permissionCommand } from '../../src/commands/permission.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (content: string): Promise<void> => {
-    state.sent.push(content);
-  },
-}));
+/** 命令回复统一走这里：测试只关心最终发出去的文本 */
+const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
+  state.sent.push(content);
+};
 
 const config = ConfigSchema({
   appId: 'app',
@@ -66,10 +65,10 @@ function makeCtx(raw: string, senderId: string | undefined = 'owner'): SlashComm
   } as unknown as SlashCommandHandlerContext;
 }
 
-/** 跑一次命令：查看类走 sendMarkdownChunked，切换类直接返回文本 */
+/** 跑一次命令：查看类走 sendText，切换类直接返回文本 */
 async function run(manager: SessionManager, raw = '', senderId: string | undefined = 'owner'): Promise<string> {
   state.sent.length = 0;
-  const command = permissionCommand({ manager, config, logger });
+  const command = permissionCommand({ manager, config, logger, sendText });
   const result = await command.handler(makeCtx(raw, senderId));
   return typeof result === 'string' ? result : state.sent.at(-1) ?? '';
 }
@@ -80,7 +79,7 @@ beforeEach(() => {
 
 describe('/permission 命令声明与鉴权', () => {
   it('私聊可用，鉴权只认唯一绑定用户', () => {
-    const command = permissionCommand({ manager: makeManager(), config, logger });
+    const command = permissionCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toBe('permission');
     expect(command.scope).toBe('all');
     const authorized = command.authorized as (ctx: { message: { senderId?: string } }) => boolean | string;
@@ -96,7 +95,7 @@ describe('/permission 命令声明与鉴权', () => {
       appSecret: 'secret',
       access: { owner: '' },
     } as QQTermConfig);
-    const command = permissionCommand({ manager: makeManager(), config: empty, logger });
+    const command = permissionCommand({ manager: makeManager(), config: empty, logger, sendText });
     const authorized = command.authorized as (ctx: { message: { senderId?: string } }) => boolean | string;
     expect(authorized({ message: { senderId: 'anyone' } })).toBeTypeOf('string');
   });

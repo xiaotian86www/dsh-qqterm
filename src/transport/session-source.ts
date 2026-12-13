@@ -1,6 +1,5 @@
 /** 非当前会话的署名与行内入口；只拼链接，不判断会话状态。 */
 import type { SessionEventLike, SessionRecord } from '../session/index.ts';
-import type { Content, Origin, SessionView } from './send.ts';
 import { shortSessionId } from '../shared/utils.ts';
 import { commandLink } from '../shared/inline.ts';
 
@@ -177,27 +176,29 @@ export function decorateSessionMessage(
   return `${head}\n\n${sessionLinkRow(sessionId, archivable, true, referenceable)}`;
 }
 
+export interface SessionView {
+  isCurrent(sessionId: string): boolean;
+  titleOf(sessionId: string): string | undefined;
+  canArchive(): boolean;
+  canReference?(): boolean;
+}
+
 /**
- * 非当前会话的署名：只改文本与卡片正文，媒体与平台动作原样。
+ * 非当前会话的署名：只改正文，卡片不带尾部动作。
  *
  * 由功能层在装配处提供，投递层只调用；投递层因此不需要知道会话标题、当前指针与归档能力。
  */
-export function createSessionPresenter(view: SessionView): (origin: Origin, content: Content) => Content {
-  const show = (origin: Origin, text: string, withFooter: boolean): string =>
-    decorateSessionMessage(
-      text,
-      origin.key,
-      view.titleOf(origin.key),
+export function createSessionPresenter(view: SessionView): (sessionId: string, markdown: string, withFooter: boolean) => string {
+  return (sessionId, markdown, withFooter) => {
+    if (view.isCurrent(sessionId)) return markdown;
+    return decorateSessionMessage(
+      markdown,
+      sessionId,
+      view.titleOf(sessionId),
       view.canArchive(),
       view.canReference?.() ?? false,
       withFooter,
     );
-
-  return (origin, content) => {
-    if (view.isCurrent(origin.key)) return content;
-    if (content.kind === 'text') return { ...content, markdown: show(origin, content.markdown, true) };
-    if (content.kind === 'card') return { ...content, markdown: show(origin, content.markdown, false) };
-    return content;
   };
 }
 

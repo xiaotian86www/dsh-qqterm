@@ -15,11 +15,10 @@ import { visibleCommands } from '../../src/commands/availability.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (content: string): Promise<void> => {
-    state.sent.push(content);
-  },
-}));
+/** 命令回复统一走这里：测试只关心最终发出去的文本 */
+const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
+  state.sent.push(content);
+};
 
 const config = ConfigSchema({
   appId: 'app',
@@ -87,10 +86,10 @@ function makeCtx(raw = ''): SlashCommandHandlerContext {
   } as unknown as SlashCommandHandlerContext;
 }
 
-/** 跑一次命令：查看类走 sendMarkdownChunked，切换类直接返回文本 */
+/** 跑一次命令：查看类走 sendText，切换类直接返回文本 */
 async function run(manager: SessionManager, raw = ''): Promise<string> {
   state.sent.length = 0;
-  const command = presetCommand({ manager, config, logger });
+  const command = presetCommand({ manager, config, logger, sendText });
   const result = await command.handler(makeCtx(raw));
   return typeof result === 'string' ? result : state.sent.at(-1) ?? '';
 }

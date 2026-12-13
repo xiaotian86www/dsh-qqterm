@@ -7,7 +7,6 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { sendMarkdownChunked } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
 import { visibleCommands } from './availability.ts';
 import { COMMAND_GROUPS } from './catalog.ts';
@@ -63,7 +62,7 @@ function indexLine(cmd: SlashCommand): string {
 
 /** /help — 按指令目录查看所有指令 */
 export function helpCommand(
-  _deps: CommandDeps,
+  { sendText }: CommandDeps,
   allCommands: () => SlashCommand[],
 ): SlashCommand {
   return {
@@ -99,7 +98,7 @@ export function helpCommand(
           return buildUnknownCommandReply(candidate, suggestion, { context: 'help' }).markdown;
         }
 
-        await sendMarkdownChunked(usagePage(target));
+        await sendText(usagePage(target));
         return { kind: 'noop' as const };
       }
 
@@ -120,7 +119,7 @@ export function helpCommand(
       const rest = commands.filter((cmd) => !listed.has(primaryName(cmd)));
       if (rest.length > 0) lines.push('', ...rest.map(indexLine));
 
-      await sendMarkdownChunked(lines.join('\n'));
+      await sendText(lines.join('\n'));
       return { kind: 'noop' as const };
     },
   };

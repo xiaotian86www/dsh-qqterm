@@ -2,7 +2,7 @@
  * /sessions 命令：目标解析与各子命令的输出
  *
  * manager 用替身，只验证「解析 → 调用 → 文案」这条链路；宿主交互细节由
- * session-admin.spec.ts 覆盖。输出统一走 sendMarkdownChunked（与 /model 一致），
+ * session-admin.spec.ts 覆盖。输出统一走 sendText（与 /model 一致），
  * 所以断言看捕获到的 markdown 文本，而不是 handler 返回值。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -14,11 +14,10 @@ import { resolveSessionTarget, sessionAdminAuth, sessionsCommand } from '../../s
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (content: string): Promise<void> => {
-    state.sent.push(content);
-  },
-}));
+/** 命令回复统一走这里：测试只关心最终发出去的文本 */
+const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
+  state.sent.push(content);
+};
 
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
 const logger: Logger = {
@@ -87,7 +86,7 @@ function makeCtx(raw: string): SlashCommandHandlerContext {
 /** 跑一次命令，返回实际发送的 markdown 文本 */
 async function run(manager: SessionManager, raw: string): Promise<string> {
   state.sent.length = 0;
-  const command = sessionsCommand({ manager, config, logger });
+  const command = sessionsCommand({ manager, config, logger, sendText });
   const result = await command.handler(makeCtx(raw));
   // 输出统一走 markdown 通道，handler 只回 noop
   expect(result).toEqual({ kind: 'noop' });

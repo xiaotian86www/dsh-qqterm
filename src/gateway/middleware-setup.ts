@@ -22,6 +22,7 @@ import type { SessionManager } from '../session/index.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
+import type { Send, SendText } from '../ports/send.ts';
 import { buildCommandList } from '../commands/index.ts';
 import { visibleCommands } from '../commands/availability.ts';
 import type { CommandDeps, SlashCommand } from '../commands/types.ts';
@@ -47,11 +48,11 @@ export interface MiddlewareSetupOptions {
   reloader?: Reloader;
   installer?: PluginInstaller;
   /** 发兜底文本用的函数（装配处注入一体式发送） */
-  sendText: UnknownCommandSend;
+  sendText: SendText & UnknownCommandSend;
   /** 出站重发入口（/pull 用，bootstrap 注入出站链） */
   replay?: CommandDeps['replay'];
   /** 发送端口（/get 的文件，bootstrap 注入出站链） */
-  send?: CommandDeps['send'];
+  send?: Send;
 }
 
 export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[] {
@@ -109,7 +110,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[
   // 6. 斜杠命令（在 concurrencyGuard 之前，命令匹配后不排队直接响应）
   // 命令 handler 执行前把换行占位符还原（见 middleware/multiline-command.ts）
   const commandList = restoreMultilineCommands(
-    buildCommandList({ manager, config, logger, bot, reloader, installer, replay, send }),
+    buildCommandList({ manager, config, logger, bot, reloader, installer, replay, sendText, send }),
   );
   const commandNames = collectCommandNames(commandList);
   // 守卫白名单现取可见命令：命令表是注册期快照，能力晚到/卸载都要立刻反映。

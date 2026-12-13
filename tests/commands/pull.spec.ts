@@ -11,7 +11,7 @@ import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } 
 import type { Logger } from '../../src/types.ts';
 import { pullCommand } from '../../src/commands/pull.ts';
 import type { PullSnapshot } from '../../src/session/pull.ts';
-import type { OutboundHandlers } from '../../src/transport/outbound.ts';
+import type { OutboundFeature } from '../../src/features/outbound.ts';
 
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -78,7 +78,7 @@ function makeCtx(raw: string): SlashCommandHandlerContext {
 }
 
 async function run(manager: SessionManager, raw: string, replay?: { replayDelivery: () => Promise<void> }) {
-  const command = pullCommand({ manager, config, logger, replay: replay as unknown as OutboundHandlers });
+  const command = pullCommand({ manager, config, logger, replay: replay as unknown as Pick<OutboundFeature, 'replayDelivery'> });
   return command.handler(makeCtx(raw));
 }
 

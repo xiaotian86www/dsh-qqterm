@@ -7,7 +7,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
+import { getScopePeer } from '../shared/index.ts';
 import { commandLinkRaw } from '../shared/inline.ts';
 import { effortLabel } from '../model/effort-label.ts';
 import type { ModelRoute } from '../model/types.ts';
@@ -17,7 +17,7 @@ const MODEL_SPEC = {
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-export function modelCommand({ manager, config, logger }: CommandDeps): SlashCommand {
+export function modelCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'model',
     // 管理类指令：私聊可用，但仅限绑定用户（与 /preset 同构）
@@ -86,7 +86,7 @@ export function modelCommand({ manager, config, logger }: CommandDeps): SlashCom
 
         lines.push('', '手动指定: `/model provider/model`');
 
-        await sendMarkdownChunked(lines.join('\n'));
+        await sendText(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

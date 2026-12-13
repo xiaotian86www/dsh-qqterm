@@ -5,6 +5,9 @@ export interface RawSessionEvent {
   data: Record<string, unknown>;
 }
 
+/** 功能层收到事件前的宿主侧转换：只补内容，不改事件语义。 */
+export type SessionEventPreparer = (event: RawSessionEvent) => Promise<RawSessionEvent>;
+
 export interface TurnEndReason {
   kind?: string;
   error?: { message?: string; code?: string };
@@ -16,11 +19,10 @@ export interface MessageContentBlock {
   attachment?: {
     attachmentId?: unknown;
     mediaType?: unknown;
-    width?: unknown;
-    height?: unknown;
-    name?: unknown;
   };
   offloaded?: boolean;
+  /** 宿主层已经读好的图片；功能层只认它，不再回读附件服务。 */
+  image?: { mediaType: string; bytes: Uint8Array };
 }
 
 export interface MessageEvent {

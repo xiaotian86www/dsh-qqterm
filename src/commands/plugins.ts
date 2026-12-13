@@ -6,7 +6,8 @@
  * 补发，见 src/plugins/index.ts。
  */
 import type { SlashCommand, CommandDeps } from './types.ts';
-import { errorText, sendMarkdownChunked } from '../shared/index.ts';
+import type { SendText } from '../ports/send.ts';
+import { errorText } from '../shared/index.ts';
 import { renderPluginCheck, renderPluginList } from '../plugins/format.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { BusySession } from '../session/index.ts';
@@ -33,7 +34,7 @@ function usageFor(reloadable: boolean): string {
 const ALLOW_BUILDS_MISSING = '⚠️ --allow-builds 后要跟包名 · 用法: /help plugins';
 
 /** /plugins — 插件安装 / 更新 / 列表 / 热重载 */
-export function pluginsCommand({ config, logger, installer, reloader, manager }: CommandDeps): SlashCommand {
+export function pluginsCommand({ config, logger, installer, reloader, manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'plugins',
     scope: 'all',
@@ -72,7 +73,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           if (installer === undefined) return '⚠️ 当前 profile 没有插件管理能力';
           const raw = sub === 'list' ? (words[1] ?? '1') : sub === '' ? '1' : sub;
           const page = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : 1;
-          return await listPage(installer, page);
+          return await listPage(installer, page, sendText);
         }
 
         if (sub === 'check') {
@@ -87,7 +88,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           }
           // SDK 只把 handler 的返回值按纯文本发；命令链接必须走 markdown 发送路径，
           // 否则会退化成裸标签（与列表视图同一条路）
-          await sendMarkdownChunked(text);
+          await sendText(text);
           return { kind: 'noop' as const };
         }
 
@@ -121,7 +122,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           const ack = sub === 'install'
             ? `🔄 正在安装 ${target}…`
             : version === undefined ? `🔄 正在更新 ${target}…` : `🔄 正在更新 ${target} → ${version}…`;
-          await sendMarkdownChunked(ack);
+          await sendText(ack);
 
           installer.run({
             action: sub,
@@ -153,7 +154,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           const running = installer.pending();
           if (running !== undefined) return `⚠️ 上一个插件操作还没结束: ${running.target}`;
 
-          await sendMarkdownChunked(`🔄 正在${enabled ? '启用' : '停用'} ${target}…`);
+          await sendText(`🔄 正在${enabled ? '启用' : '停用'} ${target}…`);
           installer.run({ action: sub, target, ...(notify === undefined ? {} : { notify }) });
           return { kind: 'noop' as const };
         }
@@ -168,7 +169,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           if (optionValue<boolean>(parsed, 'force') !== true) {
             const busy = manager.busySessions();
             if (busy.length > 0) {
-              await sendMarkdownChunked(busyReloadText(busy));
+              await sendText(busyReloadText(busy));
               return { kind: 'noop' as const };
             }
           }
@@ -178,7 +179,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager }:
           await reloader.announce();
 
           // 先回复再调度：重载会 dispose 当前 fiber，回复必须在此之前送出
-          await sendMarkdownChunked('🔄 正在应用插件变更…');
+          await sendText('🔄 正在应用插件变更…');
           reloader.run(notify);
           return { kind: 'noop' as const };
         }
@@ -209,11 +210,12 @@ function busyReloadText(busy: readonly BusySession[]): string {
 async function listPage(
   installer: PluginInstaller,
   page: number,
+  sendText: SendText,
 ): Promise<{ kind: 'noop' }> {
   const bundles = await installer.list();
   // 版本箭头来自后台检查的缓存，这里不为了列表去查 registry
   const cached = installer.updates();
   // 页码越界由渲染层夹到有效范围，这里不做二次判断
-  await sendMarkdownChunked(renderPluginList(bundles, page, cached?.versions));
+  await sendText(renderPluginList(bundles, page, cached?.versions));
   return { kind: 'noop' as const };
 }

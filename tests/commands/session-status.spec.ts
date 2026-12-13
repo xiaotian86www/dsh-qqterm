@@ -13,11 +13,10 @@ import { sessionStatusCommand } from '../../src/commands/session-status.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (content: string): Promise<void> => {
-    state.sent.push(content);
-  },
-}));
+/** 命令回复统一走这里：测试只关心最终发出去的文本 */
+const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
+  state.sent.push(content);
+};
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
@@ -134,7 +133,7 @@ async function run(
   raw = '',
 ): Promise<string> {
   state.sent.length = 0;
-  const command = sessionStatusCommand({ manager, config: cfg, logger });
+  const command = sessionStatusCommand({ manager, config: cfg, logger, sendText });
   const result = await command.handler(makeCtx(raw));
   expect(result).toEqual({ kind: 'noop' });
   return state.sent.at(-1) ?? '';
@@ -146,13 +145,13 @@ beforeEach(() => {
 
 describe('/status 命令声明', () => {
   it('私聊可用', () => {
-    const command = sessionStatusCommand({ manager: makeManager(), config, logger });
+    const command = sessionStatusCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toBe('status');
     expect(command.scope).toBe('all');
   });
 
   it('用法页说明可以带会话 id', () => {
-    const command = sessionStatusCommand({ manager: makeManager(), config, logger });
+    const command = sessionStatusCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.usage).toContain('/status <id>');
   });
 });

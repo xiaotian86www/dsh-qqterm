@@ -12,7 +12,7 @@ import {
 } from '../../src/features/session-confirm.ts';
 import { decodeButtonData } from '../../src/features/button-utils.ts';
 import type { Logger } from '../../src/types.ts';
-import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
+import type { ChannelSender } from '../../src/transport/send.ts';
 import type { Ask } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
@@ -27,15 +27,15 @@ interface SentMessage {
 
 function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSender {
   return {
-    send: vi.fn(async (_origin: Origin | undefined, content: Content) => {
+    text: vi.fn(async (_sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
       if (opts?.fail) return { accepted: false as const, reason: 'transient' as const };
-      if (content.kind === 'card') {
-        sent.push({ text: content.markdown, opts: { keyboard: content.keyboard } });
-        return { accepted: true as const, sent: true as const };
-      }
-      sent.push({ text: content.kind === 'media' ? content.name : content.markdown });
+      sent.push({
+        text: markdown,
+        ...(keyboard === undefined ? {} : { opts: { keyboard } }),
+      });
       return { accepted: true as const, sent: true as const };
     }),
+    file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
   };
 }
 

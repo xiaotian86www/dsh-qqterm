@@ -9,7 +9,6 @@ import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { CommandDeps, SlashCommand } from '../../src/commands/types.ts';
 import { helpCommand } from '../../src/commands/help.ts';
-import { installSendText } from '../../src/shared/send-helper.ts';
 
 const config = ConfigSchema({
   appId: 'app',
@@ -38,10 +37,7 @@ const COMMANDS: SlashCommand[] = [
 ];
 
 /** 捕获 sendMarkdown 发出的内容 */
-function makeCtx(raw: string, sent: string[]): SlashCommandHandlerContext {
-  installSendText(async (content) => {
-    sent.push(String(content));
-  });
+function makeCtx(raw: string): SlashCommandHandlerContext {
   return {
     message: { senderId: 'user1', kind: 'c2c', messageId: 'm1' },
     command: { raw },
@@ -55,9 +51,14 @@ function makeCtx(raw: string, sent: string[]): SlashCommandHandlerContext {
 }
 
 async function run(raw: string, commands: readonly SlashCommand[] = COMMANDS): Promise<string> {
-  const command = helpCommand({ config } as CommandDeps, () => commands);
   const sent: string[] = [];
-  const result = await command.handler(makeCtx(raw, sent));
+  const command = helpCommand({
+    config,
+    sendText: async (content) => {
+      sent.push(String(content));
+    },
+  } as CommandDeps, () => commands);
+  const result = await command.handler(makeCtx(raw));
   return typeof result === 'string' ? result : sent.join('');
 }
 

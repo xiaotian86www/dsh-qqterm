@@ -9,7 +9,7 @@ import {
 } from '../../src/features/approval-channel.ts';
 import { buildApprovalKeyboard, buildApprovalText } from '../../src/features/approval-renderer.ts';
 import type { ChatScope, Logger } from '../../src/types.ts';
-import type { ChannelSender, Content, Origin } from '../../src/transport/send.ts';
+import type { ChannelSender } from '../../src/transport/send.ts';
 import type { Ask } from '../../src/transport/ask.ts';
 import { createTestAsk, testLogger } from './test-ask.ts';
 
@@ -25,14 +25,14 @@ interface SentMessage {
 /** 发送端口的最小替身：拆出正文与键盘，结局一律「已送达」 */
 function createSender(sent: SentMessage[]): ChannelSender {
   return {
-    send: vi.fn(async (_origin: Origin | undefined, content: Content) => {
-      if (content.kind === 'card') {
-        sent.push({ text: content.markdown, opts: { keyboard: content.keyboard } });
-        return { accepted: true as const, sent: true as const };
-      }
-      sent.push({ text: content.kind === 'media' ? content.name : content.markdown });
+    text: vi.fn(async (_sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
+      sent.push({
+        text: markdown,
+        ...(keyboard === undefined ? {} : { opts: { keyboard } }),
+      });
       return { accepted: true as const, sent: true as const };
     }),
+    file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
   };
 }
 
@@ -305,7 +305,10 @@ describe('ApprovalChannel.cancelPending', () => {
     const { ch, handler } = setup({
       sent,
       logger,
-      sender: { send: vi.fn(async () => ({ accepted: true as const, sent: false as const })) },
+      sender: {
+        text: vi.fn(async () => ({ accepted: true as const, sent: false as const })),
+        file: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
+      },
     });
 
     const delegated = vi.fn(async () => 'allowed-once' as ApprovalOutcome);

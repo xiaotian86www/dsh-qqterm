@@ -1,5 +1,6 @@
 // 投递层：切分、排队、重试、失败告知与终态都在这里；不解析平台码（分类在 chat-port），不知道会话语义。
 // 内容类失败（超长/风控）不重试、不补发，说一次事实就到此为止；告知不重新入队，避免同一条链等自己。
+import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { renderPrompt, renderText, type Frame } from './content.ts';
 import { classifyDeliveryError, noticeFor, type ChannelFault, type ChatPort } from './chat-port.ts';
@@ -7,19 +8,24 @@ import { UNSCOPED_KEY } from './outbox.ts';
 import type { DeliveryOutcome, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { Content, Origin } from './send.ts';
+import type { DropReason, SendResult } from '../ports/send.ts';
 
-export type DropReason = DiscardReason;
+export type { DropReason, SendResult } from '../ports/send.ts';
 
-/** 终态只回答两件事：还有没有机会送到；没机会时是为什么。 */
-export type SendResult =
-  | { readonly accepted: true; readonly sent: boolean }
-  | { readonly accepted: false; readonly reason: DropReason };
-
-export interface DeliveryRequest {
-  readonly content: Content;
-  readonly origin?: Origin;
+interface RequestBase {
+  readonly sessionId?: string;
   readonly ttlMs?: number;
+}
+
+export interface TextDeliveryRequest extends RequestBase {
+  readonly markdown: string;
+  readonly keyboard?: InlineKeyboard;
+}
+
+export interface FileDeliveryRequest extends RequestBase {
+  readonly name: string;
+  /** 返回 missing 表示文件已经不在；投递层记日志后按已接手结束，不重试也不发未送达告知 */
+  readonly run: () => Promise<'sent' | 'missing' | void>;
 }
 
 export interface DeliveryOptions {
@@ -29,7 +35,8 @@ export interface DeliveryOptions {
 }
 
 export interface Delivery {
-  deliver(request: DeliveryRequest): Promise<SendResult>;
+  text(request: TextDeliveryRequest): Promise<SendResult>;
+  file(request: FileDeliveryRequest): Promise<SendResult>;
 }
 
 /** 丢弃原因的用户说法：只说没送达，不给下一步建议 */
@@ -56,25 +63,22 @@ function longestLink(text: string): number {
   return longest;
 }
 
-function labelOf(request: DeliveryRequest): string {
-  const { content, origin } = request;
-  const name = content.kind === 'media' || content.kind === 'action'
-    ? `${content.kind} ${content.name}`
-    : content.kind;
-  if (origin === undefined) return name;
-  return `${name} ${origin.key.slice(0, 8)}`;
+function labelOf(kind: string, sessionId?: string, name?: string): string {
+  const base = name === undefined ? kind : `${kind} ${name}`;
+  if (sessionId === undefined) return base;
+  return `${base} ${sessionId.slice(0, 8)}`;
 }
 
 export function createDelivery(options: DeliveryOptions): Delivery {
   const { chat, logger, outbox } = options;
 
-  const retryOnce = async (run: () => Promise<unknown>, label: string): Promise<void> => {
+  const retryOnce = async <T>(run: () => Promise<T>, label: string): Promise<T> => {
     try {
-      await run();
+      return await run();
     } catch (err) {
       if (classifyDeliveryError(err) !== 'transient') throw err;
       logger?.warn(`qqterm: ${label} failed, retrying once: ${errorMessage(err)}`);
-      await run();
+      return await run();
     }
   };
 
@@ -129,14 +133,15 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     return { run, failedAt: () => sent };
   };
 
-  const deliverText = async (request: DeliveryRequest & { content: { kind: 'text' } }): Promise<SendResult> => {
-    const { content } = request;
-    const label = labelOf(request);
-    const frames = renderText(content.markdown, chat.capacity);
+  const deliverText = async (request: TextDeliveryRequest): Promise<SendResult> => {
+    const label = labelOf('text', request.sessionId);
+    const frames = request.keyboard === undefined
+      ? renderText(request.markdown, chat.capacity)
+      : renderPrompt(request.markdown, chat.capacity, request.keyboard).slice(0, 1);
     if (frames.length === 0) return { accepted: true, sent: true };
 
     const { run, failedAt } = framesRun(frames, label);
-    const outcome = await outbox.deliver(request.origin?.key ?? UNSCOPED_KEY, label, run, {
+    const outcome = await outbox.deliver(request.sessionId ?? UNSCOPED_KEY, label, run, {
       ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
       onDiscard: onQueuedDiscard,
     });
@@ -149,66 +154,34 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     return accepted(outcome);
   };
 
-  const deliverCard = async (request: DeliveryRequest & { content: { kind: 'card' } }): Promise<SendResult> => {
-    const { content } = request;
-    const label = labelOf(request);
-    const frame = renderPrompt(content.markdown, chat.capacity, content.keyboard)[0];
-    if (frame === undefined) return { accepted: true, sent: true };
-
+  const deliverFile = async (request: FileDeliveryRequest): Promise<SendResult> => {
+    const label = labelOf('media', request.sessionId, request.name);
+    const notify = (reason: DiscardReason): Promise<void> => tell(mediaNotice(request.name, reason));
+    let missing = false;
     const outcome = await outbox.deliver(
-      request.origin?.key ?? UNSCOPED_KEY,
+      request.sessionId ?? UNSCOPED_KEY,
       label,
-      () => sendFrame(frame, label),
-      {
-        ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
-        onDiscard: onQueuedDiscard,
+      async () => {
+        const result = await retryOnce(request.run, label);
+        if (result === 'missing') {
+          missing = true;
+          logger?.warn(`qqterm: ${label} 文件在发送时已不存在，跳过`);
+        }
       },
-    );
-    if (outcome === 'sent' || outcome === 'queued') return accepted(outcome);
-    if (outcome === 'oversize' || outcome === 'blocked') {
-      diagnose(outcome, [frame], 0, label);
-      await tellFault(outcome);
-    }
-    return accepted(outcome);
-  };
-
-  const deliverMedia = async (request: DeliveryRequest & { content: { kind: 'media' } }): Promise<SendResult> => {
-    const { content } = request;
-    const label = labelOf(request);
-    const notify = (reason: DiscardReason): Promise<void> => tell(mediaNotice(content.name, reason));
-    const outcome = await outbox.deliver(
-      request.origin?.key ?? UNSCOPED_KEY,
-      label,
-      () => retryOnce(content.run, label),
       {
         ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
         onDiscard: notify,
       },
     );
+    // 文件在排队轮到时消失不是通道失败：投递层已经接手并结束，功能层不需要再改说法
+    if (missing) return { accepted: true, sent: false };
     if (outcome === 'sent' || outcome === 'queued') return accepted(outcome);
     if (outcome !== 'unavailable') await notify(outcome);
     return accepted(outcome);
   };
 
-  const deliverAction = async (request: DeliveryRequest & { content: { kind: 'action' } }): Promise<SendResult> => {
-    const label = labelOf(request);
-    const outcome = await outbox.deliver(
-      request.origin?.key ?? UNSCOPED_KEY,
-      label,
-      () => retryOnce(request.content.run, label),
-      { ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }) },
-    );
-    return accepted(outcome);
-  };
-
   return {
-    deliver: async (request) => {
-      switch (request.content.kind) {
-        case 'card': return deliverCard(request as DeliveryRequest & { content: { kind: 'card' } });
-        case 'media': return deliverMedia(request as DeliveryRequest & { content: { kind: 'media' } });
-        case 'action': return deliverAction(request as DeliveryRequest & { content: { kind: 'action' } });
-        default: return deliverText(request as DeliveryRequest & { content: { kind: 'text' } });
-      }
-    },
+    text: deliverText,
+    file: deliverFile,
   };
 }

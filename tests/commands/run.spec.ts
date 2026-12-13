@@ -25,11 +25,10 @@ import {
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-vi.mock('../../src/shared/send-helper.ts', () => ({
-  sendMarkdownChunked: async (content: string): Promise<void> => {
-    state.sent.push(content);
-  },
-}));
+/** 命令回复统一走这里：测试只关心最终发出去的文本 */
+const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
+  state.sent.push(content);
+};
 
 // 只换掉真正起进程的那一步：execRoot / shellSpecOf 仍是真实现
 vi.mock('../../src/shell/local-exec.ts', async (importOriginal) => {
@@ -74,7 +73,7 @@ function makeCtx(raw: string, senderId = 'user1'): SlashCommandHandlerContext {
 async function run(raw = '"echo hi"'): Promise<{ text: string; request: Record<string, unknown> | undefined }> {
   state.sent.length = 0;
   spawn.mockClear();
-  const command = runCommand({ config: makeConfig(), logger });
+  const command = runCommand({ config: makeConfig(), logger, sendText });
   const result = await command.handler(makeCtx(raw));
   expect(result).toEqual({ kind: 'noop' });
   return {
@@ -106,7 +105,7 @@ afterEach(() => {
 
 describe('/run 命令声明', () => {
   it('只允许私聊，且要求白名单', () => {
-    const command = runCommand({ config: makeConfig(), logger });
+    const command = runCommand({ config: makeConfig(), logger, sendText });
     expect(command.name).toBe('run');
     expect(command.scope).toBe('c2c');
     const allowed = command.authorized as (ctx: { message: { senderId?: string } }) => boolean | string;
@@ -251,7 +250,7 @@ describe('/run 执行', () => {
   it('渲染里的命令由配置那把 shell 拼出来，没有额外的沙箱行', async () => {
     const config = makeConfig();
     state.sent.length = 0;
-    const command = runCommand({ config, logger });
+    const command = runCommand({ config, logger, sendText });
     await command.handler(makeCtx('"true"'));
     const text = state.sent.at(-1) ?? '';
     expect(text).toContain(invokedOf('true'));
