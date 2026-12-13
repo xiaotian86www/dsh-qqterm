@@ -64,7 +64,7 @@ function request(action: SessionConfirmRequest['action'] = 'reset', currentId?: 
 function buttonDataOf(keyboard: unknown, decision: 'yes' | 'no'): string {
   const rows = (keyboard as { content: { rows: { buttons: { action: { data: string } }[] }[] } }).content.rows;
   const index = decision === 'yes' ? 0 : 1;
-  return rows[index]!.buttons[0]!.action.data;
+  return rows.flatMap((row) => row.buttons)[index]!.action.data;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -83,7 +83,7 @@ describe('SessionConfirmChannel.offer', () => {
     const sent: SentMessage[] = [];
     const { channel } = createChannel(sent);
 
-    expect(await channel.offer(request('reset'))).toBe(true);
+    channel.offer(request('reset'));
     expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toBe(
       [
@@ -108,12 +108,14 @@ describe('SessionConfirmChannel.offer', () => {
     expect(sent[0]!.text).toContain('> 👇 点「确认」继续');
   });
 
-  it('发送失败返回 false，调用方应放弃本次动作', async () => {
+  it('发送失败时回执，不执行动作', async () => {
     const sent: SentMessage[] = [];
     const logger = createLogger();
     const { channel } = createChannel(sent, { fail: true, logger });
 
-    expect(await channel.offer(request('reset'))).toBe(false);
+    channel.offer(request('reset'));
+    await sleep(10);
+    expect(sent.at(-1)?.text).toBe('⚠️ 确认卡片没能发出');
     expect(logger.warn).toHaveBeenCalled();
   });
 

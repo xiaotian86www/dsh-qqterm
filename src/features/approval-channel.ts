@@ -220,13 +220,6 @@ export class ApprovalChannel {
         buildApprovalText(request, commandOf(request)),
         buildApprovalOptions(),
         false,
-        (dropped) => {
-          if (dropped === undefined) {
-            this.logger.info(`qqterm: approval sent to QQ, waiting for decision sessionId=${sessionId}`);
-          } else {
-            this.logger.warn(`qqterm: approval send failed sessionId=${sessionId}: undelivered (${dropped})`);
-          }
-        },
       ).then((response) => {
         if (this.pending.get(sessionId) !== entry) return;
         this.pending.delete(sessionId);

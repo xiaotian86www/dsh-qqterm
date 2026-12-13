@@ -73,41 +73,29 @@ export class SessionConfirmChannel {
     this.logger = logger;
   }
 
-  /**
-   * 发确认卡。
-   *
-   * @returns true = 卡片已交给发送链（含排队）、等待点击；false = 平台判死，
-   *          调用方应放弃本次动作（失败不能退回「直接执行」：那等于没有二次确认）。
-   */
-  public async offer(request: SessionConfirmRequest): Promise<boolean> {
+  /** 发确认卡；卡片没送到时回执并放弃动作（失败不能退回「直接执行」）。 */
+  public offer(request: SessionConfirmRequest): void {
     this.cancelPending();
     const entry: PendingConfirm = {
       action: request.action,
       ...(request.currentId === undefined ? {} : { currentId: request.currentId }),
       run: request.run,
     };
-    let settle!: (accepted: boolean) => void;
-    const dispatched = new Promise<boolean>((resolve) => {
-      settle = resolve;
-    });
+    this.pending = entry;
     void this.ask.ask(
       undefined,
       confirmText(request.action),
       buildConfirmOptions(),
       false,
-      (dropped) => {
-        if (dropped === undefined) {
-          this.pending = entry;
-          settle(true);
-          return;
-        }
-        this.logger.warn(`qqterm: session confirm send failed: undelivered (${dropped})`);
-        settle(false);
-      },
     ).then((response) => {
       // 旧卡被新命令作废 / 会话释放：终态已由那条路径处理
       if (this.pending !== entry) return;
       this.pending = undefined;
+      if (response.state === 'not-asked') {
+        this.logger.warn('qqterm: session confirm card not delivered');
+        this.reply('⚠️ 确认卡片没能发出');
+        return;
+      }
       if (response.state !== 'answered') return;
       if (response.answer.values[0] === 'no') {
         this.reply('✅ 已取消');
@@ -115,7 +103,6 @@ export class SessionConfirmChannel {
       }
       void this.execute(entry);
     });
-    return dispatched;
   }
 
   /** 会话释放 / 渠道回退 / 卸载：清掉待确认状态 */

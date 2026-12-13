@@ -354,13 +354,6 @@ export class QuestionChannel {
       formatQuestion(question, withButtons, sessionId),
       options,
       question.multiSelect === true,
-      (dropped) => {
-        if (dropped === undefined) {
-          this.logger.info(`qqterm: question sent to QQ, waiting for answer sessionId=${sessionId}`);
-        } else {
-          this.logger.warn(`qqterm: question send failed sessionId=${sessionId}: undelivered (${dropped})`);
-        }
-      },
       ttlMs,
     );
     // 期间被取消 / 换题：终态已经由那条路径处理
@@ -383,11 +376,11 @@ export class QuestionChannel {
         entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
         return;
       }
-      case 'dropped': {
+      case 'not-asked': {
         this.pending.delete(sessionId);
         this.clearAnswerTargets(sessionId);
         this.removeAbort(entry);
-        entry.reject(new QuestionChannelError(`ask_user_question could not be delivered (${response.reason})`, ASK_ABORTED));
+        entry.reject(new QuestionChannelError('ask_user_question could not be delivered', ASK_ABORTED));
         return;
       }
       case 'cancelled': {

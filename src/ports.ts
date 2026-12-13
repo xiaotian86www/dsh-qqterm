@@ -56,7 +56,7 @@ export interface AskAnswer {
 
 export type AskResponse =
   | { readonly state: 'answered'; readonly answer: AskAnswer }
-  | { readonly state: 'dropped'; readonly reason: DropReason }
+  | { readonly state: 'not-asked' }
   | { readonly state: 'timeout' }
   | { readonly state: 'cancelled' };
 
@@ -72,11 +72,6 @@ export interface Ask {
     markdown: string,
     options: readonly AskOption[] | undefined,
     multiSelect: boolean,
-    /**
-     * 卡片派发后调用一次：undefined 表示已被投递层接手，否则是丢弃原因
-     * （卡片没送到时，功能层据此决定要不要退回纯文本）。
-     */
-    onDispatch?: (dropped?: DropReason) => void,
     ttlMs?: number,
   ): Promise<AskResponse>;
   /** 点击：按 button_data 里的请求 id 找回提问；返回是否消费这次点击 */

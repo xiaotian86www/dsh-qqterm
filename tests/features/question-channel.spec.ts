@@ -101,7 +101,7 @@ function startAsk(
 /** 取第 n 条已发卡片上第 row 行按钮的 button_data */
 function buttonDataOf(sent: SentMessage[], n = sent.length - 1, row = 0): string {
   const kb = sent[n]?.opts?.keyboard as { content: { rows: Array<{ buttons: Array<{ action: { data: string } }> }> } };
-  return kb.content.rows[row]!.buttons[0]!.action.data;
+  return kb.content.rows.flatMap((row) => row.buttons)[row]!.action.data;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -246,7 +246,7 @@ describe('QuestionChannel.askViaQQ', () => {
     const sent: SentMessage[] = [];
     const { ch } = setup({ sender: createSender(sent, { failKeyboard: true }) });
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
-    await expect(p).rejects.toThrow('could not be delivered (blocked)');
+    await expect(p).rejects.toThrow('could not be delivered');
     expect(sent).toHaveLength(0);
     expect(ch.tryAnswer('c2c', 'U1', '1')).toBe(false);
   });

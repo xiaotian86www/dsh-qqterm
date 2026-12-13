@@ -72,7 +72,7 @@ function makeRequest(opts?: {
 function extractButtonData(msg: SentMessage, d: 'allow' | 'deny'): string {
   const kb = msg.opts?.keyboard as { content: { rows: Array<{ buttons: Array<{ action: { data: string } }> }> } };
   const index = d === 'allow' ? 0 : 1;
-  const button = kb.content.rows[index]?.buttons[0];
+  const button = kb.content.rows.flatMap((row) => row.buttons)[index];
   if (!button) throw new Error(`button ${d} not found`);
   return button.action.data;
 }

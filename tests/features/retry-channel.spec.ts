@@ -89,7 +89,7 @@ function createChannel(
 function buttonDataOf(sent: SentMessage[], d: 'resend' | 'discard'): string {
   const kb = sent[sent.length - 1]?.opts?.keyboard as { content: { rows: Array<{ buttons: Array<{ action: { data: string } }> }> } };
   const index = d === 'resend' ? 0 : 1;
-  const button = kb.content.rows[index]?.buttons[0];
+  const button = kb.content.rows.flatMap((row) => row.buttons)[index];
   if (!button) throw new Error(`button ${d} not found`);
   return button.action.data;
 }
@@ -125,14 +125,15 @@ describe('RetryChannel.offer', () => {
     expect(sent).toHaveLength(0);
   });
 
-  it('键盘送不到就是没送到：不挂卡片，也不改发纯文本', async () => {
+  it('键盘送不到就是没送到：不挂卡片，改发普通失败文案', async () => {
     const sent: SentMessage[] = [];
     const record = makeRecord();
-    const { channel, ask } = createChannel(sent, { failKeyboard: true });
-    expect(await channel.offer(record, failure, 2)).toBe(false);
-    expect(sent).toHaveLength(0);
+    const { channel } = createChannel(sent, { failKeyboard: true });
+    expect(channel.offer(record, failure, 2)).toBe(true);
+    await sleep(10);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.text).toContain('❌ 本轮失败');
     expect(record.agent.followup).not.toHaveBeenCalled();
-    expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'U1')).toBe(false);
   });
 
   it('卡片还在队列里时也算交给队列：按钮到达后仍能点', async () => {
