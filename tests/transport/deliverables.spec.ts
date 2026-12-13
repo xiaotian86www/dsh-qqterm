@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DeliverablesDeliverer } from '../../src/transport/deliverables.ts';
 import type { DeliverablesSender } from '../../src/transport/deliverables.ts';
-import type { SendResult } from '../../src/transport/send.ts';
 import type { SessionRecord } from '../../src/session/index.ts';
 import type { QQTermConfig } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
@@ -14,8 +13,8 @@ const logger: Logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi
 function createSender(): DeliverablesSender {
   // 端口替身：文件是否存在由投递器先判；真实分类与队列在 send.spec 覆盖
   return {
-    text: vi.fn(async (): Promise<SendResult> => ({ accepted: true, sent: true })),
-    file: vi.fn(async (): Promise<SendResult> => ({ accepted: true, sent: true })),
+    text: vi.fn((): void => {}),
+    file: vi.fn((): void => {}),
   };
 }
 

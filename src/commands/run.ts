@@ -108,7 +108,7 @@ export function runCommand({ config, logger, sendText }: CommandDeps): SlashComm
         ? await execute(config, parsed.request, logger)
         : parsed.text;
 
-      await sendText(text);
+      sendText(text);
       return { kind: 'noop' as const };
     },
   };

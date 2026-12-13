@@ -176,7 +176,7 @@ export function toCommand({ manager, config, logger, sendText }: CommandDeps): S
                 manager.canMutateQueue(),
               )
               : steeredPromptReceipt(sessionId, title, current);
-            await sendText(body, RECEIPT_TTL_MS);
+            sendText(body, RECEIPT_TTL_MS);
             return { kind: 'noop' as const };
           }
           case 'answered':
@@ -198,7 +198,7 @@ export function toCommand({ manager, config, logger, sendText }: CommandDeps): S
             sessionStopLink(sessionId),
           ].join(' · ')
           : sessionLinkRow(sessionId, false, true, referenceable);
-        await sendText(`${receipt}\n\n${links}`);
+        sendText(`${receipt}\n\n${links}`);
         return { kind: 'noop' as const };
       }
 

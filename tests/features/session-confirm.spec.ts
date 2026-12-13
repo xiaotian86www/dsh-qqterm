@@ -29,13 +29,13 @@ interface SentMessage {
 function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSender {
   return {
     card: vi.fn(async (_sessionId: string | undefined, markdown: string, keyboard: unknown) => {
-      if (opts?.fail) return { accepted: false as const, reason: 'transient' as const };
+      if (opts?.fail) return 'transient';
       sent.push({ text: markdown, opts: { keyboard } });
-      return { accepted: true as const, sent: true as const };
+      return undefined;
     }),
     text: vi.fn(async (_sessionId: string | undefined, markdown: string) => {
       sent.push({ text: markdown });
-      return { accepted: true as const, sent: true as const };
+      return undefined;
     }),
   };
 }

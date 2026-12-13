@@ -40,7 +40,7 @@ export function costCommand({ manager, sendText }: CommandDeps): SlashCommand {
         if (stats.cacheWrite > 0) lines.push(`缓存写 ${num(stats.cacheWrite)}`);
       }
 
-      await sendText(lines.join('\n'));
+      sendText(lines.join('\n'));
       return { kind: 'noop' as const };
     },
   };

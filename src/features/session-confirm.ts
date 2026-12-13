@@ -95,13 +95,13 @@ export class SessionConfirmChannel {
       confirmText(request.action),
       buildConfirmOptions(),
       false,
-      (result) => {
-        if (result.accepted) {
+      (dropped) => {
+        if (dropped === undefined) {
           this.pending = entry;
           settle(true);
           return;
         }
-        this.logger.warn(`qqterm: session confirm send failed: undelivered (${result.reason})`);
+        this.logger.warn(`qqterm: session confirm send failed: undelivered (${dropped})`);
         settle(false);
       },
     ).then((response) => {
@@ -110,7 +110,7 @@ export class SessionConfirmChannel {
       this.pending = undefined;
       if (response.state !== 'answered') return;
       if (response.answer.values[0] === 'no') {
-        void this.reply('✅ 已取消');
+        this.reply('✅ 已取消');
         return;
       }
       void this.execute(entry);
@@ -128,24 +128,19 @@ export class SessionConfirmChannel {
     // 卡片发出后会话变了（例如 Web 端切了会话）：别把新会话停掉
     const currentId = this.manager.currentSessionId?.();
     if (pending.currentId !== undefined && currentId !== pending.currentId) {
-      await this.reply('⚠️ 当前会话已变化，重新发一次命令。');
+      this.reply('⚠️ 当前会话已变化，重新发一次命令。');
       return;
     }
     try {
-      await this.reply(await pending.run());
+      this.reply(await pending.run());
     } catch (err) {
       const message = errorMessage(err);
       this.logger.error(`qqterm: session confirm action failed: ${message}`);
-      await this.reply(`❌ 操作失败: ${message}`);
+      this.reply(`❌ 操作失败: ${message}`);
     }
   }
 
-  private reply(text: string): Promise<void> {
-    return this.sender
-      .text(undefined, text)
-      .then(() => {})
-      .catch((err: unknown) => {
-        this.logger.error(`qqterm: session confirm reply failed: ${errorMessage(err)}`);
-      });
+  private reply(text: string): void {
+    this.sender.text(undefined, text);
   }
 }

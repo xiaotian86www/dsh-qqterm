@@ -34,10 +34,10 @@ function makeCtx(raw: string): CommandContext {
   return { name: 'get', raw, text: raw, senderId: 'user1' };
 }
 
-function makeSend(result: SendResult = { accepted: true, sent: true }): NonNullable<CommandDeps['send']> {
+function makeSend(): NonNullable<CommandDeps['send']> {
   return {
-    text: vi.fn(async (): Promise<SendResult> => ({ accepted: true, sent: true })),
-    file: vi.fn(async (): Promise<SendResult> => result),
+    text: vi.fn((): void => {}),
+    file: vi.fn((): void => {}),
   };
 }
 
@@ -95,8 +95,8 @@ describe('/get', () => {
     expect(await run('docs')).toContain('⚠️ 不是文件');
   });
 
-  it('发送失败由端口告知，命令不再追加一条', async () => {
-    const send = makeSend({ accepted: false, reason: 'blocked' });
+  it('文件交给端口后命令不再追加一条', async () => {
+    const send = makeSend();
     const text = await run('notes.md', send);
     expect(text).toEqual({ kind: 'noop' });
     expect((send.file as ReturnType<typeof vi.fn>).mock.results.length).toBe(1);

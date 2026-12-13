@@ -8,9 +8,9 @@ import { UNSCOPED_KEY } from './outbox.ts';
 import type { DeliveryOutcome, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { DropReason, SendResult } from '../ports.ts';
+import type { DropReason } from '../ports.ts';
 
-export type { DropReason, SendResult } from '../ports.ts';
+export type { DropReason } from '../ports.ts';
 
 interface RequestBase {
   readonly sessionId?: string;
@@ -35,8 +35,9 @@ export interface DeliveryOptions {
 }
 
 export interface Delivery {
-  text(request: TextDeliveryRequest): Promise<SendResult>;
-  file(request: FileDeliveryRequest): Promise<SendResult>;
+  /** undefined 表示已接手（已发、已排队或按规则静默结束）；否则是被丢弃的原因 */
+  text(request: TextDeliveryRequest): Promise<DropReason | undefined>;
+  file(request: FileDeliveryRequest): Promise<DropReason | undefined>;
 }
 
 /** 丢弃原因的用户说法：只说没送达，不给下一步建议 */
@@ -117,10 +118,8 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     await tellFault(reason);
   };
 
-  const accepted = (outcome: DeliveryOutcome): SendResult =>
-    outcome === 'sent' || outcome === 'queued'
-      ? { accepted: true, sent: outcome === 'sent' }
-      : { accepted: false, reason: outcome };
+  const dropped = (outcome: DeliveryOutcome): DropReason | undefined =>
+    outcome === 'sent' || outcome === 'queued' ? undefined : outcome;
 
   const framesRun = (frames: readonly Frame[], label: string) => {
     let sent = 0;
@@ -133,28 +132,28 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     return { run, failedAt: () => sent };
   };
 
-  const deliverText = async (request: TextDeliveryRequest): Promise<SendResult> => {
+  const deliverText = async (request: TextDeliveryRequest): Promise<DropReason | undefined> => {
     const label = labelOf('text', request.sessionId);
     const frames = request.keyboard === undefined
       ? renderText(request.markdown, chat.capacity)
       : renderPrompt(request.markdown, chat.capacity, request.keyboard).slice(0, 1);
-    if (frames.length === 0) return { accepted: true, sent: true };
+    if (frames.length === 0) return undefined;
 
     const { run, failedAt } = framesRun(frames, label);
     const outcome = await outbox.deliver(request.sessionId ?? UNSCOPED_KEY, label, run, {
       ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
       onDiscard: onQueuedDiscard,
     });
-    if (outcome === 'sent' || outcome === 'queued') return accepted(outcome);
+    if (outcome === 'sent' || outcome === 'queued') return dropped(outcome);
 
     if (outcome === 'oversize' || outcome === 'blocked') {
       diagnose(outcome, frames, failedAt(), label);
       await tellFault(outcome);
     }
-    return accepted(outcome);
+    return dropped(outcome);
   };
 
-  const deliverFile = async (request: FileDeliveryRequest): Promise<SendResult> => {
+  const deliverFile = async (request: FileDeliveryRequest): Promise<DropReason | undefined> => {
     const label = labelOf('media', request.sessionId, request.name);
     const notify = (reason: DiscardReason): Promise<void> => tell(mediaNotice(request.name, reason));
     let missing = false;
@@ -173,11 +172,11 @@ export function createDelivery(options: DeliveryOptions): Delivery {
         onDiscard: notify,
       },
     );
-    // 文件在排队轮到时消失不是通道失败：投递层已经接手并结束，功能层不需要再改说法
-    if (missing) return { accepted: true, sent: false };
-    if (outcome === 'sent' || outcome === 'queued') return accepted(outcome);
+    // 文件在排队轮到时消失不是通道失败：投递层已经接手并结束
+    if (missing) return undefined;
+    if (outcome === 'sent' || outcome === 'queued') return dropped(outcome);
     if (outcome !== 'unavailable') await notify(outcome);
-    return accepted(outcome);
+    return dropped(outcome);
   };
 
   return {

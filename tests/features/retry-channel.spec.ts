@@ -34,14 +34,14 @@ function createSender(
   );
   return {
     card: vi.fn(async (session: string | undefined, markdown: string, keyboard: unknown) => {
-      if (opts?.queued) return { accepted: true as const, sent: false as const };
-      if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
+      if (opts?.queued) return undefined;
+      if (opts?.failKeyboard) return 'blocked';
       sent.push({ text: decorate(markdown, session, false), opts: { keyboard } });
-      return { accepted: true as const, sent: true as const };
+      return undefined;
     }),
     text: vi.fn(async (session: string | undefined, markdown: string) => {
       sent.push({ text: decorate(markdown, session, true) });
-      return { accepted: true as const, sent: true as const };
+      return undefined;
     }),
   };
 }

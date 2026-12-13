@@ -75,7 +75,7 @@ async function handleInbound(
       const text = err instanceof WorktreeError
         ? worktreeErrorText(err)
         : '⚠️ 处理消息时出现异常';
-      await sendText(text);
+      sendText(text);
     } catch (sendErr) {
       logger.error(`fallback reply failed: ${errorMessage(sendErr)}`);
     }
@@ -87,7 +87,7 @@ async function handleInbound(
     const receipt = record.worktreeReceipt;
     delete record.worktreeReceipt;
     try {
-      await sendText(worktreeReceipt(receipt));
+      sendText(worktreeReceipt(receipt));
     } catch (sendErr) {
       logger.warn(`worktree notice failed: ${errorMessage(sendErr)}`);
     }
@@ -99,7 +99,7 @@ async function handleInbound(
     const teamError = record.teamError;
     delete record.teamError;
     try {
-      await sendText(`⚠️ 团队模式没开: ${teamError}`);
+      sendText(`⚠️ 团队模式没开: ${teamError}`);
     } catch (sendErr) {
       logger.warn(`team notice failed: ${errorMessage(sendErr)}`);
     }
@@ -111,7 +111,7 @@ async function handleInbound(
     const settingWarning = record.settingWarning;
     delete record.settingWarning;
     try {
-      await sendText(`⚠️ 设置没生效: ${settingWarning}`);
+      sendText(`⚠️ 设置没生效: ${settingWarning}`);
     } catch (sendErr) {
       logger.warn(`setting notice failed: ${errorMessage(sendErr)}`);
     }
@@ -132,14 +132,7 @@ async function handleInbound(
     const receipt = submitted.placement === 'queued'
       ? queuedPromptReceipt(record.sessionId, title, submitted.messageId, current, manager.canMutateQueue())
       : steeredPromptReceipt(record.sessionId, title, current);
-    try {
-      void sendText(receipt).catch((sendErr: unknown) => {
-        logger.warn(`placement receipt failed: ${errorMessage(sendErr)}`);
-      });
-    } catch (sendErr) {
-      // sendText 正常是 async；真同步抛错也不能挡返回（消息已经交给宿主）
-      logger.warn(`placement receipt failed: ${errorMessage(sendErr)}`);
-    }
+    sendText(receipt);
   }
 }
 

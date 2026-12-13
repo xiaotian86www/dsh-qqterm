@@ -111,7 +111,7 @@ class OutboundRouter {
       if (event.retry > RETRY_NOTICE_AFTER) {
         const record = this.manager.findBySessionId(session.header.id);
         if (record !== undefined) {
-          void this.send(record, formatRetryNotice(event));
+          this.send(record, formatRetryNotice(event));
         }
       }
       return;
@@ -181,22 +181,19 @@ class OutboundRouter {
         continue;
       }
       if (segment.text.trim() === '') continue;
-      this.fire('text', this.sender.text(
-        record.sessionId,
-        this.replyBody(record, segment.text, index === lastText),
-      ));
+      this.sender.text(record.sessionId, this.replyBody(record, segment.text, index === lastText));
     }
   }
 
   private queueImages(record: SessionRecord, images: ReadonlyArray<{ mediaType: string; bytes: Uint8Array }>): void {
     for (const image of images) {
-      this.fire('images', this.sender.image(record.sessionId, image.mediaType, image.bytes));
+      this.sender.image(record.sessionId, image.mediaType, image.bytes);
     }
   }
 
   private queueImageFiles(record: SessionRecord, paths: readonly string[]): void {
     for (const path of paths) {
-      this.fire('images', this.sender.file(record.sessionId, path));
+      this.sender.file(record.sessionId, path);
     }
   }
 
@@ -226,7 +223,7 @@ class OutboundRouter {
     );
     if (!text) return;
 
-    void this.send(record, text);
+    this.send(record, text);
   }
 
   private onPresented(sessionId: string, event: DeliverablesPresentedEvent): void {
@@ -287,7 +284,7 @@ class OutboundRouter {
       if (await channel.offer(record, failure, retries)) return;
     }
     const canRetry = RETRYABLE_FAILURE_CODES.has(failure.code) && (record.lastPrompt ?? '').trim() !== '';
-    await this.sender.text(record.sessionId, this.compose(record, formatTurnFailure(failure, canRetry)));
+    this.sender.text(record.sessionId, this.compose(record, formatTurnFailure(failure, canRetry)));
   }
 
 
@@ -301,8 +298,8 @@ class OutboundRouter {
     return `${body}\n\n${sessionDiffLink(record.sessionId)}`;
   }
 
-  private async send(record: SessionRecord, text: string): Promise<void> {
-    await this.sender.text(record.sessionId, this.compose(record, text));
+  private send(record: SessionRecord, text: string): void {
+    this.sender.text(record.sessionId, this.compose(record, text));
   }
 
 }

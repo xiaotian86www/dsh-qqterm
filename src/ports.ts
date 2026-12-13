@@ -12,33 +12,29 @@
 export type DropReason = 'transient' | 'blocked' | 'oversize' | 'unavailable' | 'expired' | 'overflow';
 
 /**
- * 投递层的交接结果：accepted 表示它接过去了（已发、已排队或按规则静默结束），
- * 功能层不需要再收尾；accepted:false 表示内容被拒，原因可能影响功能层的说法。
+ * 出站只是把内容交给投递层：切分、排队、重试、丢弃与告知都在投递层完成，
+ * 调用点不等结果，也没有结果可判。
  */
-export type SendResult =
-  | { readonly accepted: true; readonly sent: boolean }
-  | { readonly accepted: false; readonly reason: DropReason };
-
 export interface Send {
   /**
    * 正文；sessionId 是队列归属，没有归属传 undefined。
    * ttlMs 不填表示不过期；正文按上限切分，不整帧保留。
    */
-  text(sessionId: string | undefined, markdown: string, ttlMs?: number): Promise<SendResult>;
+  text(sessionId: string | undefined, markdown: string, ttlMs?: number): void;
   /**
    * 本地文件；路径即内容，文件名从路径取，排队轮到时才读取。
-   * 轮到发送时文件已消失由投递层记日志并按已接手结束，不向功能层回报。
+   * 轮到发送时文件已消失由投递层记日志并按已接手结束。
    */
-  file(sessionId: string | undefined, path: string): Promise<SendResult>;
+  file(sessionId: string | undefined, path: string): void;
   /**
    * 图片；mediaType 是图片 MIME，bytes 是内容。
    * 投递层只按字节发送，不据此改写内容。
    */
-  image(sessionId: string | undefined, mediaType: string, bytes: Uint8Array): Promise<SendResult>;
+  image(sessionId: string | undefined, mediaType: string, bytes: Uint8Array): void;
 }
 
 /** 没有会话归属、按回执有效期发送的便捷形态（命令回复、公告）。 */
-export type SendText = (markdown: string, ttlMs?: number) => Promise<void>;
+export type SendText = (markdown: string, ttlMs?: number) => void;
 
 // ── 出站：Ask ──
 
@@ -76,7 +72,11 @@ export interface Ask {
     markdown: string,
     options: readonly AskOption[] | undefined,
     multiSelect: boolean,
-    onDispatch?: (result: SendResult) => void,
+    /**
+     * 卡片派发后调用一次：undefined 表示已被投递层接手，否则是丢弃原因
+     * （卡片没送到时，功能层据此决定要不要退回纯文本）。
+     */
+    onDispatch?: (dropped?: DropReason) => void,
     ttlMs?: number,
   ): Promise<AskResponse>;
   /** 点击：按 button_data 里的请求 id 找回提问；返回是否消费这次点击 */

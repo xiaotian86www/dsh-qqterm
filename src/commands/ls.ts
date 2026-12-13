@@ -58,7 +58,7 @@ export function lsCommand({ config, logger, sendText }: CommandDeps): SlashComma
       const text = renderListing(arg);
 
       // 统一走 markdown 通道：否则 `###` 与 <qqbot-cmd-input> 会成为字面文本
-      await sendText(text);
+      sendText(text);
       return { kind: 'noop' as const };
     },
   };

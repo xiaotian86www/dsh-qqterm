@@ -39,33 +39,21 @@ interface Harness {
   ctx: MiddlewareContext;
   next: ReturnType<typeof vi.fn>;
   markdown: string[];
-  text: string[];
   isStopped: () => boolean;
   stopReason: () => string | undefined;
 }
 
-interface HarnessOptions {
-  markdownFails?: boolean;
-  textFails?: boolean;
-}
-
-function makeHarness(content: string, options: HarnessOptions = {}): Harness {
+function makeHarness(content: string): Harness {
   const markdown: string[] = [];
-  const text: string[] = [];
   let stopped = false;
   let reason: string | undefined;
 
   const bot = {
     sendMarkdown: vi.fn(async (_target: unknown, chunk: string) => {
-      if (options.markdownFails === true) throw new Error('markdown denied');
       markdown.push(chunk);
       return { id: 'm2' };
     }),
-    sendText: vi.fn(async (_target: unknown, chunk: string) => {
-      if (options.textFails === true) throw new Error('text denied');
-      text.push(chunk);
-      return { id: 'm3' };
-    }),
+    sendText: vi.fn(async (_target: unknown, _chunk: string) => ({ id: 'm3' })),
   };
 
   const ctx = {
@@ -96,7 +84,6 @@ function makeHarness(content: string, options: HarnessOptions = {}): Harness {
     ctx,
     next: vi.fn(async () => undefined),
     markdown,
-    text,
     isStopped: () => stopped,
     stopReason: () => reason,
   };
@@ -106,21 +93,13 @@ function markdownOn(harness: Harness, body: string): void {
   harness.markdown.push(body);
 }
 
-async function run(content: string, options: HarnessOptions = {}): Promise<Harness> {
-  const harness = makeHarness(content, options);
-  let first = true;
+async function run(content: string): Promise<Harness> {
+  const harness = makeHarness(content);
   const guard = rejectUnknownCommands({
     commandNames: COMMANDS,
-    // 端口只说「这句话」，收件目标由装配处绑定；实现先试 markdown，失败再退纯文本
-    sendText: async (body) => {
-      if (first) {
-        first = false;
-        if (options.markdownFails === true) throw new Error('markdown denied');
-        markdownOn(harness, body);
-        return;
-      }
-      if (options.textFails === true) throw new Error('text denied');
-      harness.text.push(body);
+    // 端口只说「这句话」，收件目标由装配处绑定
+    sendText: (body) => {
+      markdownOn(harness, body);
     },
   });
   await guard(harness.ctx, harness.next);
@@ -198,19 +177,17 @@ describe('buildUnknownCommandReply', () => {
 
   it('有建议时带可点击指令按钮', () => {
     const reply = buildUnknownCommandReply(base, 'model');
-    expect(reply.markdown).toContain('没有 `/modle` 这个指令');
-    expect(reply.markdown).toContain('text="/model"');
+    expect(reply).toContain('没有 `/modle` 这个指令');
+    expect(reply).toContain('text="/model"');
     // 建议本身就是下一步：不再追加通用的 /help 提示
-    expect(reply.markdown.split('\n')).toHaveLength(2);
-    expect(reply.text).toContain('你想用的是不是 /model？');
-    expect(reply.text).not.toContain('<qqbot-cmd-input');
+    expect(reply.split('\n')).toHaveLength(2);
   });
 
   it('没有建议时提示去掉斜杠再发', () => {
     const reply = buildUnknownCommandReply({ raw: 'zzzzzzz', name: 'zzzzzzz', prefix: '/' }, undefined);
-    expect(reply.markdown).toContain('如果只是普通文本');
-    expect(reply.markdown).toContain('/help');
-    expect(reply.markdown).not.toContain('qqbot-cmd-input');
+    expect(reply).toContain('如果只是普通文本');
+    expect(reply).toContain('/help');
+    expect(reply).not.toContain('qqbot-cmd-input');
   });
 
   it('用法页语境只指向指令清单，不解释普通文本', () => {
@@ -219,14 +196,14 @@ describe('buildUnknownCommandReply', () => {
       undefined,
       { context: 'help' },
     );
-    expect(reply.markdown).toBe('⚠️ 没有 `/nope` 这个指令。\n全部指令见 `/help`。');
-    expect(reply.markdown).not.toContain('如果只是普通文本');
+    expect(reply).toBe('⚠️ 没有 `/nope` 这个指令。\n全部指令见 `/help`。');
+    expect(reply).not.toContain('如果只是普通文本');
   });
 
   it('全角前缀额外提示用半角', () => {
     const reply = buildUnknownCommandReply({ raw: 'sesions', name: 'sesions', prefix: '／' }, 'sessions');
-    expect(reply.markdown).toContain('半角');
-    expect(reply.markdown).toContain('没有 `／sesions` 这个指令');
+    expect(reply).toContain('半角');
+    expect(reply).toContain('没有 `／sesions` 这个指令');
   });
 });
 
@@ -266,21 +243,6 @@ describe('rejectUnknownCommands（中间件行为）', () => {
       expect(h.next, content).toHaveBeenCalledTimes(1);
       expect(h.isStopped(), content).toBe(false);
     }
-  });
-
-  it('markdown 发不出去时退纯文本，仍然拦截', async () => {
-    const h = await run('/modle', { markdownFails: true });
-    expect(h.isStopped()).toBe(true);
-    expect(h.text).toHaveLength(1);
-    expect(h.text[0]).toContain('没有 /modle');
-    expect(h.text[0]).toContain('/model');
-  });
-
-  it('两种发送都失败时退回正常转发，不静默丢消息', async () => {
-    const h = await run('/modle', { markdownFails: true, textFails: true });
-    expect(h.isStopped()).toBe(false);
-    expect(h.next).toHaveBeenCalledTimes(1);
-    expect(h.ctx.log.error).toHaveBeenCalled();
   });
 
   it('全角前缀的拼错指令也能识别', async () => {

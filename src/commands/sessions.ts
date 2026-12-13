@@ -579,7 +579,7 @@ export function sessionsCommand({ manager, config, logger, sendText }: CommandDe
       } catch (error) {
         if (!(error instanceof ArgError)) throw error;
         // 参数写错也要走 markdown 通道（与 render 的返回同一出口）
-        await sendText(error.message);
+        sendText(error.message);
         return { kind: 'noop' as const };
       }
       const words = [...parsed.words];
@@ -881,7 +881,7 @@ export function sessionsCommand({ manager, config, logger, sendText }: CommandDe
       };
 
       // 统一走 markdown 通道：否则 `###` 与 <qqbot-cmd-input> 会成为字面文本
-      await sendText(await render());
+      sendText(await render());
       return { kind: 'noop' as const };
     },
   };

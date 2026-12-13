@@ -25,5 +25,5 @@ export function unavailableCommandReply(ctx: CommandContext, name: string): stri
     name,
     prefix: '/' as const,
   };
-  return buildUnknownCommandReply(candidate, undefined).markdown;
+  return buildUnknownCommandReply(candidate, undefined);
 }

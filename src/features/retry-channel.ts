@@ -89,13 +89,13 @@ export class RetryChannel {
       formatRetryOffer(failure, retries),
       buildRetryOptions(),
       false,
-      (result) => {
-        if (result.accepted) {
+      (dropped) => {
+        if (dropped === undefined) {
           this.pending.set(sessionId, entry);
           settle(true);
           return;
         }
-        this.logger.warn(`qqterm: retry notice send failed sessionId=${sessionId}: undelivered (${result.reason})`);
+        this.logger.warn(`qqterm: retry notice send failed sessionId=${sessionId}: undelivered (${dropped})`);
         settle(false);
       },
     ).then((response) => {
@@ -104,7 +104,7 @@ export class RetryChannel {
       this.pending.delete(sessionId);
       if (response.state !== 'answered') return;
       if (response.answer.values[0] === 'discard') {
-        void this.send(sessionId, '✅ 已放弃重发');
+        this.send(sessionId, '✅ 已放弃重发');
         return;
       }
       this.resend(entry.record, sessionId);
@@ -129,7 +129,7 @@ export class RetryChannel {
   private resend(record: RetrySessionRecordLike, sessionId: string): void {
     const prompt = record.lastPrompt;
     if (prompt === undefined || prompt.trim() === '') {
-      void this.send(sessionId, '⚠️ 找不到上一条消息');
+      this.send(sessionId, '⚠️ 找不到上一条消息');
       return;
     }
     try {
@@ -137,19 +137,14 @@ export class RetryChannel {
     } catch (err) {
       const message = errorMessage(err);
       this.logger.error(`qqterm: retry followup failed sessionId=${sessionId}: ${message}`);
-      void this.send(sessionId, `⚠️ 重发失败: ${message}`);
+      this.send(sessionId, `⚠️ 重发失败: ${message}`);
       return;
     }
     this.logger.info(`qqterm: prompt resent via retry button sessionId=${sessionId}`);
-    void this.send(sessionId, '✅ 已重发上一条消息');
+    this.send(sessionId, '✅ 已重发上一条消息');
   }
 
-  private send(sessionId: string, body: string): Promise<void> {
-    return this.sender
-      .text(sessionId, body)
-      .then(() => {})
-      .catch((err: unknown) => {
-        this.logger.error(`qqterm: retry reply send failed: ${errorMessage(err)}`);
-      });
+  private send(sessionId: string, body: string): void {
+    this.sender.text(sessionId, body);
   }
 }

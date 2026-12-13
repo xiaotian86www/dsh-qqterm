@@ -335,7 +335,7 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
           started.promptError,
         );
         const links = backgroundNewLinks(started.sessionId);
-        await sendText(`${receipt}\n\n${links}`);
+        sendText(`${receipt}\n\n${links}`);
         return { kind: 'noop' as const };
       }
 
@@ -410,7 +410,7 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
           started.promptError,
         );
         const links = foregroundNewLinks(started.sessionId);
-        await sendText(`${receipt}\n\n${links}`);
+        sendText(`${receipt}\n\n${links}`);
         return { kind: 'noop' as const };
       }
 

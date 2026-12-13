@@ -80,7 +80,7 @@ export function reasoningCommand({ manager, config, logger, sendText }: CommandD
           );
         }
 
-        await sendText(lines.join('\n'));
+        sendText(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 
