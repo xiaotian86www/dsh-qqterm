@@ -28,19 +28,19 @@ interface SentMessage {
 function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queued?: boolean }): ChannelSender {
   return {
     card: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard: unknown) => {
-      if (opts?.queued) return { accepted: true as const, sent: false as const };
-      if (opts?.failKeyboard) return { accepted: false as const, reason: 'blocked' as const };
+      if (opts?.queued) return undefined;
+      if (opts?.failKeyboard) return 'blocked';
       sent.push({ text: markdown, opts: { keyboard }, session: sessionId });
-      return { accepted: true as const, sent: true as const };
+      return undefined;
     }),
     text: vi.fn(async (sessionId: string | undefined, markdown: string) => {
       sent.push({ text: markdown, session: sessionId });
-      return { accepted: true as const, sent: true as const };
+      return undefined;
     }),
     file: vi.fn(async (sessionId: string | undefined, name: string) => {
-      if (opts?.queued) return { accepted: true as const, sent: false as const };
+      if (opts?.queued) return undefined;
       sent.push({ text: name, session: sessionId });
-      return { accepted: true as const, sent: true as const };
+      return undefined;
     }),
   };
 }
@@ -512,11 +512,11 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
       logger,
       sender: {
         card: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard: unknown) => {
-          if (down) return { accepted: true as const, sent: false as const };
+          if (down) return undefined;
           sent.push({ text: markdown, opts: { keyboard }, session: sessionId });
-          return { accepted: true as const, sent: true as const };
+          return undefined;
         }),
-        text: vi.fn(async () => ({ accepted: true as const, sent: true as const })),
+        text: vi.fn(async () => undefined),
       },
     });
     const { handler } = installChannel(ch);

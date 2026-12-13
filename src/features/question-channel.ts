@@ -277,7 +277,7 @@ export class QuestionChannel {
         `⚠️ 有 ${sessionIds.length} 个会话在等回答，没有转发给当前会话`,
         '用各自问题里的按钮或 `/to <会话> --` 回答。',
       ].join('\n');
-    void this.sender.text(undefined, text).catch(() => {});
+    this.sender.text(undefined, text);
   }
 
   /** 清理指向某会话的 answer target（整组结束/取消时） */
@@ -354,11 +354,11 @@ export class QuestionChannel {
       formatQuestion(question, withButtons, sessionId),
       options,
       question.multiSelect === true,
-      (result) => {
-        if (result.accepted) {
+      (dropped) => {
+        if (dropped === undefined) {
           this.logger.info(`qqterm: question sent to QQ, waiting for answer sessionId=${sessionId}`);
         } else {
-          this.logger.warn(`qqterm: question send failed sessionId=${sessionId}: undelivered (${result.reason})`);
+          this.logger.warn(`qqterm: question send failed sessionId=${sessionId}: undelivered (${dropped})`);
         }
       },
       ttlMs,
@@ -379,7 +379,7 @@ export class QuestionChannel {
         this.pending.delete(sessionId);
         this.clearAnswerTargets(sessionId);
         this.removeAbort(entry);
-        void this.sender.text(sessionId, '⚠️ 提问已超时，未收到回答。').catch(() => {});
+        this.sender.text(sessionId, '⚠️ 提问已超时，未收到回答。');
         entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
         return;
       }

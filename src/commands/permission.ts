@@ -93,7 +93,7 @@ export function permissionCommand({ manager, config, logger, sendText }: Command
           lines.push(commandLinkRaw(`/permission ${entry.id}`, `/permission ${label}${suffix}`));
         }
 
-        await sendText(lines.join('\n'));
+        sendText(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

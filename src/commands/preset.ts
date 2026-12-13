@@ -69,7 +69,7 @@ export function presetCommand({ manager, config, logger, sendText }: CommandDeps
           lines.push(commandLinkRaw(command, `/preset ${display}${checked ? ' ✅' : ''}`));
         }
 
-        await sendText(lines.join('\n'));
+        sendText(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 

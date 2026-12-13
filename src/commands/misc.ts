@@ -238,7 +238,7 @@ export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashC
         );
         // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown
         if (manager.isCurrentSession(record.sessionId)) return text;
-        await sendText(text);
+        sendText(text);
         return { kind: 'noop' as const };
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';
@@ -319,7 +319,7 @@ export function unqueueCommand({ manager, logger, sendText }: CommandDeps): Slas
         );
         // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown
         if (manager.isCurrentSession(record.sessionId)) return text;
-        await sendText(text);
+        sendText(text);
         return { kind: 'noop' as const };
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';

@@ -6,19 +6,27 @@ import type { Logger } from '../types.ts';
 import type { PlatformPort } from './platform-port.ts';
 import { createDelivery } from './delivery.ts';
 import type { Outbox } from './outbox.ts';
-import type { Send, SendResult } from '../ports.ts';
+import { errorMessage } from '../shared/utils.ts';
+import type { DropReason, Send } from '../ports.ts';
 
 export type { QQBotSender } from './platform-port.ts';
-export type { DropReason, Send, SendResult, SendText } from '../ports.ts';
+export type { DropReason, Send, SendText } from '../ports.ts';
 
 export interface Outbound extends Send {
+  /**
+   * 正文 / 文件 / 图片的交接结果：门面（Send）按 void 暴露，实现把结局返回出来，
+   * 让 Ask 与测试能等到「已发 / 已入队 / 判死」；功能层拿不到这个返回值。
+   */
+  text(sessionId: string | undefined, markdown: string, ttlMs?: number): Promise<DropReason | undefined>;
+  file(sessionId: string | undefined, path: string): Promise<DropReason | undefined>;
+  image(sessionId: string | undefined, mediaType: string, bytes: Uint8Array): Promise<DropReason | undefined>;
   /** 卡片：Ask 专用，形状不出现在 Send 契约里；整帧不切分。 */
   card(
     sessionId: string | undefined,
     markdown: string,
     keyboard: InlineKeyboard | undefined,
     ttlMs?: number,
-  ): Promise<SendResult>;
+  ): Promise<DropReason | undefined>;
   /** 通道恢复后补发积压；生命周期由装配处持有，功能层不调。 */
   flush(): Promise<void>;
   /** 通道永久失效时丢弃积压；生命周期由装配处持有，功能层不调。 */
@@ -50,7 +58,7 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
     markdown: string,
     keyboard: InlineKeyboard | undefined,
     ttlMs: number | undefined,
-  ): Promise<SendResult> => {
+  ): Promise<DropReason | undefined> => {
     // 卡片不带署名尾部：尾部动作会混进键盘上方的正文
     const shown = sessionId !== undefined && decorate !== undefined
       ? decorate(sessionId, markdown, keyboard === undefined)
@@ -63,21 +71,27 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
     });
   };
 
+  // 正文、文件、图片只走到「交给投递层」为止；终态与告知都在投递层，
+  // 这里只兜住意外抛错，免得变成宿主侧的致命未捕获 rejection。
+  const fire = (work: Promise<DropReason | undefined>): Promise<DropReason | undefined> =>
+    work.catch((err: unknown) => {
+      logger?.error(`qqterm: send failed: ${errorMessage(err)}`);
+      return 'transient';
+    });
+
   return {
-    text: async (sessionId, markdown, ttlMs) => deliverText(sessionId, markdown, undefined, ttlMs),
-    card: async (sessionId, markdown, keyboard, ttlMs) => deliverText(sessionId, markdown, keyboard, ttlMs),
-    file: async (sessionId, path) => delivery.file({
+    text: (sessionId, markdown, ttlMs) => fire(deliverText(sessionId, markdown, undefined, ttlMs)),
+    card: (sessionId, markdown, keyboard, ttlMs) => deliverText(sessionId, markdown, keyboard, ttlMs),
+    file: (sessionId, path) => fire(delivery.file({
       name: basename(path),
       run: () => sendFile(path),
       ...(sessionId === undefined ? {} : { sessionId }),
-    }),
-    image: async (sessionId, mediaType, bytes) => {
-      return delivery.file({
-        name: '图片',
-        run: () => sendImage(mediaType, bytes),
-        ...(sessionId === undefined ? {} : { sessionId }),
-      });
-    },
+    })),
+    image: (sessionId, mediaType, bytes) => fire(delivery.file({
+      name: '图片',
+      run: () => sendImage(mediaType, bytes),
+      ...(sessionId === undefined ? {} : { sessionId }),
+    })),
     flush: async () => {
       await outbox.flush();
     },

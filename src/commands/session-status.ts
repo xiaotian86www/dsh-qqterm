@@ -239,11 +239,11 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
         parsed = parseArgs((cmdCtx.raw ?? '').trim(), { command: 'status' });
       } catch (error) {
         if (!(error instanceof ArgError)) throw error;
-        await sendText(error.message);
+        sendText(error.message);
         return { kind: 'noop' as const };
       }
       if (parsed.words.length > 1) {
-        await sendText('⚠️ 只能看一个会话 · 用法: /help status');
+        sendText('⚠️ 只能看一个会话 · 用法: /help status');
         return { kind: 'noop' as const };
       }
 
@@ -253,7 +253,7 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
       if (targetArg !== undefined) {
         const target = await resolveNamedSession(manager, scope, peerId, targetArg, logger);
         if (!target.ok) {
-          await sendText(`⚠️ ${target.text}`);
+          sendText(`⚠️ ${target.text}`);
           return { kind: 'noop' as const };
         }
         // 状态卡只能读记录：冷会话不接回来，读到的就是部署默认值，不是它的现场
@@ -268,7 +268,7 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
           logger,
         );
         if (!opened.ok) {
-          await sendText(opened.text);
+          sendText(opened.text);
           return { kind: 'noop' as const };
         }
         sessionId = target.entry.id;
@@ -284,7 +284,7 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
       }
 
       // 统一走 markdown 通道：否则 `###` 与 `**` 会成为字面文本
-      await sendText(text);
+      sendText(text);
       return { kind: 'noop' as const };
     },
   };

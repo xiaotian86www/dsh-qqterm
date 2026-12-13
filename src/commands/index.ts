@@ -78,7 +78,7 @@ function withQueuedReply(command: SlashCommand, sendText: SendText): SlashComman
     handler: async (cmdCtx) => {
       const result = await command.handler(cmdCtx);
       if (typeof result !== 'string') return result;
-      await sendText(result);
+      sendText(result);
       return { kind: 'noop' };
     },
   };

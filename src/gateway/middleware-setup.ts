@@ -30,11 +30,7 @@ import { attachmentProcessor } from '../middleware/attachment.ts';
 import { questionAnswer } from '../middleware/question-answer.ts';
 import { replyRecorder } from '../middleware/reply-recorder.ts';
 import { preserveMultilineCommands } from '../middleware/multiline-command.ts';
-import {
-  collectCommandNames,
-  rejectUnknownCommands,
-  type UnknownCommandSend,
-} from '../middleware/unknown-command.ts';
+import { collectCommandNames, rejectUnknownCommands } from '../middleware/unknown-command.ts';
 import type { ReplyStore } from '../transport/reply-store.ts';
 import { QUOTE_CONTENT_LIMIT, toSdkCommands } from './inbound-adapter.ts';
 
@@ -48,7 +44,7 @@ export interface MiddlewareSetupOptions {
   reloader?: Reloader;
   installer?: PluginInstaller;
   /** 发兜底文本用的函数（装配处注入一体式发送） */
-  sendText: SendText & UnknownCommandSend;
+  sendText: SendText;
   /** 出站重发入口（/pull 用，bootstrap 注入出站链） */
   replay?: CommandDeps['replay'];
   /** 发送端口（/get 的文件，bootstrap 注入出站链） */

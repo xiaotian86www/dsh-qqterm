@@ -95,10 +95,10 @@ export function helpCommand(
           // 与未知指令守卫共用回执：同样的回显、建议与 /help 指引
           const candidate = { raw: name, name: name.toLowerCase(), prefix: '/' };
           const suggestion = suggestCommand(candidate.name, collectCommandNames(commands));
-          return buildUnknownCommandReply(candidate, suggestion, { context: 'help' }).markdown;
+          return buildUnknownCommandReply(candidate, suggestion, { context: 'help' });
         }
 
-        await sendText(usagePage(target));
+        sendText(usagePage(target));
         return { kind: 'noop' as const };
       }
 
@@ -119,7 +119,7 @@ export function helpCommand(
       const rest = commands.filter((cmd) => !listed.has(primaryName(cmd)));
       if (rest.length > 0) lines.push('', ...rest.map(indexLine));
 
-      await sendText(lines.join('\n'));
+      sendText(lines.join('\n'));
       return { kind: 'noop' as const };
     },
   };

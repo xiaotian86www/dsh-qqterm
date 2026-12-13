@@ -38,7 +38,7 @@ export function retryCommand({ manager, sendText }: CommandDeps): SlashCommand {
             manager.canMutateQueue(),
           )
           : steeredPromptReceipt(outcome.sessionId, title, current);
-        await sendText(text, RECEIPT_TTL_MS);
+        sendText(text, RECEIPT_TTL_MS);
         return { kind: 'noop' as const };
       }
       if (outcome.reason === 'no-session' || outcome.reason === 'no-prompt') return NO_PROMPT;

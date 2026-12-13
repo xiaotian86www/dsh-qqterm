@@ -3,8 +3,7 @@
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { Ask, AskAnswer, AskOption, AskResponse } from '../ports.ts';
-import type { SendResult } from '../ports.ts';
+import type { Ask, AskAnswer, AskOption, AskResponse, DropReason } from '../ports.ts';
 
 export type { Ask, AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../ports.ts';
 
@@ -14,7 +13,7 @@ export type SendCard = (
   markdown: string,
   keyboard: InlineKeyboard | undefined,
   ttlMs?: number,
-) => Promise<SendResult>;
+) => Promise<DropReason | undefined>;
 
 export interface CreateAskOptions {
   readonly sendCard: SendCard;
@@ -32,7 +31,7 @@ interface PendingAsk {
   readonly options: readonly AskOption[];
   readonly multiSelect: boolean;
   readonly ttlMs?: number;
-  readonly onDispatch?: (result: SendResult) => void;
+  readonly onDispatch?: (dropped?: DropReason) => void;
   resolve(response: AskResponse): void;
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -124,17 +123,17 @@ export function createAsk(options: CreateAskOptions): Ask {
   };
 
   const dispatch = async (pending: PendingAsk): Promise<void> => {
-    let result: SendResult;
+    let dropped: DropReason | undefined;
     try {
-      result = await sendCard(pending.sessionId, pending.markdown, pending.keyboard, pending.ttlMs);
+      dropped = await sendCard(pending.sessionId, pending.markdown, pending.keyboard, pending.ttlMs);
     } catch (err) {
       logger.warn(`qqterm: ask send failed sessionId=${pending.sessionId ?? '-'}: ${errorMessage(err)}`);
-      pending.onDispatch?.({ accepted: false, reason: 'transient' });
+      pending.onDispatch?.('transient');
       settle(pending, { state: 'dropped', reason: 'transient' });
       return;
     }
-    pending.onDispatch?.(result);
-    if (!result.accepted) settle(pending, { state: 'dropped', reason: result.reason });
+    pending.onDispatch?.(dropped);
+    if (dropped !== undefined) settle(pending, { state: 'dropped', reason: dropped });
   };
 
   return {
@@ -196,8 +195,8 @@ export function createAsk(options: CreateAskOptions): Ask {
     replay: async (sessionId) => {
       const pending = bySlot.get(sessionId);
       if (pending === undefined) return 'absent';
-      const result = await sendCard(pending.sessionId, pending.markdown, pending.keyboard, pending.ttlMs);
-      if (!result.accepted) throw new Error(`undelivered (${result.reason})`);
+      const dropped = await sendCard(pending.sessionId, pending.markdown, pending.keyboard, pending.ttlMs);
+      if (dropped !== undefined) throw new Error(`undelivered (${dropped})`);
       return 'sent';
     },
 

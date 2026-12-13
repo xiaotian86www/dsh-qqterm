@@ -66,13 +66,13 @@ export interface Send {
     sessionId: string | undefined, // 队列归属；没有归属传 undefined
     markdown: string,
     ttlMs?: number,                // 不填表示不过期
-  ): Promise<SendResult>;
-  file(sessionId: string | undefined, path: string): Promise<SendResult>;
+  ): void;
+  file(sessionId: string | undefined, path: string): void;
   image(
     sessionId: string | undefined,
     mediaType: string,             // 图片 MIME
     bytes: Uint8Array,             // 图片内容
-  ): Promise<SendResult>;
+  ): void;
 }
 ```
 
@@ -82,13 +82,7 @@ export interface Send {
 
 卡片不是 `Send` 的形态：按钮、已选态与整帧不切分都属于 `Ask` 的实现，投递层只给 `Ask` 一个私有 `card` 入口，功能层看不到键盘。
 
-`SendResult` 只回答「投递层有没有接手」：
-
-```ts
-export type SendResult =
-  | { accepted: true; sent: boolean }   // sent=false：已转交队列，或按规则静默结束（如文件已不在）
-  | { accepted: false; reason: DropReason };  // 内容被拒，功能层可据此改说法
-```
+门面不回执：已发、已转交队列还是判死，都由投递层判定并自行告知，功能层没有可读的返回值，也就无从据此改说法或重发。投递实现（`Outbound`）把交接结果作为 `Promise<DropReason | undefined>` 交出来，只有两处读者：`Ask` 判断卡片有没有被接手（没接手就结束这次提问），以及测试等待投递链跑完；`undefined` 表示已发或已转交队列，字符串是判死原因。
 
 署名、来源行、尾部动作在调用 `text` 之前由功能层成形（装配时注入 `decorate`）；`text` / `file` / `image` 只负责切分、排队、重试、告知。装配处额外拿到的 `flush()` / `drop()` 是通道恢复与渠道失效的入口，不在功能层的接口上。点击 ack、面板与菜单同步是平台动作，由装配处直接调用，不进发送队列。
 
@@ -119,7 +113,7 @@ export interface Ask {
     markdown: string,
     options: readonly AskOption[] | undefined,
     multiSelect: boolean,
-    onDispatch?: (result: SendResult) => void,
+    onDispatch?: (dropped?: DropReason) => void, // 卡片没被接手时给判死原因
     ttlMs?: number,
   ): Promise<AskResponse>;
   handleButton(raw: string, clicker: string | undefined): boolean;
@@ -169,7 +163,7 @@ export interface Ask {
 3. 投递层不 import `host/`、`session/`、`commands/`。
 4. `ChatPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。
 5. 告知（拦截、超长、丢弃）只由投递层发，功能层不重复播报。
-6. 终态只在投递层给出，功能层不自行推断「有没有发出去」。
+6. 终态只在投递层给出：`Send` 不回执，功能层无从推断「有没有发出去」。
 7. `Ask` 的请求 id 由投递层生成，功能层不持有、不用它撤卡。
 8. `/ls`、`/run` 留在功能层，不引入下层抽象。
 9. 宿主能力只转发；插件不判宿主私有状态。

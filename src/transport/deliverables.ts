@@ -51,19 +51,10 @@ export class DeliverablesDeliverer implements DeliverablesDelivererLike {
         missed.push(display);
         continue;
       }
-      const result = await this.sender.file(record.sessionId, file.path);
-      if (result.accepted) {
-        this.logger.info(`qqterm: 交付物已交给发送端口 ${display}`);
-      } else {
-        // 丢弃告知由投递层发，这里只记账
-        this.logger.warn(`qqterm: 交付物未送达 ${display} (${result.reason})`);
-      }
+      this.sender.file(record.sessionId, file.path);
     }
 
-    if (missed.length > 0) {
-      const notice = await this.sender.text(record.sessionId, missedText(missed));
-      if (!notice.accepted) this.logger.error(`qqterm: deliverables notice not delivered (${notice.reason})`);
-    }
+    if (missed.length > 0) this.sender.text(record.sessionId, missedText(missed));
     this.logger.debug(`qqterm: deliverables delivered missed=${missed.length}`);
   }
 }

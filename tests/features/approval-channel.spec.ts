@@ -30,7 +30,7 @@ function createSender(sent: SentMessage[]): Pick<Outbound, 'card'> {
         text: markdown,
         ...(keyboard === undefined ? {} : { opts: { keyboard } }),
       });
-      return { accepted: true as const, sent: true as const };
+      return undefined;
     }),
   };
 }
@@ -290,7 +290,7 @@ describe('ApprovalChannel.cancelPending', () => {
       sent,
       logger,
       sender: {
-        card: vi.fn(async () => ({ accepted: true as const, sent: false as const })),
+        card: vi.fn(async () => undefined),
       },
     });
 

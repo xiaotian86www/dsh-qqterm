@@ -13,9 +13,9 @@
  * - 必须在 slashCommand 之后：命中的命令已经短路返回，这里只看漏网的；
  * - 必须在 questionAnswer 之后：待答问题的答案优先，不能被守卫吃掉。
  */
-import type { Middleware, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
+import type { Middleware } from '@tencent-connect/qqbot-nodejs';
+import type { SendText } from '../ports.ts';
 import { commandLink } from '../shared/inline.ts';
-import { errorMessage } from '../shared/utils.ts';
 
 
 /** 指令前缀：半角 `/` 与中文输入法下很容易打出的全角 `／` */
@@ -35,12 +35,6 @@ export interface CommandCandidate {
   name: string;
   /** 命中的前缀 */
   prefix: string;
-}
-
-/** 未知指令的回复：markdown 版带可点击按钮，纯文本版做发送失败兜底 */
-export interface UnknownCommandReply {
-  markdown: string;
-  text: string;
 }
 
 /**
@@ -98,24 +92,20 @@ export function buildUnknownCommandReply(
   candidate: CommandCandidate,
   suggestion: string | undefined,
   options: { context?: UnknownCommandContext } = {},
-): UnknownCommandReply {
+): string {
   const context = options.context ?? 'message';
   const typed = `${candidate.prefix}${candidate.raw}`;
-  const markdown = [`⚠️ 没有 \`${typed}\` 这个指令${candidate.prefix === '/' ? '' : '（前缀要半角 `/`）'}。`];
-  const text = [`⚠️ 没有 ${typed} 这个指令${candidate.prefix === '/' ? '' : '（前缀要半角 /）'}。`];
+  const lines = [`⚠️ 没有 \`${typed}\` 这个指令${candidate.prefix === '/' ? '' : '（前缀要半角 `/`）'}。`];
 
   if (suggestion !== undefined) {
-    markdown.push(`你想用的是不是 ${commandLink(`/${suggestion}`, `/${suggestion}`)}？`);
-    text.push(`你想用的是不是 /${suggestion}？`);
+    lines.push(`你想用的是不是 ${commandLink(`/${suggestion}`, `/${suggestion}`)}？`);
   } else if (context === 'help') {
-    markdown.push('全部指令见 `/help`。');
-    text.push('全部指令见 /help。');
+    lines.push('全部指令见 `/help`。');
   } else {
-    markdown.push('如果只是普通文本，去掉开头的 `/` 再发；全部指令见 `/help`。');
-    text.push('如果只是普通文本，去掉开头的 / 再发；全部指令见 /help。');
+    lines.push('如果只是普通文本，去掉开头的 `/` 再发；全部指令见 `/help`。');
   }
 
-  return { markdown: markdown.join('\n'), text: text.join('\n') };
+  return lines.join('\n');
 }
 
 /** 展平命令列表里的名字与别名（不含前缀） */
@@ -128,9 +118,6 @@ export function collectCommandNames(commands: ReadonlyArray<{ name: string | str
   return names;
 }
 
-/** 发回复用的函数：只说正文，投递目标由发送端口绑定 */
-export type UnknownCommandSend = (body: string) => Promise<void>;
-
 export interface UnknownCommandGuardOptions {
   /**
    * 当前已注册的指令名（含别名，不含前缀）。
@@ -138,14 +125,13 @@ export interface UnknownCommandGuardOptions {
    */
   commandNames: readonly string[] | (() => readonly string[]);
   /** 发回复用的函数（bootstrap 注入 Send 的无归属路径：分片 + 排队 + 重试） */
-  sendText: UnknownCommandSend;
+  sendText: SendText;
 }
 
 /**
  * 未知指令守卫中间件
  *
- * 命中已注册名字时不拦截（正常应被 slashCommand 提前短路，这里只做兜底）；
- * 回复发不出去时退回 `next()`，不让用户的消息凭空消失。
+ * 命中已注册名字时不拦截（正常应被 slashCommand 提前短路，这里只做兜底）。
  */
 export function rejectUnknownCommands(options: UnknownCommandGuardOptions): Middleware {
   const namesOf = (): readonly string[] =>
@@ -178,36 +164,9 @@ export function rejectUnknownCommands(options: UnknownCommandGuardOptions): Midd
     const reply = buildUnknownCommandReply(candidate, suggestion);
     ctx.log.debug?.(`[qqterm] unknown command: ${candidate.prefix}${candidate.raw}`);
 
-    if (!(await sendReply(ctx, reply, options.sendText))) {
-      // markdown / 纯文本都发不出去：退回正常转发，至少别静默丢消息
-      await next();
-      return;
-    }
-
+    options.sendText(reply);
     ctx.stop(`command:unknown:${candidate.name}`);
   };
-}
-
-/** 先走 markdown（带按钮），失败再退纯文本；都失败返回 false */
-async function sendReply(
-  ctx: MiddlewareContext,
-  reply: UnknownCommandReply,
-  sendText: UnknownCommandSend,
-): Promise<boolean> {
-  try {
-    await sendText(reply.markdown);
-    return true;
-  } catch (err) {
-    ctx.log.warn?.(`[qqterm] unknown-command markdown reply failed: ${errorMessage(err)}`);
-  }
-
-  try {
-    await sendText(reply.text);
-    return true;
-  } catch (err) {
-    ctx.log.error(`[qqterm] unknown-command text reply failed: ${errorMessage(err)}`);
-    return false;
-  }
 }
 
 /** 编辑距离（滚动两行，长名字也只占 O(n) 内存） */

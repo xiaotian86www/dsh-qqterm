@@ -5,7 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import { createAsk, type SendCard } from '../../src/transport/ask.ts';
-import type { AskOption, SendResult } from '../../src/ports.ts';
+import type { AskOption, DropReason } from '../../src/ports.ts';
 import { testLogger } from '../features/test-ask.ts';
 
 interface Sent {
@@ -20,7 +20,7 @@ const OPTIONS: AskOption[] = [
   { label: '❌ 拒绝', value: 'deny', visitedLabel: '✓ 已拒绝', danger: true },
 ];
 
-function setup(opts?: { owner?: string; results?: SendResult[] }) {
+function setup(opts?: { owner?: string; results?: Array<DropReason | undefined> }) {
   const sent: Sent[] = [];
   const results = [...(opts?.results ?? [])];
   const sendCard: SendCard = vi.fn(async (sessionId, markdown, keyboard, ttlMs) => {
@@ -30,7 +30,7 @@ function setup(opts?: { owner?: string; results?: SendResult[] }) {
       ...(keyboard === undefined ? {} : { keyboard }),
       ...(ttlMs === undefined ? {} : { ttlMs }),
     });
-    return results.shift() ?? { accepted: true as const, sent: true as const };
+    return results.shift();
   });
   const logger = testLogger();
   const owner = opts?.owner ?? 'U1';
@@ -185,11 +185,11 @@ describe('超时与替换', () => {
 
 describe('投递结果', () => {
   it('发送被拒时立即 dropped，并先告知 onDispatch', async () => {
-    const { ask, logger } = setup({ results: [{ accepted: false, reason: 'blocked' }] });
+    const { ask, logger } = setup({ results: ['blocked'] });
     const onDispatch = vi.fn();
     const answer = await ask.ask(sessionA, '允许执行？', OPTIONS, false, onDispatch);
 
-    expect(onDispatch).toHaveBeenCalledWith({ accepted: false, reason: 'blocked' });
+    expect(onDispatch).toHaveBeenCalledWith('blocked');
     expect(answer).toEqual({ state: 'dropped', reason: 'blocked' });
     expect(logger.warn).not.toHaveBeenCalled();
   });
@@ -205,12 +205,12 @@ describe('投递结果', () => {
 
     expect(await ask.ask(sessionA, '允许执行？', OPTIONS, false, onDispatch))
       .toEqual({ state: 'dropped', reason: 'transient' });
-    expect(onDispatch).toHaveBeenCalledWith({ accepted: false, reason: 'transient' });
+    expect(onDispatch).toHaveBeenCalledWith('transient');
     expect(logger.warn).toHaveBeenCalled();
   });
 
-  it('已接受但进了队列（sent:false）仍等待用户作答', async () => {
-    const { ask, sent } = setup({ results: [{ accepted: true, sent: false }] });
+  it('已接受（含进了队列）仍等待用户作答', async () => {
+    const { ask, sent } = setup({ results: [undefined] });
     const answer = ask.ask(sessionA, '允许执行？', OPTIONS, false);
     expect(ask.handleButton(dataOf(sent), 'U1')).toBe(true);
     expect(await answer).toEqual({ state: 'answered', answer: { values: ['allow'] } });
@@ -236,7 +236,7 @@ describe('replay / cancel / dispose', () => {
   });
 
   it('replay 被平台拒绝时抛 undelivered，原请求仍挂起', async () => {
-    const { ask, sent } = setup({ results: [{ accepted: true, sent: true }, { accepted: false, reason: 'oversize' }] });
+    const { ask, sent } = setup({ results: [undefined, 'oversize'] });
     void ask.ask(sessionA, '允许执行？', OPTIONS, false);
 
     await expect(ask.replay(sessionA)).rejects.toThrow('undelivered (oversize)');

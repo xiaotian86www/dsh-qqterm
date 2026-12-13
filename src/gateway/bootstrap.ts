@@ -142,8 +142,8 @@ export async function bootstrapGateway(
   });
   // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：同一个 Send，
   // 不署名，进统一队列（无归属键）。
-  const sendText: SendText = async (body, ttlMs = REPLY_WINDOW_MS) => {
-    await sender.text(undefined, body, ttlMs);
+  const sendText: SendText = (body, ttlMs = REPLY_WINDOW_MS) => {
+    sender.text(undefined, body, ttlMs);
   };
 
   // 入站端口：功能层拥有（回答 / 普通消息 / 按钮点击），这里只把依赖接上
@@ -274,7 +274,7 @@ export async function bootstrapGateway(
           `⚠️ 上次的会话没能恢复（${reason}）`,
           commandLink(`/sessions resume #${shortSessionId(outcome.sessionId)}`, '重试恢复'),
         ].join('\n');
-        await sendText(text);
+        sendText(text);
       })
       .catch((err: unknown) => {
         logger.warn(`启动恢复会话失败: ${errorMessage(err)}`);

@@ -85,7 +85,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager, s
           }
           // SDK 只把 handler 的返回值按纯文本发；命令链接必须走 markdown 发送路径，
           // 否则会退化成裸标签（与列表视图同一条路）
-          await sendText(text);
+          sendText(text);
           return { kind: 'noop' as const };
         }
 
@@ -119,7 +119,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager, s
           const ack = sub === 'install'
             ? `🔄 正在安装 ${target}…`
             : version === undefined ? `🔄 正在更新 ${target}…` : `🔄 正在更新 ${target} → ${version}…`;
-          await sendText(ack);
+          sendText(ack);
 
           installer.run({
             action: sub,
@@ -151,7 +151,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager, s
           const running = installer.pending();
           if (running !== undefined) return `⚠️ 上一个插件操作还没结束: ${running.target}`;
 
-          await sendText(`🔄 正在${enabled ? '启用' : '停用'} ${target}…`);
+          sendText(`🔄 正在${enabled ? '启用' : '停用'} ${target}…`);
           installer.run({ action: sub, target, ...(notify === undefined ? {} : { notify }) });
           return { kind: 'noop' as const };
         }
@@ -166,7 +166,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager, s
           if (optionValue<boolean>(parsed, 'force') !== true) {
             const busy = manager.busySessions();
             if (busy.length > 0) {
-              await sendText(busyReloadText(busy));
+              sendText(busyReloadText(busy));
               return { kind: 'noop' as const };
             }
           }
@@ -176,7 +176,7 @@ export function pluginsCommand({ config, logger, installer, reloader, manager, s
           await reloader.announce();
 
           // 先回复再调度：重载会 dispose 当前 fiber，回复必须在此之前送出
-          await sendText('🔄 正在应用插件变更…');
+          sendText('🔄 正在应用插件变更…');
           reloader.run(notify);
           return { kind: 'noop' as const };
         }
@@ -213,6 +213,6 @@ async function listPage(
   // 版本箭头来自后台检查的缓存，这里不为了列表去查 registry
   const cached = installer.updates();
   // 页码越界由渲染层夹到有效范围，这里不做二次判断
-  await sendText(renderPluginList(bundles, page, cached?.versions));
+  sendText(renderPluginList(bundles, page, cached?.versions));
   return { kind: 'noop' as const };
 }

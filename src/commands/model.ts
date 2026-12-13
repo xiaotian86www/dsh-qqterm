@@ -86,7 +86,7 @@ export function modelCommand({ manager, config, logger, sendText }: CommandDeps)
 
         lines.push('', '手动指定: `/model provider/model`');
 
-        await sendText(lines.join('\n'));
+        sendText(lines.join('\n'));
         return { kind: 'noop' as const };
       }
 
