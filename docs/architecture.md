@@ -179,3 +179,48 @@ export interface Ask {
 7. `Ask` 的请求 id 由投递层生成，功能层不持有、不用它撤卡。
 8. `/ls`、`/run` 留在功能层，不引入下层抽象。
 9. 宿主能力只转发；插件不判宿主私有状态。
+
+## 6. 分层审计（现状与目标模型）
+
+整洁架构的目标模型：功能层是核心，被外层依赖；host 层与会话层依赖功能层；投递/平台层依赖会话层。依赖只能由外向内，内层不得反向引用外层。
+
+- 已成立的方向：gateway 依赖 session 依赖 features、transport 依赖 features、host 依赖 features。
+- 门禁 scripts/check-layering.mjs 目前只守一条：src/features/** 不得引用其它层。它不检查 host / session / transport 之间的方向，因此下面的越界都漏网。
+
+与目标模型不符的越界（3 处）：
+
+1. src/host/adapter.ts 引用 ../transport/session-mentions.ts（类型 SessionReferenceResolverLike）与 ../model/types.ts（EffortOption），host 层依赖了投递层与 model 层。
+2. src/session/session-manager.ts 引用 ../transport/session-mentions.ts（值导入 applySessionMentions / collectSessionRefIds / sessionMentionMap），会话层反向依赖投递层，与「投递层依赖会话层」相反，是运行时依赖。
+3. src/host/adapter.ts 引用 ../session/types.ts（AgentPresetsLike 等类型），host 与 session 是兄弟层，按目标模型 host 不应引用 session。
+
+根因：session-mentions.ts 同时被 host（类型）、session（值）、transport（自身）三方引用，且 EffortOption 放在 model 层而非共享或功能层端口。门禁没有覆盖 host / session / transport 三层，也没有把分层方向矩阵写死。
+
+## 7. 迁移方案
+
+按「先消除反向依赖，再收紧门禁」两步走，每一步单独可验收、不改变用户可见行为。
+
+### 7.1 下沉 session-mentions 的契约，断开 session 依赖 transport
+
+- 把 session-mentions.ts 里被 host / session 依赖的类型与函数（applySessionMentions、collectSessionRefIds、sessionMentionMap、SessionReferenceResolverLike）的接口面下沉到 src/shared/ 或收进功能层端口。
+- 投递层保留实现，改为「实现共享契约 + 复用」，会话层只 import 下沉后的契约，不再 import transport/ 路径。
+- 验收：src/session/** 与 src/host/** 不再出现 from '../transport/。
+
+### 7.2 移除 host 对 model / session 的依赖
+
+- EffortOption 从 model/types.ts 提升到 src/shared/（或功能层端口），host 与 session 都从那里取，model 层只做解析实现。
+- host 需要的 AgentPresetsLike / PermissionPresetsLike / SettingsLike 若只是签名透传，改为 host 自身声明最小结构，或下移共享；不引用 session/types.ts。
+- 验收：src/host/** 不再出现 from '../session/ 与 from '../model/。
+
+### 7.3 收紧门禁为完整方向矩阵
+
+扩展 scripts/check-layering.mjs，把可依赖方向写成白名单矩阵（谁可以 import 谁）：
+
+- features 只允许 types.ts / config.ts / shared/**（现状不变）。
+- host / session / transport 只允许 features、shared、根级 types.ts / config.ts；session 额外允许 host（会话层要问宿主），transport 不允许 host / session / commands。
+- gateway 允许 session / transport / features / commands。
+
+把扫描范围从 featuresDir 扩到全部 src/**，逐层对照矩阵报违规；同时保留「功能层不得被反向依赖」这条不变。矩阵每行只写「A 能不能依赖 B」，与 AGENTS.md 的「如果 A 就 B」判定线同构，一次重构不会让它变成假话。
+
+### 7.4 验收门禁
+
+迁移完成后：pnpm check:layering 全绿，且手工确认 host / session 不再出现 from '../transport/、from '../model/、from '../session/（host 侧）的引用。用户可见行为不变，本次只移动类型与接口归属，不改任何命令、文案或投递语义。
