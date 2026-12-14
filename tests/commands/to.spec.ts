@@ -11,7 +11,7 @@ import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } 
 import type { Logger } from '../../src/types.ts';
 import { toCommand } from '../../src/commands/to.ts';
 import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
-import type { InboundQuote } from '../../src/ports.ts';
+import type { Quote } from '../../src/features/inbound.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -91,7 +91,7 @@ function makeCtx(raw: string, quote?: InboundQuoteState): CommandContext {
 }
 
 /** 测试只关心引用正文：平台侧状态折成功能层引用 */
-function inboundQuoteOf(quote: InboundQuoteState): InboundQuote {
+function inboundQuoteOf(quote: InboundQuoteState): Quote {
   return { text: quote.text ?? quote.entry?.content ?? '', truncated: false, attachments: [] };
 }
 

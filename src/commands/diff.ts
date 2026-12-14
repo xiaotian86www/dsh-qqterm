@@ -16,7 +16,7 @@ import { runGit, type GitRunner } from '../shell/git.ts';
 import { findRepoRoot, readWorktreeStateFrom, type WorktreeState } from '../shell/git-status.ts';
 import { fileDiff } from '../transport/file-diff.ts';
 import { renderChangeLine, renderGitSummary } from '../transport/git-summary.ts';
-import { sessionTargetLabel } from '../transport/session-source.ts';
+import { sessionTargetLabel } from '../features/session-source.ts';
 import { getScopePeer } from '../shared/index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import type { SessionManager, WorkspaceSession } from '../session/index.ts';

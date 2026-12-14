@@ -29,13 +29,13 @@ vi.mock('../../src/model/settings-reader.ts', () => ({
 
 const { SessionManager } = await import('../../src/session/session-manager.ts');
 const { createChatPort } = await import('../../src/features/inbound.ts');
-const { createSessionInbound } = await import('../../src/features/session-inbound.ts');
+const { createSessionInbound } = await import('../../src/session/inbound.ts');
 const { toInboundMessage } = await import('../../src/gateway/inbound-adapter.ts');
 const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
 const { createPlatformPort } = await import('../../src/transport/platform-port.ts');
 const { Outbox } = await import('../../src/transport/outbox.ts');
-const { sessionDiffLink, createSessionPresenter } = await import('../../src/transport/session-source.ts');
+const { sessionDiffLink, createSessionPresenter } = await import('../../src/features/session-source.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
 const { fakeQQBot } = await import('../fixtures/qq.ts');
 

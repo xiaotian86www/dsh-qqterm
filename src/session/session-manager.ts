@@ -47,7 +47,7 @@ import {
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { resolveAgentCwd } from '../shared/dirs.ts';
-import { sessionTitleOf } from '../transport/session-source.ts';
+import { sessionTitleOf } from '../features/session-source.ts';
 import {
   applySessionMentions,
   collectSessionRefIds,

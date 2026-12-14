@@ -4,7 +4,7 @@
  * 宿主把原始错误码和 JSON 一起塞进 turn/end，直接转给用户既读不懂也没有下一步；
  * 这里统一成「原因 + 下一步」两到三行，可重试的失败再挂两个按钮。
  */
-import type { AskOption } from '../ports.ts';
+import type { AskOption } from './ports.ts';
 
 /** 值得询问「是否重发」的失败码（瞬时故障；鉴权/参数类错误重发也不会变好） */
 export const RETRYABLE_FAILURE_CODES: ReadonlySet<string> = new Set([

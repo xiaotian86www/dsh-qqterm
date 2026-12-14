@@ -5,7 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import { createAsk, type SendCard } from '../../src/transport/ask.ts';
-import type { AskOption, DropReason } from '../../src/ports.ts';
+import type { AskOption, DropReason } from '../../src/features/ports.ts';
 import { testLogger } from '../features/test-ask.ts';
 
 interface Sent {

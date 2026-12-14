@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import { createOutbound, type Outbound } from '../../src/transport/send.ts';
 import { createPlatformPort, type QQBotSender } from '../../src/transport/platform-port.ts';
-import { createSessionPresenter } from '../../src/transport/session-source.ts';
+import { createSessionPresenter } from '../../src/features/session-source.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
 

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { rewriteLocalFileLinks } from '../../src/transport/file-links.ts';
+import { rewriteLocalFileLinks } from '../../src/features/file-links.ts';
 
 let root = '';
 let file = '';

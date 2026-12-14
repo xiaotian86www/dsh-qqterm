@@ -10,7 +10,7 @@
  * 「本轮没有结束」只在会话 live 时才算数：冷会话的日志在读出时会被宿主补齐
  * 崩溃尾巴（turn 视为已关闭），读到的一半审批本来也点不了，按「没有待办」处理。
  */
-import type { MessageContentBlock, PresentedFileRef } from '../transport/events.ts';
+import type { MessageContentBlock, PresentedFileRef } from '../features/events.ts';
 
 /** 日志事件的最小子集（宿主 SessionEvent） */
 export interface PullEventLike {

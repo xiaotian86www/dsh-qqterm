@@ -24,7 +24,7 @@ import {
   sessionStopLink,
   sessionTargetLabel,
   sessionTitleOf,
-} from '../transport/session-source.ts';
+} from '../features/session-source.ts';
 import { effortLabel } from '../model/effort-label.ts';
 import { presetLabel } from './permission.ts';
 import {

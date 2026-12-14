@@ -17,7 +17,7 @@ import {
   type ChangeWorkspaceOutcome,
   type WorktreeReceiptFacts,
 } from '../session/index.ts';
-import { buildPromptBody } from '../transport/prompt-body.ts';
+import { buildPromptBody } from '../features/prompt-body.ts';
 import { takeQuote } from './quote.ts';
 import { getScopePeer } from '../shared/index.ts';
 import {
@@ -26,7 +26,7 @@ import {
   sessionResumeLink,
   sessionStatusLink,
   sessionStopLink,
-} from '../transport/session-source.ts';
+} from '../features/session-source.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 /**

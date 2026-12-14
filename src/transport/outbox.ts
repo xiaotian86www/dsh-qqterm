@@ -3,7 +3,7 @@
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { classifyDeliveryError, type ChannelFault } from './platform-port.ts';
-import type { DropReason } from '../ports.ts';
+import type { DropReason } from '../features/ports.ts';
 
 export { classifyDeliveryError, type ChannelFault } from './platform-port.ts';
 

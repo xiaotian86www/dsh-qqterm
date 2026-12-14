@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 本地门禁：构建 → 测试 →（可选）客户端类型检查。
+ * 本地门禁：分层 → 构建 → 测试 →（可选）客户端类型检查。
  *
  *   node scripts/check.mjs [--client]
  *
@@ -27,6 +27,7 @@ for (const arg of process.argv.slice(2)) {
   }
 }
 
+run('node', ['scripts/check-layering.mjs']);
 run('pnpm', ['build']);
 run('pnpm', ['test']);
 if (options.client) run('pnpm', ['typecheck:client']);

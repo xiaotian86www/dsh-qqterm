@@ -3,9 +3,9 @@
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { Ask, AskAnswer, AskControl, AskOption, AskResponse, DropReason } from '../ports.ts';
+import type { Ask, AskAnswer, AskControl, AskOption, AskResponse, DropReason } from '../features/ports.ts';
 
-export type { Ask, AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../ports.ts';
+export type { Ask, AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/ports.ts';
 
 /** 卡片发送能力：Ask 专用，公共 Send 契约里没有 keyboard。 */
 export type SendCard = (

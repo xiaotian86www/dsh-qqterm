@@ -1,19 +1,19 @@
 /**
  * 出站路由 — session/event → QQ 消息；功能层只按事件顺序提交，不重试、不改写内容。
  */
-import type { SessionManager, SessionRecord } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import type { Send } from '../ports.ts';
-import { sessionDiffLink, type SessionView } from '../transport/session-source.ts';
-import { formatToolResult, type ToolsRegistryLike, type ToolResultData } from '../transport/tool-presenter.ts';
-import type { DeliverablesDelivererLike } from '../transport/deliverables.ts';
+import type { Send } from './ports.ts';
+import { sessionDiffLink, type SessionView } from './session-source.ts';
+import { formatToolResult, type ToolsRegistryLike, type ToolResultData } from './tool-presenter.ts';
+import type { DeliverablesDelivererLike } from './deliverables.ts';
+import type { RetryChannel } from './retry-channel.ts';
 import {
   segmentMessageContent,
   splitMarkdownImages,
   type MessageSegment,
-} from '../transport/outbound-images.ts';
-import { rewriteLocalFileLinks } from '../transport/file-links.ts';
+} from './outbound-images.ts';
+import { rewriteLocalFileLinks } from './file-links.ts';
 import {
   RETRY_NOTICE_AFTER,
   RETRYABLE_FAILURE_CODES,
@@ -33,11 +33,30 @@ import {
   type RawSessionEvent,
   type SessionEventPreparer,
   type RetryEvent,
-} from '../transport/events.ts';
+} from './events.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { closeOpenFence } from '../shared/markdown-chunk.ts';
 
-export type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
+export type { ToolsRegistryLike } from './tool-presenter.ts';
+
+/** 出站只按会话 id、宿主 agent 与最近提示词工作；功能层不认会话记录类型 */
+export interface SessionRecordLike {
+  sessionId: string;
+  agent: unknown;
+  lastPrompt?: string;
+}
+
+/** 出站要用的会话能力；由会话层实现，装配处原样传入 */
+export interface SessionManagerLike {
+  findBySessionId(sessionId: string): SessionRecordLike | undefined;
+  directoryForAgent(agent: unknown): string | undefined;
+  isCurrentSession(sessionId: string): boolean;
+  retryChannel?: RetryChannel;
+  /** 会话标题（非当前会话来源行用）；缺省时只有 id */
+  sessionTitle?(sessionId: string): string | undefined;
+  workspaceRegistryAvailable?(): boolean;
+  sessionReferencesAvailable?(): boolean;
+}
 
 export interface OutboundHost {
   on(
@@ -52,7 +71,7 @@ export interface OutboundFeature {
   /** 功能层自己注册宿主回调；装配处只把订阅入口交进来。 */
   install(host: OutboundHost): void;
   routeSessionEvent(session: SessionLike, event: RawSessionEvent): void;
-  replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void>;
+  replayDelivery(record: SessionRecordLike, delivery: ReplayDelivery): Promise<void>;
 }
 
 export interface ReplayDelivery {
@@ -76,7 +95,7 @@ class OutboundRouter {
   private readonly presentedFiles = new Map<string, PresentedFileRef[]>();
   private readonly presentedCalls = new Map<string, Set<string>>();
   private readonly retryCounts = new Map<string, RetryEvent>();
-  private readonly manager: SessionManager;
+  private readonly manager: SessionManagerLike;
   private readonly sender: Send;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
@@ -85,7 +104,7 @@ class OutboundRouter {
   private readonly preparer: SessionEventPreparer;
 
   public constructor(
-    manager: SessionManager,
+    manager: SessionManagerLike,
     sender: Send,
     config: QQTermConfig,
     logger: Logger,
@@ -139,7 +158,7 @@ class OutboundRouter {
     }
   }
 
-  private onMessage(record: SessionRecord, event: MessageEvent): void {
+  private onMessage(record: SessionRecordLike, event: MessageEvent): void {
     const cwd = this.manager.directoryForAgent(record.agent);
     const segments = segmentMessageContent(event.content)
       .flatMap((segment) => (segment.kind === 'text' ? splitMarkdownImages(segment.text, cwd) : [segment]))
@@ -153,7 +172,7 @@ class OutboundRouter {
     this.queueSegments(record, segments);
   }
 
-  async replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void> {
+  async replayDelivery(record: SessionRecordLike, delivery: ReplayDelivery): Promise<void> {
     if (delivery.content.length > 0) {
       const prepared = await this.preparer({
         type: 'assistant/message',
@@ -166,7 +185,7 @@ class OutboundRouter {
     this.fire('files', this.deliverer.deliver(record, [...delivery.files]));
   }
 
-  private queueSegments(record: SessionRecord, segments: readonly MessageSegment[]): void {
+  private queueSegments(record: SessionRecordLike, segments: readonly MessageSegment[]): void {
     const lastText = segments.reduce(
       (last, segment, index) => (segment.kind === 'text' && segment.text.trim() !== '' ? index : last),
       -1,
@@ -185,13 +204,13 @@ class OutboundRouter {
     }
   }
 
-  private queueImages(record: SessionRecord, images: ReadonlyArray<{ mediaType: string; bytes: Uint8Array }>): void {
+  private queueImages(record: SessionRecordLike, images: ReadonlyArray<{ mediaType: string; bytes: Uint8Array }>): void {
     for (const image of images) {
       this.sender.image(record.sessionId, image.mediaType, image.bytes);
     }
   }
 
-  private queueImageFiles(record: SessionRecord, paths: readonly string[]): void {
+  private queueImageFiles(record: SessionRecordLike, paths: readonly string[]): void {
     for (const path of paths) {
       this.sender.file(record.sessionId, path);
     }
@@ -207,7 +226,7 @@ class OutboundRouter {
     this.toolCalls.set(event.callId, { name: event.name, args: event.arguments });
   }
 
-  private onToolResult(record: SessionRecord, event: ToolResultEvent): void {
+  private onToolResult(record: SessionRecordLike, event: ToolResultEvent): void {
     const call = this.toolCalls.get(event.callId);
     this.toolCalls.delete(event.callId);
     if (call === undefined) return;
@@ -241,7 +260,7 @@ class OutboundRouter {
   }
 
   // 外层轮次失败不撤销已完成的声明（宿主契约），失败轮的文件仍投递。
-  private onTurnEnd(sessionId: string, record: SessionRecord, event: TurnEndEvent): void {
+  private onTurnEnd(sessionId: string, record: SessionRecordLike, event: TurnEndEvent): void {
     const files = this.presentedFiles.get(sessionId) ?? [];
     this.presentedFiles.delete(sessionId);
     this.presentedCalls.delete(sessionId);
@@ -254,7 +273,7 @@ class OutboundRouter {
 
   private async finishTurn(
     sessionId: string,
-    record: SessionRecord,
+    record: SessionRecordLike,
     files: readonly PresentedFileRef[],
     failure: { code: string; message: string } | undefined,
     retries: number,
@@ -275,7 +294,7 @@ class OutboundRouter {
   }
 
   private reportFailure(
-    record: SessionRecord,
+    record: SessionRecordLike,
     failure: { code: string; message: string },
     retries: number,
   ): void {
@@ -287,38 +306,33 @@ class OutboundRouter {
   }
 
 
-  private compose(record: SessionRecord, text: string): string {
+  private compose(record: SessionRecordLike, text: string): string {
     return rewriteLocalFileLinks(text, this.manager.directoryForAgent(record.agent));
   }
 
-  private replyBody(record: SessionRecord, text: string, withFooter: boolean): string {
+  private replyBody(record: SessionRecordLike, text: string, withFooter: boolean): string {
     const body = this.compose(record, text);
     if (!withFooter || !this.manager.isCurrentSession(record.sessionId)) return body;
     return `${body}\n\n${sessionDiffLink(record.sessionId)}`;
   }
 
-  private send(record: SessionRecord, text: string): void {
+  private send(record: SessionRecordLike, text: string): void {
     this.sender.text(record.sessionId, this.compose(record, text));
   }
 
 }
 
-export function sessionViewOf(manager: SessionManager): SessionView {
-  const optional = manager as unknown as {
-    sessionTitle?(sessionId: string): string | undefined;
-    workspaceRegistryAvailable?(): boolean;
-    sessionReferencesAvailable?(): boolean;
-  };
+export function sessionViewOf(manager: SessionManagerLike): SessionView {
   return {
     isCurrent: (sessionId) => manager.isCurrentSession(sessionId),
-    titleOf: (sessionId) => optional.sessionTitle?.(sessionId),
-    canArchive: () => optional.workspaceRegistryAvailable?.() ?? false,
-    canReference: () => optional.sessionReferencesAvailable?.() ?? false,
+    titleOf: (sessionId) => manager.sessionTitle?.(sessionId),
+    canArchive: () => manager.workspaceRegistryAvailable?.() ?? false,
+    canReference: () => manager.sessionReferencesAvailable?.() ?? false,
   };
 }
 
 export function createOutboundRouter(
-  manager: SessionManager,
+  manager: SessionManagerLike,
   sender: Send,
   config: QQTermConfig,
   logger: Logger,

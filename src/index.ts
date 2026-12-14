@@ -13,6 +13,7 @@ import { getProfileDir, outsideHmrTransaction, resolveEnv } from './shared/index
 import { ensureCredentials, persistCredentialsToProfile, registerBoundCredentialRoutes } from './setup/index.ts';
 import type { Logger } from './types.ts';
 import { listPanelCommands } from './features/command-panel.ts';
+import { commandPanelCatalog } from './commands/panel-catalog.ts';
 import type { PanelCommandWire } from './shared/bind-protocol.ts';
 import type { SlashCommand } from './commands/types.ts';
 import { errorMessage } from './shared/utils.ts';
@@ -72,7 +73,7 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   let panelCommands: (() => PanelCommandWire[]) | null = null;
   const currentPanelCommands = (): PanelCommandWire[] => panelCommands?.() ?? [];
   const onCommandsReady = (commands: readonly SlashCommand[]): void => {
-    panelCommands = () => listPanelCommands(commands);
+    panelCommands = () => listPanelCommands(commandPanelCatalog(commands));
   };
 
   // ── 凭据缺失时唤起扫码绑定 ──

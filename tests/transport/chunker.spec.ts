@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fitInlineTags, longestInlineTag, splitForLimit } from '../../src/transport/chunker.ts';
-import { decorateSessionMessage } from '../../src/transport/session-source.ts';
+import { decorateSessionMessage } from '../../src/features/session-source.ts';
 
 describe('splitForLimit（带署名头尾的整条消息）', () => {
   const id = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';

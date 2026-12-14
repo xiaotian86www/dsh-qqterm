@@ -7,10 +7,10 @@ import type { PlatformPort } from './platform-port.ts';
 import { createDelivery } from './delivery.ts';
 import type { Outbox } from './outbox.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { DropReason, Send } from '../ports.ts';
+import type { DropReason, Send } from '../features/ports.ts';
 
 export type { QQBotSender } from './platform-port.ts';
-export type { DropReason, Send, SendText } from '../ports.ts';
+export type { DropReason, Send, SendText } from '../features/ports.ts';
 
 export interface Outbound extends Send {
   /**

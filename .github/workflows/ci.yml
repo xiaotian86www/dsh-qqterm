@@ -32,6 +32,10 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      - name: 校验功能层分层
+        run: pnpm check:layering
+
       - run: pnpm build
 
       - name: 校验 lib/ 与 src/ 同步

@@ -9,7 +9,8 @@ import type {
   SlashCommand as SdkSlashCommand,
   SlashCommandHandlerContext,
 } from '@tencent-connect/qqbot-nodejs';
-import type { InboundAttachment, InboundMessage, InboundQuote } from '../ports.ts';
+import type { InboundMessage } from '../features/ports.ts';
+import type { Attachment, Quote } from '../features/inbound.ts';
 import type { CommandContext, SlashCommand } from '../commands/types.ts';
 import { quoteAttachmentsOf, type InboundState } from '../transport/inbound-state.ts';
 import { restoreText } from '../middleware/multiline-command.ts';
@@ -29,7 +30,7 @@ function attachmentOf(
   url: string | undefined,
   state: InboundState,
   asrText?: string,
-): InboundAttachment {
+): Attachment {
   const kind = classifyContentType(content);
   const local = state.downloadedFiles?.find(file => file.filename === filename && file.contentType === kind);
   const voice =
@@ -48,7 +49,7 @@ function attachmentOf(
   };
 }
 
-function attachmentsOf(ctx: MiddlewareContext): InboundAttachment[] {
+function attachmentsOf(ctx: MiddlewareContext): Attachment[] {
   const state = ctx.state as InboundState;
   return (ctx.message.attachments ?? []).map(attachment =>
     attachmentOf(
@@ -61,7 +62,7 @@ function attachmentsOf(ctx: MiddlewareContext): InboundAttachment[] {
   );
 }
 
-function quoteOf(state: InboundState): InboundQuote | undefined {
+function quoteOf(state: InboundState): Quote | undefined {
   const quote = state.quote;
   if (quote === undefined) return undefined;
   // 取不到的引用按空处理：正文与附件都空，下游只看到「没有内容」
@@ -75,7 +76,7 @@ function quoteOf(state: InboundState): InboundQuote | undefined {
 }
 
 /** 引用附件已经在链路上下载过：补上本地路径，正文才能直接引用文件 */
-function withQuoteLocals(attachments: InboundAttachment[], state: InboundState): InboundAttachment[] {
+function withQuoteLocals(attachments: Attachment[], state: InboundState): Attachment[] {
   return attachments.map((attachment) => {
     const local = state.downloadedQuoteFiles?.find(
       file => file.filename === attachment.filename && file.contentType === attachment.kind,

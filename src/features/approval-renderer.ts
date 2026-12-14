@@ -3,7 +3,7 @@
  *
  * 单次审批：一次只渲染一个审批请求（每个会话同时只有一个 pending 审批）。
  */
-import type { AskOption } from '../ports.ts';
+import type { AskOption } from './ports.ts';
 import type { ApprovalRequest } from './approval-channel.ts';
 
 /** 把审批请求渲染成 QQ 文本（含被 gate 的命令回显） */

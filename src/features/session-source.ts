@@ -1,5 +1,4 @@
 /** 非当前会话的署名与行内入口；只拼链接，不判断会话状态。 */
-import type { SessionEventLike, SessionRecord } from '../session/index.ts';
 import { shortSessionId } from '../shared/utils.ts';
 import { commandLink } from '../shared/inline.ts';
 
@@ -128,10 +127,21 @@ interface TitleCache {
   title?: string;
 }
 
-const titleCache = new WeakMap<SessionRecord, TitleCache>();
+/** 标题只按自己的事件流读；功能层不认会话记录类型 */
+export interface SessionTitleEventLike {
+  type: string;
+  data?: unknown;
+}
 
-export function sessionTitleOf(record: SessionRecord): string | undefined {
-  let events: readonly SessionEventLike[] = [];
+/** 能给出标题的会话：只看 agent 的事件快照 */
+export interface SessionTitleRecordLike {
+  agent: { session: { snapshotEvents(): readonly SessionTitleEventLike[] } };
+}
+
+const titleCache = new WeakMap<SessionTitleRecordLike, TitleCache>();
+
+export function sessionTitleOf(record: SessionTitleRecordLike): string | undefined {
+  let events: readonly SessionTitleEventLike[] = [];
   try {
     events = record.agent.session.snapshotEvents();
   } catch {

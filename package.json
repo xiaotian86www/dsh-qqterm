@@ -25,6 +25,7 @@
     "lint": "eslint src/",
     "test": "vitest run",
     "check": "node scripts/check.mjs",
+    "check:layering": "node scripts/check-layering.mjs",
     "deploy:dev": "node scripts/deploy.mjs dev",
     "deploy:web": "node scripts/deploy.mjs web",
     "typecheck:client": "tsc -p tsconfig.client.json",

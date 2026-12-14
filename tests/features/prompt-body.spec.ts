@@ -18,14 +18,14 @@ import {
   quoteAttachmentLines,
   quoteTextOf,
   renderMediaLine,
-} from '../../src/transport/prompt-body.ts';
-import type { InboundAttachment, InboundQuote } from '../../src/ports.ts';
+} from '../../src/features/prompt-body.ts';
+import type { Attachment, Quote } from '../../src/features/inbound.ts';
 
-function quote(over: Partial<InboundQuote> = {}): InboundQuote {
+function quote(over: Partial<Quote> = {}): Quote {
   return { text: '被引用的原文', truncated: false, attachments: [], ...over };
 }
 
-function image(over: Partial<InboundAttachment> = {}): InboundAttachment {
+function image(over: Partial<Attachment> = {}): Attachment {
   return { kind: 'image', filename: 'pic.jpg', localPath: '/tmp/pic.jpg', ...over };
 }
 

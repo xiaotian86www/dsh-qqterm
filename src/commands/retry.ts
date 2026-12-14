@@ -10,7 +10,7 @@ import {
   queuedPromptReceipt,
   sessionTitleOf,
   steeredPromptReceipt,
-} from '../transport/session-source.ts';
+} from '../features/session-source.ts';
 import { RECEIPT_TTL_MS } from '../shared/receipt.ts';
 
 /** 新会话没有上一条可重发 */

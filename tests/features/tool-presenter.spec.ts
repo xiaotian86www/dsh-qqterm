@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatToolResult, type ToolResultData } from '../../src/transport/tool-presenter.ts';
+import { formatToolResult, type ToolResultData } from '../../src/features/tool-presenter.ts';
 
 /** 构造失败的工具结果：content 里是 `Error: <原因>`，error 是宿主给的类型化错误 */
 function errorResult(

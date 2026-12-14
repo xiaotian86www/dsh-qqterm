@@ -6,10 +6,10 @@
  * 按需落盘再把本地路径补回 quote；下载失败不阻断，prompt-body 会退回 URL / 文件名。
  * 引用解析不了就回错误文案，命令在动会话之前先问一次，不留下半截动作。
  */
-import type { InboundAttachment, InboundQuote } from '../ports.ts';
+import type { Attachment, Quote } from '../features/inbound.ts';
 import type { CommandContext } from './types.ts';
 import { downloadQuoteAttachments } from '../transport/attachment.ts';
-import { isQuoteResolvable } from '../transport/prompt-body.ts';
+import { isQuoteResolvable } from '../features/prompt-body.ts';
 import type { MediaConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
@@ -18,7 +18,7 @@ import { errorMessage } from '../shared/utils.ts';
 export const QUOTE_UNRESOLVED = '❌ 引用内容取不到，没有执行';
 
 export interface CommandQuote {
-  quote: InboundQuote;
+  quote: Quote;
 }
 
 const silentLogger: Logger = {
@@ -45,7 +45,7 @@ export async function takeQuote(
   if (!isQuoteResolvable(quote)) return QUOTE_UNRESOLVED;
 
   const pending = quote.attachments.filter(
-    (attachment): attachment is InboundAttachment & { url: string } =>
+    (attachment): attachment is Attachment & { url: string } =>
       attachment.localPath === undefined && attachment.url !== undefined,
   );
   if (pending.length === 0) return { quote };

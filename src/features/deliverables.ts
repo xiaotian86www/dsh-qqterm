@@ -2,15 +2,19 @@
 import { statSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
-import type { SessionRecord } from '../session/index.ts';
 import type { Logger } from '../types.ts';
 import type { PresentedFileRef } from './events.ts';
-import type { Send } from '../ports.ts';
+import type { Send } from './ports.ts';
 
 export type DeliverablesSender = Pick<Send, 'text' | 'file'>;
 
+/** 投递只按会话 id 找目标；功能层不看会话记录的其它字段 */
+export interface DeliverableRecordLike {
+  sessionId: string;
+}
+
 export interface DeliverablesDelivererLike {
-  deliver(record: SessionRecord, files: PresentedFileRef[]): Promise<void>;
+  deliver(record: DeliverableRecordLike, files: PresentedFileRef[]): Promise<void>;
 }
 
 function isFile(path: string): boolean {
@@ -36,7 +40,7 @@ export class DeliverablesDeliverer implements DeliverablesDelivererLike {
     this.logger = logger;
   }
 
-  public async deliver(record: SessionRecord, files: PresentedFileRef[]): Promise<void> {
+  public async deliver(record: DeliverableRecordLike, files: PresentedFileRef[]): Promise<void> {
     const limit = Math.max(1, this.config.sendFile.maxFiles);
     const missed: string[] = [];
 

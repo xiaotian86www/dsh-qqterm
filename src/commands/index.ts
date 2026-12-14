@@ -4,7 +4,7 @@
  * 每个命令拆分为独立文件，此处仅编排。工厂函数注入依赖，统一导出命令列表。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import type { SendText } from '../ports.ts';
+import type { SendText } from '../features/ports.ts';
 import { newCommand, resetCommand, compactCommand } from './session.ts';
 import { teamCommand, worktreeCommand } from './session-mode.ts';
 import { goalCommand } from './goal.ts';
