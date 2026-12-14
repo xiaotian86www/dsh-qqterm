@@ -3,10 +3,17 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { ChatScope, ReplyTarget } from '../types.ts';
-import type { EffortOption, ModelRoute } from '../model/types.ts';
+import type { EffortOption } from '../shared/effort.ts';
+import type { ModelRoute } from '../model/types.ts';
 import type { WorktreeReceiptFacts } from './worktree.ts';
 
-export type { EffortOption } from '../model/types.ts';
+export type { EffortOption } from '../shared/effort.ts';
+export type {
+  AgentPresetsLike,
+  PermissionPresetsLike,
+  SettingsDescriptorLike,
+  SettingsLike,
+} from '../host/adapter.ts';
 
 /** create / resume 传给宿主的 agentOptions（宿主 AgentOptions 的子集） */
 export interface AgentOptionsLike {
@@ -200,15 +207,6 @@ export interface DshAgentRegistry {
   }): Promise<DshAgentHandle>;
 }
 
-/** agent-presets 服务接口（可选）：部署里没有 agent-preset-registry 时整个注册表不存在 */
-export interface AgentPresetsLike {
-  readonly defaultId: string;
-  resolve(id?: string): Promise<{ id: string; broken?: string }>;
-  mount(agentCtx: Context, id?: string): Promise<unknown>;
-  /** 列出所有可用 preset（isDefault 标记部署默认值） */
-  list(): Promise<Array<{ id: string; name?: string; description?: string; broken?: string; isDefault?: boolean }>>;
-}
-
 /** 可用 preset 条目（/preset 命令展示用） */
 export interface PresetEntry {
   id: string;
@@ -216,50 +214,6 @@ export interface PresetEntry {
   description?: string;
   /** 是不是当前部署默认值（新建会话会用它） */
   isDefault?: boolean;
-}
-
-/** dsh-settings 服务接口（写 profile 配置的唯一入口） */
-export interface SettingsLike {
-  /** 合并写入某个插件条目的 volatile 字段（expectedRevision 省略时不做冲突检查） */
-  update(ns: string, patch: Record<string, unknown>, expectedRevision?: number): Promise<void>;
-  /** 读出各命名空间的生效值（只读；宿主 ui-conversation 的 busyEnter 从这里取） */
-  describe(): readonly SettingsDescriptorLike[];
-}
-
-/** 一个已注册设置命名空间的生效值（只取读 busyEnter 需要的字段） */
-export interface SettingsDescriptorLike {
-  readonly ns: string;
-  readonly value?: Record<string, unknown>;
-}
-
-/**
- * permission-presets 服务接口（可选，部署中可能没有）
- *
- * 它是「一个预设 = 沙箱模式 + 审批策略」的执行入口；`names` 里除配置表之外，
- * 实验 Auto 审查集成在线时还会多一个 `auto`（选择它要求集成仍在准入期）。
- */
-export interface PermissionPresetsLike {
-  /** 可切换的预设名（配置表顺序 + 在线的 auto） */
-  readonly names: readonly string[];
-  /** 未来会话的默认预设（会话还没起来时按它展示当前值） */
-  readonly defaultPreset: string;
-  /** 某会话当前生效的预设 */
-  current(session: unknown): string;
-  /** 切换某会话的沙箱模式与审批策略（未知名字抛错） */
-  set(session: unknown, name: string): void;
-  /** 单条预设的展示信息（可选，缺失时按 id 展示） */
-  optionOf?(name: string): { value: string; name?: string; description?: string };
-  /**
-   * 宿主的权限目录投影（可选）
-   *
-   * `options` 是会话里能选的（含在线 auto），`defaultOptions` 才是能当
-   * **部署默认** 的配置预设——宿主 defaultSettings 只认配置表里的键。
-   */
-  catalog?(): {
-    options: Array<{ value: string; name?: string; description?: string }>;
-    defaultOptions: Array<{ value: string; name?: string; description?: string }>;
-    defaultPreset: string;
-  };
 }
 
 /** 权限预设条目（/permission 展示用） */

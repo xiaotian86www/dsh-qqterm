@@ -6,6 +6,7 @@ import {
   sessionArchiveLink,
   sessionDiffLink,
   sessionLinkRow,
+  sessionReferenceLink,
   sessionReplyLink,
   sessionResumeLink,
   sessionSourceHeader,
@@ -56,6 +57,11 @@ describe('来源行与尾部动作', () => {
   it('回复链接把 /to #短id 填进输入框，标签写全动作、不再重复 id', () => {
     expect(sessionReplyLink('session-04de1556-8c54-4b78-93e1-5714e079fca6'))
       .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>');
+  });
+
+  it('引用链接把 @session:#短id 填进输入框', () => {
+    expect(sessionReferenceLink('session-04de1556-8c54-4b78-93e1-5714e079fca6'))
+      .toBe('<qqbot-cmd-input text="@session:#04de1556 " show="引用"/>');
   });
 
   it('切换链接切回该会话，标签同样写全动作', () => {

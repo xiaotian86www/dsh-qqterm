@@ -666,22 +666,53 @@ describe('jobs（可选服务）', () => {
       expect(handler).toHaveBeenCalledWith({ agent: { id: 's1' } });
     });
 
-    it('agentPresets / sessionReferenceResolver 走 ctx.get 软读：缺失为 undefined，注册后现读生效', () => {
+    it('agentPresets 走 ctx.get 软读：缺失为 undefined，注册后现读生效', () => {
       const services: Record<string, unknown> = {};
       const adapter = createHostAdapter({
         get: (name: string) => services[name],
       } as never);
 
       expect(adapter.agentPresets()).toBeUndefined();
-      expect(adapter.sessionReferenceResolver()).toBeUndefined();
 
       const presets = { defaultId: 'coder' };
-      const resolver = { remoteExportCandidates: async () => [] };
       services.agentPresets = presets;
-      services.sessionReferenceResolver = resolver;
 
       expect(adapter.agentPresets()).toBe(presets);
-      expect(adapter.sessionReferenceResolver()).toBe(resolver);
+    });
+
+    it('sessionReferenceResolver 缺失即不支持，翻译原样返回；注册后短 id 与完整 id 都换成 mention', async () => {
+      const services: Record<string, unknown> = {};
+      const adapter = createHostAdapter(makeCtx(services));
+      const SID = 'session-abcdef12-3456-7890-abcd-ef1234567890';
+      const MENTION = '@[目标](dsh-session:eyJpZCI6IngifQ)';
+      const text = `看 @session:#abcdef12 和 @session:#${SID}`;
+
+      expect(adapter.supportsSessionReferences()).toBe(false);
+      expect(await adapter.translateSessionReferences({}, text)).toBe(text);
+
+      services.sessionReferenceResolver = {};
+      expect(adapter.supportsSessionReferences()).toBe(false);
+
+      const remoteExportCandidates = vi.fn(async () => [
+        { sessionId: SID, mention: MENTION },
+        { sessionId: 'session-99999999-3456-7890-abcd-ef1234567890', mention: '@[别的](dsh-session:eyJpZCI6IngifQ)' },
+      ]);
+      services.sessionReferenceResolver = { remoteExportCandidates };
+
+      expect(adapter.supportsSessionReferences()).toBe(true);
+      expect(await adapter.translateSessionReferences({}, text)).toBe(`看 ${MENTION} 和 ${MENTION}`);
+    });
+
+    it('没有引用时不问宿主服务；翻译失败保留原文并记日志', async () => {
+      const remoteExportCandidates = vi.fn(async () => { throw new Error('boom'); });
+      const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+      const adapter = createHostAdapter(makeCtx({ sessionReferenceResolver: { remoteExportCandidates } }), logger);
+
+      expect(await adapter.translateSessionReferences({}, '普通消息')).toBe('普通消息');
+      expect(remoteExportCandidates).not.toHaveBeenCalled();
+
+      expect(await adapter.translateSessionReferences({}, '@session:#abcdef12')).toBe('@session:#abcdef12');
+      expect(logger.warn).toHaveBeenCalled();
     });
 
     it('settings / permissionPresets / commands / sessionProjections / agentDefaultModel / llm 每次现读', () => {

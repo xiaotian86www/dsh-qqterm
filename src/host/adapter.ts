@@ -5,16 +5,112 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { basename } from 'node:path';
-import { optionalService, errorMessage } from '../shared/utils.ts';
-import type { AgentPresetsLike, PermissionPresetsLike, SettingsLike } from '../session/types.ts';
-import type { SessionReferenceResolverLike } from '../transport/session-mentions.ts';
-import type { EffortOption } from '../model/types.ts';
+import { optionalService, errorMessage, shortSessionId } from '../shared/utils.ts';
+import { applySessionMentions, collectSessionRefIds } from '../shared/session-reference.ts';
+import type { EffortOption } from '../shared/effort.ts';
 
 /** 日志最小接口 */
 export interface AdapterLogger {
   info(msg: string): void;
   warn(msg: string): void;
   debug?(msg: string): void;
+}
+
+/** agent-presets 服务接口（可选）：部署里没有 agent-preset-registry 时整个注册表不存在 */
+export interface AgentPresetsLike {
+  readonly defaultId: string;
+  resolve(id?: string): Promise<{ id: string; broken?: string }>;
+  mount(agentCtx: Context, id?: string): Promise<unknown>;
+  /** 列出所有可用 preset（isDefault 标记部署默认值） */
+  list(): Promise<Array<{ id: string; name?: string; description?: string; broken?: string; isDefault?: boolean }>>;
+}
+
+/** dsh-settings 服务接口（写 profile 配置的唯一入口） */
+export interface SettingsLike {
+  /** 合并写入某个插件条目的 volatile 字段（expectedRevision 省略时不做冲突检查） */
+  update(ns: string, patch: Record<string, unknown>, expectedRevision?: number): Promise<void>;
+  /** 读出各命名空间的生效值（只读；宿主 ui-conversation 的 busyEnter 从这里取） */
+  describe(): readonly SettingsDescriptorLike[];
+}
+
+/** 一个已注册设置命名空间的生效值（只取读 busyEnter 需要的字段） */
+export interface SettingsDescriptorLike {
+  readonly ns: string;
+  readonly value?: Record<string, unknown>;
+}
+
+/**
+ * permission-presets 服务接口（可选，部署中可能没有）
+ *
+ * 它是「一个预设 = 沙箱模式 + 审批策略」的执行入口；`names` 里除配置表之外，
+ * 实验 Auto 审查集成在线时还会多一个 `auto`（选择它要求集成仍在准入期）。
+ */
+export interface PermissionPresetsLike {
+  /** 可切换的预设名（配置表顺序 + 在线的 auto） */
+  readonly names: readonly string[];
+  /** 未来会话的默认预设（会话还没起来时按它展示当前值） */
+  readonly defaultPreset: string;
+  /** 某会话当前生效的预设 */
+  current(session: unknown): string;
+  /** 切换某会话的沙箱模式与审批策略（未知名字抛错） */
+  set(session: unknown, name: string): void;
+  /** 单条预设的展示信息（可选，缺失时按 id 展示） */
+  optionOf?(name: string): { value: string; name?: string; description?: string };
+  /**
+   * 宿主的权限目录投影（可选）
+   *
+   * `options` 是会话里能选的（含在线 auto），`defaultOptions` 才是能当
+   * **部署默认** 的配置预设——宿主 defaultSettings 只认配置表里的键。
+   */
+  catalog?(): {
+    options: Array<{ value: string; name?: string; description?: string }>;
+    defaultOptions: Array<{ value: string; name?: string; description?: string }>;
+    defaultPreset: string;
+  };
+}
+
+/**
+ * 宿主 `sessionReferenceResolver` 的候选（只取用得到的两个字段）。
+ *
+ * mention 是不透明字符串，编码由宿主决定；插件只做匹配，不拼。
+ */
+export interface SessionMentionCandidate {
+  sessionId: string;
+  mention: string;
+}
+
+/** `ctx.sessionReferenceResolver` 的最小契约（可选服务）：只用「列候选 + 拿 mention」 */
+export interface SessionReferenceResolverLike {
+  remoteExportCandidates(
+    agent: unknown,
+    query: string,
+    signal: AbortSignal,
+  ): Promise<readonly SessionMentionCandidate[]>;
+}
+
+/** 现查跨会话引用服务；服务在但形状不对按缺失处理 */
+function sessionReferenceResolverOf(ctx: Context): SessionReferenceResolverLike | undefined {
+  const resolver = optionalService<SessionReferenceResolverLike>(ctx, 'sessionReferenceResolver');
+  return resolver !== undefined && typeof resolver.remoteExportCandidates === 'function'
+    ? resolver
+    : undefined;
+}
+
+/** 候选表按这次要引用的 id 收窄；短 id 与完整 id 都进表 */
+function mentionMapFor(
+  candidates: readonly SessionMentionCandidate[],
+  refIds: readonly string[],
+): Map<string, string> {
+  const wanted = new Set(refIds);
+  const map = new Map<string, string>();
+  for (const candidate of candidates) {
+    if (typeof candidate.mention !== 'string' || candidate.mention === '') continue;
+    const short = shortSessionId(candidate.sessionId);
+    if (!wanted.has(candidate.sessionId) && !wanted.has(short)) continue;
+    map.set(candidate.sessionId, candidate.mention);
+    map.set(short, candidate.mention);
+  }
+  return map;
 }
 
 /** 会话日志的一条事件（/pull 只读这几个字段） */
@@ -191,8 +287,15 @@ export interface HostAdapter {
   agentDefaultModel(): AgentDefaultModelLike;
   /** llm 服务：provider / model 目录与思考强度元数据 */
   llm(): LlmServiceLike;
-  /** 跨会话引用服务（可选）：缺时 `@session:#id` 原样留在正文里 */
-  sessionReferenceResolver(): SessionReferenceResolverLike | undefined;
+  /** 部署是否有跨会话引用（可选）：缺时 `@session:#id` 原样留在正文里 */
+  supportsSessionReferences(): boolean;
+  /**
+   * 把正文里的通用会话引用（短 id / 完整 id）换成宿主认的 mention。
+   *
+   * 只转换，不判定：能不能引用、能引几个由宿主的候选表决定；解析不到、服务缺失
+   * 或解析失败都原样返回，绝不拦消息。
+   */
+  translateSessionReferences(agent: unknown, text: string): Promise<string>;
   /**
    * 目录所在仓库的 HEAD（当前分支名 + 提交）。
    *
@@ -1042,7 +1145,20 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
 
     // 软依赖一律现读：组合包注册服务与插件 apply 是并发的
     agentPresets: () => optionalService<AgentPresetsLike>(ctx, 'agentPresets'),
-    sessionReferenceResolver: () => optionalService<SessionReferenceResolverLike>(ctx, 'sessionReferenceResolver'),
+    supportsSessionReferences: () => sessionReferenceResolverOf(ctx) !== undefined,
+    async translateSessionReferences(agent, text) {
+      const refIds = collectSessionRefIds(text);
+      if (refIds.length === 0) return text;
+      const resolver = sessionReferenceResolverOf(ctx);
+      if (resolver === undefined) return text;
+      try {
+        const candidates = await resolver.remoteExportCandidates(agent, '', new AbortController().signal);
+        return applySessionMentions(text, mentionMapFor(candidates ?? [], refIds));
+      } catch (err) {
+        logger?.warn?.(`host adapter: 会话引用翻译失败: ${errorMessage(err)}`);
+        return text;
+      }
+    },
     settings: () => (ctx as unknown as { settings: SettingsLike }).settings,
     permissionPresets: () => (ctx as unknown as { permissionPresets: PermissionPresetsLike }).permissionPresets,
     commands: () => (ctx as unknown as { commands: CommandsRegistryLike }).commands,

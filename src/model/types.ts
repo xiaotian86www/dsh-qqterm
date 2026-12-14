@@ -1,6 +1,7 @@
 /**
  * 模型路由层类型定义
  */
+import type { EffortOption } from '../shared/effort.ts';
 
 /** 模型路由 */
 export interface ModelRoute {
@@ -15,12 +16,7 @@ export interface ModelEntry {
   name?: string;
 }
 
-/** 思考强度档位（宿主 adapter 提供的元数据） */
-export interface EffortOption {
-  id: string;
-  name: string;
-  description?: string;
-}
+export type { EffortOption } from '../shared/effort.ts';
 
 /** 某模型的思考强度元数据（档位 + 模型默认值） */
 export interface ReasoningInfo {

@@ -4,9 +4,8 @@
  * 插件只处理后 C2C 私聊消息，peerId 恒为发送者 user openid；出站目标同源。
  */
 import type { ReplyTarget } from '../types.ts';
-import type { CommandContext } from '../commands/types.ts';
 
-export function getScopePeer(cmdCtx: CommandContext): { scope: 'c2c'; peerId: string } {
+export function getScopePeer(cmdCtx: { readonly senderId: string }): { scope: 'c2c'; peerId: string } {
   return { scope: 'c2c', peerId: cmdCtx.senderId };
 }
 

@@ -48,15 +48,11 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { resolveAgentCwd } from '../shared/dirs.ts';
 import { sessionTitleOf } from '../features/session-source.ts';
-import {
-  applySessionMentions,
-  collectSessionRefIds,
-  sessionMentionMap,
-} from '../transport/session-mentions.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
 import type { QQTermConfig } from '../config.ts';
 import { ModelResolver } from '../model/model-resolver.ts';
-import type { ModelRoute, ModelEntry, ReasoningInfo, EffortOption } from '../model/types.ts';
+import type { ModelRoute, ModelEntry, ReasoningInfo } from '../model/types.ts';
+import type { EffortOption } from '../shared/effort.ts';
 import type { QuestionChannel } from '../features/question-channel.ts';
 import type { ApprovalChannel } from '../features/approval-channel.ts';
 import type { RetryChannel } from '../features/retry-channel.ts';
@@ -2341,8 +2337,8 @@ export class SessionManager {
    * 设置读不到时按 queue——`followup` 就是宿主的排队原语，插件不另存默认值。
    */
   public async submitPrompt(record: SessionRecord, text: string): Promise<PromptSubmission> {
-    // 手打的 `@session:#短id` 先换成宿主认的 mention；翻不动就按原文发
-    const body = await this.translateSessionMentions(record, text.trim());
+    // 手打的 `@session:#短id` 由宿主层换成它认的 mention；翻不动就按原文发
+    const body = await this.host.translateSessionReferences(record.agent, text.trim());
     // 原文留档：轮次失败后「重发」要用（宿主没有重跑已结束一轮的 API）
     record.lastPrompt = body;
     const message = createQQUserMessage(body);
@@ -2372,28 +2368,9 @@ export class SessionManager {
     return this.host.supportsQueueMutation();
   }
 
-  /** 部署是否有跨会话引用（宿主 sessionReferenceResolver）：三处「引用」入口都先问它 */
+  /** 部署是否有跨会话引用：三处「引用」入口都先问它 */
   public sessionReferencesAvailable(): boolean {
-    return this.host.sessionReferenceResolver() !== undefined;
-  }
-
-  /**
-   * 把 prompt 里的 `@session:#短id` 换成宿主的引用 mention。
-   *
-   * 只翻译，不判定：解析不到就按原文发出去，绝不拦消息。候选表由宿主给，
-   * 自引用、上限、归档、预算都留给宿主判——插件再判一遍会与宿主分叉。
-   */
-  private async translateSessionMentions(record: SessionRecord, text: string): Promise<string> {
-    if (collectSessionRefIds(text).length === 0) return text;
-    const resolver = this.host.sessionReferenceResolver();
-    if (resolver?.remoteExportCandidates === undefined) return text;
-    try {
-      const candidates = await resolver.remoteExportCandidates(record.agent, '', new AbortController().signal);
-      return applySessionMentions(text, sessionMentionMap(candidates ?? []));
-    } catch (err) {
-      this.logger.warn(`会话引用翻译失败: ${errorText(err)}`);
-      return text;
-    }
+    return this.host.supportsSessionReferences();
   }
 
   /** 把一条仍在排队的消息改成插话；不 cancel、不改当前指针 */
