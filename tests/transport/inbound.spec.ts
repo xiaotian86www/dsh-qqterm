@@ -7,7 +7,6 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { createChatPort } from '../../src/features/inbound.ts';
-import { WorktreeError } from '../../src/session/worktree.ts';
 import { createQQUserMessage } from '../../src/session/user-message.ts';
 import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
 import type { InboundMessage } from '../../src/ports.ts';
@@ -15,21 +14,20 @@ import type { Logger } from '../../src/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
-const ASK = { handleButton: () => false } as never;
-
 function messageOf(text = 'hi', quote?: InboundMessage['quote']): InboundMessage {
   return { senderId: 'u1', text, attachments: [], ...(quote ? { quote } : {}) };
 }
 
-/** 走一遍入站端口：功能层只认 InboundMessage */
+/** 走一遍功能层入站端口：会话已经由会话层建好 */
 async function deliver(
   manager: SessionManager,
   sendText: (body: string) => Promise<void>,
   text = 'hi',
   quote?: InboundMessage['quote'],
+  sessionId = 'session-a',
 ): Promise<void> {
-  const port = createChatPort({ manager, logger, sendText, ask: ASK });
-  await port.message(messageOf(text, quote));
+  const port = createChatPort({ manager, logger, sendText });
+  await port.message({ ...messageOf(text, quote), sessionId });
 }
 
 /**
@@ -83,6 +81,7 @@ function managerOf(
     }),
     isCurrentSession: vi.fn(() => true),
     canMutateQueue: vi.fn(() => canMutateQueue),
+    findBySessionId: vi.fn((id: string) => records.find(record => record.sessionId === id)),
   } as unknown as SessionManager;
 }
 
@@ -150,8 +149,8 @@ describe('入站端口：派发不等待本轮 turn', () => {
     const manager = managerOf([busy.record, idle.record]);
 
     // 第一条把「当前会话」推进生成中；第二条目标已是空闲会话
-    await deliver(manager, sendTextOf(), '第一条');
-    await deliver(manager, sendTextOf(), '第二条');
+    await deliver(manager, sendTextOf(), '第一条', undefined, 'session-busy');
+    await deliver(manager, sendTextOf(), '第二条', undefined, 'session-idle');
 
     expect(busy.followup).toHaveBeenCalledTimes(1);
     expect(idle.followup).toHaveBeenCalledTimes(1);
@@ -167,84 +166,6 @@ describe('入站端口：派发不等待本轮 turn', () => {
 
     expect(followup).toHaveBeenCalledTimes(2);
     expect(followup.mock.calls.map(call => textOf(call[0]))).toEqual(['一', '二']);
-  });
-});
-
-describe('入站端口：工作树', () => {
-  function failingManager(error: unknown): SessionManager {
-    return { getOrCreate: vi.fn(async () => { throw error; }) } as unknown as SessionManager;
-  }
-
-  it('建树失败：说清会话没创建，重发会重新尝试', async () => {
-    const sendText = sendTextOf();
-
-    await deliver(failingManager(new WorktreeError('create', 'fatal: cannot lock ref')), sendText, 'hi');
-
-    expect(sentTexts(sendText).at(-1)).toBe('❌ 没能建工作树: fatal: cannot lock ref');
-    expect(logger.error).toHaveBeenCalledWith('ERROR creating session: fatal: cannot lock ref');
-  });
-
-  it('建树失败且读到了父分支：点明从哪个分支拉', async () => {
-    const sendText = sendTextOf();
-
-    await deliver(failingManager(new WorktreeError('create', 'fatal: bad revision', undefined, 'main')), sendText, 'hi');
-
-    expect(sentTexts(sendText).at(-1)).toBe('❌ 没能从 `main` 建工作树: fatal: bad revision');
-  });
-
-  it('读不到基点提交：会话没创建，不降级到主检出', async () => {
-    const sendText = sendTextOf();
-
-    await deliver(failingManager(new WorktreeError('base', '没能读到当前分支的提交')), sendText, 'hi');
-
-    expect(sentTexts(sendText).at(-1)).toBe('❌ 没能读到当前分支的提交');
-  });
-
-  it('工作树重建失败：只说原因，不谎称会话没了', async () => {
-    const sendText = sendTextOf();
-    await deliver(failingManager(new WorktreeError('restore', 'fatal: path exists')), sendText, 'hi');
-
-    expect(sentTexts(sendText).at(-1)).toBe('❌ 工作树重建失败: fatal: path exists');
-  });
-
-  it('非工作树错误仍然走通用兜底', async () => {
-    const sendText = sendTextOf();
-
-    await deliver(failingManager(new Error('EIO')), sendText, 'hi');
-
-    expect(sentTexts(sendText).at(-1)).toBe('⚠️ 处理消息时出现异常');
-  });
-
-  it('新会话建了树：回执只发一次，之后不再重复', async () => {
-    const { record } = makeRecord('session-a');
-    record.worktreeReceipt = { baseCommit: '6b1f02c0ffee', parent: 'main' };
-    const manager = managerOf([record]);
-    const first = sendTextOf();
-
-    await deliver(manager, first, '一');
-
-    expect(sentTexts(first)).toContain('✅ 已开启新会话（从 `main` 拉出新工作树）');
-    expect(record.worktreeReceipt).toBeUndefined();
-
-    const second = sendTextOf();
-    await deliver(manager, second, '二');
-    expect(sentTexts(second)).toHaveLength(0);
-  });
-
-  it('团队模式没开成：补一句，也只发一次', async () => {
-    const { record } = makeRecord('session-a');
-    record.teamError = 'agentTeams 未启用';
-    const manager = managerOf([record]);
-    const first = sendTextOf();
-
-    await deliver(manager, first, '一');
-
-    expect(sentTexts(first)).toContain('⚠️ 团队模式没开: agentTeams 未启用');
-    expect(record.teamError).toBeUndefined();
-
-    const second = sendTextOf();
-    await deliver(manager, second, '二');
-    expect(sentTexts(second)).toHaveLength(0);
   });
 });
 

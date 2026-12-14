@@ -3,7 +3,7 @@
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { Ask, AskAnswer, AskOption, AskResponse, DropReason } from '../ports.ts';
+import type { Ask, AskAnswer, AskControl, AskOption, AskResponse, DropReason } from '../ports.ts';
 
 export type { Ask, AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../ports.ts';
 
@@ -141,7 +141,7 @@ function parseText(pending: PendingAsk, text: string): AskAnswer | undefined {
   return undefined;
 }
 
-export function createAsk(options: CreateAskOptions): Ask {
+export function createAsk(options: CreateAskOptions): Ask & AskControl {
   const { sendCard, logger, isOwner } = options;
   const byId = new Map<string, PendingAsk>();
   const bySlot = new Map<string, PendingAsk>();

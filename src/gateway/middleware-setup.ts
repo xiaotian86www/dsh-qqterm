@@ -22,7 +22,7 @@ import type { SessionManager } from '../session/index.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
-import type { ChatPort, Send, SendText } from '../ports.ts';
+import type { InboundPort, Send, SendText } from '../ports.ts';
 import { buildCommandList } from '../commands/index.ts';
 import { visibleCommands } from '../commands/availability.ts';
 import type { CommandDeps, SlashCommand } from '../commands/types.ts';
@@ -50,7 +50,7 @@ export interface MiddlewareSetupOptions {
   /** 发送端口（/get 的文件，bootstrap 注入出站链） */
   send?: Send;
   /** 入站端口（回答截获用；功能层拥有，装配处实现） */
-  inbound: ChatPort;
+  inbound: InboundPort;
 }
 
 export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[] {

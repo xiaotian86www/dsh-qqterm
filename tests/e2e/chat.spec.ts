@@ -29,6 +29,7 @@ vi.mock('../../src/model/settings-reader.ts', () => ({
 
 const { SessionManager } = await import('../../src/session/session-manager.ts');
 const { createChatPort } = await import('../../src/features/inbound.ts');
+const { createSessionInbound } = await import('../../src/features/session-inbound.ts');
 const { toInboundMessage } = await import('../../src/gateway/inbound-adapter.ts');
 const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
@@ -80,13 +81,16 @@ async function inbound(host: Host, manager: Manager, bot: Bot, text: string): Pr
     },
     state: {},
   } as unknown as Parameters<typeof toInboundMessage>[0];
-  const port = createChatPort({
+  const sendText = async (body: string): Promise<void> => {
+    await bot.sendMarkdown({ scope: 'c2c', targetId: OWNER } as never, body);
+  };
+  const chat = createChatPort({ manager, logger: host.logger, sendText });
+  const port = createSessionInbound({
     manager,
     logger: host.logger,
-    sendText: async (body) => {
-      await bot.sendMarkdown({ scope: 'c2c', targetId: OWNER } as never, body);
-    },
-    ask: { handleButton: () => false } as never,
+    sendText,
+    ask: { handleButton: () => false, answerText: () => false } as never,
+    chat,
   });
   await port.message(toInboundMessage(mCtx));
 }
