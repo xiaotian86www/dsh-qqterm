@@ -10,10 +10,8 @@
  * 这里只维护题目顺序与答案集合。
  */
 import type { ChatScope, Logger } from '../types.ts';
-import { shortSessionId } from '../shared/utils.ts';
-import { sourceTitle } from '../transport/session-source.ts';
 import type { Send as ChannelSender } from '../ports.ts';
-import type { Ask } from '../ports.ts';
+import type { Ask, AskControl } from '../ports.ts';
 import { formatQuestion, questionOptions } from './question-renderer.ts';
 
 // ── 最小契约（对齐 dsh-user-questions，避免硬依赖） ──
@@ -113,14 +111,14 @@ export class QuestionChannel {
   /** `/to #id` 空文本进入的「下一条消息作为回答」模式：peerId → sessionId */
   private readonly answerTargets = new Map<string, string>();
   private readonly manager: QuestionChannelManagerLike;
-  private readonly ask: Ask;
+  private readonly ask: Ask & AskControl;
   private readonly sender: ChannelSender;
   private readonly config: QuestionChannelConfigLike;
   private readonly logger: Logger;
 
   public constructor(
     manager: QuestionChannelManagerLike,
-    ask: Ask,
+    ask: Ask & AskControl,
     sender: ChannelSender,
     config: QuestionChannelConfigLike,
     logger: Logger,
@@ -219,10 +217,10 @@ export class QuestionChannel {
   }
 
   /**
-   * 入站文本作答：显式 answer target > current 的 pending > 非 current 待答提示。
+   * 入站文本作答：显式 answer target > current 的 pending。
    *
-   * 第三步只消费并提示、不转发给 current 模型：一条没有路由信息的文本不能
-   * 猜着送给另一个会话。
+   * 都没有就不消费：一条没有路由信息的文本不能猜着送给别的会话，它继续走
+   * 普通消息路径；不属于当前会话的待答问题由按钮或 `/to` 回答。
    */
   public tryAnswer(scope: ChatScope, peerId: string, text: string): boolean {
     const explicit = this.answerTargets.get(peerId);
@@ -244,40 +242,7 @@ export class QuestionChannel {
       const entry = this.pending.get(currentId);
       if (entry && text) return this.ask.answerText(currentId, text);
     }
-
-    // 当前会话没在等答案，但有别的已获取会话在等：提示路由，不转发给 current。
-    // 只提示属于这个 QQ 用户的会话，别人的待答问题不阻塞当前用户。
-    const others = [...this.pending.entries()].filter(([id, entry]) => id !== currentId
-      && (entry.record.peerId === undefined || entry.record.peerId === peerId));
-    if (others.length === 0 || !text) return false;
-    this.sendRouteHint(others.map(([id]) => id));
-    return true;
-  }
-
-  /**
-   * 会话名：`#短id`，有标题时补上名字（提示语里指认会话用）。
-   *
-   * 只出现在「没有转发给你当前会话」这类提示里；它不是在转述另一个会话的
-   * 内容，所以不套来源行。
-   */
-  private sessionLabel(sessionId: string): string {
-    const label = `\`#${shortSessionId(sessionId)}\``;
-    const title = this.manager.sessionTitle?.(sessionId);
-    return title === undefined ? label : `${label}（${sourceTitle(title)}）`;
-  }
-
-  /** 非 current 会话在等答案、但用户直接发了纯文本：提示用按钮或 /to，不转发 */
-  private sendRouteHint(sessionIds: readonly string[]): void {
-    const text = sessionIds.length === 1
-      ? [
-        `⚠️ 这条属于 ${this.sessionLabel(sessionIds[0]!)}，没有转发给当前会话`,
-        `用问题里的按钮或 \`/to #${shortSessionId(sessionIds[0]!)} --\` 回答。`,
-      ].join('\n')
-      : [
-        `⚠️ 有 ${sessionIds.length} 个会话在等回答，没有转发给当前会话`,
-        '用各自问题里的按钮或 `/to <会话> --` 回答。',
-      ].join('\n');
-    this.sender.text(undefined, text);
+    return false;
   }
 
   /** 清理指向某会话的 answer target（整组结束/取消时） */

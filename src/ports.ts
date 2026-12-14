@@ -1,9 +1,10 @@
 /**
  * 端口契约 — 功能层与投递层之间唯一的接口文件
  *
- * 出站（Send / Ask）由投递层实现、功能层调用；入站（ChatPort）由功能层实现、
- * 网关适配器调用。两者方向相反，所以是同一份契约里的两组门面，不是一个类：
- * 一个类只能由一个实现方提供，另一侧就必然越界。功能层调用投递层只 import 本文件。
+ * 出站（Send / Ask）由投递层实现、功能层调用；入站分两层：InboundPort 由会话层
+ * 实现、网关适配器调用，ChatPort 由功能层实现、会话层调用。方向相反，所以是同
+ * 一份契约里的几组门面，不是一个类：一个类只能由一个实现方提供，另一侧就必然
+ * 越界。功能层调用投递层只 import 本文件。
  */
 
 // ── 出站：Send ──
@@ -64,7 +65,9 @@ export type AskResponse =
  * 向用户要一次作答。
  *
  * 功能层只说问什么、有哪些选项、单选还是多选；按钮、编号、文本解析与超时
- * 都由投递层决定。ttlMs 不填表示不过期，正数同时是卡片有效期与回答截止时间。
+ * 都由投递层决定。答案只从这次调用返回的 Promise 回来，没有第二条通道。
+ * 文本作答与按钮点击的配对属于会话层，不在这个门面上。
+ * ttlMs 不填表示不过期，正数同时是卡片有效期与回答截止时间。
  */
 export interface Ask {
   ask(
@@ -74,15 +77,23 @@ export interface Ask {
     multiSelect: boolean,
     ttlMs?: number,
   ): Promise<AskResponse>;
-  /** 点击：按 button_data 里的请求 id 找回提问；返回是否消费这次点击 */
-  handleButton(raw: string, clicker: string | undefined): boolean;
-  /** 文本作答：按会话找回正在等回答的提问；返回是否消费这条文本 */
-  answerText(sessionId: string, text: string): boolean;
   /** 重发该会话挂起的那张卡（/pull）；没有挂起项时 absent */
   replay(sessionId: string): Promise<'sent' | 'absent'>;
   /** 会话回收：该会话的挂起项按取消结束；无归属传 undefined */
   cancel(sessionId: string | undefined): void;
   dispose(): void;
+}
+
+/**
+ * 入站配对：只给会话层用，功能层的 Ask 门面上没有这两个方法。
+ *
+ * 文本回答与按钮点击都先经过会话层，命中后才由它结算对应请求。
+ */
+export interface AskControl {
+  /** 点击：按 button_data 里的请求 id 找回提问；返回是否消费这次点击 */
+  handleButton(raw: string, clicker: string | undefined): boolean;
+  /** 文本作答：按会话找回正在等回答的提问；返回是否消费这条文本 */
+  answerText(sessionId: string, text: string): boolean;
 }
 
 // ── 入站：ChatPort ──
@@ -121,6 +132,11 @@ export interface InboundMessage {
   readonly quote?: InboundQuote;
 }
 
+/** 已经落到某个会话的消息：sessionId 由会话层填，网关帧没有 */
+export interface SessionMessage extends InboundMessage {
+  readonly sessionId: string;
+}
+
 export interface InboundClick {
   /** 按钮 action 的 data（平台原样） */
   readonly data: string;
@@ -129,15 +145,21 @@ export interface InboundClick {
 }
 
 /**
- * 三类入站帧，各有接收方：回答文本、普通消息、按钮点击。
+ * 会话层入站：三类帧各有接收方。
  *
  * 一条入站消息只进其中一个方法——回答文本被问句消费后就不再当普通消息。
+ * answer 在 concurrencyGuard 之前调用；message 先建会话、补 sessionId，再交给功能层。
  */
-export interface ChatPort {
+export interface InboundPort {
   /** 待答问题的回答；返回 true 表示这条消息已被消费 */
   answer(senderId: string, text: string): boolean;
-  /** 普通消息：交给会话，产出一轮对话 */
+  /** 普通消息：落到某个会话，产出一轮对话 */
   message(message: InboundMessage): Promise<void> | void;
   /** 按钮点击；点击者身份由适配器先校验，返回是否命中待答项 */
   click(click: InboundClick): boolean;
+}
+
+/** 功能层入站：只收已经落到某个会话的消息 */
+export interface ChatPort {
+  message(message: SessionMessage): Promise<void> | void;
 }

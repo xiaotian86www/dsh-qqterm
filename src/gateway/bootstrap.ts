@@ -23,6 +23,7 @@ import { SessionConfirmChannel } from '../features/session-confirm.ts';
 import { createAsk } from '../transport/ask.ts';
 import { createPlatformPort, type QQBotSender } from '../transport/platform-port.ts';
 import { createChatPort } from '../features/inbound.ts';
+import { createSessionInbound } from '../features/session-inbound.ts';
 import { toInboundMessage } from './inbound-adapter.ts';
 import { buildUserAgent, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
@@ -146,8 +147,10 @@ export async function bootstrapGateway(
     sender.text(undefined, body, ttlMs);
   };
 
-  // 入站端口：功能层拥有（回答 / 普通消息 / 按钮点击），这里只把依赖接上
-  const inbound = createChatPort({ manager, logger, sendText, ask });
+  // 入站端口分两层：会话层负责建会话、配对回答与补发创建期的告警；
+  // 功能层只收到带 sessionId 的普通消息。
+  const featureChat = createChatPort({ manager, logger, sendText });
+  const inbound = createSessionInbound({ manager, logger, sendText, ask, chat: featureChat });
 
   // 热重载能力：hmr 是可选服务，profile 未启用时命令只提示、不做任何事
   const reloader = createReloader(ctx, logger, { notify: sendText });
