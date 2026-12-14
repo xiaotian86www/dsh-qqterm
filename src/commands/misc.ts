@@ -17,7 +17,7 @@ import {
   sourceTitle,
   steeredPromptReceipt,
   unqueuedPromptReceipt,
-} from '../transport/session-source.ts';
+} from '../features/session-source.ts';
 import { ArgError, parseArgs, parseRest } from './args.ts';
 import { openNamedSession, resolveNamedSession } from './sessions.ts';
 import { unavailableCommandReply } from './availability.ts';

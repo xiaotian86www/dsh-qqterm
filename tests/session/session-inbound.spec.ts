@@ -2,10 +2,10 @@
  * 会话层入站：建会话、创建期告警只发一次、把 sessionId 交给功能层。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { createSessionInbound } from '../../src/features/session-inbound.ts';
+import { createSessionInbound } from '../../src/session/inbound.ts';
 import { WorktreeError } from '../../src/session/worktree.ts';
 import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
-import type { ChatPort, InboundMessage } from '../../src/ports.ts';
+import type { ChatPort, InboundMessage } from '../../src/features/ports.ts';
 import type { Logger } from '../../src/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -140,7 +140,7 @@ describe('会话层入站：帧路由', () => {
 
     await port.message(messageOf('你好'));
 
-    expect(chat.message).toHaveBeenCalledWith({ senderId: 'u1', text: '你好', attachments: [], sessionId: 'session-x' });
+    expect(chat.message).toHaveBeenCalledWith({ text: '你好', attachments: [], sessionId: 'session-x' });
   });
 
   it('没有内容的消息不建会话', async () => {

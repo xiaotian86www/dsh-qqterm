@@ -10,8 +10,8 @@
  * 这里只维护题目顺序与答案集合。
  */
 import type { ChatScope, Logger } from '../types.ts';
-import type { Send as ChannelSender } from '../ports.ts';
-import type { Ask, AskControl } from '../ports.ts';
+import type { Send as ChannelSender } from './ports.ts';
+import type { Ask, AskControl } from './ports.ts';
 import { formatQuestion, questionOptions } from './question-renderer.ts';
 
 // ── 最小契约（对齐 dsh-user-questions，避免硬依赖） ──

@@ -4,7 +4,8 @@
  * 命令只拿到这条消息的事实：命令名、原文、正文、发送者与引用的内容。
  * 平台事件怎么变成这些字段，由 gateway 的适配器负责。
  */
-import type { InboundQuote, Send, SendText } from '../ports.ts';
+import type { Send, SendText } from '../features/ports.ts';
+import type { Quote } from '../features/inbound.ts';
 import type { SessionManager } from '../session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { Reloader } from '../reload/index.ts';
@@ -40,7 +41,7 @@ export interface CommandContext {
   readonly text: string;
   readonly senderId: string;
   /** 随消息一起来的引用；没引用就是缺省 */
-  readonly quote?: InboundQuote;
+  readonly quote?: Quote;
 }
 
 export type CommandResult = string | { kind: 'noop' } | void;

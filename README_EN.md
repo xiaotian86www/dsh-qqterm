@@ -409,6 +409,7 @@ src/
 │   └── file-links.ts            # Local file link rewriting
 ├── session/                     # Sessions
 │   ├── session-manager.ts       # Current session, acquired set
+│   ├── inbound.ts               # Inbound before session creation
 │   ├── worktree.ts              # Worktree creation and recovery
 │   └── session-id.ts            # Session ids and short ids
 ├── model/                       # Model / reasoning effort / preset

@@ -14,7 +14,7 @@
  * - 必须在 questionAnswer 之后：待答问题的答案优先，不能被守卫吃掉。
  */
 import type { Middleware } from '@tencent-connect/qqbot-nodejs';
-import type { SendText } from '../ports.ts';
+import type { SendText } from '../features/ports.ts';
 import { commandLink } from '../shared/inline.ts';
 
 

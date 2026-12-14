@@ -12,7 +12,7 @@ import type { EventOptions } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { buildApprovalOptions, buildApprovalText } from './approval-renderer.ts';
-import type { Ask, AskResponse } from '../ports.ts';
+import type { Ask, AskResponse } from './ports.ts';
 
 // ── 最小契约（对齐 dsh-user-approval，避免硬依赖） ──
 

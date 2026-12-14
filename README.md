@@ -400,7 +400,6 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 src/
 ├── index.ts                     # Cordis 插件入口：inject、命令注册、事件接线
 ├── config.ts                    # 配置 Schema
-├── ports.ts                     # 端口契约：Send / Ask / ChatPort 与共享类型
 ├── host/adapter.ts              # 宿主端口：会话、生成、配置、命令与事件
 ├── setup/                       # 凭据绑定
 │   ├── binding-service.ts       # 扫码绑定状态机
@@ -420,18 +419,25 @@ src/
 │   ├── ask.ts                   # 交互请求：请求 id、点击配对、超时与终态
 │   ├── platform-port.ts         # QQ 出站帧、容量、owner 校验与故障分类
 │   ├── outbox.ts                # 待发队列
-│   ├── chunker.ts               # Markdown 感知切分
-│   ├── deliverables.ts          # present 交付文件
-│   └── file-links.ts            # 本地文件链接改写
+│   └── chunker.ts               # Markdown 感知切分
 ├── session/                     # 会话
 │   ├── session-manager.ts       # 当前会话、已获取集合
+│   ├── inbound.ts               # 入站：建会话、归属与补告警
 │   ├── worktree.ts              # 工作树创建与恢复
 │   └── session-id.ts            # 会话 id 与短 id
 ├── model/                       # 模型 / 思考强度 / preset
 │   ├── model-resolver.ts        # 解析顺序
 │   ├── prefs-store.ts           # 偏好持久化
 │   └── settings-reader.ts       # settings.yaml 只读
-├── features/                    # 交互特性
+├── features/                    # 功能层：交互特性与端口契约
+│   ├── ports.ts                 # 端口契约：Send / Ask / ChatPort 与共享类型
+│   ├── session-source.ts        # 非当前会话署名与行内入口
+│   ├── prompt-body.ts           # 提示词正文拼装
+│   ├── tool-presenter.ts        # 工具结果排版
+│   ├── events.ts                # 宿主事件 → 强类型事件
+│   ├── outbound-images.ts       # 助手消息内容段
+│   ├── file-links.ts            # 本地文件链接改写
+│   ├── deliverables.ts          # present 交付文件
 │   ├── inbound.ts               # 入站消息
 │   ├── outbound.ts              # 回复与推送（session/event 路由）
 │   ├── question-channel.ts      # 问答通道

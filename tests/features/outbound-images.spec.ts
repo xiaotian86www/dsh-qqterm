@@ -6,7 +6,7 @@ import {
   OutboundImages,
   segmentMessageContent,
   splitMarkdownImages,
-} from '../../src/transport/outbound-images.ts';
+} from '../../src/features/outbound-images.ts';
 
 const ref = { bytes: new Uint8Array([1, 2, 3]), mediaType: 'image/png' };
 

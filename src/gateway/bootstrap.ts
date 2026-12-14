@@ -7,14 +7,14 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
-import { SessionManager, type DshAgentRegistry } from '../session/index.ts';
+import { SessionManager, type DshAgentRegistry, type SessionRecord } from '../session/index.ts';
 import { createOutboundRouter, sessionViewOf, type OutboundHost } from '../features/outbound.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
-import type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
+import type { ToolsRegistryLike } from '../features/tool-presenter.ts';
 import { createOutbound, type Outbound } from '../transport/send.ts';
-import type { SendText } from '../ports.ts';
-import { createSessionPresenter } from '../transport/session-source.ts';
+import type { SendText } from '../features/ports.ts';
+import { createSessionPresenter } from '../features/session-source.ts';
 import { Outbox } from '../transport/outbox.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
 import { ApprovalChannel, type ApprovalChannelContext } from '../features/approval-channel.ts';
@@ -23,7 +23,7 @@ import { SessionConfirmChannel } from '../features/session-confirm.ts';
 import { createAsk } from '../transport/ask.ts';
 import { createPlatformPort, type QQBotSender } from '../transport/platform-port.ts';
 import { createChatPort } from '../features/inbound.ts';
-import { createSessionInbound } from '../features/session-inbound.ts';
+import { createSessionInbound } from '../session/inbound.ts';
 import { toInboundMessage } from './inbound-adapter.ts';
 import { buildUserAgent, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
 import { commandLink } from '../shared/inline.ts';
@@ -35,9 +35,9 @@ import { createGatewaySession } from './gateway-session.ts';
 import { createGatewaySupervisor } from './supervisor.ts';
 import { startMediaCleanup } from '../media/media-cleaner.ts';
 import { createMediaSender, type MediaSenderLike } from '../media/send-media.ts';
-import { OutboundImages, type ImageSenderLike } from '../transport/outbound-images.ts';
+import { OutboundImages, type ImageSenderLike } from '../features/outbound-images.ts';
 import { createEventImagePreparer, type AttachmentReaderLike } from './image-source.ts';
-import { DeliverablesDeliverer } from '../transport/deliverables.ts';
+import { DeliverablesDeliverer } from '../features/deliverables.ts';
 import { formatPanelSummary, syncCommandPanels } from '../features/command-panel.ts';
 import { syncCommandMenu } from '../features/command-menu.ts';
 import { createReloader } from '../reload/index.ts';
@@ -220,7 +220,7 @@ export async function bootstrapGateway(
 
   // ── 重发通道（轮次失败 → 「重发 / 放弃」卡片） ──
   // 不 install：它不订阅宿主事件，只被 outbound 的失败告知与 interaction 分发调用
-  manager.retryChannel = new RetryChannel(ask, sender, config, logger);
+  manager.retryChannel = new RetryChannel(ask, sender, config, logger, (record, text) => manager.submitPrompt(record as SessionRecord, text));
 
   // ── 会话确认通道（/clear、/new 在会话还在时先问一次） ──
   // 同样不 install：只被命令层发起、被 interaction 分发调用

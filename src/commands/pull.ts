@@ -20,7 +20,7 @@ import type { CommandSpec } from './args.ts';
 import { getScopePeer, replyTargetOf } from '../shared/index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { pickPullUnits } from '../session/pull.ts';
-import { sessionTargetLabel, UNNAMED_SESSION_TITLE } from '../transport/session-source.ts';
+import { sessionTargetLabel, UNNAMED_SESSION_TITLE } from '../features/session-source.ts';
 import { flattenGroups, resolveSessionTarget } from './sessions.ts';
 import type { SessionRecord, SwitchSessionOutcome, WorkspaceSession } from '../session/index.ts';
 

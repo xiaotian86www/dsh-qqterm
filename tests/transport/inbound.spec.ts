@@ -9,13 +9,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { createChatPort } from '../../src/features/inbound.ts';
 import { createQQUserMessage } from '../../src/session/user-message.ts';
 import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
-import type { InboundMessage } from '../../src/ports.ts';
+import type { InboundMessage } from '../../src/features/ports.ts';
 import type { Logger } from '../../src/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
-function messageOf(text = 'hi', quote?: InboundMessage['quote']): InboundMessage {
-  return { senderId: 'u1', text, attachments: [], ...(quote ? { quote } : {}) };
+function messageOf(
+  text = 'hi',
+  quote?: InboundMessage['quote'],
+): Omit<InboundMessage, 'senderId'> {
+  return { text, attachments: [], ...(quote ? { quote } : {}) };
 }
 
 /** 走一遍功能层入站端口：会话已经由会话层建好 */

@@ -6,7 +6,7 @@
  * 补发，见 src/plugins/index.ts。
  */
 import type { SlashCommand, CommandDeps } from './types.ts';
-import type { SendText } from '../ports.ts';
+import type { SendText } from '../features/ports.ts';
 import { errorText } from '../shared/index.ts';
 import { renderPluginCheck, renderPluginList } from '../plugins/format.ts';
 import type { PluginInstaller } from '../plugins/index.ts';

@@ -3,9 +3,9 @@
  *
  * 逐题渲染：一次只渲染一个问题（多题时由状态机逐题推进）。
  */
-import type { AskOption } from '../ports.ts';
+import type { AskOption } from './ports.ts';
 import type { UserQuestion } from './question-channel.ts';
-import { sessionReplyLink } from '../transport/session-source.ts';
+import { sessionReplyLink } from './session-source.ts';
 
 /** 把题目选项映射成 Ask 的选项；按钮形态与编号由 Ask 决定。 */
 export function questionOptions(question: UserQuestion): AskOption[] {

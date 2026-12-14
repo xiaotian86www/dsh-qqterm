@@ -8,9 +8,9 @@ import { UNSCOPED_KEY } from './outbox.ts';
 import type { DeliveryOutcome, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { DropReason } from '../ports.ts';
+import type { DropReason } from '../features/ports.ts';
 
-export type { DropReason } from '../ports.ts';
+export type { DropReason } from '../features/ports.ts';
 
 interface RequestBase {
   readonly sessionId?: string;

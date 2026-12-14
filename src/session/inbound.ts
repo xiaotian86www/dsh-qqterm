@@ -5,12 +5,12 @@
  * 回答文本只按显式 target 或当前会话来配对，不猜着送给别的会话。
  * 创建失败与建树/团队/设置的补告警也在这里发，功能层只处理已经建好的会话。
  */
-import type { SessionManager } from '../session/index.ts';
-import { WorktreeError, worktreeErrorText, worktreeReceipt } from '../session/index.ts';
+import type { SessionManager } from './index.ts';
+import { WorktreeError, worktreeErrorText, worktreeReceipt } from './index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
-import type { AskControl, ChatPort, InboundMessage, InboundPort, SendText } from '../ports.ts';
-import { hasInboundContent } from './inbound.ts';
+import type { AskControl, ChatPort, InboundMessage, InboundPort, SendText } from '../features/ports.ts';
+import { hasInboundContent } from '../features/inbound.ts';
 
 export interface SessionInboundDeps {
   manager: SessionManager;
@@ -34,7 +34,13 @@ export function createSessionInbound(deps: SessionInboundDeps): InboundPort {
       if (!hasInboundContent(frame)) return;
       const record = await createSession(manager, logger, sendText, frame);
       if (record === undefined) return;
-      await chat.message({ ...frame, sessionId: record.sessionId });
+      // 会话归属已经确定：功能层只看内容和 sessionId，不再看发信人
+      await chat.message({
+        text: frame.text,
+        attachments: frame.attachments,
+        ...(frame.quote === undefined ? {} : { quote: frame.quote }),
+        sessionId: record.sessionId,
+      });
     },
 
     click(click) {

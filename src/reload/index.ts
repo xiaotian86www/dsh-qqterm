@@ -27,7 +27,7 @@
  * `executing.exit()`（见 `outsideTransaction`）。
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { SendText } from '../ports.ts';
+import type { SendText } from '../features/ports.ts';
 import {
   changedEntries,
   createSettledWatch,

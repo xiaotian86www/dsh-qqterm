@@ -11,9 +11,9 @@ import { WorktreeError, type SessionManager } from '../../src/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import type { CommandDeps } from '../../src/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../src/commands/session.ts';
-import { sessionDiffLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../src/transport/session-source.ts';
+import { sessionDiffLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../src/features/session-source.ts';
 import type { SessionConfirmRequest } from '../../src/features/session-confirm.ts';
-import type { InboundQuote } from '../../src/ports.ts';
+import type { Quote } from '../../src/features/inbound.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -58,7 +58,7 @@ function makeCtx(
   raw: string,
   senderId = 'user1',
   name = 'new',
-  quote?: InboundQuote,
+  quote?: Quote,
 ): CommandContext {
   return {
     name,
@@ -73,7 +73,7 @@ async function run(
   manager: ManagerStub,
   raw = '',
   senderId = 'user1',
-  quote?: InboundQuote,
+  quote?: Quote,
 ): Promise<string> {
   // 带端内指令的回执走 markdown 通道：把发出去的分片收起来当返回值断言
   const sent: string[] = [];
@@ -930,8 +930,8 @@ describe('/new --background', () => {
 });
 
 describe('/new 带引用', () => {
-  const QUOTE: InboundQuote = { text: '被引用的原文', truncated: false, attachments: [] };
-  const NO_QUOTE: InboundQuote = { text: '', truncated: false, attachments: [] };
+  const QUOTE: Quote = { text: '被引用的原文', truncated: false, attachments: [] };
+  const NO_QUOTE: Quote = { text: '', truncated: false, attachments: [] };
 
   it('提示词与引用一起作为新会话首条消息', async () => {
     const manager = makeManager();

@@ -50,7 +50,7 @@ import {
   sessionResumeLink,
   sessionStatusLink,
   sessionTargetLabel,
-} from '../transport/session-source.ts';
+} from '../features/session-source.ts';
 import type {
   ArchiveSessionOutcome,
   SessionManager,

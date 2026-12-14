@@ -8,8 +8,8 @@
  */
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { AskOption, Send as ChannelSender } from '../ports.ts';
-import type { Ask } from '../ports.ts';
+import type { AskOption, Send as ChannelSender } from './ports.ts';
+import type { Ask } from './ports.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
 

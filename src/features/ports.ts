@@ -1,11 +1,12 @@
 /**
- * 端口契约 — 功能层与投递层之间唯一的接口文件
+ * 端口契约 — 功能层定义、其它层实现或调用
  *
  * 出站（Send / Ask）由投递层实现、功能层调用；入站分两层：InboundPort 由会话层
  * 实现、网关适配器调用，ChatPort 由功能层实现、会话层调用。方向相反，所以是同
  * 一份契约里的几组门面，不是一个类：一个类只能由一个实现方提供，另一侧就必然
- * 越界。功能层调用投递层只 import 本文件。
+ * 越界。契约跟功能层放在一起：其它层依赖功能层，功能层不依赖其它层。
  */
+import type { Attachment, Quote } from './inbound.ts';
 
 // ── 出站：Send ──
 
@@ -98,43 +99,21 @@ export interface AskControl {
 
 // ── 入站：ChatPort ──
 
-/** 附件类型；平台给什么就归成这一类，下载与否不改变类型 */
-export type InboundKind = 'image' | 'video' | 'file' | 'voice';
-
-export interface InboundAttachment {
-  readonly kind: InboundKind;
-  /** QQ 下发的原始文件名；只作来源标注，判类型用 kind */
-  readonly filename: string;
-  /** 平台直链；下载关闭或失败时也可能缺省 */
-  readonly url?: string;
-  /** 已落到本地的路径；下载关闭或失败时缺省 */
-  readonly localPath?: string;
-  readonly size?: number;
-  /** 语音时长（秒） */
-  readonly seconds?: number;
-  /** 语音转写；平台没给就是空 */
-  readonly transcript?: string;
-}
-
-export interface InboundQuote {
-  /** 被引用的正文；取不到时为空串 */
-  readonly text: string;
-  /** 平台侧正文被截断过（渲染时补省略号） */
-  readonly truncated: boolean;
-  readonly attachments: readonly InboundAttachment[];
-}
-
 export interface InboundMessage {
   readonly senderId: string;
   readonly text: string;
-  readonly attachments: readonly InboundAttachment[];
+  readonly attachments: readonly Attachment[];
   /** 这条消息引用了别的消息；即使内容取不到也在 */
-  readonly quote?: InboundQuote;
+  readonly quote?: Quote;
 }
 
-/** 已经落到某个会话的消息：sessionId 由会话层填，网关帧没有 */
-export interface SessionMessage extends InboundMessage {
+/** 已经落到某个会话的消息：会话归属由会话层填，功能层只处理内容 */
+export interface SessionMessage {
   readonly sessionId: string;
+  readonly text: string;
+  readonly attachments: readonly Attachment[];
+  /** 这条消息引用了别的消息；即使内容取不到也在 */
+  readonly quote?: Quote;
 }
 
 export interface InboundClick {

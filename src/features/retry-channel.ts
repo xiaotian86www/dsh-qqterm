@@ -9,22 +9,27 @@
  * 卡片不过期（重发的是上一条消息，什么时候点都成立），会话回收、用户点
  * 「放弃」会清掉待重发状态。按钮由 Ask 配对，这里只做重发与回执。
  */
-import type { ChatScope, Logger } from '../types.ts';
-import { createQQUserMessage } from '../session/user-message.ts';
+import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { Send as ChannelSender } from '../ports.ts';
-import type { Ask } from '../ports.ts';
+import type { Send as ChannelSender } from './ports.ts';
+import type { Ask } from './ports.ts';
 import { buildRetryOptions, formatRetryOffer, formatTurnFailure, type TurnFailureInfo } from './retry-renderer.ts';
 
 // ── 依赖接口（结构化，便于单测） ──
 
+/** 重发只需要会话 id 与原文；功能层不看会话记录的其它字段 */
 export interface RetrySessionRecordLike {
   sessionId: string;
-  scope: ChatScope;
-  /** 最近一条用户消息的原文；没有就不能重发 */
   lastPrompt?: string;
-  agent: { followup(message: unknown): void };
 }
+
+/**
+ * 把一条原文重新交给宿主（轮次失败后的「重发」）。
+ *
+ * 功能层只决定「要重发」；成消息、排队还是插话由会话层实现（装配处接到
+ * `manager.submitPrompt`），重发与普通入站因此走同一条路。
+ */
+export type RetryResend = (record: RetrySessionRecordLike, text: string) => Promise<unknown>;
 
 export interface RetryChannelConfigLike {
   retryOffer: { enabled: boolean };
@@ -42,17 +47,21 @@ export class RetryChannel {
   private readonly ask: Ask;
   private readonly config: RetryChannelConfigLike;
   private readonly logger: Logger;
+  /** 重发原文交给会话层的入口；功能层不构造宿主消息 */
+  private readonly resendPrompt: RetryResend;
 
   public constructor(
     ask: Ask,
     sender: ChannelSender,
     config: RetryChannelConfigLike,
     logger: Logger,
+    resendPrompt: RetryResend,
   ) {
     this.ask = ask;
     this.sender = sender;
     this.config = config;
     this.logger = logger;
+    this.resendPrompt = resendPrompt;
   }
 
   /** 是否启用（关闭时调用方直接发普通失败文案） */
@@ -96,7 +105,7 @@ export class RetryChannel {
             this.send(sessionId, '✅ 已放弃重发');
             return;
           }
-          this.resend(entry.record, sessionId);
+          void this.resend(entry.record, sessionId);
           return;
         }
         case 'not-asked': {
@@ -125,14 +134,14 @@ export class RetryChannel {
   }
 
   /** 重发原文：唯一的「开新一轮」入口 */
-  private resend(record: RetrySessionRecordLike, sessionId: string): void {
+  private async resend(record: RetrySessionRecordLike, sessionId: string): Promise<void> {
     const prompt = record.lastPrompt;
     if (prompt === undefined || prompt.trim() === '') {
       this.send(sessionId, '⚠️ 找不到上一条消息');
       return;
     }
     try {
-      record.agent.followup(createQQUserMessage(prompt));
+      await this.resendPrompt(record, prompt);
     } catch (err) {
       const message = errorMessage(err);
       this.logger.error(`qqterm: retry followup failed sessionId=${sessionId}: ${message}`);

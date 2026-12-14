@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseEvent, type RawSessionEvent } from '../../src/transport/events.ts';
+import { parseEvent, type RawSessionEvent } from '../../src/features/events.ts';
 
 describe('parseEvent: deliverables/presented', () => {
   const presented = (data: unknown): RawSessionEvent => ({ type: 'deliverables/presented', data: data as Record<string, unknown> });

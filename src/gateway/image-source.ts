@@ -1,6 +1,6 @@
 /** 宿主附件图片 → 功能层图片内容；功能层与投递层都不再接触宿主附件服务。 */
 import { readFile } from 'node:fs/promises';
-import type { MessageContentBlock, SessionEventPreparer } from '../transport/events.ts';
+import type { MessageContentBlock, SessionEventPreparer } from '../features/events.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../shared/utils.ts';
 

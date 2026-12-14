@@ -19,7 +19,7 @@ import {
   queuedPromptReceipt,
   steeredPromptReceipt,
   unqueuedPromptReceipt,
-} from '../../src/transport/session-source.ts';
+} from '../../src/features/session-source.ts';
 
 function recordWithEvents(events: ReadonlyArray<{ type?: string; data?: { title?: unknown } }>): SessionRecord {
   return {

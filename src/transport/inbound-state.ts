@@ -5,7 +5,7 @@
  * 集中声明一次：写的一方 cast 成 InboundState，读的一方不用再猜字段名。
  */
 import { classifyContentType, type DownloadedFile } from './attachment.ts';
-import type { InboundAttachment } from '../ports.ts';
+import type { Attachment } from '../features/inbound.ts';
 import type { QuotedAttachment } from '../types.ts';
 
 /** 引用消息：quoteRef 中间件写入（source 说明解析来源，见 SDK ResolvedQuote） */
@@ -38,7 +38,7 @@ export interface InboundAttachmentState {
  *
  * 下载中间件与平台适配器共用这一份换算：类型判定只有一处，适配器只补本地路径。
  */
-export function quoteAttachmentsOf(quote?: InboundQuoteState): InboundAttachment[] {
+export function quoteAttachmentsOf(quote?: InboundQuoteState): Attachment[] {
   return (quote?.attachments ?? []).map((attachment) => {
     const kind = classifyContentType(attachment.contentType);
     return {

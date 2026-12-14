@@ -22,7 +22,7 @@ import type { SessionManager } from '../session/index.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
-import type { InboundPort, Send, SendText } from '../ports.ts';
+import type { InboundPort, Send, SendText } from '../features/ports.ts';
 import { buildCommandList } from '../commands/index.ts';
 import { visibleCommands } from '../commands/availability.ts';
 import type { CommandDeps, SlashCommand } from '../commands/types.ts';

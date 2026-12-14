@@ -15,8 +15,8 @@
  * 只有引用、没有正文时省略 `[Current message]` 行（命令可以只带引用开会话）。
  * 普通入站消息与命令都走这里，避免出现第二套格式。
  */
-import type { InboundQuote } from '../ports.ts';
-import type { MediaKind } from './attachment.ts';
+import type { Quote } from './inbound.ts';
+import type { MediaKind } from '../transport/attachment.ts';
 
 export const QUOTE_BEGIN = '[Quoted message begins]';
 export const QUOTE_END = '[Quoted message ends]';
@@ -26,12 +26,12 @@ export const REFERENCE_MARK = '[Reference attachments]';
 const ENVELOPE_MARKS = new Set([QUOTE_BEGIN, QUOTE_END, CURRENT_MARK, REFERENCE_MARK]);
 
 /** 引用正文 */
-export function quoteTextOf(quote?: InboundQuote): string {
+export function quoteTextOf(quote?: Quote): string {
   return (quote?.text ?? '').trim();
 }
 
 /** 引用是否有可用内容（正文或附件）：命令据此决定执行还是回「取不到」 */
-export function isQuoteResolvable(quote?: InboundQuote): boolean {
+export function isQuoteResolvable(quote?: Quote): boolean {
   return quoteTextOf(quote) !== '' || (quote?.attachments.length ?? 0) > 0;
 }
 
@@ -48,7 +48,7 @@ export function neutralizeQuoteMarkers(text: string): string {
  * 免得正文位置留下一个空信封。
  */
 export function buildQuotePart(
-  quote: InboundQuote | undefined,
+  quote: Quote | undefined,
   options: { hasCurrentText: boolean },
 ): string {
   const text = quoteTextOf(quote);
@@ -61,7 +61,7 @@ export function buildQuotePart(
 }
 
 /** 引用附件段（不含结尾空行）；语音没有转写时不输出悬空条目 */
-export function quoteAttachmentLines(quote: InboundQuote | undefined): string[] {
+export function quoteAttachmentLines(quote: Quote | undefined): string[] {
   const attachments = quote?.attachments ?? [];
   const items: string[] = [];
   for (const attachment of attachments) {
@@ -76,13 +76,13 @@ export function quoteAttachmentLines(quote: InboundQuote | undefined): string[] 
 }
 
 /** 引用附件段，带结尾空行（拼在正文最前面用） */
-export function buildQuoteAttachmentBlock(quote: InboundQuote | undefined): string {
+export function buildQuoteAttachmentBlock(quote: Quote | undefined): string {
   const lines = quoteAttachmentLines(quote);
   return lines.length === 0 ? '' : `${lines.join('\n')}\n\n`;
 }
 
 export interface PromptBodyInput {
-  quote?: InboundQuote;
+  quote?: Quote;
   /** 命令文本（/new 的提示词、/to 的正文）；只有引用时传空串 */
   text: string;
 }

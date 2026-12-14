@@ -11,7 +11,7 @@ import { basename, extname, join, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import * as dns from 'node:dns';
 import type { Logger, RawAttachment } from '../types.ts';
-import type { InboundAttachment } from '../ports.ts';
+import type { Attachment } from '../features/inbound.ts';
 import type { MediaConfig } from '../config.ts';
 import { MEDIA_ROOT } from '../media/media-cleaner.ts';
 import { errorMessage } from '../shared/utils.ts';
@@ -231,14 +231,14 @@ export async function downloadMediaAttachments(
  * 命令路径（/new、/to）在中间件之后才解析引用，也需要自己调这个函数。
  */
 export async function downloadQuoteAttachments(
-  attachments: readonly InboundAttachment[],
+  attachments: readonly Attachment[],
   media: MediaConfig,
   logger: Logger,
 ): Promise<DownloadedFile[]> {
   if (attachments.length === 0) return [];
 
   const raw = attachments
-    .filter((a): a is InboundAttachment & { url: string } => a.url !== undefined)
+    .filter((a): a is Attachment & { url: string } => a.url !== undefined)
     .map((a): RawAttachment => ({
       content_type: a.kind,
       filename: a.filename,

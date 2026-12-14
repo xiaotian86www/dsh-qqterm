@@ -25,10 +25,10 @@ import {
   sessionTargetLabel,
   sessionTitleOf,
   steeredPromptReceipt,
-} from '../transport/session-source.ts';
+} from '../features/session-source.ts';
 import { RECEIPT_TTL_MS } from '../shared/receipt.ts';
 import { flattenGroups, resolveSessionTarget } from './sessions.ts';
-import { buildPromptBody } from '../transport/prompt-body.ts';
+import { buildPromptBody } from '../features/prompt-body.ts';
 import { takeQuote } from './quote.ts';
 import type { SessionRecord, WorkspaceSession } from '../session/index.ts';
 import { errorMessage } from '../shared/utils.ts';
