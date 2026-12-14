@@ -11,7 +11,7 @@ import { basename, extname, join, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import * as dns from 'node:dns';
 import type { Logger, RawAttachment } from '../types.ts';
-import type { Attachment } from '../features/inbound.ts';
+import type { Attachment, AttachmentKind } from '../features/inbound.ts';
 import type { MediaConfig } from '../config.ts';
 import { MEDIA_ROOT } from '../media/media-cleaner.ts';
 import { errorMessage } from '../shared/utils.ts';
@@ -29,9 +29,6 @@ export interface DownloadedFile {
   localPath: string;
 }
 
-/** 附件归类（QQ 网关的 content_type 是 MIME 类型，如 image/png、video/mp4、audio/silk） */
-export type MediaKind = 'image' | 'video' | 'voice' | 'file';
-
 /** 是否为图片（兼容裸值 'image' 与 MIME 'image/png'） */
 export function isImageContentType(contentType?: string): boolean {
   return contentType === 'image' || contentType?.startsWith('image/') === true;
@@ -48,7 +45,7 @@ export function isVoiceContentType(contentType?: string): boolean {
 }
 
 /** 归类附件 content_type 为统一类型 */
-export function classifyContentType(contentType?: string): MediaKind {
+export function classifyContentType(contentType?: string): AttachmentKind {
   if (isImageContentType(contentType)) return 'image';
   if (isVideoContentType(contentType)) return 'video';
   if (isVoiceContentType(contentType)) return 'voice';

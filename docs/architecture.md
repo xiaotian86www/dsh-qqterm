@@ -27,6 +27,8 @@
 
 端口契约与功能层放在一起（`src/features/ports.ts`）：它是功能层开给其它层的唯一接口面，其它层只通过它认识功能层。
 
+这条边界由 `scripts/check-layering.mjs` 守着：功能层只能引用自己、`src/types.ts`、`src/config.ts` 与 `src/shared/**`，指向其它层的相对引用会被 CI 拦下。
+
 ### 3.1 HostPort：宿主端口
 
 功能层要的会话、生成、配置、命令与瀑布，都由 `src/host/adapter.ts` 的 `HostAdapter` 提供。它按功能面收口，不照搬宿主服务签名：

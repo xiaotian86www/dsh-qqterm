@@ -8,9 +8,6 @@
  * 平台限制：每机器人最多 20 个面板、每面板最多 20 项；
  * name 最多 14 字符（约 7 个汉字）、desc 最多 30 字符（约 15 个汉字）。
  */
-import type { SlashCommand } from '../commands/types.ts';
-import { visibleCommands } from '../commands/availability.ts';
-import { COMMAND_GROUPS, commandGroupOf } from '../commands/catalog.ts';
 import type { Logger, OpenApiLike } from '../types.ts';
 import { PANEL_MAX_ITEMS, type PanelCommandWire } from '../shared/bind-protocol.ts';
 
@@ -31,11 +28,29 @@ export const PANEL_SCOPES = ['c2c'] as const;
 
 export type PanelScope = (typeof PANEL_SCOPES)[number];
 
+/** 面板要读的命令字段；SDK 的 SlashCommand 结构上满足它 */
+export interface PanelCommandLike {
+  readonly name: string | readonly string[];
+  readonly description?: string;
+  readonly scope?: string;
+  readonly available?: () => boolean;
+}
+
+export interface PanelGroupLike {
+  readonly label: string;
+  readonly names: readonly string[];
+}
+
 /**
- * 设置页与 /help 共用指令目录：分组与顺序只维护在 commands/catalog.ts。
- * 面板侧保留自己的名字，组内顺序也按目录走，不另排一份。
+ * 指令目录快照：分组、归组与可见性由命令层维护，装配处把命令表包成它再传进来。
+ * 功能层不认识命令注册表，只按这份快照排面板。
  */
-export { COMMAND_GROUPS as PANEL_GROUPS, commandGroupOf as panelGroupOf };
+export interface PanelCatalogLike {
+  readonly groups: readonly PanelGroupLike[];
+  /** 当前可见命令：可用性现查，不能在构造期缓存 */
+  visible(): readonly PanelCommandLike[];
+  groupOf(name: string): string | undefined;
+}
 
 /** 宽字符区间：CJK、假名、全角符号、emoji */
 const WIDE_RANGES: ReadonlyArray<readonly [number, number]> = [
@@ -124,16 +139,16 @@ function shortPanelDesc(text: string): string {
  * 组内按指令目录顺序；设置页按 group 聚合成卡片，QQ 指令面板也按这个顺序展示。
  * 命令可用性在请求时现查。
  */
-export function listPanelCommands(commands: readonly SlashCommand[]): PanelCommandWire[] {
+export function listPanelCommands(catalog: PanelCatalogLike): PanelCommandWire[] {
   const infos: PanelCommandWire[] = [];
   // 同步发生在连接后：能力可能晚于命令表挂载，这里现取可见命令。
-  for (const cmd of visibleCommands(commands)) {
+  for (const cmd of catalog.visible()) {
     // SDK 的 scope 还可能有其它场景值，非私聊可见的一律不同步
     if (cmd.scope !== undefined && cmd.scope !== 'c2c' && cmd.scope !== 'all') continue;
 
-    const name = Array.isArray(cmd.name) ? cmd.name[0] : cmd.name;
+    const name = typeof cmd.name === 'string' ? cmd.name : cmd.name[0];
     if (!name) continue;
-    const group = commandGroupOf(name);
+    const group = catalog.groupOf(name);
     infos.push({
       name,
       ...(cmd.description ? { description: cmd.description } : {}),
@@ -143,21 +158,21 @@ export function listPanelCommands(commands: readonly SlashCommand[]): PanelComma
 
   // 按指令目录重排：组间、组内都跟 /help 索引一致，未归类的排最后
   return [
-    ...COMMAND_GROUPS.flatMap((group) =>
+    ...catalog.groups.flatMap((group) =>
       group.names.flatMap((name) => infos.filter((info) => info.name === name)),
     ),
-    ...infos.filter((info) => commandGroupOf(info.name) === undefined),
+    ...infos.filter((info) => catalog.groupOf(info.name) === undefined),
   ];
 }
 
 /** 按私聊可见性筛选命令，只保留 shown 中的主名后拼成面板元素；空名单就是空面板 */
 export function buildPanelItems(
-  commands: readonly SlashCommand[],
+  catalog: PanelCatalogLike,
   shown: readonly string[] = [],
 ): PanelItem[] {
   const shownNames = new Set(shown);
   const items: PanelItem[] = [];
-  for (const info of listPanelCommands(commands)) {
+  for (const info of listPanelCommands(catalog)) {
     if (!shownNames.has(info.name)) continue;
     items.push({
       type: 'command',
@@ -193,14 +208,14 @@ export interface PanelSyncOptions {
  */
 export async function syncCommandPanels(
   api: OpenApiLike,
-  commands: readonly SlashCommand[],
+  catalog: PanelCatalogLike,
   options: PanelSyncOptions = {},
 ): Promise<PanelSyncResult[]> {
   const { enabled = true, shown = [], logger } = options;
   const results: PanelSyncResult[] = [];
 
   for (const scope of PANEL_SCOPES) {
-    const items = enabled ? buildPanelItems(commands, shown) : [];
+    const items = enabled ? buildPanelItems(catalog, shown) : [];
     const existing = await findManagedPanel(api, scope);
 
     if (items.length === 0) {

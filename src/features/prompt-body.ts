@@ -15,8 +15,7 @@
  * 只有引用、没有正文时省略 `[Current message]` 行（命令可以只带引用开会话）。
  * 普通入站消息与命令都走这里，避免出现第二套格式。
  */
-import type { Quote } from './inbound.ts';
-import type { MediaKind } from '../transport/attachment.ts';
+import type { AttachmentKind, Quote } from './inbound.ts';
 
 export const QUOTE_BEGIN = '[Quoted message begins]';
 export const QUOTE_END = '[Quoted message ends]';
@@ -99,7 +98,7 @@ export function buildPromptBody(input: PromptBodyInput): string {
  * 当前消息与引用消息共用，保证附件格式统一。语音不在此处理。
  */
 export function renderMediaLine(
-  kind: Exclude<MediaKind, 'voice'>,
+  kind: Exclude<AttachmentKind, 'voice'>,
   filename: string | undefined,
   localPath: string | undefined,
   url: string | undefined,

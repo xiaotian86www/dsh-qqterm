@@ -39,6 +39,7 @@ import { OutboundImages, type ImageSenderLike } from '../features/outbound-image
 import { createEventImagePreparer, type AttachmentReaderLike } from './image-source.ts';
 import { DeliverablesDeliverer } from '../features/deliverables.ts';
 import { formatPanelSummary, syncCommandPanels } from '../features/command-panel.ts';
+import { commandPanelCatalog } from '../commands/panel-catalog.ts';
 import { syncCommandMenu } from '../features/command-menu.ts';
 import { createReloader } from '../reload/index.ts';
 import { createPluginInstaller } from '../plugins/index.ts';
@@ -299,7 +300,7 @@ export async function bootstrapGateway(
     // 删除归属面板，避免旧内容残留。失败只记 warn（OpenAPI 未开通时这里会拿到 4xx）。
     void (async () => {
       try {
-        const results = await syncCommandPanels(bot.api, commands, {
+        const results = await syncCommandPanels(bot.api, commandPanelCatalog(commands), {
           enabled: config.panel.enabled,
           shown: config.panel.commands,
           logger,

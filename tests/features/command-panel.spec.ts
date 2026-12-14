@@ -3,19 +3,21 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { SlashCommand } from '../../src/commands/types.ts';
+import { COMMAND_GROUPS } from '../../src/commands/catalog.ts';
+import { commandPanelCatalog } from '../../src/commands/panel-catalog.ts';
 import type { OpenApiLike } from '../../src/types.ts';
 import {
   PANEL_DESC_MAX,
-  PANEL_GROUPS,
   PANEL_MAX_ITEMS,
   PANEL_NAME_MAX,
   PANEL_REMARK,
-  buildPanelItems,
+  buildPanelItems as buildItems,
   clipPanelText,
   displayWidth,
   formatPanelSummary,
-  listPanelCommands,
-  syncCommandPanels,
+  listPanelCommands as listItems,
+  syncCommandPanels as syncPanels,
+  type PanelSyncOptions,
 } from '../../src/features/command-panel.ts';
 
 function cmd(
@@ -24,6 +26,19 @@ function cmd(
   scope: 'c2c' | 'all' = 'all',
 ): SlashCommand {
   return { name, description, scope, handler: () => 'ok' } as SlashCommand;
+}
+
+/** 装配处把命令表包成目录；测试同样包一层，调用点只关心命令与名单 */
+function buildPanelItems(commands: SlashCommand[], shown?: string[]) {
+  return buildItems(commandPanelCatalog(commands), shown);
+}
+
+function listPanelCommands(commands: SlashCommand[]) {
+  return listItems(commandPanelCatalog(commands));
+}
+
+function syncCommandPanels(api: OpenApiLike, commands: SlashCommand[], options?: PanelSyncOptions) {
+  return syncPanels(api, commandPanelCatalog(commands), options);
 }
 
 describe('buildPanelItems（能力门控）', () => {
@@ -162,7 +177,7 @@ describe('listPanelCommands（设置页目录）', () => {
   });
 });
 
-describe('PANEL_GROUPS / listPanelCommands（分组）', () => {
+describe('COMMAND_GROUPS / listPanelCommands（分组）', () => {
   it('组内按指令目录顺序，组间也按目录顺序', () => {
     const wire = listPanelCommands([
       cmd('help', '帮助'),
@@ -189,7 +204,7 @@ describe('PANEL_GROUPS / listPanelCommands（分组）', () => {
 
   it('一条命令只归一个组', () => {
     const seen = new Set<string>();
-    for (const group of PANEL_GROUPS) {
+    for (const group of COMMAND_GROUPS) {
       for (const name of group.names) {
         expect(seen.has(name)).toBe(false);
         seen.add(name);

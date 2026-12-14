@@ -100,7 +100,7 @@ rg -n '注意|务必|强烈建议|建议您|也可以|另外' src/commands src/f
 ## 4. 工程
 
 - Node、TypeScript ESM、pnpm、vitest、tsdown；版本与宿主兼容性看 `package.json`。`pnpm build` 产出 `lib/index.js` 与 `lib/client.js`；只用 pnpm，不生成 `package-lock.json`；`lib/` 的 js 要提交（开箱即用），类型声明与 sourcemap 不入库。
-- 门禁：`pnpm build` + `pnpm test`；改客户端再加 `pnpm typecheck:client`。`pnpm run lint` 不是门禁（仓库没有 eslint 配置）。
+- 门禁：`pnpm build` + `pnpm test` + `pnpm check:layering`（功能层不得引用其它层）；改客户端再加 `pnpm typecheck:client`。`pnpm run lint` 不是门禁（仓库没有 eslint 配置）。
 - 测试放顶层 `tests/`，按模块镜像 `src/`，文件名一律 `*.spec.ts`；不得访问真实 `~/.dsh`、真实凭据或外网，用临时目录，必要时 mock 文件系统与 logger。
 - 日志只写宿主 `logger`（`ctx.logger`）；不写 `console.*`。唯一例外是终端交互输出（扫码二维码、手动配置指引），它面向正在看终端的人，不是日志。
 - 相对导入必须带 `.ts` 后缀；不要改类型检查配置的 include / exclude 边界。
