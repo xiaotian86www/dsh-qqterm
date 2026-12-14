@@ -1,6 +1,7 @@
 /** 非当前会话的署名与行内入口；只拼链接，不判断会话状态。 */
 import { shortSessionId } from '../shared/utils.ts';
 import { commandLink } from '../shared/inline.ts';
+import { sessionReferenceToken } from '../shared/session-reference.ts';
 
 const TITLE_MAX = 20;
 
@@ -34,7 +35,7 @@ export function sessionReplyLink(sessionId: string, label = '回复'): string {
 }
 
 export function sessionReferenceLink(sessionId: string, label = '引用'): string {
-  return commandLink(`@session:#${shortSessionId(sessionId)} `, label);
+  return commandLink(sessionReferenceToken(sessionId), label);
 }
 
 export function sessionResumeLink(sessionId: string, label = '切换'): string {

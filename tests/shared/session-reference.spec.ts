@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   applySessionMentions,
   collectSessionRefIds,
-  sessionMentionMap,
-} from '../../src/transport/session-mentions.ts';
+  sessionReferenceToken,
+} from '../../src/shared/session-reference.ts';
 
 const SID = 'session-abcdef12-3456-7890-abcd-ef1234567890';
-const OTHER = 'session-12345678-3456-7890-abcd-ef1234567890';
 const MENTION = '@[目标会话](dsh-session:eyJpZCI6IngifQ)';
+
+describe('sessionReferenceToken — 通用表达只有一处', () => {
+  it('渲染成 @session:#短id 并留一个尾随空格', () => {
+    expect(sessionReferenceToken(SID)).toBe('@session:#abcdef12 ');
+  });
+});
 
 describe('collectSessionRefIds — 只认 @session:#<id>', () => {
   it('短 id 与完整 id 都取出，重复只留一次', () => {
@@ -28,20 +33,8 @@ describe('collectSessionRefIds — 只认 @session:#<id>', () => {
   });
 });
 
-describe('sessionMentionMap — 短 id 与完整 id 都进表', () => {
-  it('同一会话两种写法都命中，空 mention 跳过', () => {
-    const map = sessionMentionMap([
-      { sessionId: SID, mention: MENTION },
-      { sessionId: OTHER, mention: '' },
-    ]);
-    expect(map.get(SID)).toBe(MENTION);
-    expect(map.get('abcdef12')).toBe(MENTION);
-    expect(map.has(OTHER)).toBe(false);
-  });
-});
-
 describe('applySessionMentions — 解析到的换掉，解析不到的保持原样', () => {
-  const map = sessionMentionMap([{ sessionId: SID, mention: MENTION }]);
+  const map = new Map([[SID, MENTION], ['abcdef12', MENTION]]);
 
   it('短 id 与完整 id 都换成 mention', () => {
     expect(applySessionMentions(`@session:#abcdef12 和 @session:#${SID}`, map))
