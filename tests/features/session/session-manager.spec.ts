@@ -13,7 +13,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { compactCommand } from '../../../src/commands/session.ts';
 import type { CommandDeps } from '../../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
-import type { Logger, ReplyTarget } from '../../../src/types.ts';
+import type { Logger } from '../../../src/types.ts';
 import type { DshAgent, DshAgentHandle, DshAgentRegistry, SessionEventLike } from '../../../src/features/session/types.ts';
 import { WorktreeError, worktreeErrorText } from '../../../src/features/session/worktree.ts';
 
@@ -31,12 +31,9 @@ const { PrefsStore } = await import('../../../src/features/session/prefs-store.t
 
 const APP_ID = 'app1';
 const PEER = 'user1';
-const PEER_B = 'user2';
 /** 聊天会话只有一个：固定 key */
 const KEY = `qqterm:${APP_ID}:chat`;
 const MINTED = /^session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const REPLY: ReplyTarget = { scope: 'c2c', targetId: PEER };
-const REPLY_B: ReplyTarget = { scope: 'c2c', targetId: PEER_B };
 
 type AgentSelection = { provider: string; model: string; reasoningEffort?: string };
 /** 宿主 agent.model.select 的落点：sessionId → 最近一次选择 */
@@ -89,7 +86,9 @@ function hostCtxServices() {
     permissionPresets: { names: [], optionOf: () => undefined },
   };
   // 测试替身补上 ctx.get：插件读可选服务只走这个入口
-  return { ...services, get: (name: string) => (services as Record<string, unknown>)[name] };
+  const get = (name: string) => (services as Record<string, unknown>)[name];
+  Object.defineProperty(get, 'defaultServicesGet', { value: true });
+  return { ...services, get };
 }
 
 function persistenceCtx(stat: (id: string) => Promise<{ header?: { agentPreset?: string } } | undefined>): Context {
@@ -141,9 +140,16 @@ type ResumeImpl = (options: { resumeSessionId: string }) => Promise<DshAgentHand
 
 function createRegistry(resumeImpl: ResumeImpl) {
   const handles: DshAgentHandle[] = [];
+  const live = new Map<string, DshAgent>();
   const registry = {
-    get: vi.fn(() => undefined),
-    resume: vi.fn(resumeImpl),
+    get: vi.fn((id: string) => live.get(id)),
+    resume: vi.fn(async (options: { resumeSessionId: string }) => {
+      const handle = await resumeImpl(options);
+      // 宿主按 sessionId 取 live agent；测试替身可能返回固定 id，两个键都登记
+      live.set(handle.agent.id, handle.agent);
+      live.set(options.resumeSessionId, handle.agent);
+      return handle;
+    }),
     create: vi.fn(async (options: { sessionId: string; meta?: { cwd?: string } }) => {
       const handle = fakeHandle(options.sessionId);
       const cwd = options.meta?.cwd;
@@ -152,6 +158,7 @@ function createRegistry(resumeImpl: ResumeImpl) {
         (handle.agent.session as { header?: { cwd?: string } }).header = { cwd };
       }
       handles.push(handle);
+      live.set(options.sessionId, handle.agent);
       return handle;
     }),
   };
@@ -236,7 +243,26 @@ function createManagerWithCtx(
     provider: 'p',
     model: 'm',
   } as QQTermConfig);
-  const host = createHostAdapter(ctx, logger);
+  // 宿主适配器按 sessionId 从 agents 服务取 live agent；测试的 registry 就是这份服务
+  // 用原型而不是 spread：模块测试会在 ctx 上定义「属性访问即抛」的 getter 验证软读
+  const hostCtx = Object.create(ctx) as Context & Record<string, unknown>;
+  Object.defineProperty(hostCtx, 'agents', { value: registry, configurable: true, enumerable: true });
+  hostCtx.get = (name: string) => {
+    if (name === 'agents') return registry;
+    const ctxGet = (ctx as unknown as { get?(service: string): unknown }).get;
+    if (typeof ctxGet === 'function' && (ctxGet as { defaultServicesGet?: boolean }).defaultServicesGet !== true) {
+      const value = ctxGet(name);
+      if (value !== undefined) return value;
+    }
+    // 测试常用 spread 覆盖服务：底座 get 只认构造时的快照，自有数据属性优先
+    const own = Object.getOwnPropertyDescriptor(ctx, name);
+    if (own !== undefined && 'value' in own) return own.value;
+    return typeof ctxGet === 'function' ? ctxGet(name) : undefined;
+  };
+  hostCtx.on = (event: string, handler: (...args: unknown[]) => void, opts?: { global?: boolean }) =>
+    (ctx as unknown as Context & { on(event: string, handler: (...args: unknown[]) => void, opts?: { global?: boolean }): void })
+      .on(event, handler, opts);
+  const host = createHostAdapter(hostCtx, logger);
   const manager = new SessionManager(host, new ModelResolver(host, logger), registry as DshAgentRegistry, config, logger);
   managers.push(manager);
   return manager;
@@ -271,7 +297,7 @@ describe('getOrCreate — 对照组（主路径行为正确）', () => {
   it('全新用户：无映射 → 铸造 session- 前缀 id，resume miss 后创建并落盘', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
 
-    const record = await createManager(registry).getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await createManager(registry).getOrCreate();
 
     expect(registry.resume).toHaveBeenCalledWith(expect.objectContaining({ resumeSessionId: record.sessionId }));
     expect(record.sessionId).toMatch(MINTED);
@@ -283,7 +309,7 @@ describe('getOrCreate — 对照组（主路径行为正确）', () => {
     new PrefsStore().setSessionId(KEY, 'session-current');
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
 
-    const record = await createManager(registry).getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await createManager(registry).getOrCreate();
 
     expect(record.sessionId).toBe('session-current');
     expect(registry.resume).toHaveBeenCalledTimes(1);
@@ -316,7 +342,7 @@ describe('getOrCreate — 对照组（主路径行为正确）', () => {
       on: vi.fn(),
     } as unknown as Context;
 
-    const record = await createManagerWithCtx(registry, ctx).getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await createManagerWithCtx(registry, ctx).getOrCreate();
 
     // header 读取必须走宿主真实接口（不能调用宿主没有的 load），否则 preset 锁定语义失效
     expect(presets.resolve).toHaveBeenCalledWith('locked-preset');
@@ -332,7 +358,7 @@ describe('getOrCreate — E1 resume 失败按会话是否存在分流', () => {
     // 宿主自身（agent-loop restoreOrCreateConfigured）只在确认磁盘不存在时才 create
     const manager = createManagerWithCtx(registry, onDiskCtx('session-current'), logger);
 
-    await expect(manager.getOrCreate('c2c', PEER, PEER, REPLY)).rejects.toThrow(/EIO/);
+    await expect(manager.getOrCreate()).rejects.toThrow(/EIO/);
 
     expect(registry.create).not.toHaveBeenCalled();
     expect(persistedId()).toBe('session-current'); // 映射不被改写，故障恢复后仍指向原会话
@@ -346,7 +372,7 @@ describe('getOrCreate — E1 resume 失败按会话是否存在分流', () => {
     const flaky = persistenceCtx(async () => { throw new Error('EIO: persistence backend unavailable'); });
 
     await expect(
-      createManagerWithCtx(registry, flaky, logger).getOrCreate('c2c', PEER, PEER, REPLY),
+      createManagerWithCtx(registry, flaky, logger).getOrCreate(),
     ).rejects.toThrow(/not found/); // 向上抛原 resume 错误，而非求证错误
     expect(registry.create).not.toHaveBeenCalled();
     expect(allLogText(logger)).toContain('existence unknown');
@@ -355,7 +381,7 @@ describe('getOrCreate — E1 resume 失败按会话是否存在分流', () => {
   it('E1-4 确认磁盘无此会话 → 即使 resume 报的是 IO 错误也允许首次创建', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw corrupt(resumeSessionId); });
 
-    const record = await createManager(registry).getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await createManager(registry).getOrCreate();
 
     expect(record.sessionId).toMatch(MINTED);
     expect(createdIds(registry)).toEqual([record.sessionId]);
@@ -368,7 +394,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     const { registry } = createRegistry(() => pending.promise);
     const manager = createManager(registry);
 
-    const creating = manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const creating = manager.getOrCreate();
     await vi.waitFor(() => expect(registry.resume).toHaveBeenCalled());
     const candidate = registry.resume.mock.calls[0]![0].resumeSessionId;
     await manager.remove(); // /new：清指针，不铸 id
@@ -389,7 +415,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     } as unknown as Context;
     const { registry } = createRegistry(async () => fakeHandle('s1'));
     const manager = createManagerWithCtx(registry, ctx);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(await manager.runHostCommand(record.sessionId, 'compact')).toEqual({ kind: 'unsupported' });
     expect(execute).not.toHaveBeenCalled();
@@ -405,7 +431,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     } as unknown as Context;
     const { registry } = createRegistry(async () => fakeHandle('s1'));
     const manager = createManagerWithCtx(registry, ctx);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(await manager.runHostCommand(record.sessionId, 'compact')).toEqual({
       kind: 'success',
@@ -427,7 +453,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     } as unknown as Context;
     const { registry } = createRegistry(async () => fakeHandle('s1'));
     const manager = createManagerWithCtx(registry, ctx);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(await manager.runHostCommand(record.sessionId, 'compact')).toEqual({
       kind: 'error',
@@ -443,7 +469,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     } as unknown as Context;
     const { registry } = createRegistry(async () => fakeHandle('s1'));
     const manager = createManagerWithCtx(registry, ctx);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(await manager.runHostCommand(record.sessionId, 'compact')).toEqual({ kind: 'unsupported' });
   });
@@ -459,7 +485,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     const { registry } = createRegistry(async () => fakeHandle('s1'));
     const logger = createLogger();
     const manager = createManagerWithCtx(registry, ctx, logger);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(await manager.runHostCommand(record.sessionId, 'compact')).toEqual({
       kind: 'threw',
@@ -482,9 +508,8 @@ describe('getOrCreate — E2 并发改写映射', () => {
       name: 'compact',
       raw: '',
       text: '',
-      senderId: PEER,
     });
-    const messaging = manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const messaging = manager.getOrCreate();
     await vi.waitFor(() => expect(resumes).toHaveLength(1));
     const candidate = registry.resume.mock.calls[0]![0].resumeSessionId;
     for (const d of resumes) d.reject(notFound(candidate));
@@ -494,7 +519,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     expect(createdIds(registry)).toEqual([record.sessionId]);
     expect(record.sessionId).toMatch(MINTED);
     expect(handles).toHaveLength(1); // 不再产生无人回收的多余 agent
-    expect(manager.getSessionRecord('c2c', PEER)?.handle).toBe(handles[0]);
+    expect(manager.getSessionRecord()?.handle).toBe(handles[0]);
   });
 
   it('E2-3 singleflight 失败时两个调用方都收到同一错误，且不残留在途记录', async () => {
@@ -503,15 +528,15 @@ describe('getOrCreate — E2 并发改写映射', () => {
     // 会话在盘上 → resume 失败不重建，整次调用以失败告终
     const manager = createManagerWithCtx(registry, onDiskCtx('session-current'));
 
-    const first = manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    const second = manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const first = manager.getOrCreate();
+    const second = manager.getOrCreate();
 
     await expect(first).rejects.toThrow(/EIO/);
     await expect(second).rejects.toThrow(/EIO/);
     expect(registry.resume).toHaveBeenCalledTimes(1);
 
     // 在途记录已清理：下一次调用重新发起 resume
-    await expect(manager.getOrCreate('c2c', PEER, PEER, REPLY)).rejects.toThrow(/EIO/);
+    await expect(manager.getOrCreate()).rejects.toThrow(/EIO/);
     expect(registry.resume).toHaveBeenCalledTimes(2);
   });
 });
@@ -522,7 +547,7 @@ describe('getOrCreate — E3 连带（prefs 损坏导致映射丢失）', () => 
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const logger = createLogger();
 
-    const record = await createManager(registry, logger).getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await createManager(registry, logger).getOrCreate();
 
     expect(record.sessionId).toMatch(MINTED);
     expect(registry.resume).toHaveBeenCalledWith(expect.objectContaining({ resumeSessionId: record.sessionId }));
@@ -551,7 +576,7 @@ describe('getOrCreate — 会话创建/恢复后挂载到对应工作区', () =>
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, workspaceCtx(workspaceRegistry));
 
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     // attach 是 fire-and-forget，等待其落到工作区
     await vi.waitFor(() => expect(ws.attachSession).toHaveBeenCalledWith(record.sessionId));
@@ -567,7 +592,7 @@ describe('getOrCreate — 会话创建/恢复后挂载到对应工作区', () =>
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, workspaceCtx(workspaceRegistry));
 
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(record.sessionId).toBe('session-current');
     await vi.waitFor(() => expect(ws.attachSession).toHaveBeenCalledWith('session-current'));
@@ -601,14 +626,14 @@ describe('agentPresets 可选 — 部署里没有注册表', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, noRegistryCtx(shape));
 
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(record.sessionId).toMatch(MINTED);
     expect(record.agentPreset).toBeUndefined();
     expect(registry.create.mock.calls[0]![0]).not.toHaveProperty('setup');
     expect(await manager.listPresets()).toEqual([]);
-    expect(manager.getEffectivePreset('c2c', PEER)).toBeUndefined();
-    await expect(manager.setPresetOverride('c2c', PEER, 'standard')).resolves.toEqual({
+    expect(manager.getEffectivePreset()).toBeUndefined();
+    await expect(manager.setPresetOverride('standard')).resolves.toEqual({
       ok: false,
       reason: 'unavailable',
     });
@@ -683,40 +708,40 @@ describe('切换类操作 — 可重入', () => {
   it('模型：目标就是当前模型时不写选择、不 fork', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManager(registry);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
     const before = record.sessionId;
     registry.create.mockClear();
 
-    const outcome = await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'm' });
+    const outcome = await manager.setModelOverride({ provider: 'p', model: 'm' });
 
     expect(outcome).toEqual({ provider: 'p', model: 'm', unchanged: true });
     expect(registry.create).not.toHaveBeenCalled();
-    expect(manager.getSessionRecord('c2c', PEER)?.sessionId).toBe(before);
+    expect(manager.getSessionRecord()?.sessionId).toBe(before);
   });
 
   it('preset：已开始的会话不能改当前，只能带 --default 改默认值', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const ctx = presetsCtx();
     const manager = createManagerWithCtx(registry, ctx);
-    const started = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const started = await manager.getOrCreate();
     expect(started.agentPreset).toBe('default');
 
-    const refused = await manager.setPresetOverride('c2c', PEER, 'beta');
+    const refused = await manager.setPresetOverride('beta');
     expect(refused).toEqual({ ok: false, reason: 'session-immutable' });
     expect(ctx.settings.update).not.toHaveBeenCalled();
-    expect(manager.getEffectivePreset('c2c', PEER)).toBe('default');
+    expect(manager.getEffectivePreset()).toBe('default');
 
     // 写核心 agent-preset-registry 的 selectedDefault，而不是按会话存待定值
-    const outcome = await manager.setPresetOverride('c2c', PEER, 'beta', { writeDefault: true });
+    const outcome = await manager.setPresetOverride('beta', { writeDefault: true });
 
     expect(outcome).toEqual({ ok: true, presetId: 'beta', defaultChanged: true });
     expect(ctx.settings.update).toHaveBeenCalledWith('agent-preset-registry', { selectedDefault: 'beta' });
     // 已开始的会话保持自己的 preset，/new 之后的新会话才用它
     expect(started.agentPreset).toBe('default');
-    expect(manager.getEffectivePreset('c2c', PEER)).toBe('default');
+    expect(manager.getEffectivePreset()).toBe('default');
 
     await manager.remove();
-    const fresh = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const fresh = await manager.getOrCreate();
 
     expect(fresh.agentPreset).toBe('beta');
   });
@@ -732,16 +757,16 @@ describe('切换类操作 — 可重入', () => {
       },
     } as unknown as Context;
     const manager = createManagerWithCtx(registry, ctx);
-    const created = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'other' });
-    expect(manager.getEffectiveModel('c2c', PEER)).toEqual({ provider: 'p', model: 'other' });
+    const created = await manager.getOrCreate();
+    await manager.setModelOverride({ provider: 'p', model: 'other' });
+    expect(manager.getEffectiveModel()).toEqual({ provider: 'p', model: 'other' });
 
     // 再 /new：新会话没有自己的选择，回核心默认
     await manager.remove();
-    const fresh = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const fresh = await manager.getOrCreate();
 
     expect(fresh.sessionId).not.toBe(created.sessionId);
-    expect(manager.getEffectiveModel('c2c', PEER)).toEqual({ provider: 'p', model: 'm' });
+    expect(manager.getEffectiveModel()).toEqual({ provider: 'p', model: 'm' });
   });
 
   it('模型：没有活跃会话时只设待定值，带 --default 才写部署默认', async () => {
@@ -763,15 +788,15 @@ describe('切换类操作 — 可重入', () => {
     } as unknown as Context;
     const manager = createManagerWithCtx(registry, ctx);
 
-    const pending = await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'other' });
+    const pending = await manager.setModelOverride({ provider: 'p', model: 'other' });
 
     expect(pending).toEqual({ provider: 'p', model: 'other' });
     expect(saveSelection).not.toHaveBeenCalled();
-    expect(manager.getEffectiveModel('c2c', PEER)).toEqual({ provider: 'p', model: 'other' });
+    expect(manager.getEffectiveModel()).toEqual({ provider: 'p', model: 'other' });
     expect(registry.create).not.toHaveBeenCalled();
     expect(new PrefsStore().getSessionId(KEY)).toBeUndefined();
 
-    const outcome = await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'other' }, { writeDefault: true });
+    const outcome = await manager.setModelOverride({ provider: 'p', model: 'other' }, { writeDefault: true });
 
     expect(outcome).toEqual({ provider: 'p', model: 'other', defaultChanged: true });
     expect(saveSelection).toHaveBeenCalledWith({ provider: 'p', model: 'other' });
@@ -799,8 +824,7 @@ describe('切换类操作 — 可重入', () => {
     (manager as unknown as { modelResolver: { resolveDefault: () => { provider: string; model: string } } })
       .modelResolver.resolveDefault = () => ({ provider: 'p', model: 'm' });
 
-    const outcome = await manager.setModelOverride(
-      'c2c', PEER, { provider: 'p', model: 'other' }, { writeDefault: true },
+    const outcome = await manager.setModelOverride({ provider: 'p', model: 'other' }, { writeDefault: true },
     );
 
     expect(outcome).toMatchObject({ provider: 'p', model: 'other', defaultError: '默认值仍是 p/m' });
@@ -826,7 +850,7 @@ describe('切换类操作 — 可重入', () => {
     } as unknown as Context;
     const manager = createManagerWithCtx(registry, ctx);
 
-    const outcome = await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'nope' });
+    const outcome = await manager.setModelOverride({ provider: 'p', model: 'nope' });
 
     expect(outcome.reason).toBe('unknown-model');
     expect(saveSelection).not.toHaveBeenCalled();
@@ -847,14 +871,14 @@ describe('切换类操作 — 可重入', () => {
     } as unknown as Context;
     const manager = createManagerWithCtx(registry, ctx);
 
-    const pending = await manager.setPermissionPreset('c2c', PEER, 'workspace-write');
+    const pending = await manager.setPermissionPreset('workspace-write');
 
     expect(pending).toEqual({ ok: true, preset: 'workspace-write' });
     expect(settings.update).not.toHaveBeenCalled();
-    expect(manager.getPermissionPreset('c2c', PEER)).toBe('workspace-write');
+    expect(manager.getPermissionPreset()).toBe('workspace-write');
     expect(registry.create).not.toHaveBeenCalled();
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'workspace-write', { writeDefault: true });
+    const outcome = await manager.setPermissionPreset('workspace-write', { writeDefault: true });
 
     expect(outcome).toEqual({ ok: true, preset: 'workspace-write', defaultChanged: true });
     expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'workspace-write' });
@@ -875,7 +899,7 @@ describe('切换类操作 — 可重入', () => {
     } as unknown as Context;
     const manager = createManagerWithCtx(registry, ctx);
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'read-only');
+    const outcome = await manager.setPermissionPreset('read-only');
 
     expect(outcome).toEqual({ ok: true, preset: 'read-only', unchanged: true });
     expect(settings.update).not.toHaveBeenCalled();
@@ -886,9 +910,9 @@ describe('切换类操作 — 可重入', () => {
     const ctx = presetsCtx();
     const manager = createManagerWithCtx(registry, ctx);
 
-    const first = await manager.setPresetOverride('c2c', PEER, 'alpha');
-    const second = await manager.setPresetOverride('c2c', PEER, 'alpha');
-    const third = await manager.setPresetOverride('c2c', PEER, 'alpha', { writeDefault: true });
+    const first = await manager.setPresetOverride('alpha');
+    const second = await manager.setPresetOverride('alpha');
+    const third = await manager.setPresetOverride('alpha', { writeDefault: true });
 
     expect(first).toEqual({ ok: true, presetId: 'alpha' });
     expect(second).toEqual({ ok: true, presetId: 'alpha', unchanged: true });
@@ -903,8 +927,8 @@ describe('聊天会话（全 bot 一个）', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManager(registry);
 
-    const first = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    const second = await manager.getOrCreate('c2c', PEER_B, PEER_B, REPLY_B);
+    const first = await manager.getOrCreate();
+    const second = await manager.getOrCreate();
 
     expect(second).toBe(first);
     expect(second.sessionId).toBe(first.sessionId);
@@ -916,9 +940,9 @@ describe('聊天会话（全 bot 一个）', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManager(registry);
 
-    const before = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const before = await manager.getOrCreate();
     await manager.remove();
-    const after = await manager.getOrCreate('c2c', PEER_B, PEER_B, REPLY_B);
+    const after = await manager.getOrCreate();
 
     expect(after.sessionId).not.toBe(before.sessionId);
     expect(new PrefsStore().getSessionId(KEY)).toBe(after.sessionId);
@@ -929,14 +953,14 @@ describe('聊天会话（全 bot 一个）', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, onDiskCtx('session-a', 'session-b'));
 
-    const before = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const before = await manager.getOrCreate();
     expect(before.sessionId).toBe('session-a');
 
-    const outcome = await manager.switchSession('c2c', PEER_B, 'session-b', PEER_B, REPLY_B);
+    const outcome = await manager.switchSession('session-b');
     expect(outcome).toEqual({ ok: true });
 
     // 另一个窗口的下一条消息落在同一个（已切换的）聊天会话上
-    const after = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const after = await manager.getOrCreate();
     expect(after.sessionId).toBe('session-b');
     expect(new PrefsStore().getSessionId(KEY)).toBe('session-b');
   });
@@ -1027,10 +1051,10 @@ describe('思考强度 — 宿主选择与重建', () => {
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
 
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     expect(lastAgentOptions(registry)).toEqual({ provider: 'p', model: 'm' });
-    expect(await manager.getEffortView('c2c', PEER)).toMatchObject({
+    expect(await manager.getEffortView()).toMatchObject({
       defaulted: true,
       current: { id: 'high', name: 'High' },
     });
@@ -1040,9 +1064,9 @@ describe('思考强度 — 宿主选择与重建', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    expect(await manager.selectEffort('c2c', PEER, 'high')).toEqual({
+    expect(await manager.selectEffort('high')).toEqual({
       ok: true,
       effort: 'high',
       unchanged: true,
@@ -1054,9 +1078,9 @@ describe('思考强度 — 宿主选择与重建', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    const outcome = await manager.selectEffort('c2c', PEER, 'max');
+    const outcome = await manager.selectEffort('max');
 
     expect(outcome).toEqual({ ok: true, effort: 'max' });
     expect(host.selectModel).toHaveBeenCalledWith({
@@ -1065,13 +1089,13 @@ describe('思考强度 — 宿主选择与重建', () => {
       model: 'm',
       reasoningEffort: 'max',
     });
-    expect(await manager.getEffortView('c2c', PEER)).toMatchObject({
+    expect(await manager.getEffortView()).toMatchObject({
       defaulted: false,
       current: { id: 'max', name: 'Max' },
     });
 
     // 宿主下一轮请求嗅探的是 model/selection，不 fork：仍用同一个 agent
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
     expect(registry.create).toHaveBeenCalledTimes(1);
   });
 
@@ -1083,12 +1107,12 @@ describe('思考强度 — 宿主选择与重建', () => {
       'p/narrow': { efforts: [{ id: 'low', name: 'Low' }] },
     });
     const manager = createManagerWithCtx(registry, host.ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    await manager.selectEffort('c2c', PEER, 'max');
+    await manager.getOrCreate();
+    await manager.selectEffort('max');
     host.selectModel.mockClear();
 
     // 新模型同样支持 max：连档位一起传，宿主不会把它当成「模型默认」
-    await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'm2' });
+    await manager.setModelOverride({ provider: 'p', model: 'm2' });
     expect(host.selectModel).toHaveBeenLastCalledWith({
       sessionId: expect.any(String),
       provider: 'p',
@@ -1097,7 +1121,7 @@ describe('思考强度 — 宿主选择与重建', () => {
     });
 
     // 新模型只有 low：丢弃档位，不拿一个不存在的选项去撞宿主
-    await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'narrow' });
+    await manager.setModelOverride({ provider: 'p', model: 'narrow' });
     expect(host.selectModel).toHaveBeenLastCalledWith({
       sessionId: expect.any(String),
       provider: 'p',
@@ -1109,13 +1133,13 @@ describe('思考强度 — 宿主选择与重建', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    await manager.selectEffort('c2c', PEER, 'max');
+    await manager.selectEffort('max');
     expect(host.state.saved).toEqual({ provider: 'p', model: 'm' });
-    expect(await manager.getEffortView('c2c', PEER)).toMatchObject({ current: { id: 'max' } });
+    expect(await manager.getEffortView()).toMatchObject({ current: { id: 'max' } });
 
-    const outcome = await manager.selectEffort('c2c', PEER, 'max', { writeDefault: true });
+    const outcome = await manager.selectEffort('max', { writeDefault: true });
 
     expect(outcome).toMatchObject({ ok: true, effort: 'max', defaultChanged: true });
     expect(host.state.saved).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'max' });
@@ -1125,10 +1149,10 @@ describe('思考强度 — 宿主选择与重建', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    await manager.selectEffort('c2c', PEER, 'max');
+    await manager.getOrCreate();
+    await manager.selectEffort('max');
 
-    const outcome = await manager.selectEffort('c2c', PEER, undefined);
+    const outcome = await manager.selectEffort(undefined);
 
     expect(outcome).toMatchObject({ ok: true, effort: 'high' });
     expect(host.selectModel).toHaveBeenLastCalledWith({
@@ -1136,7 +1160,7 @@ describe('思考强度 — 宿主选择与重建', () => {
       provider: 'p',
       model: 'm',
     });
-    expect(await manager.getEffortView('c2c', PEER)).toMatchObject({
+    expect(await manager.getEffortView()).toMatchObject({
       defaulted: true,
       current: { id: 'high' },
     });
@@ -1146,14 +1170,14 @@ describe('思考强度 — 宿主选择与重建', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING, ['plain']);
     const manager = createManagerWithCtx(registry, host.ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    await manager.selectEffort('c2c', PEER, 'max');
+    await manager.getOrCreate();
+    await manager.selectEffort('max');
 
-    await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'plain' });
+    await manager.setModelOverride({ provider: 'p', model: 'plain' });
 
-    expect(await manager.getEffortView('c2c', PEER)).toEqual({ defaulted: true });
+    expect(await manager.getEffortView()).toEqual({ defaulted: true });
 
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
     expect(host.state.pending).toEqual({ provider: 'p', model: 'plain' });
   });
 
@@ -1161,16 +1185,16 @@ describe('思考强度 — 宿主选择与重建', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING, ['plain']);
     const manager = createManagerWithCtx(registry, host.ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    expect(await manager.selectEffort('c2c', PEER, 'turbo')).toMatchObject({
+    expect(await manager.selectEffort('turbo')).toMatchObject({
       ok: false,
       reason: 'unknown-effort',
     });
     expect(host.selectModel).not.toHaveBeenCalled();
 
-    await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'plain' });
-    expect(await manager.selectEffort('c2c', PEER, 'high')).toEqual({ ok: false, reason: 'unsupported' });
+    await manager.setModelOverride({ provider: 'p', model: 'plain' });
+    expect(await manager.selectEffort('high')).toEqual({ ok: false, reason: 'unsupported' });
   });
 
   it('没有会话时把强度记成待定值，带 --default 才写部署默认', async () => {
@@ -1178,17 +1202,17 @@ describe('思考强度 — 宿主选择与重建', () => {
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
 
-    expect(await manager.selectEffort('c2c', PEER, 'max')).toEqual({ ok: true, effort: 'max' });
+    expect(await manager.selectEffort('max')).toEqual({ ok: true, effort: 'max' });
     expect(host.selectModel).not.toHaveBeenCalled();
     expect(host.state.saved).toEqual({ provider: 'p', model: 'm' });
     expect(registry.create).not.toHaveBeenCalled();
     // 视图读的是同一份待定值
-    expect(await manager.getEffortView('c2c', PEER)).toMatchObject({
+    expect(await manager.getEffortView()).toMatchObject({
       current: { id: 'max' },
       defaulted: false,
     });
 
-    const outcome = await manager.selectEffort('c2c', PEER, 'max', { writeDefault: true });
+    const outcome = await manager.selectEffort('max', { writeDefault: true });
 
     expect(outcome).toMatchObject({ ok: true, effort: 'max', defaultChanged: true });
     expect(host.state.saved).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'max' });
@@ -1198,12 +1222,12 @@ describe('思考强度 — 宿主选择与重建', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
     // 保存返回成功但没有真正落地：回执不能报默认已切换
     (host.ctx as unknown as { agentDefaultModel: { saveSelection: () => Promise<void> } })
       .agentDefaultModel.saveSelection = async () => {};
 
-    const outcome = await manager.selectEffort('c2c', PEER, 'max', { writeDefault: true });
+    const outcome = await manager.selectEffort('max', { writeDefault: true });
 
     expect(outcome).toMatchObject({ ok: true, effort: 'max', defaultError: '默认值仍是模型默认' });
     expect(outcome.defaultChanged).toBeUndefined();
@@ -1213,19 +1237,19 @@ describe('思考强度 — 宿主选择与重建', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx({ ...REASONING, 'p/m2': { efforts: EFFORTS, defaultEffort: 'high' } });
     const manager = createManagerWithCtx(registry, host.ctx);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
-    expect(await manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'm2' }))
+    expect(await manager.setModelOverride({ provider: 'p', model: 'm2' }))
       .toMatchObject({ provider: 'p', model: 'm2' });
     expect(agentSelections.get(record.sessionId)).toEqual({ provider: 'p', model: 'm2' });
 
     // low 不是 m2 的默认档位（high），会真正写一条会话选择
-    expect(await manager.selectEffort('c2c', PEER, 'low')).toEqual({ ok: true, effort: 'low' });
+    expect(await manager.selectEffort('low')).toEqual({ ok: true, effort: 'low' });
     expect(agentSelections.get(record.sessionId)).toEqual({ provider: 'p', model: 'm2', reasoningEffort: 'low' });
     // 不带 --default 不改部署默认值
     expect(host.state.saved).toEqual({ provider: 'p', model: 'm' });
 
-    expect(await manager.selectEffort('c2c', PEER, 'low', { writeDefault: true }))
+    expect(await manager.selectEffort('low', { writeDefault: true }))
       .toMatchObject({ ok: true, effort: 'low', defaultChanged: true });
     expect(host.state.saved).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'low' });
   });
@@ -1234,7 +1258,7 @@ describe('思考强度 — 宿主选择与重建', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx({ ...REASONING, 'p/m2': { efforts: EFFORTS }, 'p/narrow': { efforts: EFFORTS } });
     const manager = createManagerWithCtx(registry, host.ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     // 第一次切换卡在模型目录校验上，第二次必须等它写完才能开始
     const gate = deferred<void>();
@@ -1250,8 +1274,8 @@ describe('思考强度 — 宿主选择与重建', () => {
       return catalog(providerId);
     };
 
-    const first = manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'm2' });
-    const second = manager.setModelOverride('c2c', PEER, { provider: 'p', model: 'narrow' });
+    const first = manager.setModelOverride({ provider: 'p', model: 'm2' });
+    const second = manager.setModelOverride({ provider: 'p', model: 'narrow' });
     gate.resolve(undefined);
     await Promise.all([first, second]);
 
@@ -1270,10 +1294,9 @@ describe('restoreCurrentSession — 启动恢复上次会话', () => {
     expect(registry.create).not.toHaveBeenCalled();
   });
 
-  it('盘上还在：接回会话，回复目标用上次交互的用户', async () => {
+  it('盘上还在：接回会话', async () => {
     const prefs = new PrefsStore();
     prefs.setSessionId(KEY, 'session-current');
-    prefs.setTarget(KEY, PEER_B);
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, onDiskCtx('session-current'));
 
@@ -1281,14 +1304,11 @@ describe('restoreCurrentSession — 启动恢复上次会话', () => {
 
     expect(outcome).toEqual({ kind: 'ok', sessionId: 'session-current' });
     expect(registry.resume).toHaveBeenCalledWith(expect.objectContaining({ resumeSessionId: 'session-current' }));
-    expect(manager.getStatus('c2c', PEER)).toMatchObject({ active: true, sessionId: 'session-current' });
-    // touch 是后续消息的事；启动恢复本身不该改写记录里的回复目标
-    expect(new PrefsStore().getTarget(KEY)).toBe(PEER_B);
+    expect(manager.getStatus()).toMatchObject({ active: true, sessionId: 'session-current' });
   });
 
   it('盘上已不存在：不 resume、不创建，清除死指针并返回 none', async () => {
     new PrefsStore().setSessionId(KEY, 'session-gone');
-    new PrefsStore().setTarget(KEY, PEER);
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, absentCtx());
 
@@ -1297,12 +1317,10 @@ describe('restoreCurrentSession — 启动恢复上次会话', () => {
     expect(registry.create).not.toHaveBeenCalled();
     // 不清掉的话 /sessions 会把它当冷行列出来，恢复链接却永远失败
     expect(new PrefsStore().getSessionId(KEY)).toBeUndefined();
-    expect(new PrefsStore().getTarget(KEY)).toBe(PEER);
   });
 
   it('另一个客户端占着写句柄：返回 failed/locked 且带上通知目标', async () => {
     new PrefsStore().setSessionId(KEY, 'session-current');
-    new PrefsStore().setTarget(KEY, PEER_B);
     const { registry } = createRegistry(async () => {
       throw Object.assign(new Error('session is already owned by another writer'), { name: 'SessionAlreadyOwnedError' });
     });
@@ -1310,18 +1328,10 @@ describe('restoreCurrentSession — 启动恢复上次会话', () => {
 
     const outcome = await manager.restoreCurrentSession();
 
-    expect(outcome).toMatchObject({ kind: 'failed', sessionId: 'session-current', targetId: PEER_B, locked: true });
+    expect(outcome).toMatchObject({ kind: 'failed', sessionId: 'session-current', locked: true });
     // 不重建：同 id 重建会把会话写进两个 project 目录
     expect(registry.create).not.toHaveBeenCalled();
-    expect(manager.getStatus('c2c', PEER)).toMatchObject({ active: false });
-  });
-
-  it('没有记录过通知目标时失败不推送（返回 none）', async () => {
-    new PrefsStore().setSessionId(KEY, 'session-current');
-    const { registry } = createRegistry(async () => { throw corrupt('session-current'); });
-    const manager = createManagerWithCtx(registry, onDiskCtx('session-current'));
-
-    expect(await manager.restoreCurrentSession()).toEqual({ kind: 'none' });
+    expect(manager.getStatus()).toMatchObject({ active: false });
   });
 });
 
@@ -1360,13 +1370,13 @@ describe('workspace/session-archived — 外部归档清指针', () => {
     const held = fakeHandle('session-current');
     const { registry } = createRegistry(async () => held);
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     await manager.handleSessionArchived('session-current');
 
     expect(held.agent.cancel).toHaveBeenCalled();
     expect(held.dispose).toHaveBeenCalled();
-    expect(manager.getStatus('c2c', PEER)).toMatchObject({ active: false });
+    expect(manager.getStatus()).toMatchObject({ active: false });
   });
 
   it('宿主派发事件：监听器同步清掉指针', async () => {
@@ -1386,7 +1396,7 @@ describe('workspace/session-archived — 外部归档清指针', () => {
     const { ctx } = archiveCtx();
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     const outcome = await manager.archiveSession('session-current');
 
@@ -1425,7 +1435,7 @@ describe('liveJobCount — 会话名下的后台任务', () => {
     const manager = createManagerWithCtx(registry, jobsCtx(async () => ({ header: {} }), jobs));
     await manager.restoreCurrentSession();
 
-    expect(manager.liveJobCount('c2c', PEER)).toBe(1);
+    expect(manager.liveJobCount()).toBe(1);
     expect(jobs.list).toHaveBeenCalledWith('session-current');
   });
 
@@ -1434,7 +1444,7 @@ describe('liveJobCount — 会话名下的后台任务', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, jobsCtx(async () => undefined, jobs));
 
-    expect(manager.liveJobCount('c2c', PEER)).toBe(0);
+    expect(manager.liveJobCount()).toBe(0);
     expect(jobs.list).not.toHaveBeenCalled();
   });
 });
@@ -1465,7 +1475,7 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     };
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, stopCtx(jobs));
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
     record.agent.status = 'running';
     const cancel = record.agent.cancel as unknown as ReturnType<typeof vi.fn>;
     cancel.mockImplementation(() => { order.push('cancel'); });
@@ -1484,7 +1494,7 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     };
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, stopCtx(jobs));
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(manager.stopSessionActivity(record.sessionId)).toEqual({ cancelled: false, jobs: 1 });
     expect(record.agent.cancel).not.toHaveBeenCalled();
@@ -1503,7 +1513,7 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     new PrefsStore().setSessionId(KEY, 'session-current');
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, absentCtx());
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
     record.agent.status = 'running';
 
     expect(manager.stopSessionActivity(record.sessionId)).toEqual({ cancelled: true, jobs: 0 });
@@ -1521,9 +1531,9 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     registry.get = vi.fn((id: string) => (id === 'session-other' ? otherAgent : undefined));
     const manager = createManagerWithCtx(registry, stopCtx(jobs));
-    const current = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const current = await manager.getOrCreate();
     current.agent.status = 'running';
-    const switched = await manager.switchSession('c2c', PEER, 'session-other', PEER, REPLY, { openOnly: true });
+    const switched = await manager.switchSession('session-other', { openOnly: true });
     expect(switched.ok).toBe(true);
 
     expect(manager.stopAllActivity()).toEqual({ cancelled: [current.sessionId], jobs: 1 });
@@ -1557,10 +1567,10 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
       return undefined;
     });
     const manager = createManagerWithCtx(registry, stopCtx(jobs));
-    const current = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const current = await manager.getOrCreate();
     current.agent.status = 'running';
-    expect((await manager.switchSession('c2c', PEER, 'session-other', PEER, REPLY, { openOnly: true })).ok).toBe(true);
-    expect((await manager.switchSession('c2c', PEER, 'session-idle', PEER, REPLY, { openOnly: true })).ok).toBe(true);
+    expect((await manager.switchSession('session-other', { openOnly: true })).ok).toBe(true);
+    expect((await manager.switchSession('session-idle', { openOnly: true })).ok).toBe(true);
 
     expect(manager.busySessions()).toEqual([
       { sessionId: current.sessionId, running: true, liveJobs: 0 },
@@ -1601,9 +1611,9 @@ describe('getTurnProgress — 生成中的现场', () => {
       { type: 'tool/call', time: Date.now() - 12_000, data: { turn: 1, step: 2, callId: 'c1', name: 'read' } },
     ];
     const manager = progressManager(events);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    const progress = manager.getTurnProgress('c2c', PEER);
+    const progress = manager.getTurnProgress();
     expect(progress).toMatchObject({ step: 2, waiting: 'tool', toolName: 'read' });
     expect(progress?.elapsedMs).toBeGreaterThanOrEqual(65_000);
   });
@@ -1619,9 +1629,9 @@ describe('getTurnProgress — 生成中的现场', () => {
       { type: 'llm/retry', time: Date.now() - 1000, data: { retry: 2, delayMs: 5000 } },
     ];
     const manager = progressManager(events);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    const progress = manager.getTurnProgress('c2c', PEER);
+    const progress = manager.getTurnProgress();
     expect(progress).toMatchObject({ step: 1, waiting: 'model', retry: { attempt: 2, delayMs: 5000 } });
     expect(progress?.waitingSince).toBe(resultAt);
     expect(progress?.toolName).toBeUndefined();
@@ -1636,9 +1646,9 @@ describe('getTurnProgress — 生成中的现场', () => {
       { type: 'llm/retry-started', time: startedAt + 3000, data: { retry: 1 } },
     ];
     const manager = progressManager(events);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    expect(manager.getTurnProgress('c2c', PEER)?.retry).toBeUndefined();
+    expect(manager.getTurnProgress()?.retry).toBeUndefined();
   });
 
   it('本轮已结束或日志缺时间时返回 undefined', async () => {
@@ -1647,8 +1657,8 @@ describe('getTurnProgress — 生成中的现场', () => {
       { type: 'turn/end', time: Date.now(), data: { reason: 'completed' } },
     ];
     const manager = progressManager(closed);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    expect(manager.getTurnProgress('c2c', PEER)).toBeUndefined();
+    await manager.getOrCreate();
+    expect(manager.getTurnProgress()).toBeUndefined();
   });
 });
 
@@ -1748,10 +1758,10 @@ describe('getOrCreate — 新会话开在工作树里', () => {
       projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
     manager.setPendingWorktree(true);
 
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(create).toHaveBeenCalledTimes(1);
     // 基点是 chatDir 的 HEAD 全 sha：detached 也安全，宿主在仓库根也能解析
@@ -1764,14 +1774,14 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(new PrefsStore().getDirectory(KEY)).toBe(repo);
     // /status 的工作区仍是主仓库（与 /sessions 分组同源），这里的分支事实也取主仓库的，
     // live 目录只留给 /get、/ls。展示层在树会话里只给树的分支，不在这里顶替
-    expect((await manager.chatWorkspaceInfo('c2c', PEER))?.path).toBe(repo);
-    expect((await manager.chatWorkspaceInfo('c2c', PEER))?.branch).toBe('main');
-    expect((await manager.currentWorkspaceInfo('c2c', PEER))?.path).toBe(tree.path);
+    expect((await manager.chatWorkspaceInfo())?.path).toBe(repo);
+    expect((await manager.chatWorkspaceInfo())?.branch).toBe('main');
+    expect((await manager.currentWorkspaceInfo())?.path).toBe(tree.path);
     expect(record.worktreeReceipt).toEqual({
       baseCommit: tree.baseCommit,
       parent: 'main',
     });
-    expect(manager.worktreeOf('c2c', PEER)).toEqual({
+    expect(manager.worktreeOf()).toEqual({
       branch: tree.branch,
       baseCommit: tree.baseCommit,
       path: tree.path,
@@ -1781,7 +1791,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(manager.pendingWorktreeEnabled()).toBe(false);
 
     // 第二条消息复用同一个会话，不会二次建树
-    const again = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const again = await manager.getOrCreate();
     expect(again).toBe(record);
     expect(create).toHaveBeenCalledTimes(1);
   });
@@ -1790,7 +1800,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const repo = makeRepo();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
     manager.setPendingWorktree(true);
     manager.setPendingTeam(true);
 
@@ -1814,14 +1824,14 @@ describe('getOrCreate — 新会话开在工作树里', () => {
       projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
 
     manager.setPendingWorktree(true);
-    expect(manager.getWorktreeSettings('c2c', PEER)).toEqual({ hasSession: false, current: true });
+    expect(manager.getWorktreeSettings()).toEqual({ hasSession: false, current: true });
 
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
-    expect(manager.getWorktreeSettings('c2c', PEER)).toEqual({ hasSession: true, current: true });
-    expect(manager.getTeamSettings('c2c', PEER)).toEqual({ hasSession: true, current: false });
+    await manager.getOrCreate();
+    expect(manager.getWorktreeSettings()).toEqual({ hasSession: true, current: true });
+    expect(manager.getTeamSettings()).toEqual({ hasSession: true, current: false });
   });
 
   it('读不到 HEAD 时工作区信息没有分支字段，其余照旧', async () => {
@@ -1829,9 +1839,9 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx } = worktreeCtx({ head: null });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
 
-    const info = await manager.chatWorkspaceInfo('c2c', PEER);
+    const info = await manager.chatWorkspaceInfo();
     expect(info?.path).toBe(repo);
     expect(info?.missing).toBe(false);
     expect(info?.branch).toBeUndefined();
@@ -1860,10 +1870,10 @@ describe('getOrCreate — 新会话开在工作树里', () => {
       },
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
     manager.setPendingWorktree(true);
 
-    const first = await manager.getOrCreate('c2c', PEER, PEER, REPLY).then(() => undefined, (err: unknown) => err);
+    const first = await manager.getOrCreate().then(() => undefined, (err: unknown) => err);
     expect(first).toBeInstanceOf(WorktreeError);
     expect((first as WorktreeError).message).toContain('cannot lock ref');
     // 失败文案要点明起点分支，用户才知道树是从哪儿拉的
@@ -1877,7 +1887,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(persistedId()).toBeUndefined();
     expect(manager.chatDirectory()).toBe(repo);
 
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
     expect(create).toHaveBeenCalledTimes(2);
     expect(manager.chatDirectory()).toBe(repo);
   });
@@ -1891,10 +1901,10 @@ describe('getOrCreate — 新会话开在工作树里', () => {
       },
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
     manager.setPendingWorktree(true);
 
-    const failed = await manager.getOrCreate('c2c', PEER, PEER, REPLY)
+    const failed = await manager.getOrCreate()
       .then(() => undefined, (err: unknown) => err);
 
     expect(failed).toBeInstanceOf(WorktreeError);
@@ -1913,15 +1923,15 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const repo = makeRepo();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, absentCtx());
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
     // 服务缺失时 /new 会把 --worktree 当未知参数；这里直接 arm，验证兜底不建、也不提部署差异
     manager.setPendingWorktree(true);
 
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(manager.chatDirectory()).toBe(repo);
     expect(record.worktreeReceipt).toBeUndefined();
-    expect(manager.worktreeOf('c2c', PEER)).toBeUndefined();
+    expect(manager.worktreeOf()).toBeUndefined();
   });
 
   it('从工作树里开会话：基点回主仓库，不在树里再套树', async () => {
@@ -1939,11 +1949,11 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { ctx, create } = worktreeCtx({ create: async () => materializeTree(tree) });
     const manager = createManagerWithCtx(registry, ctx);
     // 树路径不是工作区：换成主仓库，新会话从主仓库开新树
-    const changed = await manager.changeChatWorkspace('c2c', PEER, oldTree);
+    const changed = await manager.changeChatWorkspace(oldTree);
     expect(changed.ok && changed.path).toBe(repo);
     manager.setPendingWorktree(true);
 
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     expect(create).toHaveBeenCalledTimes(1);
     // 新会话在主仓库里开新树，而不是在旧树目录里再建池
@@ -1976,10 +1986,10 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx, create } = worktreeCtx();
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, plain);
+    await manager.changeChatWorkspace(plain);
     manager.setPendingWorktree(true);
 
-    const failed = await manager.getOrCreate('c2c', PEER, PEER, REPLY)
+    const failed = await manager.getOrCreate()
       .then(() => undefined, (err: unknown) => err);
 
     expect(failed).toBeInstanceOf(WorktreeError);
@@ -2003,11 +2013,11 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx, create } = worktreeCtx({ create: async () => materializeTree(tree) });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
     manager.setPendingWorktree(true);
     await manager.remove();
 
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     expect(create).toHaveBeenCalledTimes(1);
     expect(manager.chatDirectory()).toBe(repo);
@@ -2025,12 +2035,12 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx, create } = worktreeCtx({ create: async () => tree });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
     manager.setPendingWorktree(true);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     await manager.resetCurrentSession();
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     expect(create).toHaveBeenCalledTimes(1);
     expect(manager.chatDirectory()).toBe(repo);
@@ -2047,10 +2057,10 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx, create } = worktreeCtx({ create: async () => tree, head: null });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
     manager.setPendingWorktree(true);
 
-    const failure = await manager.getOrCreate('c2c', PEER, PEER, REPLY).catch((err: unknown) => err);
+    const failure = await manager.getOrCreate().catch((err: unknown) => err);
 
     expect(failure).toBeInstanceOf(WorktreeError);
     expect((failure as WorktreeError).kind).toBe('base');
@@ -2072,10 +2082,10 @@ describe('getOrCreate — 恢复会话时重建被清理的工作树', () => {
       projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, treeDir);
+    await manager.changeChatWorkspace(treeDir);
     rmSync(treeDir, { recursive: true, force: true });
 
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     expect(restore).toHaveBeenCalledTimes(1);
     expect(manager.chatDirectory()).toBe(treeDir);
@@ -2093,10 +2103,10 @@ describe('getOrCreate — 恢复会话时重建被清理的工作树', () => {
       projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace('c2c', PEER, treeDir);
+    await manager.changeChatWorkspace(treeDir);
     rmSync(treeDir, { recursive: true, force: true });
 
-    await expect(manager.getOrCreate('c2c', PEER, PEER, REPLY))
+    await expect(manager.getOrCreate())
       .rejects.toBeInstanceOf(WorktreeError);
 
     expect(handle.dispose).toHaveBeenCalledTimes(1);
@@ -2114,7 +2124,7 @@ function placementCtx(describe?: () => unknown): Context {
 }
 
 async function runningRecord(manager: InstanceType<typeof SessionManager>) {
-  const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+  const record = await manager.getOrCreate();
   record.agent.status = 'running';
   record.agent.steer = vi.fn();
   return record;
@@ -2126,7 +2136,7 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const manager = createManagerWithCtx(registry, placementCtx(() => ([
       { ns: 'ui-conversation', value: { busyEnter: 'steer' } },
     ])));
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
     record.agent.steer = vi.fn();
 
     const submitted = await manager.submitPrompt(record, '  继续  ');
@@ -2208,7 +2218,7 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
   it('解析得到就换成 mention，落点不变', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, referenceCtx([{ sessionId: SID, mention: MENTION }]));
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     const submitted = await manager.submitPrompt(record, '看看 @session:#abcdef12 这个会话');
 
@@ -2220,7 +2230,7 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
   it('解析不到就按原文发出去', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, referenceCtx([]));
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     await manager.submitPrompt(record, '问 @session:#deadbeef 一下');
 
@@ -2231,7 +2241,7 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
   it('服务缺失：不翻译也不报错', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, absentCtx());
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     await manager.submitPrompt(record, '问 @session:#abcdef12 一下');
 
@@ -2248,7 +2258,7 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
       : original(name));
     const logger = createLogger();
     const manager = createManagerWithCtx(registry, base as unknown as Context, logger);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     await manager.submitPrompt(record, '问 @session:#abcdef12 一下');
 
@@ -2364,10 +2374,10 @@ describe('getOrCreate — 新会话取待定开关', () => {
     const manager = createManagerWithCtx(registry, ctx);
     manager.setPendingTeam(true);
 
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
-    expect(setEnabled).toHaveBeenCalledWith(record.agent, true);
-    expect(manager.teamEnabled('c2c', PEER)).toBe(true);
+    expect(setEnabled).toHaveBeenCalledWith(record.agent, true, undefined);
+    expect(manager.teamEnabled()).toBe(true);
     expect(manager.pendingTeamEnabled()).toBe(false);
   });
 
@@ -2376,23 +2386,23 @@ describe('getOrCreate — 新会话取待定开关', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, ctx);
     manager.setPendingTeam(true);
-    const first = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const first = await manager.getOrCreate();
 
     await manager.remove();
-    const second = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const second = await manager.getOrCreate();
 
     expect(second.sessionId).not.toBe(first.sessionId);
     expect(setEnabled).toHaveBeenCalledTimes(1);
-    expect(manager.teamEnabled('c2c', PEER)).toBe(false);
+    expect(manager.teamEnabled()).toBe(false);
   });
 
   it('没给 --dir 时新会话落在待定工作区', async () => {
     const repo = makeRepo();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
-    await manager.changeChatWorkspace('c2c', PEER, repo);
+    await manager.changeChatWorkspace(repo);
 
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     const options = registry.create.mock.calls[0]![0];
     expect(options.meta?.cwd).toBe(repo);

@@ -13,8 +13,7 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionContextUsage, SessionManager, SessionTurnProgress } from '../features/session/index.ts';
-import type { ChatScope } from '../types.ts';
-import { getScopePeer, num, replyTargetOf } from '../features/shared/index.ts';
+import { num } from '../features/shared/index.ts';
 import {
   sessionDiffLink,
   sessionLinkRow,
@@ -93,11 +92,9 @@ function renderRetry(progress: SessionTurnProgress): string | undefined {
 /** 渲染会话状态正文（handler 只负责兜错与发送） */
 async function renderStatus(
   manager: SessionManager,
-  scope: ChatScope,
-  peerId: string,
   sessionId?: string,
 ): Promise<string> {
-  const status = manager.getStatus(scope, peerId, sessionId);
+  const status = manager.getStatus(sessionId);
 
   const lines: string[] = ['### 📊 会话状态', ''];
 
@@ -105,7 +102,7 @@ async function renderStatus(
   // 会话：标题 + 短 id（标题还没生成时只给 id）
   const running = displaySessionId !== undefined && manager.isRunningSession(displaySessionId);
   // 后台任务只属于已获取的会话；没有会话时不查，避免把替身 / 宿主残留读成状态
-  const jobs = status.active ? manager.liveJobCount(scope, peerId, sessionId) : 0;
+  const jobs = status.active ? manager.liveJobCount(sessionId) : 0;
   const activity = sessionActivity(running, jobs);
   if (status.active && displaySessionId) {
     const title = manager.sessionTitle(displaySessionId);
@@ -115,7 +112,7 @@ async function renderStatus(
     // 后台任务数并进状态值，不另起一行，免得先读到「空闲」就以为什么都没跑；
     // 等待时直接写「等待 N 个后台任务结束」，生成中才把任务数放括号里当补充。
     const progress = activity === 'running'
-      ? manager.getTurnProgress(scope, peerId, sessionId)
+      ? manager.getTurnProgress(sessionId)
       : undefined;
     const state = activity === 'running'
       ? renderState(progress)
@@ -141,11 +138,11 @@ async function renderStatus(
   }
 
   // 工作树：只有会话日志里有建树记录时才出现；工作区行给的是主仓库，树路径与分支放这里
-  const worktree = manager.worktreeOf(scope, peerId, sessionId);
+  const worktree = manager.worktreeOf(sessionId);
 
   // 工作区：会话建在哪个目录（读不到就跳过，不影响其它字段）；分支属于这个目录，
   // 但树会话只显示树的分支，工作区行不再重复主仓库的分支
-  const workspace = await manager.chatWorkspaceInfo(scope, peerId, sessionId).catch(() => undefined);
+  const workspace = await manager.chatWorkspaceInfo(sessionId).catch(() => undefined);
   if (workspace) {
     const missing = workspace.missing ? ' ⚠️ 目录已不存在' : '';
     // 没有工作区名（没有 registry）时只给路径，不拿末段目录名冒充
@@ -162,7 +159,7 @@ async function renderStatus(
 
   // 团队模式：读会话日志投影；宿主没装团队包时整行不出现（能力面缩小，不解释）
   if (status.active) {
-    const team = manager.teamEnabled(scope, peerId, sessionId);
+    const team = manager.teamEnabled(sessionId);
     if (team !== undefined) lines.push(`**团队**: ${team ? '开' : '关'}`);
   }
 
@@ -170,13 +167,13 @@ async function renderStatus(
   // 与各命令的「当前」口径一致，不另标默认
   if (status.model) {
     // 思考强度是模型选择的一部分：档位只写短名，用括号跟在模型后
-    const effort = await manager.getEffortView(scope, peerId, sessionId);
+    const effort = await manager.getEffortView(sessionId);
     const effortText = effort.current ? `（${effortLabel(effort.current)}）` : '';
     lines.push(`**模型**: ${status.provider}/${status.model}${effortText}`);
   }
-  const preset = manager.getEffectivePreset(scope, peerId, sessionId);
+  const preset = manager.getEffectivePreset(sessionId);
   if (preset) lines.push(`**Preset**: ${preset}`);
-  const permission = manager.getPermissionPreset(scope, peerId, sessionId);
+  const permission = manager.getPermissionPreset(sessionId);
   if (permission) {
     const entry = manager.listPermissionPresets().find((item) => item.id === permission);
     lines.push(`**权限**: ${presetLabel(permission, entry)}`);
@@ -187,7 +184,7 @@ async function renderStatus(
 
   // 上下文只在会话已建立时有意义；消息数与累计 token 不在这里重复
   if (status.active) {
-    const contextLine = renderContext(manager.getContextUsage(scope, peerId, sessionId));
+    const contextLine = renderContext(manager.getContextUsage(sessionId));
     if (contextLine) lines.push(`**上下文**: ${contextLine}`);
   }
 
@@ -230,8 +227,6 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
     description: '查看会话状态',
     usage: '### 📖 /status 用法\n\n`/status` 查看当前会话状态\n`/status <id>` 查看指定会话状态',
     handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
-
       let parsed: ReturnType<typeof parseArgs>;
       try {
         parsed = parseArgs((cmdCtx.raw ?? '').trim(), { command: 'status' });
@@ -249,7 +244,7 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
       let sessionId: string | undefined;
       const targetArg = parsed.words[0];
       if (targetArg !== undefined) {
-        const target = await resolveNamedSession(manager, scope, peerId, targetArg, logger);
+        const target = await resolveNamedSession(manager, targetArg, logger);
         if (!target.ok) {
           sendText(`⚠️ ${target.text}`);
           return { kind: 'noop' as const };
@@ -257,10 +252,6 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
         // 状态卡只能读记录：冷会话不接回来，读到的就是部署默认值，不是它的现场
         const opened = await openNamedSession(
           manager,
-          scope,
-          peerId,
-          cmdCtx.senderId ?? peerId,
-          replyTargetOf(peerId),
           target.entry,
           '读取会话状态',
           logger,
@@ -274,7 +265,7 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
 
       let text: string;
       try {
-        text = await renderStatus(manager, scope, peerId, sessionId);
+        text = await renderStatus(manager, sessionId);
       } catch (err) {
         const message = errorMessage(err);
         logger?.warn(`/status 失败: ${message}`);

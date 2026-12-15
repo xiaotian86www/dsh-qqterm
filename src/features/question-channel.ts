@@ -9,7 +9,7 @@
  * 超时 / 会话回收）时 reject(ASK_ABORTED)。卡片投递、点击配对与超时都在投递层，
  * 这里只维护题目顺序、答案集合与当前题的句柄。
  */
-import type { ChatScope, Logger } from '../types.ts';
+import type { Logger } from '../types.ts';
 import type { AskHandle, OutboundPort } from './ports.ts';
 import { formatQuestion, questionOptions } from './question-renderer.ts';
 import type { SessionPresenter } from './session-source.ts';
@@ -98,8 +98,8 @@ interface PendingEntry {
 export class QuestionChannel {
   /** 待答问题：sessionId → 状态机（不再按 chatKey，切走 current 不会撞 key） */
   private readonly pending = new Map<string, PendingEntry>();
-  /** `/to #id` 空文本进入的「下一条消息作为回答」模式：peerId → sessionId */
-  private readonly answerTargets = new Map<string, string>();
+  /** `/to #id` 空文本进入的「下一条消息作为回答」模式 */
+  private answerTarget?: string;
   private readonly manager: SessionManager;
   private readonly ask: Pick<OutboundPort, 'ask'>;
   private readonly sender: Pick<OutboundPort, 'text'>;
@@ -152,7 +152,7 @@ export class QuestionChannel {
       entry.reject(new QuestionChannelError('QQ question channel was unloaded before the user answered', ASK_ABORTED));
     }
     this.pending.clear();
-    this.answerTargets.clear();
+    this.answerTarget = undefined;
   }
 
   /** 会话回收时清理其待答问题，避免 pending 悬挂导致 Promise 与闭包泄漏 */
@@ -197,9 +197,9 @@ export class QuestionChannel {
   }
 
   /** `/to #id` 空文本：下一条该 peer 的普通文本作为这个会话的答案 */
-  public beginAnswerMode(peerId: string, sessionId: string): void {
-    this.answerTargets.set(peerId, sessionId);
-    this.logger.info(`qqterm: answer mode armed peer=${peerId} sessionId=${sessionId}`);
+  public beginAnswerMode(sessionId: string): void {
+    this.answerTarget = sessionId;
+    this.logger.info(`qqterm: answer mode armed sessionId=${sessionId}`);
   }
 
   /** 显式答复指定会话（`/to #id -- <答案>`），不依赖 current */
@@ -215,13 +215,13 @@ export class QuestionChannel {
    * 都没有就不消费：一条没有路由信息的文本不能猜着送给别的会话，它继续走
    * 普通消息路径；不属于当前会话的待答问题由按钮或 `/to` 回答。
    */
-  public tryAnswer(scope: ChatScope, peerId: string, text: string): boolean {
-    const explicit = this.answerTargets.get(peerId);
+  public tryAnswer(text: string): boolean {
+    const explicit = this.answerTarget;
     if (explicit) {
       const entry = this.pending.get(explicit);
       if (!entry) {
         // 整组已经结束（答完/超时/取消）：退出模式，这条消息走常规流程
-        this.answerTargets.delete(peerId);
+        this.answerTarget = undefined;
       } else if (!text) {
         return false;
       } else {
@@ -229,7 +229,7 @@ export class QuestionChannel {
       }
     }
 
-    const record = this.manager.getSessionRecord(scope, peerId);
+    const record = this.manager.getSessionRecord();
     const currentId = record?.sessionId;
     if (currentId) {
       const entry = this.pending.get(currentId);
@@ -240,9 +240,7 @@ export class QuestionChannel {
 
   /** 清理指向某会话的 answer target（整组结束/取消时） */
   private clearAnswerTargets(sessionId: string): void {
-    for (const [peerId, target] of this.answerTargets) {
-      if (target === sessionId) this.answerTargets.delete(peerId);
-    }
+    if (this.answerTarget === sessionId) this.answerTarget = undefined;
   }
 
   /** 走 QQ 通道：先登记待答，再投递首题 */
@@ -307,14 +305,14 @@ export class QuestionChannel {
     const withButtons = options.length > 0 && question.multiSelect !== true;
     // 有效期与提问超时同源：超时之后这张卡已经答不了，送到也没有意义
     const ttlMs = this.config.askTimeoutMs > 0 ? this.config.askTimeoutMs : undefined;
-    const handle = this.ask.ask(
+    const handle = this.ask.ask({
       sessionId,
-      this.present(sessionId, formatQuestion(question, withButtons, sessionId), false),
+      markdown: this.present(sessionId, formatQuestion(question, withButtons, sessionId), false),
       options,
-      question.multiSelect === true,
-      true,
-      ttlMs,
-    );
+      multiSelect: question.multiSelect === true,
+      allowCustom: true,
+      ...(ttlMs === undefined ? {} : { ttlMs }),
+    });
     entry.handle = handle;
     const response = await handle.response;
     // 期间被取消 / 换题：终态已经由那条路径处理

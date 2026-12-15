@@ -1,7 +1,6 @@
 /**
  * 会话管理层类型定义
  */
-import type { ChatScope, ReplyTarget } from '../../types.ts';
 import type { EffortOption } from '../shared/effort.ts';
 import type { ModelRoute } from '../model-port.ts';
 import type { WorktreeReceiptFacts } from './worktree.ts';
@@ -293,10 +292,6 @@ export interface SessionRecord {
   sessionId: string;
   agent: DshAgent;
   handle?: DshAgentHandle;
-  replyTarget: ReplyTarget;
-  scope: ChatScope;
-  peerId: string;
-  senderId: string;
   agentPreset?: string;
   /**
    * 最近一条用户消息的原文（agent 实际看到的 body）。
@@ -480,8 +475,6 @@ export type RestoreOutcome =
   | {
     kind: 'failed';
     sessionId: string;
-    /** 上次交互的用户，失败通知发给他 */
-    targetId: string;
     /** 另一个进程/客户端持有写句柄，等它释放后可以重试 */
     locked?: boolean;
     message?: string;

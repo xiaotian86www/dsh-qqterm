@@ -69,9 +69,6 @@ describe('/compact', () => {
 
     await run(manager);
 
-    expect(manager.getOrCreate).toHaveBeenCalledWith('c2c', 'user1', 'user1', {
-      scope: 'c2c',
-      targetId: 'user1',
-    });
+    expect(manager.getOrCreate).toHaveBeenCalledWith();
   });
 });

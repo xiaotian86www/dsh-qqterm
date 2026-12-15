@@ -45,7 +45,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { resolveAgentCwd } from '../shared/dirs.ts';
 import { sessionTitleOf } from '../session-source.ts';
-import type { ChatScope, Logger, ReplyTarget } from '../../types.ts';
+import type { Logger } from '../../types.ts';
 import type { QQTermConfig } from '../../config.ts';
 import type { ModelPort, ModelRoute, ModelEntry, ReasoningInfo } from '../model-port.ts';
 import type { EffortOption } from '../shared/effort.ts';
@@ -310,9 +310,7 @@ export class SessionManager {
    * 清理，agent 的 dispose 交给后台跑完，不占着队列等 I/O。
    */
   private registerSessionArchived(): void {
-    this.host.onSessionArchived((payload) => {
-      const sessionId = (payload as { sessionId?: string } | null)?.sessionId;
-      if (typeof sessionId !== 'string' || sessionId === '') return;
+    this.host.onSessionArchived((sessionId) => {
       void this.handleSessionArchived(sessionId).catch((err: unknown) => {
         this.logger.warn(`session archive follow-up failed: id=${sessionId} ${errorText(err)}`);
       });
@@ -369,8 +367,8 @@ export class SessionManager {
    * 选择由宿主记录在会话日志的 `model/selection` 事件里（Web 端切模型走同一条），
    * 插件不再另存一份；没有活跃会话时显示核心默认值。
    */
-  getEffectiveModel(scope: ChatScope, peerId: string, sessionId?: string): ModelRoute {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
+  getEffectiveModel(sessionId?: string): ModelRoute {
+    const record = this.getSessionRecord(sessionId);
     return record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
   }
 
@@ -392,61 +390,61 @@ export class SessionManager {
   /**
    * 当前会话的 preset（已开始的会话取它锁定的值，未开始的取部署默认值）
    */
-  getEffectivePreset(scope: ChatScope, peerId: string, sessionId?: string): string | undefined {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
+  getEffectivePreset(sessionId?: string): string | undefined {
+    const record = this.getSessionRecord(sessionId);
     return record ? record.agentPreset : (this.pendingSession.preset ?? this.defaultPresetId());
   }
 
   /** 模型当前/默认两行视图 */
-  getModelSettings(scope: ChatScope, peerId: string): ModelSettingsView {
-    const record = this.getSessionRecord(scope, peerId);
+  getModelSettings(): ModelSettingsView {
+    const record = this.getSessionRecord();
     return {
       hasSession: record !== undefined,
-      current: this.getEffectiveModel(scope, peerId),
+      current: this.getEffectiveModel(),
       default: this.modelResolver.resolveDefault(),
     };
   }
 
   /** preset 当前/默认两行视图 */
-  getPresetSettings(scope: ChatScope, peerId: string): PresetSettingsView {
-    const record = this.getSessionRecord(scope, peerId);
+  getPresetSettings(): PresetSettingsView {
+    const record = this.getSessionRecord();
     return {
       hasSession: record !== undefined,
-      current: this.getEffectivePreset(scope, peerId),
+      current: this.getEffectivePreset(),
       default: this.defaultPresetId(),
     };
   }
 
   /** 权限预设当前/默认两行视图 */
-  getPermissionSettings(scope: ChatScope, peerId: string): PermissionSettingsView {
-    const record = this.getSessionRecord(scope, peerId);
+  getPermissionSettings(): PermissionSettingsView {
+    const record = this.getSessionRecord();
     return {
       hasSession: record !== undefined,
-      current: this.getPermissionPreset(scope, peerId),
+      current: this.getPermissionPreset(),
       pendingAuto: record === undefined && this.pendingSession.permission === 'auto',
       default: this.getDefaultPermissionPreset(),
     };
   }
 
   /** 工作树当前/默认视图：有会话取会话，没有会话取下一条消息的待定值 */
-  getWorktreeSettings(scope: ChatScope, peerId: string): { hasSession: boolean; current: boolean } {
-    const record = this.getSessionRecord(scope, peerId);
+  getWorktreeSettings(): { hasSession: boolean; current: boolean } {
+    const record = this.getSessionRecord();
     return {
       hasSession: record !== undefined,
       current: record === undefined
         ? this.pendingSession.worktree
-        : this.worktreeOf(scope, peerId) !== undefined,
+        : this.worktreeOf() !== undefined,
     };
   }
 
   /** 团队模式当前/默认视图：有会话读会话投影，没有会话取下一条消息的待定值 */
-  getTeamSettings(scope: ChatScope, peerId: string): { hasSession: boolean; current: boolean } {
-    const record = this.getSessionRecord(scope, peerId);
+  getTeamSettings(): { hasSession: boolean; current: boolean } {
+    const record = this.getSessionRecord();
     return {
       hasSession: record !== undefined,
       current: record === undefined
         ? this.pendingSession.team
-        : this.teamEnabled(scope, peerId) === true,
+        : this.teamEnabled() === true,
     };
   }
 
@@ -577,7 +575,7 @@ export class SessionManager {
         warnings.push(`权限预设 ${permission} 不可用`);
       } else {
         try {
-          presets.set(agent.session, permission);
+          presets.set(agent.id, permission);
           this.logger.info(`pending permission applied: key=${key} preset=${permission}`);
         } catch (err) {
           warnings.push(`权限预设 ${permission} 没写成: ${errorText(err)}`);
@@ -598,7 +596,7 @@ export class SessionManager {
     const teams = this.host.agentTeams();
     if (teams === undefined) return '团队服务不可用';
     try {
-      await teams.setEnabled(agent, true);
+      await teams.setEnabled(agent.id, true);
       this.logger.info(`team mode enabled: key=${key}`);
       return undefined;
     } catch (err) {
@@ -641,13 +639,11 @@ export class SessionManager {
    * `/model` 与 `/reasoning` 不能互相覆盖。Web 端同时改同一个会话不在这里处理。
    */
   async setModelOverride(
-    scope: ChatScope,
-    peerId: string,
     route: ModelRoute,
     options: SettingWriteOptions = {},
   ): Promise<ModelSwitchOutcome> {
     const key = this.sessionKey();
-    const record = this.getSessionRecord(scope, peerId);
+    const record = this.getSessionRecord();
     const writeDefault = options.writeDefault === true;
 
     return this.serializeSelection(record?.sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<ModelSwitchOutcome> => {
@@ -763,15 +759,15 @@ export class SessionManager {
    * 部署默认选择 → 模型默认值。这里不维护第二份偏好。
    * 宿主拿不到元数据时 options 为 undefined：命令层据此显示「不支持」。
    */
-  async getEffortView(scope: ChatScope, peerId: string, sessionId?: string): Promise<EffortView> {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
+  async getEffortView(sessionId?: string): Promise<EffortView> {
+    const record = this.getSessionRecord(sessionId);
     const route = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
     return this.effortViewOf(route, this.selectedEffortFor(route, record));
   }
 
   /** 思考强度当前/默认两行视图 */
-  async getEffortSettings(scope: ChatScope, peerId: string): Promise<EffortSettingsView> {
-    const record = this.getSessionRecord(scope, peerId);
+  async getEffortSettings(): Promise<EffortSettingsView> {
+    const record = this.getSessionRecord();
     const currentRoute = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
     const currentView = await this.effortViewOf(currentRoute, this.selectedEffortFor(currentRoute, record));
     const defaultRoute = this.modelResolver.resolveDefault();
@@ -814,13 +810,11 @@ export class SessionManager {
    * 同一会话的选择写入不交错。
    */
   async selectEffort(
-    scope: ChatScope,
-    peerId: string,
     effort: string | undefined,
     options: SettingWriteOptions = {},
   ): Promise<EffortSwitchOutcome> {
     const key = this.sessionKey();
-    const record = this.getSessionRecord(scope, peerId);
+    const record = this.getSessionRecord();
     const writeDefault = options.writeDefault === true;
 
     return this.serializeSelection(record?.sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<EffortSwitchOutcome> => {
@@ -950,7 +944,7 @@ export class SessionManager {
   /** 宿主的 modelSelection projection（未注册时返回 undefined） */
   private selectionState(agent: DshAgent): SelectionState | undefined {
     try {
-      const state = this.sessionProjections.stateOf(agent.session, 'modelSelection') as SelectionState | undefined;
+      const state = this.sessionProjections.stateOf(agent.id, 'modelSelection') as SelectionState | undefined;
       return state ?? undefined;
     } catch (err) {
       this.logger.debug(
@@ -1022,8 +1016,6 @@ export class SessionManager {
    * 会话用它；已经开始的会话保持自己的值。插件不落盘 preset；待定值只活在内存里，接上会话即清。
    */
   async setPresetOverride(
-    _scope: ChatScope,
-    _peerId: string,
     presetId: string,
     options: SettingWriteOptions = {},
   ): Promise<PresetSwitchOutcome> {
@@ -1146,13 +1138,13 @@ export class SessionManager {
    * 时退回宿主默认预设——下一条消息创建出来的会话就是按这个默认值走的，展示
    * 默认值比什么都不显示更接近「当前」。
    */
-  getPermissionPreset(_scope: ChatScope, _peerId: string, sessionId?: string): string | undefined {
+  getPermissionPreset(sessionId?: string): string | undefined {
     const presets = this.getPermissionPresetsService();
 
     const record = sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
     if (record) {
       try {
-        return presets.current(record.agent.session);
+        return presets.current(record.sessionId);
       } catch (err) {
         this.logger.debug(`permission state unavailable: key=${record.sessionKey} ${errorText(err)}`);
       }
@@ -1214,8 +1206,6 @@ export class SessionManager {
    * `pendingSession.permission`，由下一条消息建出来的会话用上。
    */
   async setPermissionPreset(
-    scope: ChatScope,
-    peerId: string,
     preset: string,
     options: SettingWriteOptions = {},
   ): Promise<PermissionSwitchOutcome> {
@@ -1225,7 +1215,7 @@ export class SessionManager {
 
     const writeDefault = options.writeDefault === true;
     const record = this.currentRecord(key);
-    const current = this.getPermissionPreset(scope, peerId);
+    const current = this.getPermissionPreset();
     const fallback = this.getDefaultPermissionPreset();
     const currentSame = current === preset;
     const defaultSame = fallback === preset;
@@ -1255,7 +1245,7 @@ export class SessionManager {
         this.pendingSession.permission = preset;
       } else {
         try {
-          presets.set(record.agent.session, preset);
+          presets.set(record.sessionId, preset);
         } catch (err) {
           // auto 的准入检查失败（集成下线）也会走到这里：如实报错，不静默降级
           const message = errorText(err);
@@ -1299,7 +1289,7 @@ export class SessionManager {
 
   // ── 会话状态 / 统计 ──
 
-  getSessionRecord(_scope: ChatScope, _peerId: string, sessionId?: string): SessionRecord | undefined {
+  getSessionRecord(sessionId?: string): SessionRecord | undefined {
     return sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
   }
 
@@ -1336,7 +1326,7 @@ export class SessionManager {
   presentToolResult(sessionId: string, name: string, rawArgs: string, data: unknown): unknown {
     const record = this.findBySessionId(sessionId);
     if (record === undefined) return undefined;
-    return this.host.presentToolResult(record.agent, name, rawArgs, data);
+    return this.host.presentToolResult(record.sessionId, name, rawArgs, data);
   }
 
   /** 当前聊天有没有可操作的会话（已获取记录，或进程内仍活着的 agent） */
@@ -1358,7 +1348,7 @@ export class SessionManager {
 
     const live = this.agents.get(sessionId);
     if (live === undefined) return { ok: false, reason: 'no-session' };
-    return this.renameLive(sessionId, live.session, title);
+    return this.renameLive(sessionId, title);
   }
 
   /**
@@ -1370,10 +1360,6 @@ export class SessionManager {
   async renameSessionWithOpen(
     sessionId: string,
     title: string,
-    scope: ChatScope,
-    peerId: string,
-    senderId: string,
-    replyTarget: ReplyTarget,
   ): Promise<RenameSessionOutcome> {
     const first = this.renameSession(sessionId, title);
     if (first.ok || first.reason !== 'no-session') return first;
@@ -1381,7 +1367,7 @@ export class SessionManager {
     // 空标题不值得先接回来：接回是可见的副作用，改不成就不该发生
     if (title.trim() === '') return { ok: false, reason: 'invalid', message: '新标题不能为空' };
 
-    const opened = await this.switchSession(scope, peerId, sessionId, senderId, replyTarget, { openOnly: true });
+    const opened = await this.switchSession(sessionId, { openOnly: true });
     if (!opened.ok) {
       switch (opened.reason) {
         case 'archived':
@@ -1399,19 +1385,18 @@ export class SessionManager {
   }
 
   private renameRecord(record: SessionRecord, title: string): RenameSessionOutcome {
-    return this.renameLive(record.sessionId, record.agent.session, title);
+    return this.renameLive(record.sessionId, title);
   }
 
   /** 统一入口：标题写入宿主日志 + 留痕；空标题在动宿主前就拒绝 */
   private renameLive(
     sessionId: string,
-    session: DshAgent['session'],
     title: string,
   ): RenameSessionOutcome {
     const trimmed = title.trim();
     if (trimmed === '') return { ok: false, reason: 'invalid', message: '新标题不能为空' };
 
-    const outcome = this.host.renameSession(session, trimmed);
+    const outcome = this.host.renameSession(sessionId, trimmed);
     if (outcome.ok) {
       this.logger.info(`session renamed: sessionId=${sessionId} title=${outcome.title}`);
     } else {
@@ -1481,9 +1466,9 @@ export class SessionManager {
     return sessionId === undefined ? undefined : this.findBySessionId(sessionId);
   }
 
-  getStatus(scope: ChatScope, peerId: string, sessionId?: string): SessionStatus {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
-    const route = this.getEffectiveModel(scope, peerId, sessionId);
+  getStatus(sessionId?: string): SessionStatus {
+    const record = this.getSessionRecord(sessionId);
+    const route = this.getEffectiveModel(sessionId);
 
     return {
       active: !!record,
@@ -1501,17 +1486,17 @@ export class SessionManager {
    * 宿主 jobs 注册表是唯一事实源：任务是否结束只有进程内知道。没有会话或没有
    * jobs 服务时按 0，`/status` 状态行不补后缀、不解释。
    */
-  liveJobCount(scope: ChatScope, peerId: string, sessionId?: string): number {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
+  liveJobCount(sessionId?: string): number {
+    const record = this.getSessionRecord(sessionId);
     return record === undefined ? 0 : this.host.liveJobCount(record.sessionId);
   }
 
-  getTokenUsage(scope: ChatScope, peerId: string, sessionId?: string): TokenUsageStats {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
+  getTokenUsage(sessionId?: string): TokenUsageStats {
+    const record = this.getSessionRecord(sessionId);
     const stats: TokenUsageStats = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     if (!record) return stats;
 
-    const events = this.host.sessionEvents(record.agent.session) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events) return stats;
 
     for (const event of events) {
@@ -1536,12 +1521,12 @@ export class SessionManager {
    *   - window ← request/context.data.contextWindow（模型窗口，由宿主写入）
    * 都取「最后一次」，因为会话是单调增长的。
    */
-  getContextUsage(scope: ChatScope, peerId: string, sessionId?: string): SessionContextUsage {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
+  getContextUsage(sessionId?: string): SessionContextUsage {
+    const record = this.getSessionRecord(sessionId);
     const usage: SessionContextUsage = {};
     if (!record) return usage;
 
-    const events = this.host.sessionEvents(record.agent.session) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events || events.length === 0) return usage;
 
     for (let i = events.length - 1; i >= 0; i--) {
@@ -1574,11 +1559,11 @@ export class SessionManager {
    * 只读事件流，不持有状态、不挂监听：/status 每次现算，不为进度增加生命周期。
    * 找不到未结束的 turn 时返回 undefined（刚结束，或日志被压缩过）。
    */
-  getTurnProgress(scope: ChatScope, peerId: string, sessionId?: string): SessionTurnProgress | undefined {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
+  getTurnProgress(sessionId?: string): SessionTurnProgress | undefined {
+    const record = this.getSessionRecord(sessionId);
     if (!record) return undefined;
 
-    const events = this.host.sessionEvents(record.agent.session) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events || events.length === 0) return undefined;
 
     // 末尾往回找本轮起点；先遇到 turn/end 说明本轮已结束
@@ -1678,11 +1663,11 @@ export class SessionManager {
     return { elapsedMs, step, waiting: 'model', waitingSince, retry };
   }
 
-  exportMarkdown(scope: ChatScope, peerId: string): string {
-    const record = this.getSessionRecord(scope, peerId);
+  exportMarkdown(): string {
+    const record = this.getSessionRecord();
     if (!record) return '';
 
-    const events = this.host.sessionEvents(record.agent.session) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events || events.length === 0) return '';
 
     const lines: string[] = [`# QQ 会话导出\n`, `> session: ${record.sessionId}\n`];
@@ -1702,7 +1687,7 @@ export class SessionManager {
 
   private countMessages(record: SessionRecord | undefined): number {
     if (!record) return 0;
-    const events = this.host.sessionEvents(record.agent.session) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events) return 0;
 
     let count = 0;
@@ -1780,17 +1765,12 @@ export class SessionManager {
   }
 
   /** 获取或恢复或创建当前会话（get → resume → create）；同 key 并发合并为一次 */
-  async getOrCreate(
-    scope: ChatScope,
-    peerId: string,
-    senderId: string,
-    replyTarget: ReplyTarget,
-  ): Promise<SessionRecord> {
+  async getOrCreate(): Promise<SessionRecord> {
     const key = this.sessionKey();
     const existing = this.currentRecord(key);
 
     if (existing) {
-      this.touch(existing, scope, peerId, senderId, replyTarget);
+      this.touch(existing);
       return existing;
     }
 
@@ -1798,11 +1778,11 @@ export class SessionManager {
     const pending = this.inflight.get(key);
     if (pending) {
       const shared = await pending;
-      this.touch(shared, scope, peerId, senderId, replyTarget);
+      this.touch(shared);
       return shared;
     }
 
-    const task = this.openSession(key, scope, peerId, senderId, replyTarget);
+    const task = this.openSession(key);
     this.inflight.set(key, task);
     try {
       return await task;
@@ -1817,20 +1797,7 @@ export class SessionManager {
    * 同一条记录可能被多个 QQ 窗口复用（聊天会话只有一个），这几项必须跟着最后
    * 一条消息走，否则 prompt、提问作答与回复目标会停在第一个说话的窗口上。
    */
-  private touch(
-    record: SessionRecord,
-    scope: ChatScope,
-    peerId: string,
-    senderId: string,
-    replyTarget: ReplyTarget,
-  ): void {
-    record.replyTarget = replyTarget;
-    record.scope = scope;
-    record.peerId = peerId;
-    record.senderId = senderId;
-    // 记下最后说话的人：重启恢复会话时没有入站消息，只能靠它做回复目标
-    if (replyTarget.targetId !== '') this.prefs.setTarget(record.sessionKey, replyTarget.targetId);
-  }
+  private touch(_record: SessionRecord): void {}
 
   /** 改当前会话指针并落盘（prefs 仍只记 current） */
   private setCurrent(key: string, sessionId: string): void {
@@ -1868,10 +1835,6 @@ export class SessionManager {
   /** getOrCreate 的实际打开流程（已通过 singleflight 保证同 key 串行） */
   private async openSession(
     key: string,
-    scope: ChatScope,
-    peerId: string,
-    senderId: string,
-    replyTarget: ReplyTarget,
   ): Promise<SessionRecord> {
     // prefs 命中 = 已知存量会话；miss = 全新会话（含刚按过 `/new`），铸一个新 id 后创建
     const mapped = this.prefs.getSessionId(key);
@@ -1885,7 +1848,7 @@ export class SessionManager {
     // 已经获取过这个会话（`/to` 先拿到、或 `/sessions resume` 接上）：直接复用记录
     const known = this.records.get(sessionId);
     if (known) {
-      this.touch(known, scope, peerId, senderId, replyTarget);
+      this.touch(known);
       this.setCurrent(key, sessionId);
       this.setChatDir(this.headerCwd(known.agent) ?? directory);
       return known;
@@ -1902,7 +1865,7 @@ export class SessionManager {
     if (live) {
       agent = live;
       agentPreset = await this.resolvePersistedPreset(sessionId);
-      directory = this.host.sessionDirectory(agent.session) ?? directory;
+      directory = this.host.sessionDirectory(sessionId) ?? directory;
       this.logger.info(`reusing live agent: key=${key}`);
     } else {
       // preset 只解析一次：resume/create 共用同一组合，避免重复 resolve/mount 目录。
@@ -1923,7 +1886,7 @@ export class SessionManager {
         });
         agent = resumed.agent;
         handle = resumed;
-        directory = this.host.sessionDirectory(agent.session) ?? directory;
+        directory = this.host.sessionDirectory(sessionId) ?? directory;
         try {
           directory = await this.restoreWorktree(agent, directory);
         } catch (err) {
@@ -1964,10 +1927,6 @@ export class SessionManager {
       sessionId,
       agent,
       ...(handle ? { handle } : {}),
-      replyTarget,
-      scope,
-      peerId,
-      senderId,
       ...(agentPreset ? { agentPreset } : {}),
     };
 
@@ -2062,7 +2021,7 @@ export class SessionManager {
 
     try {
       const tree = await worktrees.create(
-        created.agent,
+        created.agent.id,
         { from: plan.head.commit },
         AbortSignal.timeout(WORKTREE_TIMEOUT_MS),
       );
@@ -2110,7 +2069,7 @@ export class SessionManager {
     if (!samePath(directory, creation.path)) return directory;
     try {
       const restored = await worktrees.restore(
-        agent,
+        agent.id,
         creation,
         AbortSignal.timeout(WORKTREE_TIMEOUT_MS),
       );
@@ -2139,7 +2098,7 @@ export class SessionManager {
    */
   private worktreeCreations(agent: DshAgent): readonly WorktreeCreationLike[] {
     try {
-      const state = this.sessionProjections.stateOf(agent.session, 'worktree') as WorktreeProjectionLike | undefined;
+      const state = this.sessionProjections.stateOf(agent.id, 'worktree') as WorktreeProjectionLike | undefined;
       return Array.isArray(state?.created) ? state.created : [];
     } catch (err) {
       this.logger.debug(`worktree projection unavailable: ${errorMessage(err)}`);
@@ -2148,12 +2107,12 @@ export class SessionManager {
   }
 
   /** 当前会话所在的工作树（/status 用）；没有投影返回 undefined */
-  worktreeOf(scope: ChatScope, peerId: string, sessionId?: string): WorktreeInfo | undefined {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
+  worktreeOf(sessionId?: string): WorktreeInfo | undefined {
+    const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
     const creations = this.worktreeCreations(record.agent);
     if (creations.length === 0) return undefined;
-    const current = this.host.sessionDirectory(record.agent.session);
+    const current = this.host.sessionDirectory(record.sessionId);
     const match = current === undefined
       ? undefined
       : creations.find((entry) => samePath(entry.worktree.path, current));
@@ -2169,11 +2128,11 @@ export class SessionManager {
    *
    * 从未选过模式时（投影里 enabled 为空）按「关」算：与宿主 `isEnabled` 同一口径。
    */
-  teamEnabled(scope: ChatScope, peerId: string, sessionId?: string): boolean | undefined {
-    const record = this.getSessionRecord(scope, peerId, sessionId);
+  teamEnabled(sessionId?: string): boolean | undefined {
+    const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
     try {
-      const state = this.sessionProjections.stateOf(record.agent.session, 'agentTeam') as
+      const state = this.sessionProjections.stateOf(record.sessionId, 'agentTeam') as
         | { enabled?: boolean }
         | undefined;
       if (state === undefined) return undefined;
@@ -2347,7 +2306,8 @@ export class SessionManager {
    */
   public async submitPrompt(record: SessionRecord, text: string): Promise<PromptSubmission> {
     // 手打的 `@session:#短id` 由宿主层换成它认的 mention；翻不动就按原文发
-    const body = await this.host.translateSessionReferences(record.agent, text.trim());
+    const refs = this.host.sessionReferences();
+    const body = refs === undefined ? text.trim() : await refs.translate(record.sessionId, text.trim());
     // 原文留档：轮次失败后「重发」要用（宿主没有重跑已结束一轮的 API）
     record.lastPrompt = body;
     const message = this.host.createUserMessage(body);
@@ -2374,17 +2334,19 @@ export class SessionManager {
 
   /** 部署是否有排队消息改写入口（sessionController.updateQueue） */
   public canMutateQueue(): boolean {
-    return this.host.supportsQueueMutation();
+    return this.host.queueMutation() !== undefined;
   }
 
   /** 部署是否有跨会话引用：三处「引用」入口都先问它 */
   public sessionReferencesAvailable(): boolean {
-    return this.host.supportsSessionReferences();
+    return this.host.sessionReferences() !== undefined;
   }
 
   /** 把一条仍在排队的消息改成插话；不 cancel、不改当前指针 */
   public async steerQueued(sessionId: string, itemId: string): Promise<SteerQueuedOutcome> {
-    const outcome = await this.host.steerQueuedMessage(sessionId, itemId);
+    const mutation = this.host.queueMutation();
+    if (mutation === undefined) return { ok: false, reason: 'failed' };
+    const outcome = await mutation.steer(sessionId, itemId);
     return outcome.ok
       ? { ok: true }
       : {
@@ -2396,7 +2358,9 @@ export class SessionManager {
 
   /** 删除一条仍在排队的消息；不 cancel、不改当前指针、不动别的队列项 */
   public async removeQueued(sessionId: string, itemId: string): Promise<RemoveQueuedOutcome> {
-    const outcome = await this.host.removeQueuedMessage(sessionId, itemId);
+    const mutation = this.host.queueMutation();
+    if (mutation === undefined) return { ok: false, reason: 'failed' };
+    const outcome = await mutation.remove(sessionId, itemId);
     return outcome.ok
       ? { ok: true }
       : {
@@ -2418,12 +2382,8 @@ export class SessionManager {
    * 回复别的会话不改「当前会话」。打开失败如实报错，绝不 create。
    */
   async sendTo(
-    scope: ChatScope,
-    peerId: string,
-    senderId: string,
     sessionId: string,
     text: string,
-    replyTarget: ReplyTarget,
   ): Promise<SendToOutcome> {
     const body = text.trim();
 
@@ -2435,14 +2395,11 @@ export class SessionManager {
 
     let record = this.findAttachedRecord(sessionId);
     if (record) {
-      if (record.peerId !== peerId) {
-        return { ok: false, reason: 'forbidden', sessionId };
-      }
-      this.touch(record, scope, peerId, senderId, replyTarget);
+      this.touch(record);
     } else {
       // 回复是使用方明确要做的动作，不该先让他去 `/sessions resume` 走一趟：
       // 目标只在磁盘上也照样接回来，只是不把它变成当前会话。
-      const opened = await this.switchSession(scope, peerId, sessionId, senderId, replyTarget, { openOnly: true });
+      const opened = await this.switchSession(sessionId, { openOnly: true });
       if (!opened.ok) {
         const message = opened.message === undefined ? {} : { message: opened.message };
         switch (opened.reason) {
@@ -2463,7 +2420,7 @@ export class SessionManager {
     const questions = this.questionChannel;
     if (questions?.hasPending(sessionId)) {
       if (body === '') {
-        questions.beginAnswerMode(peerId, sessionId);
+        questions.beginAnswerMode(sessionId);
         return { ok: true, kind: 'answer-mode', sessionId };
       }
       if (questions.answer(sessionId, body)) return { ok: true, kind: 'answered', sessionId };
@@ -2491,8 +2448,8 @@ export class SessionManager {
    * 宿主没有「重跑已结束一轮」的 API：只能靠记住的原文再开一轮，历史里因此会
    * 多出一条相同的用户消息——这是换取「不重打原文就能再试一次」的既定代价。
    */
-  public async retryLastPrompt(scope: ChatScope, peerId: string): Promise<RetryPromptOutcome> {
-    const record = this.getSessionRecord(scope, peerId);
+  public async retryLastPrompt(): Promise<RetryPromptOutcome> {
+    const record = this.getSessionRecord();
     if (!record) return { ok: false, reason: 'no-session' };
     const prompt = record.lastPrompt;
     if (prompt === undefined || prompt.trim() === '') return { ok: false, reason: 'no-prompt' };
@@ -2516,11 +2473,7 @@ export class SessionManager {
    * 并进同一条回执，所以取走并从记录上摘掉，免得下一条普通消息再发一次。
    */
   async promptNewSession(
-    scope: ChatScope,
-    peerId: string,
-    senderId: string,
     prompt: string,
-    replyTarget: ReplyTarget,
   ): Promise<{
     sessionId: string;
     worktreeReceipt?: WorktreeReceiptFacts;
@@ -2528,7 +2481,7 @@ export class SessionManager {
     settingWarning?: string;
     promptError?: string;
   }> {
-    const record = await this.getOrCreate(scope, peerId, senderId, replyTarget);
+    const record = await this.getOrCreate();
     // 会话已经建好：提示词发不出去只说这一句，不能让回执报「没能开启会话」
     let promptError: string | undefined;
     try {
@@ -2569,10 +2522,6 @@ export class SessionManager {
     worktree: boolean;
     team: boolean;
     prompt: string;
-    scope: ChatScope;
-    peerId: string;
-    senderId: string;
-    replyTarget: ReplyTarget;
   }): Promise<{
     sessionId: string;
     worktreeReceipt?: WorktreeReceiptFacts;
@@ -2614,10 +2563,6 @@ export class SessionManager {
       sessionId,
       agent: created.agent,
       handle: created.handle,
-      replyTarget: input.replyTarget,
-      scope: input.scope,
-      peerId: input.peerId,
-      senderId: input.senderId,
       ...(composed.agentPreset ? { agentPreset: composed.agentPreset } : {}),
     };
     this.records.set(sessionId, record);
@@ -2691,7 +2636,7 @@ export class SessionManager {
   directoryForAgent(agent: DshAgent): string | undefined {
     const record = this.findByAgent(agent);
     if (!record) return undefined;
-    return this.host.sessionDirectory(record.agent.session);
+    return this.host.sessionDirectory(record.sessionId);
   }
 
   /**
@@ -2702,7 +2647,7 @@ export class SessionManager {
    */
   async directoryForSession(sessionId: string): Promise<string | undefined> {
     const record = this.findBySessionId(sessionId);
-    if (record !== undefined) return this.host.sessionDirectory(record.agent.session);
+    if (record !== undefined) return this.host.sessionDirectory(record.sessionId);
     const sessions = await this.host.listSessions();
     return sessions.find((session) => session.id === sessionId)?.cwd;
   }
@@ -2717,15 +2662,12 @@ export class SessionManager {
    * 取会话的 live 目录：工作树里的会话就是树路径，运行期 cd 也跟着变。
    * `/status` 要的是工作区，见 {@link chatWorkspaceInfo}。
    */
-  async currentWorkspaceInfo(
-    _scope: ChatScope,
-    _peerId: string,
-  ): Promise<{ title: string; path: string; missing: boolean } | undefined> {
+  async currentWorkspaceInfo(): Promise<{ title: string; path: string; missing: boolean } | undefined> {
     // 运行目录偏离会话自己的工作区（cd、或会话落在树里）时按运行目录算，树里的
     // `/get a.txt` 才不会指到主仓库去；没偏离就以落点为准——`/new --dir <工作区>` 之后、
     // 下一条消息之前，基准已经是新工作区
     const record = this.currentRecord();
-    const live = record === undefined ? undefined : this.host.sessionDirectory(record.agent.session);
+    const live = record === undefined ? undefined : this.host.sessionDirectory(record.sessionId);
     const workspace = record === undefined ? undefined : this.headerCwd(record.agent);
     const directory = live !== undefined && (workspace === undefined || !samePath(live, workspace))
       ? live
@@ -2744,8 +2686,6 @@ export class SessionManager {
    * `/status` 的工作树行给。非 Git 仓库、detached HEAD 或读不到时省略。
    */
   async chatWorkspaceInfo(
-    _scope: ChatScope,
-    _peerId: string,
     sessionId?: string,
   ): Promise<{ title: string; path: string; missing: boolean; branch?: string } | undefined> {
     const record = sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
@@ -2763,7 +2703,7 @@ export class SessionManager {
   private workspaceInfoOf(directory: string): { title: string; path: string; missing: boolean } {
     const info = this.host.workspaceList().find((item) => samePath(item.path, directory));
     if (info) return { title: info.title, path: info.path, missing: !isDirectory(info.path) };
-    const title = this.host.supportsWorkspaceRegistry() ? basename(directory) : '';
+    const title = this.workspaceRegistryAvailable() ? basename(directory) : '';
     return { title, path: directory, missing: !isDirectory(directory) };
   }
 
@@ -2774,7 +2714,7 @@ export class SessionManager {
    * 子命令处理，也不能按名字新建会话。
    */
   workspaceRegistryAvailable(): boolean {
-    return this.host.supportsWorkspaceRegistry();
+    return this.host.workspaceRegistry() !== undefined;
   }
 
   /** 宿主工作区清单（`/new --dir <工作区>` 匹配用） */
@@ -2809,7 +2749,7 @@ export class SessionManager {
       const known = this.listWorkspaceInfos().find((item) => samePath(item.path, path));
       title = known?.title ?? basename(path);
       isNew = known === undefined;
-    } else if (!this.host.supportsWorkspaceRegistry()) {
+    } else if (!this.workspaceRegistryAvailable()) {
       // 没有 registry 就没有工作区名可匹配：只认绝对路径
       return { ok: false, reason: 'unavailable', arg: target };
     } else {
@@ -2828,13 +2768,9 @@ export class SessionManager {
    *
    * 只覆盖内存里的工作目录，等下一个会话创建时生效；当前已获取的会话不受影响。
    *
-   * @param scope 当前 chat 作用域
-   * @param peerId 当前 chat 的 peer id
    * @param arg 工作区标题 / 目录名 / 绝对路径
    */
   async changeChatWorkspace(
-    _scope: ChatScope,
-    _peerId: string,
     arg: string,
   ): Promise<ChangeWorkspaceOutcome> {
     const resolved = this.resolveWorkspace(arg);
@@ -2857,10 +2793,8 @@ export class SessionManager {
    * （哪怕 cwd 正好落在某个工作区）一律进「未分组」；可见性只保留 live 或
    * 带 cwd 的 cold 会话，blank 会话只留当前那个。数据字段来自 sessionQuery。
    *
-   * @param scope 当前 chat 作用域（用于标记 current）
-   * @param peerId 当前 chat 的 peer id
    */
-  async listWorkspaceGroups(_scope: ChatScope, _peerId: string): Promise<WorkspaceGroup[]> {
+  async listWorkspaceGroups(): Promise<WorkspaceGroup[]> {
     const key = this.sessionKey();
     const currentId = this.currentSessionId(key);
     const archived = this.host.archivedSessionIds();
@@ -2905,7 +2839,7 @@ export class SessionManager {
     };
 
     // 没有 registry 时不按会话记账分组：按会话所在目录聚合，组标题只有路径
-    if (!this.host.supportsWorkspaceRegistry()) {
+    if (!this.workspaceRegistryAvailable()) {
       const groups: WorkspaceGroup[] = [];
       const byPath = new Map<string, WorkspaceGroup>();
       for (const session of sessions) {
@@ -3046,18 +2980,14 @@ export class SessionManager {
       return { kind: 'none' };
     }
 
-    // 重启后没有入站消息可回，只能用上次交互记下的 openid 做回复目标
-    const targetId = this.prefs.getTarget(key) ?? '';
-    const target: ReplyTarget = { scope: 'c2c', targetId };
     try {
-      await this.getOrCreate('c2c', targetId, targetId, target);
+      await this.getOrCreate();
     } catch (err) {
       const message = errorText(err);
       const locked = (err as { name?: string } | null)?.name === 'SessionAlreadyOwnedError'
         || /already ?owned|ownership|write handle/i.test(message);
       this.logger.warn(`启动恢复会话失败: sessionId=${sessionId} err=${message}`);
-      if (targetId === '') return { kind: 'none' };
-      return { kind: 'failed', sessionId, targetId, locked, message };
+      return { kind: 'failed', sessionId, locked, message };
     }
     this.logger.info(`启动已恢复会话: sessionId=${sessionId}`);
     return { kind: 'ok', sessionId };
@@ -3074,19 +3004,11 @@ export class SessionManager {
    * 目标若已归档，先取消归档再恢复：归档的会话会被宿主的 `agent/pre-step`
    * 闸门拒绝，「恢复」本来就意味着让它重新可用。
    *
-   * @param scope 当前 chat 作用域
-   * @param peerId 当前 chat 的 peer id
    * @param sessionId 目标会话 id
-   * @param senderId 当前发送者（记录进会话记录）
-   * @param replyTarget 回复目标（后续出站用）
    * @param options.openOnly 只接进已获取集合、不切指针（`/to` 用）
    */
   async switchSession(
-    scope: ChatScope,
-    peerId: string,
     sessionId: string,
-    senderId: string,
-    replyTarget: ReplyTarget,
     options: { openOnly?: boolean } = {},
   ): Promise<SwitchSessionOutcome> {
     const key = this.sessionKey();
@@ -3113,10 +3035,10 @@ export class SessionManager {
     // 已经获取过：只把指针挪过去，不动 agent 生命周期
     const existing = this.findBySessionId(sessionId);
     if (existing) {
-      this.touch(existing, scope, peerId, senderId, replyTarget);
+      this.touch(existing);
       if (!openOnly) {
         this.setCurrent(key, sessionId);
-        this.setChatDir(this.headerCwd(existing.agent) ?? this.host.sessionDirectory(existing.agent.session) ?? this.chatDir);
+        this.setChatDir(this.headerCwd(existing.agent) ?? this.host.sessionDirectory(sessionId) ?? this.chatDir);
       }
       this.logger.info(`session switched (already acquired): key=${key} sessionId=${sessionId}`);
       return wasCurrent
@@ -3152,7 +3074,7 @@ export class SessionManager {
         handle = resumed;
         try {
           // 树被归档清理删掉时在切换阶段就重建，别把会话接回一个不存在的目录
-          await this.restoreWorktree(agent, this.host.sessionDirectory(agent.session) ?? this.chatDirectory());
+          await this.restoreWorktree(agent, this.host.sessionDirectory(sessionId) ?? this.chatDirectory());
         } catch (err) {
           await handle.dispose().catch(() => {});
           return { ok: false, reason: 'failed', message: errorText(err) };
@@ -3168,16 +3090,12 @@ export class SessionManager {
       }
     }
 
-    const directory = this.host.sessionDirectory(agent.session) ?? this.chatDirectory();
+    const directory = this.host.sessionDirectory(sessionId) ?? this.chatDirectory();
     const record: SessionRecord = {
       sessionKey: key,
       sessionId,
       agent,
       ...(handle ? { handle } : {}),
-      replyTarget,
-      scope,
-      peerId,
-      senderId,
       ...(agentPreset ? { agentPreset } : {}),
     };
     this.records.set(sessionId, record);
@@ -3356,13 +3274,12 @@ export class SessionManager {
   ): Promise<HostCommandRun> {
     const record = this.findBySessionId(sessionId);
     if (record === undefined) return { kind: 'unsupported' };
-    const agent = record.agent;
     const commands = this.commands;
-    if (commands.find(agent, name) === undefined) return { kind: 'unsupported' };
+    if (commands.find(record.sessionId, name) === undefined) return { kind: 'unsupported' };
     const line = args.length === 0 ? `/${name}` : `/${name} ${args.join(' ')}`;
 
     try {
-      const executed = await commands.execute(agent, line, [], new AbortController().signal);
+      const executed = await commands.execute(record.sessionId, line, [], new AbortController().signal);
       if (executed === undefined) return { kind: 'unsupported' };
       const { kind, text } = executed.result;
       return text === undefined ? { kind } : { kind, text };

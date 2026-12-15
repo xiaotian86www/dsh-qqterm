@@ -23,7 +23,6 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import type { Logger } from '../types.ts';
 import { ArgError, optionValue, parseArgs, parseRest } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
-import { sessionAdminAuth } from './sessions.ts';
 import { errorMessage } from '../features/shared/utils.ts';
 import {
   buildShellArgv,
@@ -99,7 +98,6 @@ export function runCommand({ config, logger, sendText }: CommandDeps): SlashComm
     name: 'run',
     // 执行本地命令 = 目标机上的一切：与 /ls、/get 同一权限面
     scope: 'c2c',
-    authorized: sessionAdminAuth(config, logger),
     description: '执行本地命令',
     usage: USAGE,
     handler: async (cmdCtx) => {

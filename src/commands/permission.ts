@@ -9,12 +9,10 @@
  * 当前会话有效」。
  *
  * 这是唯一能把沙箱关掉的指令（`auto` / `danger-full-access` 都不启用沙箱），
- * 因此和其他管理命令一样只允许唯一绑定用户执行（见 auth.ts 的 ownerOnlyAuth）。
+ * 因此只允许唯一绑定用户执行（由网关的访问控制保证）。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer } from '../features/shared/index.ts';
 import { commandLinkRaw } from '../features/shared/inline.ts';
 import type { PermissionPresetEntry } from '../features/session/index.ts';
 
@@ -43,12 +41,11 @@ export function presetLabel(id: string, entry?: PermissionPresetEntry): string {
   return label === id ? id : `${label} (${id})`;
 }
 
-export function permissionCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
+export function permissionCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'permission',
     // 管理类指令：只允许唯一绑定用户
     scope: 'all',
-    authorized: ownerOnlyAuth(config, logger),
     description: '查看或切换权限预设',
     usage: [
       '### 📖 /permission 用法',
@@ -59,8 +56,6 @@ export function permissionCommand({ manager, config, logger, sendText }: Command
       '`auto` 只改当前，不能设为默认',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
-
       let parsed: ReturnType<typeof parseArgs>;
       try {
         parsed = parseArgs(cmdCtx.raw ?? '', PERMISSION_SPEC);
@@ -74,7 +69,7 @@ export function permissionCommand({ manager, config, logger, sendText }: Command
         return '⚠️ 当前部署没有权限预设';
       }
 
-      const view = manager.getPermissionSettings(scope, peerId);
+      const view = manager.getPermissionSettings();
       const labelOf = (id: string | undefined): string =>
         id ? presetLabel(id, entries.find((entry) => entry.id === id)) : '—';
 
@@ -103,7 +98,7 @@ export function permissionCommand({ manager, config, logger, sendText }: Command
 
       const target = parsed.words[0] as string;
       const writeDefault = parsed.options.default === true;
-      const outcome = await manager.setPermissionPreset(scope, peerId, target, { writeDefault });
+      const outcome = await manager.setPermissionPreset(target, { writeDefault });
 
       if (!outcome.ok) {
         switch (outcome.reason) {

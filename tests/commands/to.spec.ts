@@ -91,7 +91,6 @@ function makeCtx(raw: string, quote?: InboundQuoteState): CommandContext {
     name: '',
     raw,
     text: '',
-    senderId: 'user1',
     ...(quote === undefined ? {} : { quote: inboundQuoteOf(quote) }),
   };
 }
@@ -128,8 +127,7 @@ describe('/to', () => {
     await run(manager, '#3f2a9b1c hi');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), TARGET, 'hi',
-      expect.anything(),
+      TARGET, 'hi',
     );
   });
 
@@ -139,8 +137,7 @@ describe('/to', () => {
     await run(manager, '#3f2a9b1c "hello world"');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), TARGET, 'hello world',
-      expect.anything(),
+      TARGET, 'hello world',
     );
   });
 
@@ -157,8 +154,7 @@ describe('/to', () => {
     await run(manager, '#3f2a9b1c -- "hello world"');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), TARGET, '"hello world"',
-      expect.anything(),
+      TARGET, '"hello world"',
     );
   });
 
@@ -173,14 +169,7 @@ describe('/to', () => {
     );
     // 带链接的回执必须走 markdown：命令的纯文本回复不渲染标签
     expect(state.sent).toHaveLength(1);
-    expect(manager.sendTo).toHaveBeenCalledWith(
-      'c2c',
-      'user1',
-      'user1',
-      TARGET,
-      '继续修登录',
-      { scope: 'c2c', targetId: 'user1' },
-    );
+    expect(manager.sendTo).toHaveBeenCalledWith(TARGET, '继续修登录');
   });
 
   it('-- 后面的正文不必包引号：dash 开头的词照原样发', async () => {
@@ -189,8 +178,7 @@ describe('/to', () => {
     await run(manager, '#3f2a9b1c -- --foo bar');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), TARGET, '--foo bar',
-      expect.anything(),
+      TARGET, '--foo bar',
     );
   });
 
@@ -198,10 +186,7 @@ describe('/to', () => {
     const manager = makeManager({ sendTo: { ok: false, reason: 'empty', sessionId: TARGET } });
 
     expect(await run(manager, '#3f2a9b1c --')).toContain('缺少文本');
-    expect(manager.sendTo).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), TARGET, '',
-      expect.anything(),
-    );
+    expect(manager.sendTo).toHaveBeenCalledWith(TARGET, '');
   });
 
   it('--foo 是认不出的参数，按未知参数回绝', async () => {
@@ -218,8 +203,7 @@ describe('/to', () => {
     await run(manager, '#3f2a9b1c "-x"');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), TARGET, '-x',
-      expect.anything(),
+      TARGET, '-x',
     );
   });
 
@@ -227,10 +211,7 @@ describe('/to', () => {
     const manager = makeManager({ sendTo: { ok: true, kind: 'answer-mode', sessionId: TARGET } });
 
     expect(await run(manager, '#3f2a9b1c')).toBe('💡 请发送回答: 「目标会话」 · `#3f2a9b1c`');
-    expect(manager.sendTo).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), TARGET, '',
-      expect.anything(),
-    );
+    expect(manager.sendTo).toHaveBeenCalledWith(TARGET, '');
   });
 
   it('目标正在生成时按排队回执，带这条消息的插话入口', async () => {
@@ -312,10 +293,7 @@ describe('/to', () => {
   it('空文本 + 有待答问题时进入回答模式', async () => {
     const manager = makeManager({ sendTo: { ok: true, kind: 'answer-mode', sessionId: TARGET } });
     expect(await run(manager, '#3f2a9b1c --')).toBe('💡 请发送回答: 「目标会话」 · `#3f2a9b1c`');
-    expect(manager.sendTo).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), TARGET, '',
-      expect.anything(),
-    );
+    expect(manager.sendTo).toHaveBeenCalledWith(TARGET, '');
   });
 
   it('没有这个会话时给短 id 提示，不再让人先 resume', async () => {
@@ -383,12 +361,8 @@ describe('/to', () => {
     });
 
     expect(manager.sendTo).toHaveBeenCalledWith(
-      'c2c',
-      'user1',
-      'user1',
       TARGET,
       '[Quoted message begins]\n上次的报错栈\n[Quoted message ends]\n[Current message]\n继续修登录',
-      { scope: 'c2c', targetId: 'user1' },
     );
     expect(text).toBe(
       '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
@@ -402,12 +376,8 @@ describe('/to', () => {
     await run(manager, '#3f2a9b1c --', { source: 'msg_elements', text: '只有引用' });
 
     expect(manager.sendTo).toHaveBeenCalledWith(
-      'c2c',
-      'user1',
-      'user1',
       TARGET,
       '[Quoted message begins]\n只有引用\n[Quoted message ends]',
-      { scope: 'c2c', targetId: 'user1' },
     );
   });
 

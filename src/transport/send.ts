@@ -10,7 +10,7 @@ import { errorMessage } from '../features/shared/utils.ts';
 import type { DropReason } from '../features/ports.ts';
 
 export type { QQBotSender } from './platform-port.ts';
-export type { DropReason, SendText } from '../features/ports.ts';
+export type { DropReason } from '../features/ports.ts';
 
 export interface Outbound {
   /**

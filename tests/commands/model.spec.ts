@@ -71,8 +71,6 @@ function makeManager(
       ...(options.effort ?? {}),
     })),
     setModelOverride: vi.fn(async (
-      _scope: unknown,
-      _peer: unknown,
       route: ModelRoute,
       writeOptions?: { writeDefault?: boolean },
     ) => ({
@@ -87,7 +85,7 @@ function makeManager(
 }
 
 function makeCtx(raw = ''): CommandContext {
-  return { name: '', raw, text: '', senderId: 'owner' };
+  return { name: '', raw, text: '' };
 }
 
 /** 跑一次命令：查看类走 sendText，切换类直接返回文本 */
@@ -227,8 +225,6 @@ describe('/model（切换）', () => {
     });
     const text = await run(manager, 'openrouter/deepseek-v4-flash');
     expect(manager.setModelOverride).toHaveBeenCalledWith(
-      'c2c',
-      'owner',
       { provider: 'openrouter', model: 'deepseek-v4-flash' },
       { writeDefault: false },
     );
@@ -257,8 +253,6 @@ describe('/model（切换）', () => {
     const text = await run(manager, 'openrouter/deepseek-v4-flash --default');
 
     expect(manager.setModelOverride).toHaveBeenCalledWith(
-      'c2c',
-      'owner',
       { provider: 'openrouter', model: 'deepseek-v4-flash' },
       { writeDefault: true },
     );
@@ -288,8 +282,6 @@ describe('/model（切换）', () => {
     const manager = makeManager({ current: { provider: 'openrouter', model: 'deepseek-v4-flash' } });
     await run(manager, 'deepseek-v4-pro');
     expect(manager.setModelOverride).toHaveBeenCalledWith(
-      'c2c',
-      'owner',
       { provider: 'openrouter', model: 'deepseek-v4-pro' },
       { writeDefault: false },
     );

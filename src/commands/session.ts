@@ -19,7 +19,6 @@ import {
 } from '../features/session/index.ts';
 import { buildPromptBody } from '../features/prompt-body.ts';
 import { takeQuote } from './quote.ts';
-import { getScopePeer } from '../features/shared/index.ts';
 import {
   sessionDiffLink,
   sessionReplyLink,
@@ -237,8 +236,6 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
       ].join('\n');
     },
     handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
-      const senderId = cmdCtx.senderId;
       const { arg, worktree, team, background, prompt, error } = parseNewArgs((cmdCtx.raw ?? '').trim());
 
       if (error !== undefined) return error;
@@ -256,17 +253,6 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
       // /worktree、/team 的开关也作用于这条新会话；服务校验仍只看显式参数
       const wantsWorktree = worktree || manager.pendingWorktreeEnabled();
 
-      // 带工作区参数 = 换 agent 能读写的目录：只允许唯一绑定用户
-      if (arg !== '') {
-        const owner = config.access.owner.trim();
-        const allowed = scope === 'c2c'
-          && owner !== ''
-          && senderId === owner;
-        if (!allowed) {
-          return '⚠️ `/new --dir` 仅限绑定用户可用；直接 `/new` 不受限制。';
-        }
-      }
-
       // 带引用的命令：先确认引用取得到，再动会话（取不到就什么都不改）
       const taken = await takeQuote(cmdCtx, config.media, logger);
       if (typeof taken === 'string') return taken;
@@ -279,7 +265,7 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
         let directory: string;
         let workspaceLabel: string | undefined;
         if (arg === '') {
-          const info = await manager.chatWorkspaceInfo(scope, peerId);
+          const info = await manager.chatWorkspaceInfo();
           directory = info?.path ?? '';
           // 建树回执要交代工作区，没有 --dir 时只能从当前工作区取
           if (wantsWorktree) workspaceLabel = workspaceLabelOf(info, manager.workspaceRegistryAvailable());
@@ -314,10 +300,6 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
             worktree,
             team,
             prompt: body,
-            scope,
-            peerId,
-            senderId,
-            replyTarget: { scope, targetId: peerId },
           });
         } catch (err) {
           if (err instanceof WorktreeError) return worktreeErrorText(err);
@@ -349,7 +331,7 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
 
       // 要求建树却开不了（目录不是 Git 仓库）：在动当前会话之前回绝，意图不留到下一条消息
       if (wantsWorktree) {
-        const target = resolvedPath ?? (await manager.chatWorkspaceInfo(scope, peerId))?.path;
+        const target = resolvedPath ?? (await manager.chatWorkspaceInfo())?.path;
         if (target !== undefined) {
           const refused = manager.worktreeUnavailableText(target);
           if (refused !== undefined) return refused;
@@ -360,7 +342,7 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
       await manager.remove();
       let workspaceLabel: string | undefined;
       if (arg !== '') {
-        const changed = await manager.changeChatWorkspace(scope, peerId, arg);
+        const changed = await manager.changeChatWorkspace(arg);
         if (!changed.ok) return describeChangeFailure(changed);
         workspaceLabel = workspaceLabelOf(changed, manager.workspaceRegistryAvailable());
       }
@@ -381,13 +363,7 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
           promptError?: string;
         };
         try {
-          started = await manager.promptNewSession(
-            scope,
-            peerId,
-            senderId,
-            body,
-            { scope, targetId: peerId },
-          );
+          started = await manager.promptNewSession(body);
         } catch (err) {
           if (err instanceof WorktreeError) return worktreeErrorText(err);
           const message = errorMessage(err);
@@ -396,7 +372,7 @@ export function newCommand({ manager, config, logger, sendText }: CommandDeps): 
         // 树会话的工作区是主仓库：没有 --dir 时从刚建好的会话取（header.cwd）
         if (wantsWorktree && started.worktreeReceipt !== undefined && workspaceLabel === undefined) {
           workspaceLabel = workspaceLabelOf(
-            await manager.chatWorkspaceInfo(scope, peerId),
+            await manager.chatWorkspaceInfo(),
             manager.workspaceRegistryAvailable(),
           );
         }
@@ -493,14 +469,9 @@ export function compactCommand({ manager }: CommandDeps): SlashCommand {
     name: 'compact',
     scope: 'all',
     description: '压缩会话历史',
-    handler: async (cmdCtx) => {
-      const msg = cmdCtx;
-      const { scope, peerId } = getScopePeer(cmdCtx);
+    handler: async () => {
       // 没有活跃会话时从磁盘拉起：历史在磁盘上仍可压缩
-      const record = await manager.getOrCreate(scope, peerId, msg.senderId, {
-        scope,
-        targetId: peerId,
-      });
+      const record = await manager.getOrCreate();
       const run = await manager.runHostCommand(record.sessionId, 'compact');
 
       // 文本是宿主原文：不估占比、不做映射（真实占用要等下一轮请求才更新）

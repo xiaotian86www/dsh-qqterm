@@ -14,7 +14,7 @@ import { createOutboundRouter, sessionViewOf } from '../features/outbound.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
 import { createOutbound, type Outbound } from '../transport/send.ts';
-import type { OutboundPort, SendText } from '../features/ports.ts';
+import type { OutboundPort } from '../features/ports.ts';
 import { createSessionPresenter } from '../features/session-source.ts';
 import { Outbox } from '../transport/outbox.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
@@ -139,7 +139,7 @@ export async function bootstrapGateway(
   });
   senderHolder.current = sender;
   // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：不署名，进统一队列。
-  const sendText: SendText = (body, ttlMs = REPLY_WINDOW_MS) => {
+  const sendText: OutboundPort['text'] = (body, ttlMs = REPLY_WINDOW_MS) => {
     sender.text(body, ttlMs);
   };
   // 卡片的请求 id、点击配对、超时与终态都在投递层；功能层只拿本次提问的句柄。
@@ -150,18 +150,16 @@ export async function bootstrapGateway(
     isOwner: (clicker) => chat.isOwner(clicker),
   });
   // 功能层看到的出站是同一个端口：正文、文件、图片与提问都从这里过。
+  // 命令回复、入站兜底与公告用同一个 sendText，不另建一条发送路径。
   const outboundPort: OutboundPort = {
-    text: (body, ttlMs) => {
-      void sender.text(body, ttlMs);
-    },
+    text: sendText,
     file: (path) => {
       void sender.file(path);
     },
     image: (mediaType, bytes) => {
       void sender.image(mediaType, bytes);
     },
-    ask: (sessionId, markdown, options, multiSelect, allowCustom, ttlMs) =>
-      ask.ask(sessionId, markdown, options, multiSelect, allowCustom, ttlMs),
+    ask: (request) => ask.ask(request),
   };
 
   // 入站由会话层建会话、配对回答与补发创建期的告警；功能层只处理会话内容。

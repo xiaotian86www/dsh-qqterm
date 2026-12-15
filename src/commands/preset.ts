@@ -7,8 +7,6 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer } from '../features/shared/index.ts';
 import { commandLinkRaw } from '../features/shared/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
 
@@ -17,12 +15,11 @@ const PRESET_SPEC = {
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-export function presetCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
+export function presetCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'preset',
     // 管理类指令：私聊可用，但仅限绑定用户（复用审批的 owner 语义）
     scope: 'all',
-    authorized: ownerOnlyAuth(config, logger),
     // agentPresets 可能晚于插件挂载；每次现查，不在构造期固化缺失
     available: () => manager.presetsAvailable(),
     description: '查看或切换 preset',
@@ -36,8 +33,6 @@ export function presetCommand({ manager, config, logger, sendText }: CommandDeps
     handler: async (cmdCtx) => {
       // SDK 的命令表是注册期快照：能力翻转到不可用时由 handler 自己按未知指令回绝
       if (!manager.presetsAvailable()) return unavailableCommandReply(cmdCtx, 'preset');
-      const { scope, peerId } = getScopePeer(cmdCtx);
-
       let parsed: ReturnType<typeof parseArgs>;
       try {
         parsed = parseArgs(cmdCtx.raw ?? '', PRESET_SPEC);
@@ -53,7 +48,7 @@ export function presetCommand({ manager, config, logger, sendText }: CommandDeps
           return '⚠️ 当前部署无可用的 agent preset';
         }
 
-        const view = manager.getPresetSettings(scope, peerId);
+        const view = manager.getPresetSettings();
         const lines: string[] = [
           '### 🧩 Agent Preset',
           '',
@@ -79,7 +74,7 @@ export function presetCommand({ manager, config, logger, sendText }: CommandDeps
 
       const target = parsed.words[0] as string;
       const writeDefault = parsed.options.default === true;
-      const outcome = await manager.setPresetOverride(scope, peerId, target, { writeDefault });
+      const outcome = await manager.setPresetOverride(target, { writeDefault });
       if (!outcome.ok) {
         switch (outcome.reason) {
           case 'unknown-preset':
@@ -100,7 +95,7 @@ export function presetCommand({ manager, config, logger, sendText }: CommandDeps
       }
 
       const resolved = outcome.presetId ?? target;
-      const view = manager.getPresetSettings(scope, peerId);
+      const view = manager.getPresetSettings();
       const defaultChanged = outcome.defaultChanged === true;
       const lines: string[] = [];
 

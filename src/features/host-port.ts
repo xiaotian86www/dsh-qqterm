@@ -47,9 +47,9 @@ export interface PermissionPresetsLike {
   /** 未来会话的默认预设（会话还没起来时按它展示当前值） */
   readonly defaultPreset: string;
   /** 某会话当前生效的预设 */
-  current(session: unknown): string;
+  current(sessionId: string): string;
   /** 切换某会话的沙箱模式与审批策略（未知名字抛错） */
-  set(session: unknown, name: string): void;
+  set(sessionId: string, name: string): void;
   /** 单条预设的展示信息（可选，缺失时按 id 展示） */
   optionOf?(name: string): { value: string; name?: string; description?: string };
   /**
@@ -98,7 +98,7 @@ export interface HostPendingQuestion {
 
 export interface HostPort {
   /** 会话事件读取（宿主 snapshotEvents） */
-  sessionEvents(session: { snapshotEvents: () => readonly unknown[] }): readonly unknown[];
+  sessionEvents(sessionId: string): readonly unknown[];
   /**
    * 读一条会话的完整日志（克隆、经回放校验；不 attach、不 resume、不争写所有权）。
    *
@@ -160,7 +160,7 @@ export interface HostPort {
    * 标题不再覆盖。冷会话（没有 live agent）没有可写的 session，方法返回
    * `not-live`；宿主标题服务异常时返回 `failed`，绝不抛出。
    */
-  renameSession(session: unknown, title: string): SessionRenameOutcome;
+  renameSession(sessionId: string, title: string): SessionRenameOutcome;
   /**
    * 归档一个会话（`workspaceRegistry.archiveSession`）。
    *
@@ -187,12 +187,10 @@ export interface HostPort {
    */
   workspaceList(): WorkspaceInfo[];
   /**
-   * 部署里是否有 workspaceRegistry。
-   *
-   * 没有这个服务时列表仍按目录路径分组，但没有工作区名、没有置顶 / 归档，
-   * 归档子命令按未知子命令处理，也不能按名字新建会话。
+   * 工作区服务（可选）：没有这个服务时列表仍按目录路径分组，但没有工作区名、
+   * 没有置顶 / 归档，归档子命令按未知子命令处理，也不能按名字新建会话。
    */
-  supportsWorkspaceRegistry(): boolean;
+  workspaceRegistry(): WorkspaceRegistryLike | undefined;
   /**
    * 默认工作区目录：宿主的「默认项目」（首次使用时建在 Documents 下，
    * 自动标题为 `default-workspace`）。
@@ -207,7 +205,7 @@ export interface HostPort {
    * 优先宿主 `workingDirectory.get(session)`（含运行期 cd 变化），回退会话
    * header 的 `cwd`；都拿不到返回 undefined。
    */
-  sessionDirectory(session: unknown): string | undefined;
+  sessionDirectory(sessionId: string): string | undefined;
   /**
    * 该会话名下仍在跑的后台任务数（宿主 `jobs` 服务）。
    *
@@ -243,13 +241,13 @@ export interface HostPort {
    * 免得每个调用点各写一遍。只开放插件必须跟着处理的三类事件。
    */
   /** 宿主 agent 被释放（会话结束/卸载） */
-  onAgentDisposed(handler: (payload: unknown) => void): void;
+  onAgentDisposed(handler: (sessionId: string) => void): void;
   /** 会话被宿主归档 */
-  onSessionArchived(handler: (payload: unknown) => void): void;
+  onSessionArchived(handler: (sessionId: string) => void): void;
   /** 会话日志新增事件（出站路由按事件顺序发往 QQ） */
   onSessionEvent(
     handler: (
-      session: { header: { id: string } },
+      sessionId: string,
       event: { type: string; data: Record<string, unknown> },
     ) => void,
   ): void;
@@ -269,15 +267,8 @@ export interface HostPort {
   agentDefaultModel(): AgentDefaultModelLike;
   /** llm 服务：provider / model 目录与思考强度元数据 */
   llm(): LlmServiceLike;
-  /** 部署是否有跨会话引用（可选）：缺时 `@session:#id` 原样留在正文里 */
-  supportsSessionReferences(): boolean;
-  /**
-   * 把正文里的通用会话引用（短 id / 完整 id）换成宿主认的 mention。
-   *
-   * 只转换，不判定：能不能引用、能引几个由宿主的候选表决定；解析不到、服务缺失
-   * 或解析失败都原样返回，绝不拦消息。
-   */
-  translateSessionReferences(agent: unknown, text: string): Promise<string>;
+  /** 跨会话引用服务（可选）：缺时 `@session:#id` 原样留在正文里 */
+  sessionReferences(): SessionReferencesLike | undefined;
   /**
    * 目录所在仓库的 HEAD（当前分支名 + 提交）。
    *
@@ -286,19 +277,10 @@ export interface HostPort {
    * 缺失、超时、非仓库都返回 undefined，调用方据此判定建树失败（不降级）。
    */
   headOf(directory: string): Promise<RepoHead | undefined>;
-  /**
-   * 部署里是否有可用的排队消息改写入口（sessionController.updateQueue）。
-   *
-   * 只有 web 组合包挂载该服务；缺失时 /steer、/unqueue 按未知指令处理，
-   * 排队回执不带插话与取消链接。
-   */
-  supportsQueueMutation(): boolean;
-  /** 把一条仍在 next-turn 的消息改成插话；错误码已归一，绝不抛出 */
-  steerQueuedMessage(sessionId: string, itemId: string): Promise<QueueSteerOutcome>;
-  /** 删除一条仍在 next-turn 的消息；错误码已归一，绝不抛出 */
-  removeQueuedMessage(sessionId: string, itemId: string): Promise<QueueRemoveOutcome>;
+  /** 排队消息改写入口（可选）：只有 web 组合包挂载，缺时 /steer、/unqueue 按未知指令处理 */
+  queueMutation(): QueueMutationLike | undefined;
   /** 把一条工具结果交给宿主工具注册表投影成展示视图；服务缺失或不可投影时返回 undefined */
-  presentToolResult(agent: unknown, name: string, rawArgs: string, data: unknown): unknown;
+  presentToolResult(sessionId: string, name: string, rawArgs: string, data: unknown): unknown;
   /** 探测结果摘要（启动契约检查用） */
   readonly capabilities: string[];
 }
@@ -309,6 +291,19 @@ export interface WorkspaceInfo {
   path: string;
   /** 该工作区的会话记账（顺序即侧边栏顺序） */
   sessionIds: readonly string[];
+}
+
+/** 把正文里的通用会话引用换成宿主 mention；只转换，不判定 */
+export interface SessionReferencesLike {
+  translate(sessionId: string, text: string): Promise<string>;
+}
+
+/** 排队消息改写入口（sessionController.updateQueue） */
+export interface QueueMutationLike {
+  /** 把一条仍在 next-turn 的消息改成插话；错误码已归一，绝不抛出 */
+  steer(sessionId: string, itemId: string): Promise<QueueSteerOutcome>;
+  /** 删除一条仍在 next-turn 的消息；错误码已归一，绝不抛出 */
+  remove(sessionId: string, itemId: string): Promise<QueueRemoveOutcome>;
 }
 
 /** 排队消息改成插话的结果（只暴露命令层要区分的三种） */
@@ -425,13 +420,13 @@ export interface CreatedWorktreeLike {
  */
 export interface WorktreeServiceLike {
   create(
-    agent: unknown,
+    sessionId: string,
     request?: { name?: string; from?: string },
     signal?: AbortSignal,
     onPhase?: (phase: 'prepare' | 'checkout') => void,
   ): Promise<CreatedWorktreeLike>;
   restore(
-    agent: unknown,
+    sessionId: string,
     request: CreatedWorktreeLike,
     signal?: AbortSignal,
   ): Promise<{ path: string; branchRecreated: boolean }>;
@@ -444,7 +439,7 @@ export interface WorktreeServiceLike {
  * 按未知参数处理，`/status` 的团队行走日志投影、不受影响。
  */
 export interface TeamServiceLike {
-  setEnabled(agent: unknown, enabled: boolean, signal?: AbortSignal): Promise<void>;
+  setEnabled(sessionId: string, enabled: boolean, signal?: AbortSignal): Promise<void>;
 }
 /**
  * ctx.sessionProjections 的最小契约。
@@ -453,17 +448,17 @@ export interface TeamServiceLike {
  * 单个键（模型选择、工作树、团队状态）。两者都从这里出，不各留一份类型。
  */
 export interface SessionProjectionsLike {
-  snapshot(session: unknown, keys?: readonly string[]): {
+  snapshot(sessionId: string, keys?: readonly string[]): {
     values?: Record<string, unknown>;
   } | undefined;
-  stateOf(session: unknown, key: string): unknown;
+  stateOf(sessionId: string, key: string): unknown;
 }
 
 /** ctx.commands 的最小契约（/compact 的判定与执行都走它） */
 export interface CommandsRegistryLike {
-  find(agent: unknown, name: string): unknown;
+  find(sessionId: string, name: string): unknown;
   execute(
-    agent: unknown,
+    sessionId: string,
     line: string,
     attachments: readonly unknown[],
     signal: AbortSignal,

@@ -58,7 +58,7 @@
 
 ```ts
 export interface InboundPort {
-  submitText(senderId: string, text: string): boolean;  // true 表示这条消息已被待答问题消费
+  submitText(text: string): boolean;  // true 表示这条消息已被待答问题消费
   message(message: InboundMessage): Promise<void> | void;
 }
 ```

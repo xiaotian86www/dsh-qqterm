@@ -4,7 +4,7 @@
  * 每个命令拆分为独立文件，此处仅编排。工厂函数注入依赖，统一导出命令列表。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import type { SendText } from '../features/ports.ts';
+import type { OutboundPort } from '../features/ports.ts';
 import { newCommand, resetCommand, compactCommand } from './session.ts';
 import { teamCommand, worktreeCommand } from './session-mode.ts';
 import { goalCommand } from './goal.ts';
@@ -72,7 +72,7 @@ export function buildCommandList(deps: CommandDeps): SlashCommand[] {
  * 统一改成：返回字符串就走发送层（无会话队列 + 回执有效期）并发 noop，
  * 命令表里没有哪条命令能把正文交给宿主代发。
  */
-function withQueuedReply(command: SlashCommand, sendText: SendText): SlashCommand {
+function withQueuedReply(command: SlashCommand, sendText: OutboundPort['text']): SlashCommand {
   return {
     ...command,
     handler: async (cmdCtx) => {

@@ -10,7 +10,6 @@ import type { SessionManager } from '../../src/features/session/index.ts';
 import type { SessionRecord } from '../../src/features/session/types.ts';
 import { stopCommand } from '../../src/commands/misc.ts';
 
-const PEER = 'user1';
 const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
 const OTHER = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
 
@@ -42,7 +41,7 @@ function makeManager(over: {
   switchOutcome?: { ok: boolean; reason?: string; message?: string };
 } = {}) {
   return {
-    getSessionRecord: vi.fn((_scope, _peer, sessionId?: string) => sessionId === undefined
+    getSessionRecord: vi.fn((sessionId?: string) => sessionId === undefined
       ? over.current
       : [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
         .find((record) => record.sessionId === sessionId)),
@@ -63,7 +62,7 @@ function makeManager(over: {
 }
 
 function makeCtx(raw: string): CommandContext {
-  return { name: '', raw, text: '', senderId: PEER };
+  return { name: '', raw, text: '' };
 }
 
 async function run(manager: SessionManager, raw: string): Promise<string> {
@@ -130,7 +129,7 @@ describe('/stop <id>', () => {
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
     // 目标命令只按目标 id 读记录，不碰当前指针，也不批量停止
     const recordCalls = (manager.getSessionRecord as unknown as { mock: { calls: unknown[][] } }).mock.calls;
-    expect(recordCalls.every((call) => call[2] === OTHER)).toBe(true);
+    expect(recordCalls.every((call) => call[0] === OTHER)).toBe(true);
     expect(manager.stopAllActivity).not.toHaveBeenCalled();
   });
 
@@ -179,7 +178,7 @@ describe('/stop <id>', () => {
 
     expect(await run(manager, '04de1556')).toBe('⛔ 已中止「修登录」 · #04de1556');
     const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
-    expect(switchCalls[0]?.[5]).toEqual({ openOnly: true });
+    expect(switchCalls[0]?.[1]).toEqual({ openOnly: true });
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
   });
 
@@ -197,7 +196,7 @@ describe('/stop <id>', () => {
 
     expect(await run(manager, 'now'))
       .toBe('⚠️ id 至少 4 位，列表里的 8 位短 id 直接可用');
-    expect(manager.listWorkspaceGroups).toHaveBeenCalledWith('c2c', PEER);
+    expect(manager.listWorkspaceGroups).toHaveBeenCalledWith();
   });
 });
 

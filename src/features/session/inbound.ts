@@ -9,15 +9,15 @@
 import type { SessionManager } from './index.ts';
 import { WorktreeError, worktreeErrorText, worktreeReceipt } from './index.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { ChatScope, Logger, ReplyTarget } from '../../types.ts';
-import type { InboundMessage, InboundPort, SendText } from '../ports.ts';
+import type { Logger } from '../../types.ts';
+import type { InboundPort, OutboundPort } from '../ports.ts';
 import { handleInbound, hasInboundContent } from '../inbound.ts';
 
 export interface SessionInboundDeps {
   manager: SessionManager;
   logger: Logger;
   /** 发提示文本（已接出站的无归属路径：分片 + 排队 + 重试） */
-  sendText: SendText;
+  sendText: OutboundPort['text'];
 }
 
 export function createSessionInbound(deps: SessionInboundDeps): InboundPort {
@@ -25,15 +25,14 @@ export function createSessionInbound(deps: SessionInboundDeps): InboundPort {
 
   return {
     // 回答走问答通道：命中就由中间件停掉这条消息，不再当成新提问
-    submitText(senderId, text) {
-      return manager.questionChannel?.tryAnswer('c2c', senderId, text.trim()) ?? false;
+    submitText(text) {
+      return manager.questionChannel?.tryAnswer(text.trim()) ?? false;
     },
 
     async message(frame) {
       if (!hasInboundContent(frame)) return;
-      const record = await createSession(manager, logger, sendText, frame);
+      const record = await createSession(manager, logger, sendText);
       if (record === undefined) return;
-      // 会话归属已经确定：功能层只看内容和 sessionId，不再看发信人
       await handleInbound({
         text: frame.text,
         attachments: frame.attachments,
@@ -47,16 +46,11 @@ export function createSessionInbound(deps: SessionInboundDeps): InboundPort {
 async function createSession(
   manager: SessionManager,
   logger: Logger,
-  sendText: SendText,
-  frame: InboundMessage,
+  sendText: OutboundPort['text'],
 ): Promise<{ sessionId: string } | undefined> {
-  const scope: ChatScope = 'c2c';
-  const peerId = frame.senderId;
-  const replyTarget: ReplyTarget = { scope, targetId: peerId };
-
   let record;
   try {
-    record = await manager.getOrCreate(scope, peerId, frame.senderId, replyTarget);
+    record = await manager.getOrCreate();
   } catch (err) {
     logger.error(`ERROR creating session: ${errorMessage(err)}`);
     // 兜底回复：会话创建失败时告知用户，避免静默无响应

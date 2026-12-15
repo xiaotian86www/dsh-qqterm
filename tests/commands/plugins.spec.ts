@@ -168,7 +168,7 @@ describe('/plugins install', () => {
       action: 'install',
       target: 'dsh-x@1.2.0',
       spec: 'dsh-x@1.2.0',
-      notify: { targetId: 'user1' },
+      notify: true,
     });
     expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe('🔄 正在安装 dsh-x@1.2.0…');
   });
@@ -240,7 +240,7 @@ describe('/plugins update', () => {
       action: 'update',
       target: 'dsh-x',
       version: '1.1.0',
-      notify: { targetId: 'user1' },
+      notify: true,
     });
   });
 
@@ -262,7 +262,7 @@ describe('/plugins enable / disable', () => {
     expect(h.run).toHaveBeenCalledWith({
       action: 'enable',
       target: 'dsh-x',
-      notify: { targetId: 'user1' },
+      notify: true,
     });
     expect(result).toEqual({ kind: 'noop' });
   });
@@ -275,7 +275,7 @@ describe('/plugins enable / disable', () => {
     expect(h.run).toHaveBeenCalledWith({
       action: 'disable',
       target: 'dsh-x',
-      notify: { targetId: 'user1' },
+      notify: true,
     });
   });
 
@@ -369,16 +369,9 @@ describe('/plugins reload', () => {
 
     expect(h.order).toEqual(['reload-announce', 'ack', 'reload-run']);
     expect(h.reloadAnnounce).toHaveBeenCalled();
-    expect(h.reloadRun).toHaveBeenCalledWith({ targetId: 'user1' });
+    expect(h.reloadRun).toHaveBeenCalledWith(true);
     expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe('🔄 正在应用插件变更…');
     expect(result).toEqual({ kind: 'noop' });
-  });
-
-  it('没有发送者时不带投递目标', async () => {
-    const h = harness();
-    const ctx = { ...makeCtx('reload'), senderId: '' };
-    await h.command.handler(ctx);
-    expect(h.reloadRun).toHaveBeenCalledWith(undefined);
   });
 
   it('profile 未启用热重载时按未知子命令处理，不补发也不调度', async () => {

@@ -7,7 +7,7 @@ import {
   type ApprovalChannelContext,
 } from '../../src/features/approval-channel.ts';
 import { buildApprovalText } from '../../src/features/approval-renderer.ts';
-import type { ChatScope, Logger } from '../../src/types.ts';
+import type { Logger } from '../../src/types.ts';
 import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 import type { AskDelivery } from '../../src/transport/ask.ts';
@@ -35,15 +35,13 @@ function createSender(sent: SentMessage[]): Pick<Outbound, 'card'> {
   };
 }
 
-const sessionKey = (scope: ChatScope, peerId: string): string => `qqterm:app:${scope}:${peerId}`;
-
 function makeRecord(key: string): SessionRecord {
   return { sessionId: key } as unknown as SessionRecord;
 }
 
 function qqManager() {
   return {
-    findBySessionId: (id: string) => (id === 'sess-qq' ? makeRecord(sessionKey('c2c', 'peer-qq')) : undefined),
+    findBySessionId: (id: string) => (id === 'sess-qq' ? makeRecord('sess-qq') : undefined),
   };
 }
 
@@ -174,7 +172,7 @@ describe('ApprovalChannel.install', () => {
     await sleep(20);
     expect(sent).toHaveLength(1);
 
-    await ch.handoffPending(sessionKey('c2c', 'peer-qq'));
+    await ch.handoffPending('sess-qq');
 
     await expect(p).resolves.toBe('allowed-once');
     expect(next).toHaveBeenCalledTimes(1);
@@ -189,7 +187,7 @@ describe('ApprovalChannel.install', () => {
     await sleep(20);
     expect(sent[0]!.text).toContain('ls -la');
 
-    ch.cancelPending(sessionKey('c2c', 'peer-qq'));
+    ch.cancelPending('sess-qq');
     await expect(p).resolves.toBe('cancelled');
   });
 
@@ -205,7 +203,7 @@ describe('ApprovalChannel.install', () => {
 
     const first = handler(makeRequest({ id: 'sess-qq' }), () => Promise.resolve('unavailable' as ApprovalOutcome));
     await sleep(20);
-    ch.cancelPending(sessionKey('c2c', 'peer-qq'));
+    ch.cancelPending('sess-qq');
     await expect(first).resolves.toBe('cancelled');
 
     const second = handler(makeRequest({ id: 'sess-qq' }), () => Promise.resolve('unavailable' as ApprovalOutcome));
@@ -228,7 +226,7 @@ describe('ApprovalChannel.install', () => {
 
     expect(ask.handleButton(buttonDataOf(sent, 'allow'), undefined)).toBe(false);
 
-    ch.cancelPending(sessionKey('c2c', 'peer-qq'));
+    ch.cancelPending('sess-qq');
     await expect(p).resolves.toBe('cancelled');
   });
 
@@ -241,7 +239,7 @@ describe('ApprovalChannel.install', () => {
 
     expect(ask.handleButton(buttonDataOf(sent, 'allow'), 'forwarded-user')).toBe(false);
 
-    ch.cancelPending(sessionKey('c2c', 'peer-qq'));
+    ch.cancelPending('sess-qq');
     await expect(p).resolves.toBe('cancelled');
   });
 
@@ -254,7 +252,7 @@ describe('ApprovalChannel.install', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toContain('bash');
 
-    ch.cancelPending(sessionKey('c2c', 'peer-qq'));
+    ch.cancelPending('sess-qq');
     await expect(p).resolves.toBe('cancelled');
   });
 });
@@ -279,7 +277,7 @@ describe('ApprovalChannel.cancelPending', () => {
     const p = handler(makeRequest({ id: 'sess-qq' }), () => Promise.resolve('unavailable' as ApprovalOutcome));
     await sleep(20);
 
-    ch.cancelPending(sessionKey('c2c', 'peer-qq'));
+    ch.cancelPending('sess-qq');
     await expect(p).resolves.toBe('cancelled');
   });
 
@@ -301,7 +299,7 @@ describe('ApprovalChannel.cancelPending', () => {
     expect(delegated).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
 
-    ch.cancelPending(sessionKey('c2c', 'peer-qq'));
+    ch.cancelPending('sess-qq');
     await expect(p).resolves.toBe('cancelled');
     expect(delegated).not.toHaveBeenCalled();
   });

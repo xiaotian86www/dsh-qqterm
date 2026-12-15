@@ -77,7 +77,7 @@ function makeManager(options: StubOptions = {}) {
       const titleEvent = [...events].reverse().find((event) => (event as { type?: string }).type === 'session/title') as { data?: { title?: string } } | undefined;
       return titleEvent?.data?.title;
     }),
-    getStatus: vi.fn((_scope: unknown, _peer: unknown, sessionId?: string) => {
+    getStatus: vi.fn((sessionId?: string) => {
       const found = lookupRecord(sessionId);
       return {
         active: found !== undefined,
@@ -126,12 +126,12 @@ function makeManager(options: StubOptions = {}) {
     }]),
     switchSession: vi.fn(async () => ({ ok: true })),
   } as unknown as SessionManager;
-  lookupRecord = (id?: string) => (manager.getSessionRecord as unknown as (scope: unknown, peer: unknown, id?: string) => { agent?: { status?: string; session?: { snapshotEvents?: () => unknown[] } } } | undefined)(undefined, undefined, id);
+  lookupRecord = (id?: string) => (manager.getSessionRecord as unknown as (id?: string) => { agent?: { status?: string; session?: { snapshotEvents?: () => unknown[] } } } | undefined)(id);
   return manager;
 }
 
 function makeCtx(raw = ''): CommandContext {
-  return { name: '', raw, text: '', senderId: 'user1' };
+  return { name: '', raw, text: '' };
 }
 
 /** 跑一次命令，返回实际发送的 markdown 文本 */
@@ -405,9 +405,9 @@ function makeOtherManager(): SessionManager {
     { sessionId: SESSION_ID },
     { sessionId: OTHER_ID },
   ]);
-  original.mockImplementation((scope: unknown, peer: unknown, id?: string) => {
+  original.mockImplementation((id?: string) => {
     if (id === OTHER_ID) return otherRecord;
-    if (id === undefined) return base(scope, peer);
+    if (id === undefined) return base();
     return undefined;
   });
   (manager.isCurrentSession as unknown as ReturnType<typeof vi.fn>).mockImplementation(
@@ -475,7 +475,7 @@ describe('/status <会话 id>', () => {
     };
     let opened = false;
     mock(manager.getSessionRecord).mockImplementation(
-      (_scope: unknown, _peer: unknown, id?: string) => (opened && id === OTHER_ID ? otherRecord : undefined),
+      (id?: string) => (opened && id === OTHER_ID ? otherRecord : undefined),
     );
     // 接回来不等于切过去：当前指针仍指向原来的会话
     mock(manager.isCurrentSession).mockImplementation((id: string) => id === SESSION_ID);
@@ -488,7 +488,7 @@ describe('/status <会话 id>', () => {
     const text = await run(manager, config, '#11112222');
 
     expect(switchSession).toHaveBeenCalledTimes(1);
-    expect(switchSession.mock.calls[0]?.[5]).toEqual({ openOnly: true });
+    expect(switchSession.mock.calls[0]?.[1]).toEqual({ openOnly: true });
     expect(text).toContain('**会话**: 「后台会话」 · `#11112222`');
     expect(text).toContain('**状态**: ⚡ 生成中');
     expect(text).toContain('show="切换"');

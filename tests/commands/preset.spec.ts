@@ -61,8 +61,6 @@ function makeManager(options: StubOptions = {}) {
       default: options.default ?? 'beta',
     })),
     setPresetOverride: vi.fn(async (
-      _scope: unknown,
-      _peer: unknown,
       id: string,
       _writeOptions?: { writeDefault?: boolean },
     ) => (
@@ -132,7 +130,7 @@ describe('/preset（切换）', () => {
     const manager = makeManager({ current: 'alpha', default: 'alpha', fail: 'session-immutable' });
     const text = await run(manager, 'beta');
 
-    expect(manager.setPresetOverride).toHaveBeenCalledWith('c2c', 'owner', 'beta', { writeDefault: false });
+    expect(manager.setPresetOverride).toHaveBeenCalledWith('beta', { writeDefault: false });
     expect(text.split('\n')[0]).toBe('❌ preset 不能修改当前会话，只支持默认值');
     expect(text).toContain('text="/preset beta --default"');
   });
@@ -141,7 +139,7 @@ describe('/preset（切换）', () => {
     const manager = makeManager({ current: 'alpha', default: 'alpha', defaultChanged: true });
     const text = await run(manager, 'beta --default');
 
-    expect(manager.setPresetOverride).toHaveBeenCalledWith('c2c', 'owner', 'beta', { writeDefault: true });
+    expect(manager.setPresetOverride).toHaveBeenCalledWith('beta', { writeDefault: true });
     expect(text.split('\n')).toEqual([
       '✅ 默认 preset 已切换: beta',
       '> 💡 对新建会话生效',
@@ -152,7 +150,7 @@ describe('/preset（切换）', () => {
     const manager = makeManager({ noSession: true, current: 'alpha', default: 'alpha' });
     const text = await run(manager, 'beta');
 
-    expect(manager.setPresetOverride).toHaveBeenCalledWith('c2c', 'owner', 'beta', { writeDefault: false });
+    expect(manager.setPresetOverride).toHaveBeenCalledWith('beta', { writeDefault: false });
     expect(text.split('\n')[0]).toBe('✅ preset 已设置: beta');
     expect(text).toContain('<qqbot-cmd-input text="/preset beta --default" show="设为默认"/>');
   });

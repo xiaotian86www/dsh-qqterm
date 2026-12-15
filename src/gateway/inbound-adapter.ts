@@ -89,7 +89,6 @@ function withQuoteLocals(attachments: Attachment[], state: InboundState): Attach
 export function toInboundMessage(ctx: MiddlewareContext): InboundMessage {
   const quote = quoteOf(ctx.state as InboundState);
   return {
-    senderId: ctx.message.senderId,
     text: ctx.message.content ?? '',
     attachments: attachmentsOf(ctx),
     ...(quote === undefined ? {} : { quote }),
@@ -103,7 +102,6 @@ export function toCommandContext(ctx: SlashCommandHandlerContext): CommandContex
     name: ctx.command.name,
     raw: restoreText(ctx.command.raw),
     text: ctx.message.content ?? '',
-    senderId: ctx.message.senderId,
     ...(quote === undefined ? {} : { quote }),
   };
 }
@@ -120,9 +118,6 @@ export function toSdkCommands(commands: readonly SlashCommand[]): SdkSlashComman
     };
     if (command.usage !== undefined) {
       Object.defineProperty(sdk, 'usage', { get: () => command.usage, enumerable: true });
-    }
-    if (command.authorized !== undefined) {
-      sdk.authorized = ctx => command.authorized!(toCommandContext(ctx));
     }
     return sdk;
   });

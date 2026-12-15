@@ -24,7 +24,7 @@ import {
   type LoaderLike,
 } from '../features/shared/index.ts';
 import type { Logger } from '../types.ts';
-import type { SendText } from '../features/ports.ts';
+import type { OutboundPort } from '../features/ports.ts';
 import {
   describePluginOpState,
   pluginOpStatePath,
@@ -93,7 +93,7 @@ export interface PluginInstallerOptions {
   /** 状态文件路径（单测注入临时目录，避免读写真实的 ~/.dsh-qqterm） */
   statePath?: string;
   /** 发结果通知：装配处注入一体的发送（只发这一句），不在能力模块里现建发送器 */
-  notify: SendText;
+  notify: OutboundPort['text'];
   /** 更新检查结果的路径（默认与状态文件同目录） */
   updatesPath?: string;
 }
@@ -171,7 +171,7 @@ export function createPluginInstaller(
   const deliver = async (state: PluginOpState): Promise<void> => {
     if (delivering) return;
     const notice = state.notify;
-    if (notice === undefined || notice.targetId === '') return;
+    if (notice === undefined) return;
     const text = renderPluginResult(state);
     if (text === undefined) return;
     delivering = true;

@@ -42,17 +42,13 @@ import type { HostPort } from './host-port.ts';
 export interface OutboundFeature {
   /** 功能层自己注册宿主回调；装配处只把订阅入口交进来。 */
   install(host: HostPort, prepareEvent?: SessionEventPreparer): void;
-  routeSessionEvent(session: SessionLike, event: RawSessionEvent): void;
+  routeSessionEvent(sessionId: string, event: RawSessionEvent): void;
   replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void>;
 }
 
 export interface ReplayDelivery {
   content: readonly MessageContentBlock[];
   files: readonly PresentedFileRef[];
-}
-
-export interface SessionLike {
-  header: { id: string };
 }
 
 interface ToolCallRecord {
@@ -93,14 +89,14 @@ class OutboundRouter {
     this.present = present;
   }
 
-  public route(session: SessionLike, raw: RawSessionEvent): void {
+  public route(sessionId: string, raw: RawSessionEvent): void {
     const event = parseEvent(raw);
     if (event === undefined) return;
 
     if (event.type === 'llm/retry') {
-      this.retryCounts.set(session.header.id, event);
+      this.retryCounts.set(sessionId, event);
       if (event.retry > RETRY_NOTICE_AFTER) {
-        const record = this.manager.findBySessionId(session.header.id);
+        const record = this.manager.findBySessionId(sessionId);
         if (record !== undefined) {
           this.send(record, formatRetryNotice(event));
         }
@@ -108,7 +104,7 @@ class OutboundRouter {
       return;
     }
 
-    const record = this.manager.findBySessionId(session.header.id);
+    const record = this.manager.findBySessionId(sessionId);
     if (record === undefined) return;
 
     switch (event.type) {
@@ -122,10 +118,10 @@ class OutboundRouter {
         this.onToolResult(record, event);
         break;
       case 'deliverables/presented':
-        this.onPresented(session.header.id, event);
+        this.onPresented(sessionId, event);
         break;
       case 'turn/end':
-        this.onTurnEnd(session.header.id, record, event);
+        this.onTurnEnd(sessionId, record, event);
         break;
     }
   }
@@ -323,14 +319,14 @@ export function createOutboundRouter(
   const feature: OutboundFeature = {
     install(host, eventPreparer) {
       prepareEvent = eventPreparer;
-      host.onSessionEvent((session, event) => {
+      host.onSessionEvent((sessionId, event) => {
         void (async () => {
           const prepared = prepareEvent === undefined ? event : await prepareEvent(event);
-          feature.routeSessionEvent(session, prepared);
+          feature.routeSessionEvent(sessionId, prepared);
         })();
       });
     },
-    routeSessionEvent: (session, event) => router.route(session, event),
+    routeSessionEvent: (sessionId, event) => router.route(sessionId, event),
     replayDelivery: (record, delivery) => router.replayDelivery(record, delivery),
   };
   return feature;

@@ -52,8 +52,6 @@ function makeManager(
   return {
     getEffortSettings: vi.fn(async () => view),
     selectEffort: vi.fn(async (
-      _scope: unknown,
-      _peer: unknown,
       _effort: string | undefined,
       _writeOptions?: { writeDefault?: boolean },
     ) => options.outcome ?? { ok: true, effort: 'high' }),
@@ -61,7 +59,7 @@ function makeManager(
 }
 
 function makeCtx(raw = ''): CommandContext {
-  return { name: '', raw, text: '', senderId: 'owner' };
+  return { name: '', raw, text: '' };
 }
 
 /** 跑一次命令：查看类走 sendText，切换类直接返回文本 */
@@ -81,7 +79,7 @@ describe('/reasoning 命令声明', () => {
     const command = reasoningCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toEqual(['reasoning', 'think']);
     expect(command.scope).toBe('all');
-    expect(command.authorized).toBeTypeOf('function');
+    expect(command.authorized).toBeUndefined();
   });
 });
 
@@ -137,7 +135,7 @@ describe('/reasoning（切换）', () => {
       outcome: { ok: true, effort: 'max' },
     });
     const text = await run(manager, 'max');
-    expect(manager.selectEffort).toHaveBeenCalledWith('c2c', 'owner', 'max', { writeDefault: false });
+    expect(manager.selectEffort).toHaveBeenCalledWith('max', { writeDefault: false });
     expect(text).toBe('✅ 思考强度已切换: 最高 (max)');
   });
 
@@ -166,7 +164,7 @@ describe('/reasoning（切换）', () => {
       view: { default: { id: 'max', name: 'Max' }, defaultDefaulted: false },
     });
     const text = await run(manager, 'max --default');
-    expect(manager.selectEffort).toHaveBeenCalledWith('c2c', 'owner', 'max', { writeDefault: true });
+    expect(manager.selectEffort).toHaveBeenCalledWith('max', { writeDefault: true });
     expect(text).toBe('✅ 思考强度已切换: 最高 (max)\n✅ 默认思考强度已切换: 最高 (max)');
   });
 
@@ -184,14 +182,14 @@ describe('/reasoning（切换）', () => {
       outcome: { ok: true, effort: 'high' },
     });
     const text = await run(manager, 'default');
-    expect(manager.selectEffort).toHaveBeenCalledWith('c2c', 'owner', undefined, { writeDefault: false });
+    expect(manager.selectEffort).toHaveBeenCalledWith(undefined, { writeDefault: false });
     expect(text).toContain('✅ 思考强度已切换: 模型默认');
   });
 
   it('已经是默认时回「已是当前」', async () => {
     const manager = makeManager({ outcome: { ok: true, effort: 'high', unchanged: true } });
     const text = await run(manager, 'default');
-    expect(manager.selectEffort).toHaveBeenCalledWith('c2c', 'owner', undefined, { writeDefault: false });
+    expect(manager.selectEffort).toHaveBeenCalledWith(undefined, { writeDefault: false });
     expect(text).toBe('✅ 已是当前思考强度: 模型默认');
   });
 

@@ -115,7 +115,7 @@ describe('QQ 消息全链路', () => {
 
     await inbound(host, manager, bot, '你好');
 
-    const record = manager.getSessionRecord('c2c', OWNER);
+    const record = manager.getSessionRecord();
     expect(record).toBeDefined();
     expect(manager.isCurrentSession(record!.sessionId)).toBe(true);
     // 原文留档（轮次失败后的「重发」靠它）
@@ -143,7 +143,7 @@ describe('QQ 消息全链路', () => {
   it('长回复按上限分片，内容不丢', async () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '讲个长故事');
-    const agent = manager.getSessionRecord('c2c', OWNER)!.agent as Agent;
+    const agent = manager.getSessionRecord()!.agent as Agent;
 
     const limit = TEXT_CHUNK_LIMIT;
     const text = `${'A'.repeat(limit)}\n${'B'.repeat(1000)}`;
@@ -169,7 +169,7 @@ describe('QQ 消息全链路', () => {
     host.agents.add(other);
     other.pushEvent({ type: 'session/title', data: { title: '后台任务' } });
 
-    const outcome = await manager.sendTo('c2c', OWNER, OWNER, other.id, '在吗', { scope: 'c2c', targetId: OWNER });
+    const outcome = await manager.sendTo(other.id, '在吗');
     expect(outcome.ok).toBe(true);
     expect(manager.isCurrentSession(other.id)).toBe(false);
 
@@ -188,7 +188,7 @@ describe('QQ 消息全链路', () => {
   it('sendMarkdown 偶发失败先重试一次：这一条不丢，下一条照常', async () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '你好');
-    const record = manager.getSessionRecord('c2c', OWNER)!;
+    const record = manager.getSessionRecord()!;
     const agent = record.agent as Agent;
 
     bot.failNext(1);
@@ -212,7 +212,7 @@ describe('QQ 消息全链路', () => {
   it('连续失败不中断会话：消息挂起等恢复，会话仍可继续', async () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '你好');
-    const record = manager.getSessionRecord('c2c', OWNER)!;
+    const record = manager.getSessionRecord()!;
     const agent = record.agent as Agent;
 
     bot.failNext(10);
