@@ -245,9 +245,7 @@ describe('/pull', () => {
 
     const result = await run(manager, TARGET, { replayDelivery });
 
-    expect(manager.switchSession).toHaveBeenCalledWith(
-      'c2c', 'user1', TARGET, 'user1', { scope: 'c2c', targetId: 'user1' }, { openOnly: true },
-    );
+    expect(manager.switchSession).toHaveBeenCalledWith(TARGET, { openOnly: true });
     expect(replayDelivery).toHaveBeenCalled();
     expect(result).toEqual({ kind: 'noop' });
   });

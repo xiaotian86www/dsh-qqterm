@@ -38,10 +38,9 @@
  */
 import { isAbsolute } from 'node:path';
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { ownerOnlyAuth } from './auth.ts';
 import { ArgError, parseArgs, quoteArg } from './args.ts';
 import type { CommandArgs } from './args.ts';
-import { getScopePeer, formatRelativeTime, shortSessionId } from '../features/shared/index.ts';
+import { formatRelativeTime, shortSessionId } from '../features/shared/index.ts';
 import { cleanInline, clip, commandLink, commandLinkRaw } from '../features/shared/inline.ts';
 import {
   sessionDiffLink,
@@ -59,7 +58,6 @@ import type {
   WorkspaceGroup,
   WorkspaceSession,
 } from '../features/session/index.ts';
-import type { ChatScope, ReplyTarget } from '../types.ts';
 import { errorMessage } from '../features/shared/utils.ts';
 import { pageCount, pageLinks, pageOutOfRange, pageSlice } from '../features/shared/paging.ts';
 
@@ -74,14 +72,6 @@ function safeArg(raw: string): string {
   const cleaned = cleanInline(raw);
   return cleaned === '' ? '—' : clip(cleaned, TITLE_MAX);
 }
-
-/**
- * 会话管理鉴权：与聊天同一权限面，只允许唯一绑定用户。
- *
- * 归档会让会话从列表里消失，列表里还能看到会话标题，因此未绑定用户一律拒绝
- * （fail-closed），直接复用命令层的 ownerOnlyAuth。
- */
-export const sessionAdminAuth = ownerOnlyAuth;
 
 /**
  * 用法页：归档相关子命令只在部署提供 workspaceRegistry 时出现，
@@ -190,14 +180,12 @@ export interface NamedSession {
  */
 export async function resolveNamedSession(
   manager: SessionManager,
-  scope: ChatScope,
-  peerId: string,
   raw: string,
   logger?: { warn(message: string): void },
 ): Promise<{ ok: true; entry: NamedSession } | { ok: false; text: string }> {
   let entries: NamedSession[];
   try {
-    entries = flattenGroups(await manager.listWorkspaceGroups(scope, peerId));
+    entries = flattenGroups(await manager.listWorkspaceGroups());
   } catch (err) {
     const message = errorMessage(err);
     logger?.warn(`列举会话失败: ${message}`);
@@ -212,23 +200,17 @@ export async function resolveNamedSession(
  */
 export async function openNamedSession(
   manager: SessionManager,
-  scope: ChatScope,
-  peerId: string,
-  senderId: string,
-  replyTarget: ReplyTarget,
   entry: NamedSession,
   verb: string,
   logger?: { warn(message: string): void },
 ): Promise<{ ok: true; record: SessionRecord } | { ok: false; text: string }> {
   const label = sessionTargetLabel(entry.id, entry.title);
-  const existing = manager.getSessionRecord(scope, peerId, entry.id);
+  const existing = manager.getSessionRecord(entry.id);
   if (existing !== undefined) return { ok: true, record: existing };
 
   let opened: SwitchSessionOutcome;
   try {
-    opened = await manager.switchSession(scope, peerId, entry.id, senderId, replyTarget, {
-      openOnly: true,
-    });
+    opened = await manager.switchSession(entry.id, { openOnly: true });
   } catch (err) {
     const message = errorMessage(err);
     logger?.warn(`${verb}接回会话失败 sessionId=${entry.id}: ${message}`);
@@ -236,7 +218,7 @@ export async function openNamedSession(
   }
   if (!opened.ok) return { ok: false, text: openSessionFailure(opened, entry.id, label, verb) };
 
-  const record = manager.getSessionRecord(scope, peerId, entry.id);
+  const record = manager.getSessionRecord(entry.id);
   if (record === undefined) return { ok: false, text: `❌ ${verb}失败: ${label}\n会话没接回来` };
   return { ok: true, record };
 }
@@ -555,12 +537,11 @@ function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable:
   return links.join(' · ');
 }
 
-export function sessionsCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
+export function sessionsCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: ['sessions', 'session'],
     // 会话里可能含其它 chat 的历史标题，归档会影响所有人的列表：只允许私聊 + 唯一绑定用户
     scope: 'c2c',
-    authorized: sessionAdminAuth(config, logger),
     description: '管理会话',
     // getter：命令列表构建时不读服务（可选服务可能还没就绪），/help 取用时才判断
     get usage(): string {
@@ -585,7 +566,6 @@ export function sessionsCommand({ manager, config, logger, sendText }: CommandDe
       const words = [...parsed.words];
       let sub = words[0] ?? '';
       const rest = words.slice(1);
-      const { scope, peerId } = getScopePeer(cmdCtx);
       // 没有 workspaceRegistry 的部署：列表照常按目录分组，只是没有工作区名与归档
       const archivable = manager.workspaceRegistryAvailable();
 
@@ -605,7 +585,7 @@ export function sessionsCommand({ manager, config, logger, sendText }: CommandDe
 
       const loadGroups = async (): Promise<WorkspaceGroup[] | string> => {
         try {
-          return await manager.listWorkspaceGroups(scope, peerId);
+          return await manager.listWorkspaceGroups();
         } catch (err) {
           const message = errorMessage(err);
           logger?.warn(`/sessions 列举工作区失败: ${message}`);
@@ -676,13 +656,7 @@ export function sessionsCommand({ manager, config, logger, sendText }: CommandDe
 
             // 回执要写会话名；列表按页补标题，这里只补命中的这一条
             await manager.fillSessionTitles([target.entry]);
-            const outcome = await manager.switchSession(
-              scope,
-              peerId,
-              target.entry.id,
-              cmdCtx.senderId ?? peerId,
-              { scope, targetId: peerId },
-            );
+            const outcome = await manager.switchSession(target.entry.id);
             if (outcome.ok) {
               const unarchived = outcome.unarchived ? '（已取消归档）' : '';
               return `✅ 已切换到会话「${shortTitle(target.entry)}」 · \`${displayId(target.entry.id)}\`${unarchived}`;
@@ -721,14 +695,7 @@ export function sessionsCommand({ manager, config, logger, sendText }: CommandDe
               return `⚠️ ${target.error} · ${commandLink('/sessions', '查看会话')}`;
             }
 
-            const outcome = await manager.renameSessionWithOpen(
-              target.entry.id,
-              title,
-              scope,
-              peerId,
-              cmdCtx.senderId ?? peerId,
-              { scope, targetId: peerId },
-            );
+            const outcome = await manager.renameSessionWithOpen(target.entry.id, title);
             if (outcome.ok) {
               return `✅ 会话名已改为「${clip(cleanInline(outcome.title), TITLE_MAX)}」 · \`${displayId(target.entry.id)}\``;
             }

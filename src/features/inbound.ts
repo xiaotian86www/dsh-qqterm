@@ -14,7 +14,7 @@
 import { queuedPromptReceipt, steeredPromptReceipt } from './session-source.ts';
 import type { SessionManager } from './session/session-manager.ts';
 import type { Logger } from '../types.ts';
-import type { InboundMessage, SendText } from './ports.ts';
+import type { InboundMessage, OutboundPort } from './ports.ts';
 import { buildQuotePart, isQuoteResolvable, quoteAttachmentLines, renderMediaLine } from './prompt-body.ts';
 
 /** 附件类型；平台给什么就归成这一类，下载与否不改变类型 */
@@ -44,7 +44,7 @@ export interface Quote {
 }
 
 /** 已经落到某个会话的消息：会话归属由会话层填，功能层只处理内容 */
-export type SessionMessage = Omit<InboundMessage, 'senderId'> & { readonly sessionId: string };
+export type SessionMessage = InboundMessage & { readonly sessionId: string };
 
 /** 这条帧是否有内容可交给 agent（会话层据此决定要不要建会话） */
 export function hasInboundContent(message: InboundMessage): boolean {
@@ -58,7 +58,7 @@ export async function handleInbound(
   message: SessionMessage,
   manager: SessionManager,
   logger: Logger,
-  sendText: SendText,
+  sendText: OutboundPort['text'],
 ): Promise<void> {
   const agentBody = assembleAgentBody(message.text, message.attachments, message.quote);
   if (!agentBody) return;

@@ -303,7 +303,7 @@ describe('/new --dir', () => {
     const text = await run(manager, '--dir repo');
 
     expect(manager.remove).toHaveBeenCalledWith();
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('c2c', 'user1', 'repo');
+    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('repo');
     // 顺序：先 remove 再改目录（改目录只在会话没落盘时生效）
     const removeAt = manager.remove.mock.invocationCallOrder[0] ?? 0;
     const changeAt = manager.changeChatWorkspace.mock.invocationCallOrder[0] ?? 0;
@@ -389,22 +389,13 @@ describe('/new --dir', () => {
     expect(text).toBe('✅ 已在工作区 `D:\\repo` 开启新会话');
   });
 
-  it('非绑定用户不能改工作区，且不动会话', async () => {
-    const manager = makeManager();
-    const text = await run(manager, '--dir repo', 'stranger');
-
-    expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
-    expect(text).toContain('仅限绑定用户可用');
-  });
-
   it('--worktree 与路径同时给：换完工作区再交出意图，工作区并进首行', async () => {
     const manager = makeManager();
 
     const text = await run(manager, '-w --dir "D:\\My Repo"');
 
     expect(manager.resolveWorkspace).toHaveBeenCalledWith('D:\\My Repo');
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('c2c', 'user1', 'D:\\My Repo');
+    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('D:\\My Repo');
     expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
     expect(text).toBe('✅ 已在工作区 repo 开启新会话');
   });
@@ -445,7 +436,7 @@ describe('/new --team', () => {
     const manager = makeManager();
 
     expect(await run(manager, '--team 修一下')).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
-    expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '修一下', { scope: 'c2c', targetId: 'user1' });
+    expect(manager.promptNewSession).toHaveBeenCalledWith('修一下');
   });
 
   it('团队没开成：会话照常，另起一行说原因', async () => {
@@ -487,7 +478,7 @@ describe('/new <提示词>', () => {
     const manager = makeManager();
 
     expect(await run(manager, '修复登录页闪退')).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
-    expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '修复登录页闪退', { scope: 'c2c', targetId: 'user1' });
+    expect(manager.promptNewSession).toHaveBeenCalledWith('修复登录页闪退');
     const removeAt = manager.remove.mock.invocationCallOrder[0] ?? 0;
     const promptAt = manager.promptNewSession.mock.invocationCallOrder[0] ?? 0;
     expect(removeAt).toBeLessThan(promptAt);
@@ -498,7 +489,7 @@ describe('/new <提示词>', () => {
 
     expect(await run(manager, '看下这个参数 -w')).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
     expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
-    expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '看下这个参数', { scope: 'c2c', targetId: 'user1' });
+    expect(manager.promptNewSession).toHaveBeenCalledWith('看下这个参数');
   });
 
   it('带 --dir 时先换目录再发提示词，工作区并进首行', async () => {
@@ -506,8 +497,8 @@ describe('/new <提示词>', () => {
 
     const text = await run(manager, '--dir repo 修一下');
 
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('c2c', 'user1', 'repo');
-    expect(manager.promptNewSession).toHaveBeenCalledWith('c2c', 'user1', 'user1', '修一下', { scope: 'c2c', targetId: 'user1' });
+    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('repo');
+    expect(manager.promptNewSession).toHaveBeenCalledWith('修一下');
     expect(text).toBe(`✅ 已在工作区 repo 开启新会话\n\n${foregroundLinks('s1')}`);
   });
 
@@ -609,16 +600,6 @@ describe('/new <提示词>', () => {
     expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 
-  it('带工作区时仍只允许绑定用户', async () => {
-    const manager = makeManager();
-
-    const text = await run(manager, '--dir repo 修一下', 'stranger');
-
-    expect(text).toContain('仅限绑定用户可用');
-    expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.promptNewSession).not.toHaveBeenCalled();
-  });
-
   it('工作树建不出来时用同一份失败文案', async () => {
     const manager = {
       ...makeManager(),
@@ -647,7 +628,7 @@ describe('/new --dir 参数', () => {
 
     const text = await run(manager, '-d repo');
 
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('c2c', 'user1', 'repo');
+    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('repo');
     expect(manager.promptNewSession).not.toHaveBeenCalled();
     expect(text).toBe('✅ 已在工作区 repo 开启新会话');
   });
@@ -706,7 +687,7 @@ describe('有会话时的二次确认', () => {
 
     expect(await runNew(manager, '--dir D:\\repo')).toBe('✅ 已在工作区 repo 开启新会话');
     expect(manager.remove).toHaveBeenCalledWith();
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('c2c', 'user1', 'D:\\repo');
+    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('D:\\repo');
     expect(channel.offer).not.toHaveBeenCalled();
   });
 
@@ -790,10 +771,6 @@ describe('/new --background', () => {
       worktree: false,
       team: false,
       prompt: '修一下',
-      scope: 'c2c',
-      peerId: 'user1',
-      senderId: 'user1',
-      replyTarget: { scope: 'c2c', targetId: 'user1' },
     });
     // 当前会话与它的工作区都不动
     expect(manager.remove).not.toHaveBeenCalled();
@@ -892,16 +869,6 @@ describe('/new --background', () => {
     expect(manager.remove).not.toHaveBeenCalled();
   });
 
-  it('带 --dir 仍只允许绑定用户', async () => {
-    const manager = makeManager();
-
-    const text = await run(manager, '-b --dir repo 修一下', 'stranger');
-
-    expect(text).toContain('仅限绑定用户可用');
-    expect(manager.startBackgroundSession).not.toHaveBeenCalled();
-    expect(manager.remove).not.toHaveBeenCalled();
-  });
-
   it('拿不到当前工作区时提示用 --dir', async () => {
     const manager = { ...makeManager(), chatWorkspaceInfo: vi.fn(async () => undefined) };
 
@@ -939,11 +906,7 @@ describe('/new 带引用', () => {
     const text = await run(manager, '修一下', 'user1', QUOTE);
 
     expect(manager.promptNewSession).toHaveBeenCalledWith(
-      'c2c',
-      'user1',
-      'user1',
       '[Quoted message begins]\n被引用的原文\n[Quoted message ends]\n[Current message]\n修一下',
-      { scope: 'c2c', targetId: 'user1' },
     );
     expect(text).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
   });
@@ -954,11 +917,7 @@ describe('/new 带引用', () => {
     const text = await run(manager, '', 'user1', QUOTE);
 
     expect(manager.promptNewSession).toHaveBeenCalledWith(
-      'c2c',
-      'user1',
-      'user1',
       '[Quoted message begins]\n被引用的原文\n[Quoted message ends]',
-      { scope: 'c2c', targetId: 'user1' },
     );
     // 旧会话照样只清指针，不 cancel
     expect(manager.remove).toHaveBeenCalledTimes(1);
@@ -1004,9 +963,7 @@ describe('/new 带引用', () => {
 
     const text = await run(manager, '修一下');
 
-    expect(manager.promptNewSession).toHaveBeenCalledWith(
-      'c2c', 'user1', 'user1', '修一下', { scope: 'c2c', targetId: 'user1' },
-    );
+    expect(manager.promptNewSession).toHaveBeenCalledWith('修一下');
     expect(text).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
   });
 

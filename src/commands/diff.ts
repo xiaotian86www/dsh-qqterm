@@ -9,7 +9,7 @@
 import { statSync } from 'node:fs';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
-import { matchSessionTarget, sessionAdminAuth } from './sessions.ts';
+import { matchSessionTarget } from './sessions.ts';
 import { resolveLsTarget } from './ls.ts';
 import { execRoot } from '../shell/local-exec.ts';
 import { runGit, type GitRunner } from '../shell/git.ts';
@@ -17,11 +17,10 @@ import { findRepoRoot, readWorktreeStateFrom, type WorktreeState } from '../shel
 import { fileDiff } from '../transport/file-diff.ts';
 import { renderChangeLine, renderGitSummary } from '../transport/git-summary.ts';
 import { sessionTargetLabel } from '../features/session-source.ts';
-import { getScopePeer } from '../features/shared/index.ts';
 import { errorMessage } from '../features/shared/utils.ts';
 import type { SessionManager, WorkspaceSession } from '../features/session/index.ts';
 import type { QQTermConfig } from '../config.ts';
-import type { ChatScope, Logger } from '../types.ts';
+import type { Logger } from '../types.ts';
 
 const USAGE = [
   '### 📖 /diff 用法',
@@ -108,15 +107,13 @@ async function sessionDiff(
   runner: GitRunner,
   config: QQTermConfig,
   logger: Logger | undefined,
-  scope: ChatScope,
-  peerId: string,
   raw: string,
 ): Promise<string> {
   type Candidate = { id: string; title?: string };
   const known = new Map<string, WorkspaceSession>();
   let entries: Candidate[] = [];
   try {
-    const groups = await manager.listWorkspaceGroups(scope, peerId);
+    const groups = await manager.listWorkspaceGroups();
     for (const group of groups) {
       for (const session of group.sessions) {
         if (known.has(session.id)) continue;
@@ -152,7 +149,6 @@ export function diffCommand({ manager, config, logger, git, sendText }: CommandD
     name: 'diff',
     // 看代码改动 = 暴露这台电脑上的文件内容：与 /get、/ls 同一权限面
     scope: 'c2c',
-    authorized: sessionAdminAuth(config, logger),
     description: '查看改动',
     usage: USAGE,
     handler: async (cmdCtx) => {
@@ -175,8 +171,7 @@ export function diffCommand({ manager, config, logger, git, sendText }: CommandD
       }
 
       if (raw.startsWith('#')) {
-        const { scope, peerId } = getScopePeer(cmdCtx);
-        return reply(await sessionDiff(manager, runner, config, logger, scope, peerId, raw));
+        return reply(await sessionDiff(manager, runner, config, logger, raw));
       }
 
       const target = resolveLsTarget(execRoot(), raw);

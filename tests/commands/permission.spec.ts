@@ -50,8 +50,6 @@ function makeManager(options: StubOptions = {}) {
     })),
     listPermissionPresets: vi.fn(() => options.presets ?? PRESETS),
     setPermissionPreset: vi.fn(async (
-      _scope: unknown,
-      _peer: unknown,
       preset: string,
       _writeOptions?: { writeDefault?: boolean },
     ) => options.outcome ?? { ok: true, preset }),
@@ -59,7 +57,7 @@ function makeManager(options: StubOptions = {}) {
 }
 
 function makeCtx(raw: string, senderId: string | undefined = 'owner'): CommandContext {
-  return { name: 'permission', raw, text: raw, senderId: senderId ?? '' };
+  return { name: 'permission', raw, text: raw };
 }
 
 /** 跑一次命令：查看类走 sendText，切换类直接返回文本 */
@@ -74,27 +72,12 @@ beforeEach(() => {
   state.sent.length = 0;
 });
 
-describe('/permission 命令声明与鉴权', () => {
-  it('私聊可用，鉴权只认唯一绑定用户', () => {
+describe('/permission 命令声明', () => {
+  it('不限作用域，命令层不再二次鉴权', () => {
     const command = permissionCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toBe('permission');
     expect(command.scope).toBe('all');
-    const authorized = command.authorized as (ctx: CommandContext) => boolean | string;
-    // 这是唯一能关沙箱的指令，始终按 owner 判定
-    expect(authorized({ senderId: 'stranger' } as CommandContext)).toBeTypeOf('string');
-    expect(authorized({ senderId: 'owner' } as CommandContext)).toBe(true);
-    expect(authorized({ senderId: '' } as CommandContext)).toBeTypeOf('string');
-  });
-
-  it('owner 为空时拒绝（fail-closed）', () => {
-    const empty = ConfigSchema({
-      appId: 'app',
-      appSecret: 'secret',
-      access: { owner: '' },
-    } as QQTermConfig);
-    const command = permissionCommand({ manager: makeManager(), config: empty, logger, sendText });
-    const authorized = command.authorized as (ctx: CommandContext) => boolean | string;
-    expect(authorized({ senderId: 'anyone' } as CommandContext)).toBeTypeOf('string');
+    expect(command.authorized).toBeUndefined();
   });
 });
 
@@ -138,8 +121,6 @@ describe('/permission（切换）', () => {
     });
     const text = await run(manager, 'workspace-write');
     expect(manager.setPermissionPreset).toHaveBeenCalledWith(
-      'c2c',
-      'owner',
       'workspace-write',
       { writeDefault: false },
     );
@@ -197,7 +178,7 @@ describe('/permission（切换）', () => {
   it('auto 不能设为默认权限预设', async () => {
     const manager = makeManager({ current: 'read-only', outcome: { ok: false, reason: 'not-defaultable' } });
     const text = await run(manager, 'auto --default');
-    expect(manager.setPermissionPreset).toHaveBeenCalledWith('c2c', 'owner', 'auto', { writeDefault: true });
+    expect(manager.setPermissionPreset).toHaveBeenCalledWith('auto', { writeDefault: true });
     expect(text).toBe('❌ 自动审查 (auto) 不能设为默认权限预设');
   });
 
@@ -236,7 +217,7 @@ describe('/permission（切换）', () => {
   it('reset 不再特殊处理，按未知预设拒绝', async () => {
     const manager = makeManager({ outcome: { ok: false, reason: 'unknown-preset' } });
     const text = await run(manager, 'reset');
-    expect(manager.setPermissionPreset).toHaveBeenCalledWith('c2c', 'owner', 'reset', { writeDefault: false });
+    expect(manager.setPermissionPreset).toHaveBeenCalledWith('reset', { writeDefault: false });
     expect(text).toContain('未知权限预设: reset');
   });
 

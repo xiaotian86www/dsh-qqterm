@@ -27,7 +27,7 @@
  * `executing.exit()`（见 `outsideTransaction`）。
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { SendText } from '../features/ports.ts';
+import type { OutboundPort } from '../features/ports.ts';
 import {
   changedEntries,
   createSettledWatch,
@@ -82,7 +82,7 @@ export interface ReloaderOptions {
   /** 状态文件路径（单测注入临时目录，避免读写真实的 ~/.dsh-qqterm） */
   statePath?: string;
   /** 发结果通知：装配处注入一体的发送（只发这一句），不在能力模块里现建发送器 */
-  notify: SendText;
+  notify: OutboundPort['text'];
 }
 
 /** 回复之后再重载：给被动回复留出送达时间 */
@@ -135,7 +135,7 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
   const deliver = async (state: ReloadState): Promise<void> => {
     if (delivering) return;
     const notice = state.notify;
-    if (notice === undefined || notice.targetId === '') return;
+    if (notice === undefined) return;
     if (Date.now() - state.startedAt > STALE_MS) {
       writeReloadState(statePath, { ...state, notify: undefined }, logger);
       return;

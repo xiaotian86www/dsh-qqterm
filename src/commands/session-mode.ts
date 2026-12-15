@@ -8,9 +8,6 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager } from '../features/session/index.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer } from '../features/shared/index.ts';
-import type { ChatScope } from '../types.ts';
 import { commandLinkRaw } from '../features/shared/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
 
@@ -24,7 +21,7 @@ interface FlagMode {
   offText: string;
   available: (manager: SessionManager) => boolean;
   /** 当前值：有会话取会话，没有会话取下一条消息的待定值 */
-  view: (manager: SessionManager, scope: ChatScope, peerId: string) => FlagView;
+  view: (manager: SessionManager) => FlagView;
   setEnabled: (manager: SessionManager, enabled: boolean) => void;
 }
 
@@ -43,7 +40,7 @@ const MODES: Record<'worktree' | 'team', FlagMode> = {
     onText: '新会话开在独立工作树',
     offText: '新会话不开工作树',
     available: (manager) => manager.worktreesAvailable(),
-    view: (manager, scope, peerId) => manager.getWorktreeSettings(scope, peerId),
+    view: (manager) => manager.getWorktreeSettings(),
     setEnabled: (manager, enabled) => manager.setPendingWorktree(enabled),
   },
   team: {
@@ -54,18 +51,17 @@ const MODES: Record<'worktree' | 'team', FlagMode> = {
     onText: '新会话开团队模式',
     offText: '新会话不开团队模式',
     available: (manager) => manager.teamsAvailable(),
-    view: (manager, scope, peerId) => manager.getTeamSettings(scope, peerId),
+    view: (manager) => manager.getTeamSettings(),
     setEnabled: (manager, enabled) => manager.setPendingTeam(enabled),
   },
 };
 
 function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
-  const { manager, config, logger, sendText } = deps;
+  const { manager, sendText } = deps;
   return {
     name: mode.name,
     // 管理类指令：只允许唯一绑定用户
     scope: 'all',
-    authorized: ownerOnlyAuth(config, logger),
     // 服务可能晚于插件挂载：每次现查，缺了按未知指令回绝
     available: () => mode.available(manager),
     description: mode.description,
@@ -93,8 +89,7 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
       // 无参数：当前值 + 不可改的默认关闭，再接两个可点击动作。当前值随会话走，
       // 没有会话时就是下一条消息要用的待定值（与 /model、/preset 同一口径）
       if (parsed.words.length === 0) {
-        const { scope, peerId } = getScopePeer(cmdCtx);
-        const view = mode.view(manager, scope, peerId);
+        const view = mode.view(manager);
         const lines: string[] = [
           `### ${mode.icon} ${mode.title}`,
           '',

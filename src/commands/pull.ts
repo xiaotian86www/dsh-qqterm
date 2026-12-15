@@ -17,7 +17,6 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, optionValue, parseArgs } from './args.ts';
 import type { CommandSpec } from './args.ts';
-import { getScopePeer, replyTargetOf } from '../features/shared/index.ts';
 import { errorMessage } from '../features/shared/utils.ts';
 import { pickPullUnits } from '../features/session/pull.ts';
 import { sessionTargetLabel, UNNAMED_SESSION_TITLE } from '../features/session-source.ts';
@@ -91,9 +90,6 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
     description: '回放最近内容',
     usage: USAGE,
     handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
-      const replyTarget = replyTargetOf(peerId);
-
       let words: string[];
       let count: number;
       try {
@@ -117,7 +113,7 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
       } else {
         let target: WorkspaceSession | undefined;
         try {
-          const groups = await manager.listWorkspaceGroups(scope, peerId);
+          const groups = await manager.listWorkspaceGroups();
           const resolved = resolveSessionTarget(flattenGroups(groups), targetArg);
           if (resolved.ok) target = resolved.entry;
         } catch (err) {
@@ -149,20 +145,13 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
         return `${EMPTY} · ${sessionTargetLabel(sessionId, title)}`;
       }
 
-      // 冷会话先接回已获取集合：回放要一条能拿到 replyTarget 的记录，也顺带
+      // 冷会话先接回已获取集合：回放要一条拿到记录才能继续，也顺带
       // 让之后的输出继续回到 QQ。接不回来只报原因。
       let record: SessionRecord | undefined = manager.findBySessionId(sessionId);
       if (record === undefined) {
         let opened: SwitchSessionOutcome;
         try {
-          opened = await manager.switchSession(
-            scope,
-            peerId,
-            sessionId,
-            cmdCtx.senderId ?? peerId,
-            replyTarget,
-            { openOnly: true },
-          );
+          opened = await manager.switchSession(sessionId, { openOnly: true });
         } catch (err) {
           logger?.warn(`/pull 接回会话失败 sessionId=${sessionId}: ${errorMessage(err)}`);
           return `❌ 回放失败：${errorMessage(err)}`;

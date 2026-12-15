@@ -79,13 +79,12 @@ export class SessionConfirmChannel {
       run: request.run,
     };
     this.pending = entry;
-    const handle = this.ask.ask(
-      undefined,
-      confirmText(request.action),
-      buildConfirmOptions(),
-      false,
-      false,
-    );
+    const handle = this.ask.ask({
+      markdown: confirmText(request.action),
+      options: buildConfirmOptions(),
+      multiSelect: false,
+      allowCustom: false,
+    });
     entry.handle = handle;
     void handle.response.then((response) => {
       // 旧卡被新命令作废 / 会话释放：终态已由那条路径处理

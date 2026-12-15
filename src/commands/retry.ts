@@ -5,7 +5,6 @@
  * 用它兜底，用户不必重打原文。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { getScopePeer } from '../features/shared/index.ts';
 import { queuedPromptReceipt, steeredPromptReceipt } from '../features/session-source.ts';
 import { RECEIPT_TTL_MS } from '../features/shared/receipt.ts';
 
@@ -17,9 +16,8 @@ export function retryCommand({ manager, sendText }: CommandDeps): SlashCommand {
     name: 'retry',
     scope: 'all',
     description: '重发上一条消息',
-    handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
-      const outcome = await manager.retryLastPrompt(scope, peerId);
+    handler: async () => {
+      const outcome = await manager.retryLastPrompt();
       if (outcome.ok) {
         if (outcome.placement === 'started') return '✅ 已重发上一条消息';
         const title = manager.sessionTitle(outcome.sessionId);

@@ -13,9 +13,6 @@ import type { Attachment, Quote } from './inbound.ts';
 /** 没送达的原因；expired / overflow 只来自队列。 */
 export type DropReason = 'transient' | 'blocked' | 'oversize' | 'unavailable' | 'expired' | 'overflow';
 
-/** 按回执有效期发送的便捷形态（命令回复、公告）。 */
-export type SendText = (markdown: string, ttlMs?: number) => void;
-
 /** 一个可选项：功能层给 label 与回传值，按钮形态由投递层决定。 */
 export interface AskOption {
   readonly label: string;
@@ -52,13 +49,22 @@ export interface AskHandle {
   replay(): void;
 }
 
+/** 一次提问的输入。allowCustom 必须显式声明，不按有没有选项猜。 */
+export interface AskRequest {
+  /** 配对关联键；缺省表示无会话归属 */
+  readonly sessionId?: string;
+  readonly markdown: string;
+  readonly options?: readonly AskOption[];
+  readonly multiSelect?: boolean;
+  /** 为 false 时用户输入认不出的文本只会被回绝并保持待答，不会结算成自由回答 */
+  readonly allowCustom: boolean;
+  /** 不填表示不过期；正数同时是卡片有效期与回答截止时间 */
+  readonly ttlMs?: number;
+}
+
 /**
  * 出站端口。正文、文件与图片只把成形内容交给投递层：切分、排队、重试、丢弃
  * 与告知都在投递层完成，调用点不等结果。
- *
- * ask 的 allowCustom 由每次提问显式声明，不按有没有选项猜：为 false 时用户输入
- * 认不出的文本只会被回绝并保持待答，不会结算成自由回答。ttlMs 不填表示不过期，
- * 正数同时是卡片有效期与回答截止时间。
  */
 export interface OutboundPort {
   /**
@@ -80,18 +86,10 @@ export interface OutboundPort {
    * 向用户要一次作答。sessionId 只是配对关联键；按钮、编号、文本解析与超时
    * 都由投递层决定。文本作答与按钮点击都汇入同一个 response。
    */
-  ask(
-    sessionId: string | undefined,
-    markdown: string,
-    options: readonly AskOption[] | undefined,
-    multiSelect: boolean,
-    allowCustom: boolean,
-    ttlMs?: number,
-  ): AskHandle;
+  ask(request: AskRequest): AskHandle;
 }
 
 export interface InboundMessage {
-  readonly senderId: string;
   readonly text: string;
   readonly attachments: readonly Attachment[];
   /** 这条消息引用了别的消息；即使内容取不到也在 */
@@ -107,7 +105,7 @@ export interface InboundMessage {
  */
 export interface InboundPort {
   /** 待答问题的回答；返回 true 表示这条消息已被消费 */
-  submitText(senderId: string, text: string): boolean;
+  submitText(text: string): boolean;
   /** 普通消息：落到某个会话，产出一轮对话 */
   message(message: InboundMessage): Promise<void> | void;
 }

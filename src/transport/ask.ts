@@ -3,7 +3,7 @@
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../features/shared/utils.ts';
-import type { AskAnswer, AskHandle, AskOption, AskResponse, DropReason } from '../features/ports.ts';
+import type { AskAnswer, AskHandle, AskOption, AskRequest, AskResponse, DropReason } from '../features/ports.ts';
 
 export type { AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/ports.ts';
 
@@ -153,14 +153,7 @@ function parseText(pending: PendingAsk, text: string): AskAnswer | undefined {
 }
 
 export interface AskDelivery {
-  ask(
-    sessionId: string | undefined,
-    markdown: string,
-    options: readonly AskOption[] | undefined,
-    multiSelect: boolean,
-    allowCustom: boolean,
-    ttlMs?: number,
-  ): AskHandle;
+  ask(request: AskRequest): AskHandle;
   /** 点击：按 button_data 里的请求 id 找回提问；返回是否消费这次点击 */
   handleButton(raw: string, clicker: string | undefined): boolean;
   dispose(): void;
@@ -214,7 +207,7 @@ export function createAsk(options: CreateAskOptions): AskDelivery {
   };
 
   return {
-    ask: (sessionId, markdown, options, multiSelect, allowCustom, ttlMs) => {
+    ask: ({ sessionId, markdown, options, multiSelect = false, allowCustom, ttlMs }) => {
       const list = options ?? [];
       seq += 1;
       const id = `a${Date.now().toString(36)}${seq.toString(36)}`;

@@ -6,7 +6,7 @@ import {
   type UserQuestionResult,
 } from '../../src/features/question-channel.ts';
 import { formatQuestion, questionOptions } from '../../src/features/question-renderer.ts';
-import type { ChatScope, Logger } from '../../src/types.ts';
+import type { Logger } from '../../src/types.ts';
 import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { SessionPresenter } from '../../src/features/session-source.ts';
 import type { Outbound } from '../../src/transport/send.ts';
@@ -46,21 +46,22 @@ function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queu
   };
 }
 
-const sessionKey = (scope: ChatScope, peerId: string): string => `qqterm:app:${scope}:${peerId}`;
+const sessionKey = (scope: string, peerId: string): string => `qqterm:app:${scope}:${peerId}`;
+let activeRecord: SessionRecord | undefined;
 
-function makeRecord(sessionId: string, scope: ChatScope = 'c2c'): SessionRecord {
-  return { sessionId, scope } as unknown as SessionRecord;
+function makeRecord(sessionId: string): SessionRecord {
+  return { sessionId } as unknown as SessionRecord;
 }
 
 function createManager(opts?: {
   findBySessionId?: (id: string) => SessionRecord | undefined;
-  getSessionRecord?: (scope: ChatScope, peerId: string) => SessionRecord | undefined;
+  getSessionRecord?: () => SessionRecord | undefined;
   isCurrentSession?: (id: string) => boolean;
   sessionTitle?: (id: string) => string | undefined;
 }) {
   return {
     findBySessionId: opts?.findBySessionId ?? (() => undefined),
-    getSessionRecord: opts?.getSessionRecord ?? ((scope: ChatScope, peerId: string) => makeRecord(sessionKey(scope, peerId), scope)),
+    getSessionRecord: opts?.getSessionRecord ?? (() => activeRecord),
     isCurrentSession: opts?.isCurrentSession ?? (() => true),
     sessionTitle: opts?.sessionTitle ?? (() => undefined),
   };
@@ -96,8 +97,9 @@ function startAsk(
   signal?: AbortSignal,
 ): Promise<UserQuestionResult> {
   const key = sessionKey(scope, peerId);
+  activeRecord = makeRecord(key);
   const request: UserQuestionRequest = { questions, ...(signal ? { signal } : {}) };
-  return ch.askViaQQ(makeRecord(key, scope), request);
+  return ch.askViaQQ(activeRecord, request);
 }
 
 /** 取第 n 条已发卡片上第 row 行按钮的 button_data */
@@ -199,7 +201,7 @@ describe('QuestionChannel.tryAnswer', () => {
     const { ch } = setup();
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
-    expect(ch.tryAnswer('c2c', 'U1', '2')).toBe(true);
+    expect(ch.tryAnswer('2')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['B'] }] });
   });
 
@@ -212,23 +214,23 @@ describe('QuestionChannel.tryAnswer', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toContain('问题1');
 
-    expect(ch.tryAnswer('c2c', 'U1', '1')).toBe(true);
+    expect(ch.tryAnswer('1')).toBe(true);
     await sleep(20);
     expect(sent).toHaveLength(2);
     expect(sent[1]!.text).toContain('问题2');
 
-    expect(ch.tryAnswer('c2c', 'U1', '2')).toBe(true);
+    expect(ch.tryAnswer('2')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'a', selected: ['A1'] }, { id: 'b', selected: ['B2'] }] });
   });
 
   it('ignores empty text and returns false when no pending question', async () => {
     const { ch } = setup();
-    expect(ch.tryAnswer('c2c', 'nobody', '1')).toBe(false);
+    expect(ch.tryAnswer('1')).toBe(false);
 
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
-    expect(ch.tryAnswer('c2c', 'U1', '')).toBe(false);
-    ch.tryAnswer('c2c', 'U1', '1');
+    expect(ch.tryAnswer('')).toBe(false);
+    ch.tryAnswer('1');
     await p;
   });
 });
@@ -240,7 +242,7 @@ describe('QuestionChannel.askViaQQ', () => {
     await sleep(20);
     expect(sent[0]?.opts?.keyboard).toBeDefined();
     expect(sent[0]?.text).toContain('点击下方按钮选择');
-    ch.tryAnswer('c2c', 'U1', '1');
+    ch.tryAnswer('1');
     await p;
   });
 
@@ -250,7 +252,7 @@ describe('QuestionChannel.askViaQQ', () => {
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await expect(p).rejects.toThrow('could not be delivered');
     expect(sent).toHaveLength(0);
-    expect(ch.tryAnswer('c2c', 'U1', '1')).toBe(false);
+    expect(ch.tryAnswer('1')).toBe(false);
   });
 
   it('网络失败交给队列：提问保持待答，不 reject', async () => {
@@ -260,7 +262,7 @@ describe('QuestionChannel.askViaQQ', () => {
     await sleep(20);
     expect(sent).toHaveLength(0);
 
-    expect(ch.tryAnswer('c2c', 'U1', '1')).toBe(true);
+    expect(ch.tryAnswer('1')).toBe(true);
     await expect(p).resolves.toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
   });
 
@@ -281,7 +283,7 @@ describe('QuestionChannel.askViaQQ', () => {
     const p2 = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
     await expect(p1).rejects.toThrow('superseded');
-    ch.tryAnswer('c2c', 'U1', '1');
+    ch.tryAnswer('1');
     await p2;
   });
 
@@ -318,7 +320,7 @@ describe('QuestionChannel buttons（经 Ask）', () => {
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
     expect(ask.handleButton(buttonDataOf(sent, 0, 0), undefined)).toBe(false);
-    ch.tryAnswer('c2c', 'U1', '1');
+    ch.tryAnswer('1');
     await p;
   });
 
@@ -339,7 +341,7 @@ describe('QuestionChannel buttons（经 Ask）', () => {
     expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 9 }), 'U2')).toBe(false);
     expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'nobody')).toBe(false);
     expect(ask.handleButton(buttonDataOf(sent), 'forwarded')).toBe(false);
-    ch.tryAnswer('c2c', 'U2', '1');
+    ch.tryAnswer('1');
     await p;
   });
 
@@ -360,13 +362,13 @@ describe('QuestionChannel buttons（经 Ask）', () => {
 });
 
 describe('QuestionChannel: 多会话 routing', () => {
-  function recordFor(sessionId: string, peerId: string): SessionRecord {
-    return { sessionId, peerId, scope: 'c2c', replyTarget: { scope: 'c2c', targetId: peerId } } as unknown as SessionRecord;
+  function recordFor(sessionId: string): SessionRecord {
+    return { sessionId } as unknown as SessionRecord;
   }
 
   it('answer(sessionId, text) 不依赖 current', async () => {
     const { ch } = setup();
-    const p = ch.askViaQQ(recordFor('sess-a', 'U1'), { questions: [q2()] });
+    const p = ch.askViaQQ(recordFor('sess-a'), { questions: [q2()] });
     await sleep(20);
 
     expect(ch.answer('sess-a', '2')).toBe(true);
@@ -375,18 +377,18 @@ describe('QuestionChannel: 多会话 routing', () => {
 
   it('beginAnswerMode：下一条普通文本作为该会话答案，整组结束后退出', async () => {
     const { ch } = setup();
-    const p = ch.askViaQQ(recordFor('sess-a', 'U1'), { questions: [q2()] });
+    const p = ch.askViaQQ(recordFor('sess-a'), { questions: [q2()] });
     await sleep(20);
 
-    ch.beginAnswerMode('U1', 'sess-a');
-    expect(ch.tryAnswer('c2c', 'U1', '2')).toBe(true);
+    ch.beginAnswerMode('sess-a');
+    expect(ch.tryAnswer('2')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['B'] }] });
-    expect(ch.tryAnswer('c2c', 'U1', '随便聊聊')).toBe(false);
+    expect(ch.tryAnswer('随便聊聊')).toBe(false);
   });
 
   it('非当前会话点击按请求 id 找回 pending', async () => {
     const { ch, ask, sent } = setup();
-    const p = ch.askViaQQ(recordFor('sess-a', 'U1'), { questions: [q2()] });
+    const p = ch.askViaQQ(recordFor('sess-a'), { questions: [q2()] });
     await sleep(20);
 
     expect(ask.handleButton(buttonDataOf(sent, 0, 1), 'U1')).toBe(true);
@@ -395,7 +397,7 @@ describe('QuestionChannel: 多会话 routing', () => {
 
   it('点击者不是 owner 时忽略', async () => {
     const { ch, ask, sent } = setup();
-    const p = ch.askViaQQ(recordFor('sess-a', 'U1'), { questions: [q2()] });
+    const p = ch.askViaQQ(recordFor('sess-a'), { questions: [q2()] });
     await sleep(20);
 
     expect(ask.handleButton(buttonDataOf(sent), 'U2')).toBe(false);
@@ -438,8 +440,7 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
   }
 
   function routedSetup() {
-    const record = makeRecord(sessionKey('c2c', 'u9'));
-    (record as { sessionId?: string }).sessionId = 'sess-qq';
+    const record = makeRecord('sess-qq');
     const manager = createManager({
       findBySessionId: (id) => (id === 'sess-qq' ? record : undefined),
       getSessionRecord: () => record,
@@ -465,7 +466,7 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     const p = handler({ questions: [q2()], agent: { id: 'sess-qq' } }, next) as Promise<UserQuestionResult>;
     await sleep(10);
     expect(sent).toHaveLength(1);
-    expect(ch.tryAnswer('c2c', 'u9', '1')).toBe(true);
+    expect(ch.tryAnswer('1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
     expect(next).toHaveBeenCalledTimes(1);
   });
@@ -483,7 +484,7 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     expect(next).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
 
-    expect(ch.tryAnswer('c2c', 'u9', '1')).toBe(true);
+    expect(ch.tryAnswer('1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
     expect(next).not.toHaveBeenCalled();
   });
@@ -534,13 +535,13 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
 
     await sleep(10);
     down = true;
-    expect(ch.tryAnswer('c2c', 'u9', '1')).toBe(true);
+    expect(ch.tryAnswer('1')).toBe(true);
     await sleep(10);
     expect(sent).toHaveLength(1);
     expect(next).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
 
-    expect(ch.tryAnswer('c2c', 'u9', '2')).toBe(true);
+    expect(ch.tryAnswer('2')).toBe(true);
     expect(await p).toEqual({ answers: [
       { id: 'q1', selected: ['A'] },
       { id: 'q2', selected: ['B'] },
@@ -563,8 +564,7 @@ describe('来源行', () => {
     const sent: SentMessage[] = [];
     const presented: Array<{ sessionId: string; markdown: string; withFooter: boolean | undefined }> = [];
     const record = makeRecord('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
-    const { ch } = setup({
-      manager: createManager({ findBySessionId: () => record }),
+    const { ch } = setup({ manager: createManager({ findBySessionId: () => record, getSessionRecord: () => record }),
       sender: createSender(sent),
       askTimeoutMs: 30,
       present: (sessionId, markdown, withFooter) => {

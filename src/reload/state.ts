@@ -19,10 +19,8 @@ export { errorText };
 
 export type ReloadPhase = 'done' | 'failed';
 
-/** 重载结果的通知目标：重载后只剩 targetId 能定位「回复给谁」 */
-export interface ReloadNotice {
-  targetId: string;
-}
+/** 重载结果的通知：唯一绑定用户是固定目标，这里只标记「需要补发结果」 */
+export type ReloadNotice = true;
 
 export interface ReloadState {
   /** 这一轮的结论；undefined 表示还没跑完（只有 startedAt 与 notify） */

@@ -60,7 +60,7 @@ function makeManager(over: {
   groups?: unknown[];
 } = {}) {
   return {
-    getSessionRecord: vi.fn((_scope, _peer, sessionId?: string) => sessionId === undefined
+    getSessionRecord: vi.fn((sessionId?: string) => sessionId === undefined
       ? over.current
       : [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
         .find((record) => record.sessionId === sessionId)),
@@ -83,7 +83,7 @@ function makeManager(over: {
 }
 
 function makeCtx(raw: string): CommandContext {
-  return { name: 'unqueue', raw, text: '', senderId: 'user1' };
+  return { name: 'unqueue', raw, text: '' };
 }
 
 async function run(manager: SessionManager, raw = ''): Promise<string> {
@@ -224,7 +224,7 @@ describe('/unqueue 指定会话与消息', () => {
 
     expect(await run(manager, '04de1556')).toBe('✅ 已取消排队 · 「修登录」 · `#04de1556`');
     const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
-    expect(switchCalls[0]?.[5]).toEqual({ openOnly: true });
+    expect(switchCalls[0]?.[1]).toEqual({ openOnly: true });
     expect(manager.removeQueued).toHaveBeenCalledWith(OTHER, 'm-1');
   });
 

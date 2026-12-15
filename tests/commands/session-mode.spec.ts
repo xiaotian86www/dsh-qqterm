@@ -73,10 +73,7 @@ describe('/worktree 与 /team 声明与鉴权', () => {
     const manager = makeManager();
     for (const command of [worktreeCommand({ manager, config, logger, sendText }), teamCommand({ manager, config, logger, sendText })]) {
       expect(command.scope).toBe('all');
-      const authorized = command.authorized as (ctx: CommandContext) => boolean | string;
-      expect(authorized({ senderId: 'stranger' } as CommandContext)).toBeTypeOf('string');
-      expect(authorized({ senderId: 'owner' } as CommandContext)).toBe(true);
-      expect(authorized({ senderId: undefined } as unknown as CommandContext)).toBeTypeOf('string');
+      expect(command.authorized).toBeUndefined();
     }
     expect(worktreeCommand({ manager, config, logger, sendText }).name).toBe('worktree');
     expect(teamCommand({ manager, config, logger, sendText }).name).toBe('team');

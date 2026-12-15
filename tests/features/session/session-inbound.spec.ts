@@ -11,7 +11,7 @@ import type { Logger } from '../../../src/types.ts';
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
 function recordOf(sessionId = 'session-a'): SessionRecord {
-  return { sessionId, scope: 'c2c', peerId: 'u1', senderId: 'u1' } as SessionRecord;
+  return { sessionId } as SessionRecord;
 }
 
 function managerOf(record: SessionRecord): SessionManager {
@@ -40,7 +40,7 @@ function portOf(manager: SessionManager, sendText: ReturnType<typeof vi.fn>) {
 }
 
 function messageOf(text = 'hi'): InboundMessage {
-  return { senderId: 'u1', text, attachments: [] };
+  return { text, attachments: [] };
 }
 
 const sendTextOf = (): ReturnType<typeof vi.fn> => vi.fn(async (_body: string) => {});
@@ -148,7 +148,7 @@ describe('会话层入站：帧路由', () => {
     const manager = managerOf(recordOf());
     const { port } = portOf(manager, sendTextOf());
 
-    await port.message({ senderId: 'u1', text: '   ', attachments: [] });
+    await port.message({ text: '   ', attachments: [] });
 
     expect(manager.getOrCreate).not.toHaveBeenCalled();
     expect(manager.submitPrompt).not.toHaveBeenCalled();
@@ -160,7 +160,7 @@ describe('会话层入站：帧路由', () => {
     } as unknown as SessionManager;
     const { port } = portOf(manager, sendTextOf());
 
-    expect(port.submitText('u1', ' 1 ')).toBe(true);
-    expect(manager.questionChannel!.tryAnswer).toHaveBeenCalledWith('c2c', 'u1', '1');
+    expect(port.submitText(' 1 ')).toBe(true);
+    expect(manager.questionChannel!.tryAnswer).toHaveBeenCalledWith('1');
   });
 });

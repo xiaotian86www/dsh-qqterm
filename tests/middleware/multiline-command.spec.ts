@@ -91,11 +91,11 @@ describe('restoreText', () => {
 
 describe('适配器还原多行参数', () => {
   it('handler 拿到还原成换行的 raw', async () => {
-    let received: { raw: string; text: string; senderId: string } | undefined;
+    let received: { raw: string; text: string } | undefined;
     const [command] = toSdkCommands([{
       name: 'to',
       handler: (ctx) => {
-        received = { raw: ctx.raw, text: ctx.text, senderId: ctx.senderId };
+        received = { raw: ctx.raw, text: ctx.text };
         return 'ok';
       },
     }]);
@@ -114,7 +114,6 @@ describe('适配器还原多行参数', () => {
     expect(received).toEqual({
       raw: '#abc -- 第一行\n第二行',
       text: '/to #abc -- 第一行\n第二行',
-      senderId: 'u1',
     });
   });
 });

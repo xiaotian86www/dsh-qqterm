@@ -20,10 +20,8 @@ export type PluginAction = 'install' | 'update' | 'enable' | 'disable';
 /** 这一轮的结论；undefined 表示还在跑（只有 startedAt 与 notify） */
 export type PluginOpPhase = 'done' | 'failed';
 
-/** 结果通知目标：操作后只剩 targetId 能定位「回复给谁」 */
-export interface PluginOpNotice {
-  targetId: string;
-}
+/** 结果通知：唯一绑定用户是固定目标，这里只标记「需要补发结果」 */
+export type PluginOpNotice = true;
 
 export interface PluginOpState {
   startedAt: number;

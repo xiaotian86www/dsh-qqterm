@@ -6,12 +6,11 @@
  * 补发，见 src/plugins/index.ts。
  */
 import type { SlashCommand, CommandDeps } from './types.ts';
-import type { SendText } from '../features/ports.ts';
+import type { OutboundPort } from '../features/ports.ts';
 import { errorText } from '../features/shared/index.ts';
 import { renderPluginCheck, renderPluginList } from '../plugins/format.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { BusySession } from '../features/session/index.ts';
-import { ownerOnlyAuth } from './auth.ts';
 import { ArgError, optionValue, parseArgs } from './args.ts';
 import { commandLink } from '../features/shared/inline.ts';
 
@@ -34,19 +33,18 @@ function usageFor(reloadable: boolean): string {
 const ALLOW_BUILDS_MISSING = '⚠️ --allow-builds 后要跟包名 · 用法: /help plugins';
 
 /** /plugins — 插件安装 / 更新 / 列表 / 热重载 */
-export function pluginsCommand({ config, logger, installer, reloader, manager, sendText }: CommandDeps): SlashCommand {
+export function pluginsCommand({ installer, reloader, manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'plugins',
     scope: 'all',
-    authorized: ownerOnlyAuth(config, logger),
     description: '管理插件',
     // 部署里没有 hmr 时按未知子命令处理，用法页也不列这一行
     get usage(): string {
       return usageFor(reloader?.available === true);
     },
     handler: async (cmdCtx) => {
-      // 装完/更完要回话给发命令的人；通知目标就是 QQ 发送者
-      const notify = cmdCtx.senderId === '' ? undefined : { targetId: cmdCtx.senderId };
+      // 装完/更完要回话给发命令的人；唯一私聊目标由装配处绑定
+      const notify = true;
       // 切词按约定俗成：空格分隔，带空格的值用引号包起来；认不出的参数直接回绝
       let parsed;
       try {
@@ -207,7 +205,7 @@ function busyReloadText(busy: readonly BusySession[]): string {
 async function listPage(
   installer: PluginInstaller,
   page: number,
-  sendText: SendText,
+  sendText: OutboundPort['text'],
 ): Promise<{ kind: 'noop' }> {
   const bundles = await installer.list();
   // 版本箭头来自后台检查的缓存，这里不为了列表去查 registry

@@ -89,13 +89,13 @@ export class RetryChannel {
 
     const entry: PendingRetry = { sessionId, lastPrompt: prompt };
     this.pending.set(sessionId, entry);
-    const handle = this.ask.ask(
+    const handle = this.ask.ask({
       sessionId,
-      this.present(sessionId, formatRetryOffer(failure, retries), false),
-      buildRetryOptions(),
-      false,
-      false,
-    );
+      markdown: this.present(sessionId, formatRetryOffer(failure, retries), false),
+      options: buildRetryOptions(),
+      multiSelect: false,
+      allowCustom: false,
+    });
     entry.handle = handle;
     void handle.response.then((response) => {
       // 被新卡作废 / 会话回收 / 卸载：终态已由那条路径处理

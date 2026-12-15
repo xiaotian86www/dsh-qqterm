@@ -14,7 +14,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
-import { getScopePeer, shortSessionId } from '../features/shared/index.ts';
+import { shortSessionId } from '../features/shared/index.ts';
 import {
   queuedPromptReceipt,
   sessionDiffLink,
@@ -94,8 +94,6 @@ export function toCommand({ manager, config, logger, sendText }: CommandDeps): S
     acceptsQuote: true,
     usage: USAGE,
     handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
-
       // 目标是一个位置参数，正文是一段参数或 `--` 之后的整段：回复链接已经带好
       // `--`，点开补正文即可
       const parsed = parseToArgs(cmdCtx.raw ?? '');
@@ -110,7 +108,7 @@ export function toCommand({ manager, config, logger, sendText }: CommandDeps): S
 
       let target: WorkspaceSession | undefined;
       try {
-        const groups = await manager.listWorkspaceGroups(scope, peerId);
+        const groups = await manager.listWorkspaceGroups();
         const resolved = resolveSessionTarget(flattenGroups(groups), targetArg);
         if (resolved.ok) target = resolved.entry;
       } catch (err) {
@@ -145,14 +143,7 @@ export function toCommand({ manager, config, logger, sendText }: CommandDeps): S
         ? text
         : buildPromptBody({ quote: quote.quote, text });
 
-      const outcome = await manager.sendTo(
-        scope,
-        peerId,
-        cmdCtx.senderId ?? peerId,
-        sessionId,
-        body,
-        { scope, targetId: peerId },
-      );
+      const outcome = await manager.sendTo(sessionId, body);
 
       if (outcome.ok) {
         let receipt: string;

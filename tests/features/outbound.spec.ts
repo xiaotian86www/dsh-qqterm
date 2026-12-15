@@ -111,7 +111,7 @@ describe('OutboundRouter: 多会话标记', () => {
   it('非当前会话：来源头 + 正文 + 动作链接行', async () => {
     const { outbound, bot } = setup({ current: false });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
@@ -126,7 +126,7 @@ describe('OutboundRouter: 多会话标记', () => {
   it('有归档能力时尾部多一个归档入口', async () => {
     const { outbound, bot } = setup({ current: false, archivable: true });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
@@ -143,7 +143,7 @@ describe('OutboundRouter: 多会话标记', () => {
     // QQ 消息发出去就改不了，发送那一刻的状态到用户点开时早已过期
     const { outbound, bot } = setup({ current: false });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
@@ -162,7 +162,7 @@ describe('OutboundRouter: 多会话标记', () => {
     ]);
     const { outbound, bot } = setup({ current: false, record });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
@@ -177,7 +177,7 @@ describe('OutboundRouter: 多会话标记', () => {
   it('当前会话不加标记', async () => {
     const { outbound, bot } = setup({ current: true });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
@@ -192,7 +192,7 @@ describe('OutboundRouter: 围栏完整性', () => {
     const { outbound, bot } = setup({ current: false });
     const body = ['📝 1 个文件有改动', '', '```diff', '+ 新增'].join('\n');
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: body }] } },
     });
@@ -208,7 +208,7 @@ describe('OutboundRouter: 围栏完整性', () => {
     const { outbound, bot } = setup({ current: true });
     const body = ['```diff', '+ 新增'].join('\n');
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: body }] } },
     });
@@ -242,7 +242,7 @@ describe('OutboundRouter: 工具结果开关', () => {
       error: { name: 'FsError', code },
     },
   });
-  const session = { header: { id: 'sess-qq' } };
+  const session = 'sess-qq';
 
   it('开关关闭：成功与失败都不发', async () => {
     const { outbound, bot } = setup();
@@ -307,12 +307,12 @@ describe('OutboundRouter: deliverables/presented', () => {
     const deliver = vi.fn().mockResolvedValue(undefined);
     const { outbound, bot, record } = setup({ deliverer: { deliver } });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c1', [{ path: '/tmp/report.xlsx' }]));
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/report.xlsx' }]));
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'final reply' }] } },
     });
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    outbound.routeSessionEvent('sess-qq', turnEnd);
     await vi.advanceTimersByTimeAsync(0);
     await Promise.resolve();
     await Promise.resolve();
@@ -327,10 +327,10 @@ describe('OutboundRouter: deliverables/presented', () => {
     const deliver = vi.fn().mockResolvedValue(undefined);
     const { outbound, record } = setup({ deliverer: { deliver } });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c2', [{ path: '/tmp/b.png' }]));
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
+    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
+    outbound.routeSessionEvent('sess-qq', presentedEvent('c2', [{ path: '/tmp/b.png' }]));
+    outbound.routeSessionEvent('sess-qq', turnEnd);
     await vi.advanceTimersByTimeAsync(0);
     await Promise.resolve();
     await Promise.resolve();
@@ -365,12 +365,12 @@ describe('OutboundRouter: deliverables/presented', () => {
     const present = createSessionPresenter(sessionViewOf(manager));
     const outbound = createOutboundRouter(manager, sender, config, logger, { deliver } as never, present);
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'reply' }] } },
     });
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    outbound.routeSessionEvent('sess-qq', turnEnd);
     await Promise.resolve();
     await Promise.resolve();
     // 投递器只管把每个文件交给发送端口；正文在途时文件任务在会话队列里排队
@@ -387,8 +387,8 @@ describe('OutboundRouter: deliverables/presented', () => {
       deliverer: { deliver },
     });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
+    outbound.routeSessionEvent('sess-qq', turnEnd);
     await vi.advanceTimersByTimeAsync(0);
     await Promise.resolve();
     await Promise.resolve();
@@ -400,8 +400,8 @@ describe('OutboundRouter: deliverables/presented', () => {
     const deliver = vi.fn().mockResolvedValue(undefined);
     const { outbound, bot } = setup({ deliverer: { deliver } });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
+    outbound.routeSessionEvent('sess-qq', {
       type: 'turn/end',
       data: { reason: { kind: 'error', error: { code: 'E_BROKEN', message: 'boom' } } },
     });
@@ -419,7 +419,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound, bot } = setup({ record, retryChannel: { offer } });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'turn/end',
       data: { reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: '429: {"type":"server_error"}' } } },
     });
@@ -434,7 +434,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     const offer = vi.fn().mockReturnValue(true);
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound } = setup({ record, retryChannel: { offer } });
-    const session = { header: { id: 'sess-qq' } };
+    const session = 'sess-qq';
 
     outbound.routeSessionEvent(session, { type: 'llm/retry', data: { retry: 1, provider: 'opencode-go' } });
     outbound.routeSessionEvent(session, { type: 'llm/retry', data: { retry: 3, provider: 'opencode-go' } });
@@ -451,7 +451,7 @@ describe('OutboundRouter: deliverables/presented', () => {
   it('第 4 次起每次重试都提示，前三次静默', async () => {
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound, bot } = setup({ record });
-    const session = { header: { id: 'sess-qq' } };
+    const session = 'sess-qq';
     const retryEvent = (retry: number) => ({
       type: 'llm/retry',
       data: {
@@ -478,7 +478,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound, bot } = setup({ record, retryChannel: { offer } });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'turn/end',
       data: {
         reason: {
@@ -499,8 +499,8 @@ describe('OutboundRouter: deliverables/presented', () => {
   it('未提供投递器时静默跳过（老环境降级）', async () => {
     const { outbound, bot } = setup();
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, turnEnd);
+    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
+    outbound.routeSessionEvent('sess-qq', turnEnd);
     await vi.advanceTimersByTimeAsync(0);
     await Promise.resolve();
     await Promise.resolve();
@@ -511,7 +511,7 @@ describe('OutboundRouter: deliverables/presented', () => {
 
 describe('OutboundRouter assistant/message 图片', () => {
   const imageMessage = (content: unknown[]) => ({
-    session: { header: { id: 'sess-qq' } },
+    session: 'sess-qq',
     event: { type: 'assistant/message', data: { message: { content } } },
   });
 
@@ -612,7 +612,7 @@ describe('OutboundRouter 本地文件链接', () => {
   it('发送前把本地文件链接换成 /get 命令', async () => {
     const { outbound, bot } = setup({ dir });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: '看[notes.md](notes.md)' }] } },
     });
@@ -629,7 +629,7 @@ describe('OutboundRouter 本地文件链接', () => {
     const images = { send: vi.fn().mockResolvedValue(undefined) };
     const { outbound, bot, sendFile } = setup({ dir, images, config: createConfig() });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: {
         message: {
@@ -651,7 +651,7 @@ describe('OutboundRouter 轮末改动推送', () => {
   it('turn/end 不再主动补改动清单', async () => {
     const { outbound, bot } = setup();
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'turn/end',
       data: { reason: { kind: 'stop' } },
     });
@@ -677,7 +677,7 @@ describe('OutboundRouter 投递失败', () => {
       .mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValueOnce(undefined);
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, event);
+    outbound.routeSessionEvent('sess-qq', event);
     await drain();
 
     expect(bot.sendMarkdown).toHaveBeenCalledTimes(2);
@@ -691,7 +691,7 @@ describe('OutboundRouter 投递失败', () => {
     const send = bot.sendMarkdown as ReturnType<typeof vi.fn>;
     send.mockRejectedValue(new Error('timeout'));
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, event);
+    outbound.routeSessionEvent('sess-qq', event);
     await drain();
 
     expect(send).toHaveBeenCalledTimes(2);
@@ -711,7 +711,7 @@ describe('OutboundRouter 投递失败', () => {
       if (text.length > 1200) throw httpError(40054007, 'message too long');
     });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'a'.repeat(9000) }] } },
     });
@@ -734,7 +734,7 @@ describe('OutboundRouter 投递失败', () => {
     });
     const body = Array.from({ length: 200 }, (_, i) => `段落 ${i} 内容内容内容内容内容内容`).join('\n\n');
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: body }] } },
     });
@@ -752,7 +752,7 @@ describe('OutboundRouter 投递失败', () => {
       accepted.push(text);
     });
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
+    outbound.routeSessionEvent('sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'a'.repeat(9000) }] } },
     });
@@ -769,7 +769,7 @@ describe('OutboundRouter 投递失败', () => {
     const send = bot.sendMarkdown as ReturnType<typeof vi.fn>;
     send.mockRejectedValue(new Error('sensitive content detected'));
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, event);
+    outbound.routeSessionEvent('sess-qq', event);
     await drain();
 
     expect(send).toHaveBeenCalledTimes(2);
@@ -782,7 +782,7 @@ describe('OutboundRouter 投递失败', () => {
     const { outbound, bot, outbox } = setup({ onChannelBroken });
     (bot.sendMarkdown as ReturnType<typeof vi.fn>).mockRejectedValue(httpError(401, 'unauthorized'));
 
-    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, event);
+    outbound.routeSessionEvent('sess-qq', event);
     await drain();
 
     expect(onChannelBroken).toHaveBeenCalledTimes(1);

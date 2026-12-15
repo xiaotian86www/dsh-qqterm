@@ -22,7 +22,7 @@ import type { SessionManager } from '../features/session/index.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';
-import type { InboundPort, OutboundPort, SendText } from '../features/ports.ts';
+import type { InboundPort, OutboundPort } from '../features/ports.ts';
 import { buildCommandList } from '../commands/index.ts';
 import { visibleCommands } from '../commands/availability.ts';
 import type { CommandDeps, SlashCommand } from '../commands/types.ts';
@@ -44,7 +44,7 @@ export interface MiddlewareSetupOptions {
   reloader?: Reloader;
   installer?: PluginInstaller;
   /** 发兜底文本用的函数（装配处注入一体式发送） */
-  sendText: SendText;
+  sendText: OutboundPort['text'];
   /** 出站重发入口（/pull 用，bootstrap 注入出站链） */
   replay?: CommandDeps['replay'];
   /** 发送端口（/get 的文件，bootstrap 注入出站链） */
@@ -126,7 +126,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): SlashCommand[
   bot.use(slash.middleware);
 
   // 6.5. 待答问题截获（在 concurrencyGuard 之前，答案消息不排队直接作答）
-  bot.use(questionAnswer((senderId, text) => inbound.submitText(senderId, text)));
+  bot.use(questionAnswer(text => inbound.submitText(text)));
 
   // 6.6. 未知指令兜底（在 questionAnswer 之后：答案优先，别被守卫吃掉）
   //      拼错的 /xxx 直接回「没有这个指令」，不再当成提问转发给大模型

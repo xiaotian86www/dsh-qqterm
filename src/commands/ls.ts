@@ -21,7 +21,6 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
 import { commandLinkRaw } from '../features/shared/inline.ts';
-import { sessionAdminAuth } from './sessions.ts';
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
@@ -44,12 +43,11 @@ type Listing =
   | { ok: false; reason: 'missing' | 'not-directory' | 'denied' };
 
 /** /ls — 列出目录里的子目录 */
-export function lsCommand({ config, logger, sendText }: CommandDeps): SlashCommand {
+export function lsCommand({ sendText }: CommandDeps): SlashCommand {
   return {
     name: 'ls',
     // 列目录 = 暴露文件系统结构：与 /run、/get 同一权限面
     scope: 'c2c',
-    authorized: sessionAdminAuth(config, logger),
     description: '列出目录内容',
     usage: USAGE,
     handler: async (cmdCtx) => {

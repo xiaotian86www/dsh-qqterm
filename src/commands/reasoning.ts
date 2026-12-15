@@ -7,8 +7,6 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer } from '../features/shared/index.ts';
 import { commandLinkRaw } from '../features/shared/inline.ts';
 import { effortLabel } from '../model/effort-label.ts';
 import type { EffortOption } from '../model/types.ts';
@@ -24,12 +22,11 @@ const REASONING_SPEC = {
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-export function reasoningCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
+export function reasoningCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: ['reasoning', 'think'],
     scope: 'all',
     // 管理类指令：与 /model 同一权限面
-    authorized: ownerOnlyAuth(config, logger),
     description: '查看或切换思考强度',
     usage: [
       '### 📖 /reasoning 用法',
@@ -40,8 +37,6 @@ export function reasoningCommand({ manager, config, logger, sendText }: CommandD
       '`/reasoning <档位|default> --default` 同时改默认思考强度',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
-
       let parsed: ReturnType<typeof parseArgs>;
       try {
         parsed = parseArgs(cmdCtx.raw ?? '', REASONING_SPEC);
@@ -50,7 +45,7 @@ export function reasoningCommand({ manager, config, logger, sendText }: CommandD
         throw err;
       }
 
-      const view = await manager.getEffortSettings(scope, peerId);
+      const view = await manager.getEffortSettings();
 
       // 无参数：当前/默认两行 + 可点击的档位
       if (parsed.words.length === 0) {
@@ -96,12 +91,7 @@ export function reasoningCommand({ manager, config, logger, sendText }: CommandD
       }
 
       const writeDefault = parsed.options.default === true;
-      const outcome = await manager.selectEffort(
-        scope,
-        peerId,
-        isDefault ? undefined : arg,
-        { writeDefault },
-      );
+      const outcome = await manager.selectEffort(isDefault ? undefined : arg, { writeDefault });
 
       if (!outcome.ok) {
         if (outcome.reason === 'unsupported') return UNSUPPORTED_REASON;

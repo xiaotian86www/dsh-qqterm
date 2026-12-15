@@ -14,7 +14,6 @@
 import { statSync } from 'node:fs';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
-import { sessionAdminAuth } from './sessions.ts';
 import { resolveLsTarget } from './ls.ts';
 import { execRoot } from '../shell/local-exec.ts';
 
@@ -26,12 +25,11 @@ const USAGE = [
   '路径相对当前目录（dsh 进程启动时所在的位置），也可用绝对路径或 `~`',
 ].join('\n');
 
-export function getCommand({ config, logger, send }: CommandDeps): SlashCommand {
+export function getCommand({ send }: CommandDeps): SlashCommand {
   return {
     name: 'get',
     // 发文件等于让人取走这台电脑上的文件：与 /ls 同一权限面
     scope: 'c2c',
-    authorized: sessionAdminAuth(config, logger),
     description: '发送本地文件',
     usage: USAGE,
     handler: async (cmdCtx) => {

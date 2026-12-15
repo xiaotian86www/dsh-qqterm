@@ -10,7 +10,7 @@ import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { SessionManager, WorkspaceGroup, WorkspaceSession } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
-import { resolveSessionTarget, sessionAdminAuth, sessionsCommand } from '../../src/commands/sessions.ts';
+import { resolveSessionTarget, sessionsCommand } from '../../src/commands/sessions.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -77,7 +77,7 @@ function makeManager(over: ManagerStub = {}) {
 }
 
 function makeCtx(raw: string): CommandContext {
-  return { name: '', raw, text: '', senderId: 'user1' };
+  return { name: '', raw, text: '' };
 }
 
 /** 跑一次命令，返回实际发送的 markdown 文本 */
@@ -635,13 +635,7 @@ describe('/sessions 列表', () => {
     expect(page2).not.toContain('show="下一页"');
 
     await run(manager, 'resume #00000010');
-    expect(manager.switchSession).toHaveBeenCalledWith(
-      'c2c',
-      'user1',
-      'session-00000010',
-      'user1',
-      expect.objectContaining({ scope: 'c2c', targetId: 'user1' }),
-    );
+    expect(manager.switchSession).toHaveBeenCalledWith('session-00000010');
   });
 
   it('没有会话时留空态与「全部工作区」入口', async () => {
@@ -1074,13 +1068,7 @@ describe('/sessions resume', () => {
 
     const text = await run(manager, 'resume #target01');
 
-    expect(manager.switchSession).toHaveBeenCalledWith(
-      'c2c',
-      'user1',
-      targetId,
-      'user1',
-      expect.objectContaining({ scope: 'c2c', targetId: 'user1' }),
-    );
+    expect(manager.switchSession).toHaveBeenCalledWith(targetId);
     expect(text).toContain('#target01');
   });
 
@@ -1088,13 +1076,7 @@ describe('/sessions resume', () => {
     const manager = makeManager();
     const text = await run(manager, 'resume #11111111');
 
-    expect(manager.switchSession).toHaveBeenCalledWith(
-      'c2c',
-      'user1',
-      entry().id,
-      'user1',
-      expect.objectContaining({ scope: 'c2c', targetId: 'user1' }),
-    );
+    expect(manager.switchSession).toHaveBeenCalledWith(entry().id);
     expect(text).toContain('已切换到会话');
     expect(text).toContain('`#11111111`');
     expect(text).not.toContain('`session-`');
@@ -1150,14 +1132,7 @@ describe('/sessions rename', () => {
 
     const text = await run(manager, 'rename #held01 -- 新的 会话名');
 
-    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith(
-      'session-held01',
-      '新的 会话名',
-      'c2c',
-      'user1',
-      'user1',
-      { scope: 'c2c', targetId: 'user1' },
-    );
+    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith('session-held01', '新的 会话名');
     expect(text).toBe('✅ 会话名已改为「改好的名字」 · `#held01`');
   });
 
@@ -1177,14 +1152,7 @@ describe('/sessions rename', () => {
 
     await run(manager, 'rename #held01 "新的 会话名"');
 
-    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith(
-      'session-held01',
-      '新的 会话名',
-      'c2c',
-      'user1',
-      'user1',
-      { scope: 'c2c', targetId: 'user1' },
-    );
+    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith('session-held01', '新的 会话名');
   });
 
   it('认不出的参数回绝，不当目标也不当标题', async () => {
@@ -1202,14 +1170,7 @@ describe('/sessions rename', () => {
 
     const text = await run(manager, `rename ${id} 新名字`);
 
-    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith(
-      id,
-      '新名字',
-      'c2c',
-      'user1',
-      'user1',
-      { scope: 'c2c', targetId: 'user1' },
-    );
+    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith(id, '新名字');
     expect(text).toBe('✅ 会话名已改为「新名字」 · `#cold1234`');
   });
 
@@ -1576,27 +1537,6 @@ describe('/sessions unarchive', () => {
 
     expect(manager.unarchiveSession).toHaveBeenCalledTimes(2);
     expect(text).toContain('已取消归档 2 个会话');
-  });
-});
-
-describe('sessionAdminAuth', () => {
-  const withAllow = ConfigSchema({
-    appId: 'app',
-    appSecret: 'secret',
-    access: { owner: 'user1' },
-  } as QQTermConfig);
-
-  it('绑定用户放行', () => {
-    expect(sessionAdminAuth(withAllow)({ senderId: 'user1' } as CommandContext)).toBe(true);
-  });
-
-  it('其他用户拒绝', () => {
-    expect(sessionAdminAuth(withAllow)({ senderId: 'stranger' } as CommandContext)).not.toBe(true);
-  });
-
-  it('未配置 owner 时 fail-closed', () => {
-    const denied = sessionAdminAuth(config)({ senderId: 'user1' } as CommandContext);
-    expect(denied).toBe('⚠️ 无权限执行此命令');
   });
 });
 

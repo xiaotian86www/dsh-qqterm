@@ -6,8 +6,6 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer } from '../features/shared/index.ts';
 import { commandLinkRaw } from '../features/shared/inline.ts';
 import { effortLabel } from '../model/effort-label.ts';
 import type { ModelRoute } from '../model/types.ts';
@@ -17,12 +15,11 @@ const MODEL_SPEC = {
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-export function modelCommand({ manager, config, logger, sendText }: CommandDeps): SlashCommand {
+export function modelCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'model',
     // 管理类指令：私聊可用，但仅限绑定用户（与 /preset 同构）
     scope: 'all',
-    authorized: ownerOnlyAuth(config, logger),
     description: '查看或切换模型',
     usage: [
       '### 📖 /model 用法',
@@ -32,8 +29,6 @@ export function modelCommand({ manager, config, logger, sendText }: CommandDeps)
       '`/model <provider/model> --default` 同时改默认模型',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
-
       let parsed: ReturnType<typeof parseArgs>;
       try {
         parsed = parseArgs(cmdCtx.raw ?? '', MODEL_SPEC);
@@ -43,7 +38,7 @@ export function modelCommand({ manager, config, logger, sendText }: CommandDeps)
       }
 
       const models = await manager.listAvailableModels();
-      const view = manager.getModelSettings(scope, peerId);
+      const view = manager.getModelSettings();
 
       // 无参数：当前 + 默认两行，再接可点击的模型列表
       if (parsed.words.length === 0) {
@@ -55,7 +50,7 @@ export function modelCommand({ manager, config, logger, sendText }: CommandDeps)
         ];
 
         // 思考强度是模型配置的一部分：有档位才显示，免得给不支持思考的模型挂一行噪声
-        const effort = await manager.getEffortSettings(scope, peerId);
+        const effort = await manager.getEffortSettings();
         if (effort.current) {
           lines.push(`**思考强度**: ${effortLabel(effort.current)}`);
         }
@@ -109,12 +104,7 @@ export function modelCommand({ manager, config, logger, sendText }: CommandDeps)
       if (!provider || !model) return '⚠️ 用法: /model provider/model [--default]';
 
       const writeDefault = parsed.options.default === true;
-      const outcome = await manager.setModelOverride(
-        scope,
-        peerId,
-        { provider, model },
-        { writeDefault },
-      );
+      const outcome = await manager.setModelOverride({ provider, model }, { writeDefault });
       if (outcome.reason === 'unknown-model') {
         return `⚠️ 未知模型: \`${provider}/${model}\``;
       }

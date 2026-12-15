@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
-import type { Logger, ReplyTarget } from '../../../src/types.ts';
+import type { Logger } from '../../../src/types.ts';
 import type { DshAgent, DshAgentRegistry, PermissionPresetsLike } from '../../../src/features/session/types.ts';
 
 const env = vi.hoisted(() => ({ home: '' }));
@@ -25,8 +25,6 @@ const { createHostAdapter } = await import('../../../src/host/adapter.ts');
 const { ModelResolver } = await import('../../../src/model/model-resolver.ts');
 
 const APP_ID = 'app1';
-const PEER = 'user1';
-const REPLY: ReplyTarget = { scope: 'c2c', targetId: PEER };
 
 function fakeAgent(id: string): DshAgent {
   return {
@@ -41,16 +39,18 @@ function fakeAgent(id: string): DshAgent {
 }
 
 function createRegistry() {
+  const live = new Map<string, DshAgent>();
   const registry = {
-    get: vi.fn(() => undefined),
+    get: vi.fn((id: string) => live.get(id)),
     // 盘上没有这个会话：resume 失败 → 首次创建
     resume: vi.fn(async ({ resumeSessionId }: { resumeSessionId: string }) => {
       throw Object.assign(new Error(`session "${resumeSessionId}" not found`), { name: 'SessionPersistenceNotFoundError' });
     }),
-    create: vi.fn(async ({ sessionId }: { sessionId: string }) => ({
-      agent: fakeAgent(sessionId),
-      dispose: vi.fn(async () => {}),
-    })),
+    create: vi.fn(async ({ sessionId }: { sessionId: string }) => {
+      const agent = fakeAgent(sessionId);
+      live.set(sessionId, agent);
+      return { agent, dispose: vi.fn(async () => {}) };
+    }),
   };
   return registry;
 }
@@ -105,12 +105,14 @@ function hostServices() {
 function createCtx(
   permissions?: PermissionPresetsLike,
   settings: { update: ReturnType<typeof vi.fn> } = { update: vi.fn(async () => {}) },
+  agents?: unknown,
 ): Context {
   return {
     ...hostServices(),
     permissionPresets: permissions,
     settings,
-    get: (name: string) => (name === 'permissionPresets' ? permissions : name === 'settings' ? settings : undefined),
+    agents,
+    get: (name: string) => (name === 'permissionPresets' ? permissions : name === 'settings' ? settings : name === 'agents' ? agents : undefined),
     on: vi.fn(),
   } as unknown as Context;
 }
@@ -129,7 +131,7 @@ function createManager(
     provider: 'p',
     model: 'm',
   } as QQTermConfig);
-  const host = createHostAdapter(createCtx(permissions, settings), logger);
+  const host = createHostAdapter(createCtx(permissions, settings, registry), logger);
   const manager = new SessionManager(host, new ModelResolver(host, logger), registry as unknown as DshAgentRegistry, config, logger);
   managers.push(manager);
   return manager;
@@ -149,7 +151,7 @@ describe('权限预设目录', () => {
   it('有会话时按宿主 names 顺序列出，名称取自 optionOf', async () => {
     const { service } = fakePermissions();
     const manager = createManager(service);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
     expect(manager.listPermissionPresets()).toEqual([
       { id: 'read-only', name: 'name-read-only' },
       { id: 'workspace-write', name: 'name-workspace-write' },
@@ -166,7 +168,7 @@ describe('权限预设目录', () => {
   it('宿主没有 optionOf 时只给 id', async () => {
     const { service } = fakePermissions({ optionOf: undefined });
     const manager = createManager(service);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
     expect(manager.listPermissionPresets().map((entry) => entry.id)).toEqual(['read-only', 'workspace-write', 'auto']);
     expect(manager.listPermissionPresets()[0]?.name).toBeUndefined();
   });
@@ -176,25 +178,25 @@ describe('读取当前权限', () => {
   it('没有活跃会话时退回宿主默认预设（下一条消息就按它建会话）', () => {
     const { service } = fakePermissions();
     const manager = createManager(service);
-    expect(manager.getPermissionPreset('c2c', PEER)).toBe('workspace-write');
+    expect(manager.getPermissionPreset()).toBe('workspace-write');
     expect(service.current).not.toHaveBeenCalled();
   });
 
   it('有活跃会话时读宿主的 current', async () => {
     const { service } = fakePermissions({ current: vi.fn(() => 'auto') });
     const manager = createManager(service);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    expect(manager.getPermissionPreset('c2c', PEER)).toBe('auto');
+    expect(manager.getPermissionPreset()).toBe('auto');
     expect(service.current).toHaveBeenCalledOnce();
   });
 
   it('current() 抛错（投影缺失）时也不空着，退回默认', async () => {
     const { service } = fakePermissions({ current: vi.fn(() => { throw new Error('missing projection'); }) });
     const manager = createManager(service);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    expect(manager.getPermissionPreset('c2c', PEER)).toBe('workspace-write');
+    expect(manager.getPermissionPreset()).toBe('workspace-write');
   });
 
   it('部署默认被写坏（auto 不能当默认）时回正到配置预设，并写回 settings', () => {
@@ -215,7 +217,7 @@ describe('读取当前权限', () => {
     } as unknown as PermissionPresetsLike;
     const manager = createManager(service, undefined, undefined, settings);
 
-    expect(manager.getPermissionPreset('c2c', PEER)).toBe('read-only');
+    expect(manager.getPermissionPreset()).toBe('read-only');
     expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'read-only' });
   });
 
@@ -234,9 +236,9 @@ describe('读取当前权限', () => {
     } as unknown as PermissionPresetsLike;
     const manager = createManager(service, undefined, undefined, settings);
 
-    expect(manager.getPermissionPreset('c2c', PEER)).toBe('workspace-write');
+    expect(manager.getPermissionPreset()).toBe('workspace-write');
     broken = true;
-    expect(manager.getPermissionPreset('c2c', PEER)).toBe('workspace-write');
+    expect(manager.getPermissionPreset()).toBe('workspace-write');
     expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'workspace-write' });
   });
 });
@@ -245,9 +247,9 @@ describe('切换权限', () => {
   it('目标就是当前预设时可重入：不写会话', async () => {
     const { service, set } = fakePermissions({ current: vi.fn(() => 'auto') });
     const manager = createManager(service);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'auto');
+    const outcome = await manager.setPermissionPreset('auto');
 
     // 回执要能说清「只作用于会话」，所以 unchanged 也带 sessionOnly
     expect(outcome).toEqual({ ok: true, preset: 'auto', unchanged: true, sessionOnly: true });
@@ -259,21 +261,21 @@ describe('切换权限', () => {
     const settings = { update: vi.fn(async () => {}) };
     const manager = createManager(service, undefined, undefined, settings);
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'workspace-write');
+    const outcome = await manager.setPermissionPreset('workspace-write');
 
     expect(outcome).toEqual({ ok: true, preset: 'workspace-write', unchanged: true });
     expect(set).not.toHaveBeenCalled();
     expect(settings.update).not.toHaveBeenCalled();
-    expect(manager.getSessionRecord('c2c', PEER)).toBeUndefined();
+    expect(manager.getSessionRecord()).toBeUndefined();
   });
 
   it('有活跃会话：直接写该会话，不新建', async () => {
     const { service, set } = fakePermissions();
     const settings = { update: vi.fn(async () => {}) };
     const manager = createManager(service, undefined, undefined, settings);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'auto');
+    const outcome = await manager.setPermissionPreset('auto');
 
     expect(outcome).toEqual({ ok: true, preset: 'auto', sessionOnly: true });
     expect(set).toHaveBeenCalledWith(record.agent.session, 'auto');
@@ -285,15 +287,15 @@ describe('切换权限', () => {
     const { service, set } = fakePermissions();
     const settings = { update: vi.fn(async () => {}) };
     const manager = createManager(service, undefined, undefined, settings);
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'read-only');
+    const outcome = await manager.setPermissionPreset('read-only');
 
     expect(outcome).toEqual({ ok: true, preset: 'read-only' });
     expect(set).toHaveBeenCalledWith(record.agent.session, 'read-only');
     expect(settings.update).not.toHaveBeenCalled();
 
-    const withDefault = await manager.setPermissionPreset('c2c', PEER, 'read-only', { writeDefault: true });
+    const withDefault = await manager.setPermissionPreset('read-only', { writeDefault: true });
 
     expect(withDefault).toEqual({ ok: true, preset: 'read-only', defaultChanged: true });
     expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'read-only' });
@@ -305,16 +307,16 @@ describe('切换权限', () => {
     const registry = createRegistry();
     const manager = createManager(service, undefined, registry, settings);
 
-    const pending = await manager.setPermissionPreset('c2c', PEER, 'read-only');
+    const pending = await manager.setPermissionPreset('read-only');
 
     expect(pending).toEqual({ ok: true, preset: 'read-only' });
     expect(settings.update).not.toHaveBeenCalled();
-    expect(manager.getPermissionPreset('c2c', PEER)).toBe('read-only');
+    expect(manager.getPermissionPreset()).toBe('read-only');
     expect(set).not.toHaveBeenCalled();
-    expect(manager.getSessionRecord('c2c', PEER)).toBeUndefined();
+    expect(manager.getSessionRecord()).toBeUndefined();
     expect(registry.create).not.toHaveBeenCalled();
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'read-only', { writeDefault: true });
+    const outcome = await manager.setPermissionPreset('read-only', { writeDefault: true });
 
     expect(outcome).toEqual({ ok: true, preset: 'read-only', defaultChanged: true });
     expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'read-only' });
@@ -325,22 +327,22 @@ describe('切换权限', () => {
     const settings = { update: vi.fn(async () => {}) };
     const manager = createManager(service, undefined, undefined, settings);
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'auto');
+    const outcome = await manager.setPermissionPreset('auto');
 
     expect(outcome).toEqual({ ok: true, preset: 'auto', sessionOnly: true });
     expect(settings.update).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
-    expect(manager.getSessionRecord('c2c', PEER)).toBeUndefined();
+    expect(manager.getSessionRecord()).toBeUndefined();
     // 列表与 /status 读到的「当前」就是这个意图
-    expect(manager.getPermissionPreset('c2c', PEER)).toBe('auto');
+    expect(manager.getPermissionPreset()).toBe('auto');
   });
 
   it('记下 auto 后新建的会话用上它（赶在首条消息之前）', async () => {
     const { service, set } = fakePermissions();
     const manager = createManager(service);
-    await manager.setPermissionPreset('c2c', PEER, 'auto');
+    await manager.setPermissionPreset('auto');
 
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const record = await manager.getOrCreate();
 
     expect(set).toHaveBeenCalledWith(record.agent.session, 'auto');
   });
@@ -348,12 +350,12 @@ describe('切换权限', () => {
   it('auto 意图只用一次：清指针后新会话回到宿主默认', async () => {
     const { service, set } = fakePermissions();
     const manager = createManager(service);
-    await manager.setPermissionPreset('c2c', PEER, 'auto');
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.setPermissionPreset('auto');
+    await manager.getOrCreate();
 
     await manager.resetCurrentSession();
     set.mockClear();
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
     expect(set).not.toHaveBeenCalled();
   });
@@ -362,10 +364,10 @@ describe('切换权限', () => {
     const { service, set } = fakePermissions();
     const settings = { update: vi.fn(async () => {}) };
     const manager = createManager(service, undefined, undefined, settings);
-    await manager.setPermissionPreset('c2c', PEER, 'auto');
+    await manager.setPermissionPreset('auto');
 
-    await manager.setPermissionPreset('c2c', PEER, 'read-only');
-    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.setPermissionPreset('read-only');
+    const record = await manager.getOrCreate();
 
     expect(settings.update).not.toHaveBeenCalled();
     expect(set).toHaveBeenCalledWith(record.agent.session, 'read-only');
@@ -375,11 +377,11 @@ describe('切换权限', () => {
     const { service, set } = fakePermissions();
     const manager = createManager(service);
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'nope');
+    const outcome = await manager.setPermissionPreset('nope');
 
     expect(outcome).toEqual({ ok: false, reason: 'unknown-preset' });
     expect(set).not.toHaveBeenCalled();
-    expect(manager.getSessionRecord('c2c', PEER)).toBeUndefined();
+    expect(manager.getSessionRecord()).toBeUndefined();
   });
 
   it('auto 准入失败（集成下线）时原样报错', async () => {
@@ -387,9 +389,9 @@ describe('切换权限', () => {
       set: vi.fn(() => { throw new Error('auto-review: integration is closing'); }),
     });
     const manager = createManager(service);
-    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    await manager.getOrCreate();
 
-    const outcome = await manager.setPermissionPreset('c2c', PEER, 'auto');
+    const outcome = await manager.setPermissionPreset('auto');
 
     expect(outcome.ok).toBe(false);
     expect(outcome.reason).toBe('failed');

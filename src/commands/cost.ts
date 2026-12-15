@@ -8,7 +8,7 @@
  *   assistant/message.data.usage.inputTokens/outputTokens/cacheReadTokens/cacheWriteTokens
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { getScopePeer, num } from '../features/shared/index.ts';
+import { num } from '../features/shared/index.ts';
 
 /** 新会话与零调用是同一件事：都还没有模型调用 */
 const NO_USAGE = '⚠️ 本会话还没有模型调用';
@@ -18,12 +18,10 @@ export function costCommand({ manager, sendText }: CommandDeps): SlashCommand {
     name: 'cost',
     scope: 'all',
     description: '查看 token 消耗',
-    handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
+    handler: async () => {
+      if (!manager.getSessionRecord()) return NO_USAGE;
 
-      if (!manager.getSessionRecord(scope, peerId)) return NO_USAGE;
-
-      const stats = manager.getTokenUsage(scope, peerId);
+      const stats = manager.getTokenUsage();
       const total = stats.input + stats.output;
 
       if (total === 0) return NO_USAGE;

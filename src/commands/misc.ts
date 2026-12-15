@@ -6,11 +6,9 @@
  * - /stop：中止当前生成并停止其后台任务；`/stop <id>` 对指定会话（没获取的也算存在）；
  *   `/stop all` 对全部已获取会话
  */
-import type { CommandContext } from './types.ts';
 import type { CommandDeps, SlashCommand } from './types.ts';
-import type { ChatScope } from '../types.ts';
 import type { SessionManager, SessionRecord } from '../features/session/index.ts';
-import { getScopePeer, replyTargetOf } from '../features/shared/index.ts';
+
 import { shortSessionId } from '../features/shared/utils.ts';
 import {
   sourceTitle,
@@ -77,11 +75,10 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
       '目标用 8 位短 id（行首 `#` 后那串）',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      const { scope, peerId } = getScopePeer(cmdCtx);
       const arg = parseRest(cmdCtx.raw ?? '');
 
       if (arg === '') {
-        const record = manager.getSessionRecord(scope, peerId);
+        const record = manager.getSessionRecord();
         // 没有会话就没有可停的生成或任务；空闲会话仍可能有后台任务，不能只看 running
         if (record === undefined) return '⚠️ 当前没有进行中的生成或后台任务';
 
@@ -104,18 +101,9 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
       }
 
       // 目标是 /sessions 里任一会话，不限于当前指针；不把「没获取」当成「没有」
-      const target = await resolveNamedSession(manager, scope, peerId, arg, logger);
+      const target = await resolveNamedSession(manager, arg, logger);
       if (!target.ok) return `⚠️ ${target.text}`;
-      const opened = await openNamedSession(
-        manager,
-        scope,
-        peerId,
-        cmdCtx.senderId ?? peerId,
-        replyTargetOf(peerId),
-        target.entry,
-        '停止',
-        logger,
-      );
+      const opened = await openNamedSession(manager, target.entry, '停止', logger);
       if (!opened.ok) return opened.text;
       const { record } = opened;
       return stoppedTargetReceipt(manager, record, manager.stopSessionActivity(record.sessionId));
@@ -130,32 +118,20 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
  */
 async function resolveQueuedTarget(
   manager: SessionManager,
-  cmdCtx: CommandContext,
-  scope: ChatScope,
-  peerId: string,
   words: readonly string[],
   verb: string,
   logger?: { warn(message: string): void },
 ): Promise<{ ok: true; record: SessionRecord; exactId?: string } | { ok: false; text: string }> {
   if (words.length === 0) {
-    const record = manager.getSessionRecord(scope, peerId);
+    const record = manager.getSessionRecord();
     if (record !== undefined) return { ok: true, record };
     // 没有记录就是新会话：不回「没打开」，只回答没有排队消息
     return { ok: false, text: '⚠️ 新会话没有排队消息' };
   }
   // 同 /stop：目标不限于已获取会话，没获取的读队列前先接回来
-  const target = await resolveNamedSession(manager, scope, peerId, words[0]!, logger);
+  const target = await resolveNamedSession(manager, words[0]!, logger);
   if (!target.ok) return { ok: false, text: `⚠️ ${target.text}` };
-  const opened = await openNamedSession(
-    manager,
-    scope,
-    peerId,
-    cmdCtx.senderId ?? peerId,
-    replyTargetOf(peerId),
-    target.entry,
-    verb,
-    logger,
-  );
+  const opened = await openNamedSession(manager, target.entry, verb, logger);
   if (!opened.ok) return { ok: false, text: opened.text };
   const exactId = words[1];
   return {
@@ -190,7 +166,6 @@ export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashC
     handler: async (cmdCtx) => {
       // SDK 的命令表是注册期快照：能力翻转到不可用时由 handler 自己按未知指令回绝
       if (!manager.canMutateQueue()) return unavailableCommandReply(cmdCtx, 'steer');
-      const { scope, peerId } = getScopePeer(cmdCtx);
       let parsed;
       try {
         parsed = parseArgs(cmdCtx.raw ?? '', { command: 'steer' });
@@ -201,7 +176,7 @@ export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashC
       const words = parsed.words;
       if (words.length > 2) return '⚠️ 参数过多 · 用法: /help steer';
 
-      const target = await resolveQueuedTarget(manager, cmdCtx, scope, peerId, words, '插话', logger);
+      const target = await resolveQueuedTarget(manager, words, '插话', logger);
       if (!target.ok) return target.text;
       const { record, exactId } = target;
       let itemId: string;
@@ -275,7 +250,6 @@ export function unqueueCommand({ manager, logger, sendText }: CommandDeps): Slas
     handler: async (cmdCtx) => {
       // SDK 的命令表是注册期快照：能力翻转到不可用时由 handler 自己按未知指令回绝
       if (!manager.canMutateQueue()) return unavailableCommandReply(cmdCtx, 'unqueue');
-      const { scope, peerId } = getScopePeer(cmdCtx);
       let parsed;
       try {
         parsed = parseArgs(cmdCtx.raw ?? '', { command: 'unqueue' });
@@ -286,7 +260,7 @@ export function unqueueCommand({ manager, logger, sendText }: CommandDeps): Slas
       const words = parsed.words;
       if (words.length > 2) return '⚠️ 参数过多 · 用法: /help unqueue';
 
-      const target = await resolveQueuedTarget(manager, cmdCtx, scope, peerId, words, '取消', logger);
+      const target = await resolveQueuedTarget(manager, words, '取消', logger);
       if (!target.ok) return target.text;
       const { record, exactId } = target;
 

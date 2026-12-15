@@ -104,9 +104,7 @@ describe('/run 命令声明', () => {
     const command = runCommand({ config: makeConfig(), logger, sendText });
     expect(command.name).toBe('run');
     expect(command.scope).toBe('c2c');
-    const allowed = command.authorized as (ctx: CommandContext) => boolean | string;
-    expect(allowed({ senderId: 'stranger' } as CommandContext)).toBeTypeOf('string');
-    expect(allowed({ senderId: 'user1' } as CommandContext)).toBe(true);
+    expect(command.authorized).toBeUndefined();
   });
 });
 

@@ -14,7 +14,7 @@
  * - 必须在 questionAnswer 之后：待答问题的答案优先，不能被守卫吃掉。
  */
 import type { Middleware } from '@tencent-connect/qqbot-nodejs';
-import type { SendText } from '../features/ports.ts';
+import type { OutboundPort } from '../features/ports.ts';
 import { commandLink } from '../features/shared/inline.ts';
 
 
@@ -125,7 +125,7 @@ export interface UnknownCommandGuardOptions {
    */
   commandNames: readonly string[] | (() => readonly string[]);
   /** 发回复用的函数（bootstrap 注入的出站无归属路径：分片 + 排队 + 重试） */
-  sendText: SendText;
+  sendText: OutboundPort['text'];
 }
 
 /**
