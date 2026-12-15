@@ -10,7 +10,7 @@ import { buildApprovalText } from '../../src/features/approval-renderer.ts';
 import type { ChatScope, Logger } from '../../src/types.ts';
 import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { Outbound } from '../../src/transport/send.ts';
-import type { Ask } from '../../src/transport/ask.ts';
+import type { AskDelivery } from '../../src/transport/ask.ts';
 import { createTestAsk, testLogger } from './test-ask.ts';
 
 function createLogger(): Logger {
@@ -105,7 +105,7 @@ function installAndCapture(ch: ApprovalChannel): {
 
 interface Harness {
   ch: ApprovalChannel;
-  ask: Ask;
+  ask: AskDelivery;
   handler: (req: unknown, next: unknown) => unknown;
   options?: EventOptions;
 }

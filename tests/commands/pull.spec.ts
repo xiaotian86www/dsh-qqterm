@@ -53,8 +53,8 @@ function makeManager(over: {
   snapshot?: PullSnapshot;
   record?: SessionRecord;
   open?: { ok: boolean; reason?: string; message?: string };
-  approval?: { replayPending: () => Promise<'sent' | 'absent'> };
-  question?: { replayPending: () => Promise<'sent' | 'absent'> };
+  approval?: { hasPending: () => boolean; replayPending: (sessionId: string) => void };
+  question?: { hasPending: () => boolean; replayPending: (sessionId: string) => void };
   title?: string;
 } = {}) {
   const manager = {
@@ -197,11 +197,15 @@ describe('/pull', () => {
 
   it('待审批回放审批；通道没有这条记录时说明不在本进程', async () => {
     const asked = snapshot({ events: [{ seq: 1, type: 'turn/start', data: { turn: 1 } }, { seq: 2, type: 'approval/asked', data: { id: 'ap1' } }] });
-    const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, approval: { replayPending: async () => 'absent' } });
+    const absentReplay = vi.fn();
+    const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, approval: { hasPending: () => false, replayPending: absentReplay } });
     expect(await run(absent, '')).toBe('❌ 这条审批不在本进程，无法回放');
+    expect(absentReplay).not.toHaveBeenCalled();
 
-    const sent = makeManager({ current: CURRENT, record: record(), snapshot: asked, approval: { replayPending: async () => 'sent' } });
+    const sentReplay = vi.fn();
+    const sent = makeManager({ current: CURRENT, record: record(), snapshot: asked, approval: { hasPending: () => true, replayPending: sentReplay } });
     expect(await run(sent, '')).toEqual({ kind: 'noop' });
+    expect(sentReplay).toHaveBeenCalledWith(CURRENT);
   });
 
   it('待回答回放问题；通道没有这条记录时说明不在本进程', async () => {
@@ -209,11 +213,15 @@ describe('/pull', () => {
       events: [{ seq: 1, type: 'turn/start', data: { turn: 1 } }],
       questions: [{ callId: 'q1', questions: [{}] }],
     });
-    const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, question: { replayPending: async () => 'absent' } });
+    const absentReplay = vi.fn();
+    const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, question: { hasPending: () => false, replayPending: absentReplay } });
     expect(await run(absent, '')).toBe('❌ 这个问题不在本进程，无法回放');
+    expect(absentReplay).not.toHaveBeenCalled();
 
-    const sent = makeManager({ current: CURRENT, record: record(), snapshot: asked, question: { replayPending: async () => 'sent' } });
+    const sentReplay = vi.fn();
+    const sent = makeManager({ current: CURRENT, record: record(), snapshot: asked, question: { hasPending: () => true, replayPending: sentReplay } });
     expect(await run(sent, '')).toEqual({ kind: 'noop' });
+    expect(sentReplay).toHaveBeenCalledWith(CURRENT);
   });
 
   it('没有出站通道时不假装回放成功', async () => {

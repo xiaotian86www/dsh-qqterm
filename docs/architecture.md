@@ -54,53 +54,46 @@
 
 ### 3.3 入站契约：功能层入口
 
-网关适配器只翻帧。帧先到功能层的入站端口（`InboundPort`，实现于 `src/features/session/inbound.ts`），会话归属确定后再交给功能层的会话内路由（`ChatPort`，实现于 `src/features/inbound.ts`）；SDK 的事件、上下文与附件字段名只出现在适配器里。
+网关适配器只翻帧。普通消息先到功能层的入站端口（`InboundPort`，实现于 `src/features/session/inbound.ts`）；会话归属确定后，功能层内部把带 `sessionId` 的消息交给后续路由。SDK 的事件、上下文与附件字段名只出现在适配器里。
 
 ```ts
 export interface InboundPort {
-  answer(senderId: string, text: string): boolean;  // 待答问题的回答；true 表示已消费
-  message(frame: InboundMessage): Promise<void> | void;
-  click(click: InboundClick): boolean;              // true 表示命中待答请求，需 ack 成功
-}
-
-export interface ChatPort {
-  message(message: SessionMessage): Promise<void> | void;  // 已经带 sessionId
+  submitText(senderId: string, text: string): boolean;  // true 表示这条消息已被待答问题消费
+  message(message: InboundMessage): Promise<void> | void;
 }
 ```
 
-`answer` 只在显式 `/to … --` 目标或当前会话有 pending 时配对，命中就结算并返回 true；否则返回 false，这条文本继续走普通消息。`InboundPort` 要在并发锁之前调用它，答案才不会被合并缓冲吃掉。`message` 先落到一个会话（必要时创建），再把 `sessionId` 交给后续路由；`click` 直接配对按钮请求。普通消息的会话归属由 `src/features/session/` 决定，功能层其余部分不再自己找当前会话。
+`submitText` 在并发锁之前调用；它只把文本交给本次提问的句柄。认不出的文本在不允许自定义时由投递层回绝，仍算已消费，不会转成普通提示词；返回 false 表示空文本或本题已结束，这条文本继续走普通消息。`message` 先落到一个会话（必要时创建），再把 `sessionId` 交给后续路由；普通消息的会话归属由 `src/features/session/` 决定，功能层其余部分不再自己找当前会话。
 
-帧里只有功能要的事实（谁说的、说了什么、带了什么附件、引用了什么、点了哪个 data），不含队列；身份与访问校验（owner、群消息拦截）在适配器完成。
+按钮点击不进 `InboundPort`：装配处把按钮数据交给投递层，按请求 id 配对后确认点击；功能层不持有请求 id。帧里只有功能要的事实（谁说的、说了什么、带了什么附件、引用了什么），不含队列；身份与访问校验（owner、群消息拦截）在适配器完成。连接状态也不进契约：补发、恢复、面板同步由装配处消费，没有功能需要「连上了」。
 
-出站不属于这组抽象：`Send` 是功能唯一出口，投递层内部只认平台帧（`src/transport/platform-port.ts`，一帧一条消息、容量由平台定），切分、排队、重试与终态判定都在投递层，平台错误到故障类别的换算留在平台端口——适配器只翻译平台，不决定是否重试或怎么告知。连接状态也不进 `ChatPort`：补发、恢复、面板同步由装配处消费，没有功能需要「连上了」。
-
-### 3.4 Send：投递门面
+### 3.4 OutboundPort：出站门面
 
 ```ts
-export interface Send {
-  text(
-    markdown: string,
-    ttlMs?: number,                // 不填表示不过期
-  ): void;
+export interface OutboundPort {
+  text(markdown: string, ttlMs?: number): void;
   file(path: string): void;
-  image(
-    mediaType: string,             // 图片 MIME
-    bytes: Uint8Array,             // 图片内容
-  ): void;
+  image(mediaType: string, bytes: Uint8Array): void;
+  ask(
+    sessionId: string | undefined,
+    markdown: string,
+    options: readonly AskOption[] | undefined,
+    multiSelect: boolean,
+    allowCustom: boolean,
+    ttlMs?: number,
+  ): AskHandle;
 }
 ```
 
-图片在端口上直接平铺成 `mediaType` 与 `bytes`，不再包一层类型。宿主层在事件进入功能层前把附件读成这个形状；投递层只负责发出，不再回读附件服务或本地路径。
+正文、文件、图片与提问是同一组出站动作，调用点按需要取子集（`Pick<OutboundPort, …>`）。图片在端口上直接平铺成 `mediaType` 与 `bytes`；宿主层在事件进入功能层前把附件读成这个形状，投递层只负责发出，不回读附件服务或本地路径。文件只给路径，文件名由投递层取；排队轮到时文件已不在，由投递层记日志并按已接手结束，不回报缺失。图片只出现在出站路由对 `assistant/message` 的转发路径上，不在正文里夹带。
 
-`text` / `file` / `image` 分别回答「发一段正文」「发一个文件」「发一张图片」：文件只给路径，文件名由投递层取，功能层先判文件是否存在，排队轮到时文件已不在由投递层记日志并按已接手结束，不回报 `missing`；图片只给已读好的字节，MIME 只作元数据，投递层直接发出，功能层与投递层都不碰附件存储。图片只出现在出站路由对 `assistant/message` 的转发路径上，不在正文里夹带。
+卡片不是 `OutboundPort` 的形态：按钮、已选态与整帧不切分都属于 `ask` 的实现，投递层内部的卡片入口由装配处接到发送器，功能层看不到键盘。
 
-卡片不是 `Send` 的形态：按钮、已选态与整帧不切分都属于 `Ask` 的实现，投递层只给 `Ask` 一个私有 `card` 入口，功能层看不到键盘。
+门面不回执：已发、已转交队列还是判死，都由投递层判定并自行告知，功能层没有可读的返回值，也就无从据此改说法或重发。投递实现（`Outbound`）把交接结果作为 `Promise<DropReason | undefined>` 交出来，只有两处读者：`ask` 判断卡片有没有被接手（没接手就结束这次提问），以及测试等待投递链跑完；`undefined` 表示已发或已转交队列，字符串是判死原因。
 
-门面不回执：已发、已转交队列还是判死，都由投递层判定并自行告知，功能层没有可读的返回值，也就无从据此改说法或重发。投递实现（`Outbound`）把交接结果作为 `Promise<DropReason | undefined>` 交出来，只有两处读者：`Ask` 判断卡片有没有被接手（没接手就结束这次提问），以及测试等待投递链跑完；`undefined` 表示已发或已转交队列，字符串是判死原因。
+署名、来源行、尾部动作在调用 `text` 之前由功能层成形（装配时把 `present` 注入需要署名或尾部动作的功能组件）；`OutboundPort` 不带会话归属，`text` / `file` / `image` 只负责切分、排队、重试、告知。装配处额外拿到的 `flush()` / `drop()` 是通道恢复与渠道失效的入口，不在功能层的接口上。点击 ack、面板与菜单同步是平台动作，由装配处直接调用，不进发送队列。
 
-署名、来源行、尾部动作在调用 `text` 之前由功能层成形（装配时把 `present` 注入需要署名或尾部动作的功能组件）；`Send` 不带会话归属，`text` / `file` / `image` 只负责切分、排队、重试、告知。装配处额外拿到的 `flush()` / `drop()` 是通道恢复与渠道失效的入口，不在功能层的接口上。点击 ack、面板与菜单同步是平台动作，由装配处直接调用，不进发送队列。
-
-### 3.5 Ask：交互门面
+### 3.5 提问：按题句柄
 
 ```ts
 export interface AskOption {
@@ -111,53 +104,47 @@ export interface AskOption {
 }
 
 export interface AskAnswer {
-  readonly values: readonly string[];  // 按选项顺序；纯文本提问为空
-  readonly custom?: string;            // 只有无选项提问会出现
+  readonly values: readonly string[];  // 按选项顺序；自由文本提问为空
+  readonly custom?: string;            // 自由文本回答
 }
 
 export type AskResponse =
-  | { state: 'answered'; answer: AskAnswer }
-  | { state: 'not-asked' }             // 卡片没送到，用户根本没被问到
-  | { state: 'timeout' }
-  | { state: 'cancelled' };
+  | { readonly state: 'answered'; readonly answer: AskAnswer }
+  | { readonly state: 'not-asked' }    // 卡片没送到，用户根本没被问到
+  | { readonly state: 'timeout' }
+  | { readonly state: 'cancelled' };
 
-export interface Ask {
-  ask(
-    sessionId: string | undefined,
-    markdown: string,
-    options: readonly AskOption[] | undefined,
-    multiSelect: boolean,
-    ttlMs?: number,
-  ): Promise<AskResponse>;
-  replay(sessionId: string): Promise<'sent' | 'absent'>;
-  cancel(sessionId: string | undefined): void;
-  dispose(): void;
+export interface AskHandle {
+  readonly response: Promise<AskResponse>;
+  submit(text: string): boolean;
+  abandon(): void;
+  replay(): void;
 }
 ```
 
-`handleButton` 与 `answerText` 是功能层内会话的配对入口（`AskControl`），不暴露在 `Ask` 上：按钮点击与文本回答都先经 `src/features/session/` 配对。
+每次 `ask` 返回一个句柄。`response` 是唯一终态；按钮点击由投递层配对后结算同一个 `response`，`submit` 把文本交给这一次提问。`abandon` 只以 `cancelled` 结束本次提问并摘掉按钮与定时器；`replay` 重发本次提问的卡片，不返回结果，失败由投递层告知且提问保持待答。功能层负责题目顺序、答案集合，以及放弃哪一题；投递层不按会话取消旧提问，`sessionId` 只作关联键，不据此判断会话是否当前。
 
-只有一种提问，场景差异由 `options` 与 `multiSelect` 表达：审批、确认、重发都只是不同的选项，功能层不传场景名。`options` 有且单选时发按钮卡；有多项且 `multiSelect` 时不发按钮，正文按编号列出选项，等用户打字；`options` 为空时是纯文本提问。
+只有一种提问，场景差异由 `options`、`multiSelect` 与 `allowCustom` 表达：审批、确认、重发都只是不同的选项，且都显式不允许自定义文本；LLM 提问允许自定义文本。`options` 有且单选时发按钮卡；有多项且 `multiSelect` 时不发按钮，正文按编号列出选项，等用户打字；`options` 为空时是纯文本提问。
 
-带 `options` 时文本只认编号（单选一个，多选可写数字列表）或与某个 `label` 完全一致（忽略大小写）；认不出就继续等，不把无关文本当成回答。没有 `options` 时任意非空文本都作为 `custom`。这条规则只在 `Ask` 里，功能层看不到原文。
+文本先按选项匹配：编号（单选一个，多选可写数字列表）或与某个 `label` 完全一致（忽略大小写）。匹配不上时，`allowCustom` 为 true 就作为 `custom` 回答，为 false 就回绝这条文本并保持待答——回绝由投递层告知，提问不结算、文本也不转成普通提示词。`allowCustom` 必须由每次提问声明，不按有没有选项推断。这条解析只在投递层，功能层看不到原文。
 
 `not-asked` 表示卡片没离开投递层（被拦截、超长或发送抛错），用户根本没被问到；具体原因不在接口里，由投递层照自己的规则告知。功能层只决定「没问成」之后怎么办：审批按未决策结束，提问按失败结束，失败通知改发普通文案。
 
-`ttlMs` 不填表示卡片不过期；填了就是卡片有效期，也是回答截止时间，到点按 `timeout` 结束。请求 id 由投递层生成并写进按钮数据，同一会话只挂一张卡，新请求让旧的按 `cancelled` 结束。控制面只按会话定位，`replay` / `cancel` 不关心提问属于哪个场景；`dispose` 结束全部待答。
+`ttlMs` 不填表示卡片不过期；填了就是卡片有效期，也是回答截止时间，到点按 `timeout` 结束。请求 id 由投递层生成并写进按钮数据；`dispose` 只在装配处收尾时结束全部待答。
 
 ## 4. 依赖方向
 
 ```
 宿主适配层 ──实现 HostPort──► 功能层（命令 / 出站路由 / 呈现 / 会话 / 共享）
 模型层     ──实现 ModelPort─► 功能层
-投递层     ──实现 Send / Ask► 功能层 ──► 平台端口 ──► QQ
-网关适配器 ──调用 InboundPort► 功能层
+投递层     ──实现 OutboundPort► 功能层 ──► 平台端口 ──► QQ
+网关适配器 ──调用 InboundPort──► 功能层
 ```
 
-- 投递层同时实现 `Send` 与 `Ask`，向上只暴露这两个窄接口；生命周期（订阅断线、卸载交还）由装配处持有。
-- 出站路由属于功能层：它通过 `HostPort.onSessionEvent` 订阅 `session/event`，判断事件、成形消息，再调 `Send`；装配处不代它转发事件。装配处只把宿主附件图片读成字节与 MIME 后交给功能层，投递层不接触宿主附件服务。
+- 投递层实现 `OutboundPort`，向上只暴露这一个出站接口；生命周期（订阅断线、卸载交还）由装配处持有。
+- 出站路由属于功能层：它通过 `HostPort.onSessionEvent` 订阅 `session/event`，判断事件、成形消息，再调 `OutboundPort`；装配处不代它转发事件。装配处只把宿主附件图片读成字节与 MIME 后交给功能层，投递层不接触宿主附件服务。
 - 连接恢复后由装配处调 `Outbound.flush()` 补发积压；永久断线时调 `drop()` 丢弃积压并释放会话，功能层不调这两个动作。
-- 会话归属、回答配对与建会话都在功能层（`src/features/session/`）；网关适配器订阅入站事件，消息与点击交给功能层，连接状态交给装配处。
+- 会话归属、回答配对与建会话都在功能层（`src/features/session/`）；网关适配器订阅入站事件，普通消息交给 `InboundPort.message`、文本回答交给 `InboundPort.submitText`，按钮点击交给投递层按请求 id 配对，连接状态交给装配处。
 - 宿主适配层与模型层只实现功能层端口；宿主 SDK 类型、事件与错误只在适配层出现。
 
 每层不知道什么：
@@ -166,20 +153,19 @@ export interface Ask {
 |---|---|
 | 功能层 | 队列、分片、帧、宿主 SDK 对象与错误类、模型服务实现 |
 | 投递层 | 会话语义、生成、宿主、命令 |
-| ChatPort | 会话怎么选、队列、宿主服务、平台字段 |
 | ModelPort | QQ、队列、宿主服务对象 |
 | 平台端口 | markdown 结构、重试、队列、署名、内容语义 |
 | HostPort | QQ、卡片、分片、队列 |
 
 ## 5. 判定规则
 
-1. 所有发给用户的正文、文件与图片都经 `Send`；卡片只经 `Ask` 的私有投递入口，功能层不碰键盘。`Send` 不带会话归属，目标聊天由装配处绑定。点击 ack、面板与菜单同步是平台动作，由装配处直接调用。
-2. 功能层只 import 自身相对路径与 `node:*`；对外只认自己定义的端口（`HostPort` / `ModelPort` / `Send` / `Ask` / `ChatPort` / `InboundPort`），不 import 宿主 SDK、cordis、第三方包或兄弟层，也不得 import 投递实现（`outbox`、`chunker`、`platform-port`、`delivery`、`send`）。
+1. 所有发给用户的正文、文件与图片都经 `OutboundPort`；提问经 `ask` 的句柄，卡片只经投递层内部的私有投递入口，功能层不碰键盘。`OutboundPort` 不带会话归属，目标聊天由装配处绑定。点击 ack、面板与菜单同步是平台动作，由装配处直接调用。
+2. 功能层只 import 自身相对路径与 `node:*`；对外只认自己定义的端口（`HostPort` / `ModelPort` / `OutboundPort` / `InboundPort`），不 import 宿主 SDK、cordis、第三方包或兄弟层，也不得 import 投递实现（`outbox`、`chunker`、`platform-port`、`delivery`、`send`）。
 3. 投递层不 import `host/`、`commands/`；宿主层与模型层只实现功能层端口，不反向被功能层依赖。
-4. `InboundPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。`ChatPort` 只收带 `sessionId` 的普通消息。
-5. 告知（拦截、超长、丢弃）只由投递层发，功能层不重复播报。
-6. 终态只在投递层给出：`Send` 不回执，功能层无从推断「有没有发出去」。
-7. `Ask` 的请求 id 由投递层生成，功能层不持有、不用它撤卡。
+4. `InboundPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。`submitText` 只把文本交给待答句柄，`message` 只收普通消息；按钮点击不进 `InboundPort`。
+5. 告知（拦截、超长、丢弃、文本回答被回绝）只由投递层发，功能层不重复播报。
+6. 终态只在投递层给出：`OutboundPort` 的发送动作不回执，功能层无从推断「有没有发出去」；提问只能拿 `AskResponse`，不自行推断或播报终态。
+7. `ask` 的请求 id 由投递层生成，功能层不持有、不用它撤卡；放弃只经本题的 `abandon`，不存在跨题撤销。
 8. `/ls`、`/run` 留在功能层，不引入下层抽象。
 9. 宿主能力只转发；插件不判宿主私有状态。
 

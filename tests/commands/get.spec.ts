@@ -2,7 +2,7 @@
  * /get 命令：按扩展名发送文件与前置检查
  *
  * 用真实临时目录（不碰真实 ~/.dsh），根目录由 process.cwd() 决定。
- * 发送成败、排队、重试与告知归 Send 端口；命令只负责「路径能不能发」与把路径交给端口。
+ * 发送成败、排队、重试与告知归 OutboundPort；命令只负责「路径能不能发」与把路径交给端口。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

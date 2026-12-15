@@ -4,12 +4,11 @@
  * `/clear`、`/clear all` 在有会话时会停掉它，误触代价高。
  * 命令层不直接执行，而是把动作包成闭包交给这里：先发一张确认卡，点「确认」
  * 才执行闭包，点「取消」什么都不做。卡片不过期（`/clear` 什么时候确认都成立），
- * 发新命令 / 会话被释放都会作废旧卡片。卡片投递与点击配对在 Ask 里。
+ * 发新命令 / 会话被释放都会作废旧卡片。卡片投递与点击配对在投递层。
  */
 import type { Logger } from '../types.ts';
 import { errorMessage } from './shared/utils.ts';
-import type { AskOption, Send as ChannelSender } from './ports.ts';
-import type { Ask } from './ports.ts';
+import type { AskHandle, AskOption, OutboundPort } from './ports.ts';
 import type { SessionManager } from './session/session-manager.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
@@ -26,6 +25,7 @@ interface PendingConfirm {
   action: SessionConfirmAction;
   currentId?: string;
   run: () => Promise<string>;
+  handle?: AskHandle;
 }
 
 /**
@@ -54,14 +54,14 @@ export class SessionConfirmChannel {
   /** 同一聊天只留最新一张卡：发新卡即作废旧卡 */
   private pending?: PendingConfirm;
   private readonly manager: SessionManager;
-  private readonly ask: Ask;
-  private readonly sender: ChannelSender;
+  private readonly ask: Pick<OutboundPort, 'ask'>;
+  private readonly sender: Pick<OutboundPort, 'text'>;
   private readonly logger: Logger;
 
   public constructor(
     manager: SessionManager,
-    ask: Ask,
-    sender: ChannelSender,
+    ask: Pick<OutboundPort, 'ask'>,
+    sender: Pick<OutboundPort, 'text'>,
     logger: Logger,
   ) {
     this.manager = manager;
@@ -79,12 +79,15 @@ export class SessionConfirmChannel {
       run: request.run,
     };
     this.pending = entry;
-    void this.ask.ask(
+    const handle = this.ask.ask(
       undefined,
       confirmText(request.action),
       buildConfirmOptions(),
       false,
-    ).then((response) => {
+      false,
+    );
+    entry.handle = handle;
+    void handle.response.then((response) => {
       // 旧卡被新命令作废 / 会话释放：终态已由那条路径处理
       if (this.pending !== entry) return;
       this.pending = undefined;
@@ -104,8 +107,9 @@ export class SessionConfirmChannel {
 
   /** 会话释放 / 渠道回退 / 卸载：清掉待确认状态 */
   public cancelPending(): void {
+    const entry = this.pending;
     this.pending = undefined;
-    this.ask.cancel(undefined);
+    entry?.handle?.abandon();
   }
 
   private async execute(pending: PendingConfirm): Promise<void> {

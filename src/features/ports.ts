@@ -1,25 +1,66 @@
 /**
  * 端口契约 — 功能层定义、其它层实现或调用
  *
- * 出站（Send / Ask）由投递层实现、功能层调用；入站分两层：InboundPort 由会话层
- * 实现、网关适配器调用，ChatPort 由功能层实现、会话层调用。方向相反，所以是同
- * 一份契约里的几组门面，不是一个类：一个类只能由一个实现方提供，另一侧就必然
- * 越界。契约跟功能层放在一起：其它层依赖功能层，功能层不依赖其它层。
- * Send 只接收已经成形的正文、文件与图片：目标聊天由装配处绑定，署名与尾部动作
- * 由功能层在调用前拼好；不传会话归属，投递层也不判断会话是否当前。
+ * 出站由 OutboundPort 统一表达：正文、文件、图片与提问；每次提问返回按题的
+ * AskHandle，等待回答、提交文本、放弃与回放都落在本次提问上。目标聊天由装配处
+ * 绑定，署名与尾部动作由功能层在调用前拼好；投递层不判断会话是否当前。
+ *
+ * 入站只有 InboundPort：会话层建会话、把带 sessionId 的消息交给功能层路由。
+ * 契约跟功能层放在一起：其它层依赖功能层，功能层不依赖其它层。
  */
 import type { Attachment, Quote } from './inbound.ts';
-
-// ── 出站：Send ──
 
 /** 没送达的原因；expired / overflow 只来自队列。 */
 export type DropReason = 'transient' | 'blocked' | 'oversize' | 'unavailable' | 'expired' | 'overflow';
 
+/** 按回执有效期发送的便捷形态（命令回复、公告）。 */
+export type SendText = (markdown: string, ttlMs?: number) => void;
+
+/** 一个可选项：功能层给 label 与回传值，按钮形态由投递层决定。 */
+export interface AskOption {
+  readonly label: string;
+  readonly value: string;
+  /** 点击后的回显；缺省用 label */
+  readonly visitedLabel?: string;
+  /** 危险动作用默认样式，其余用建议样式 */
+  readonly danger?: boolean;
+}
+
+/** 作答结果：选项值，或允许自由文本时的回答。 */
+export interface AskAnswer {
+  readonly values: readonly string[];
+  readonly custom?: string;
+}
+
+export type AskResponse =
+  | { readonly state: 'answered'; readonly answer: AskAnswer }
+  | { readonly state: 'not-asked' }
+  | { readonly state: 'timeout' }
+  | { readonly state: 'cancelled' };
+
 /**
- * 出站只是把内容交给投递层：切分、排队、重试、丢弃与告知都在投递层完成，
- * 调用点不等结果，也没有结果可判。
+ * 一次提问的句柄。response 是唯一终态；按钮点击由投递层自行配对并结算同一个
+ * response。submit 是文本输入入口：返回 true 表示这条文本归本题管（含不支持
+ * 文本时的回绝），false 表示空文本或本题已经结束，文本继续走普通消息。
  */
-export interface Send {
+export interface AskHandle {
+  readonly response: Promise<AskResponse>;
+  submit(text: string): boolean;
+  /** 按题放弃：以 cancelled 结算并摘掉按钮与定时器 */
+  abandon(): void;
+  /** 重发本题的卡片；失败由投递层告知，不返回结果 */
+  replay(): void;
+}
+
+/**
+ * 出站端口。正文、文件与图片只把成形内容交给投递层：切分、排队、重试、丢弃
+ * 与告知都在投递层完成，调用点不等结果。
+ *
+ * ask 的 allowCustom 由每次提问显式声明，不按有没有选项猜：为 false 时用户输入
+ * 认不出的文本只会被回绝并保持待答，不会结算成自由回答。ttlMs 不填表示不过期，
+ * 正数同时是卡片有效期与回答截止时间。
+ */
+export interface OutboundPort {
   /**
    * 正文；ttlMs 不填表示不过期，正文按上限切分、不整帧保留。
    * 调用前必须已经拼好署名与尾部动作。
@@ -35,71 +76,19 @@ export interface Send {
    * 投递层只按字节发送，不据此改写内容。
    */
   image(mediaType: string, bytes: Uint8Array): void;
-}
-
-/** 按回执有效期发送的便捷形态（命令回复、公告）。 */
-export type SendText = (markdown: string, ttlMs?: number) => void;
-
-// ── 出站：Ask ──
-
-/** 一个可选项：功能层给 label 与回传值，按钮形态由 Ask 决定。 */
-export interface AskOption {
-  readonly label: string;
-  readonly value: string;
-  /** 点击后的回显；缺省用 label */
-  readonly visitedLabel?: string;
-  /** 危险动作用默认样式，其余用建议样式 */
-  readonly danger?: boolean;
-}
-
-/** 作答结果：选项值，或纯文本提问的自由回答。 */
-export interface AskAnswer {
-  readonly values: readonly string[];
-  readonly custom?: string;
-}
-
-export type AskResponse =
-  | { readonly state: 'answered'; readonly answer: AskAnswer }
-  | { readonly state: 'not-asked' }
-  | { readonly state: 'timeout' }
-  | { readonly state: 'cancelled' };
-
-/**
- * 向用户要一次作答。
- *
- * 功能层只说问什么、有哪些选项、单选还是多选；按钮、编号、文本解析与超时
- * 都由投递层决定。答案只从这次调用返回的 Promise 回来，没有第二条通道。
- * 文本作答与按钮点击的配对由入站功能层完成，不在这个门面上。
- * ttlMs 不填表示不过期，正数同时是卡片有效期与回答截止时间。
- */
-export interface Ask {
+  /**
+   * 向用户要一次作答。sessionId 只是配对关联键；按钮、编号、文本解析与超时
+   * 都由投递层决定。文本作答与按钮点击都汇入同一个 response。
+   */
   ask(
     sessionId: string | undefined,
     markdown: string,
     options: readonly AskOption[] | undefined,
     multiSelect: boolean,
+    allowCustom: boolean,
     ttlMs?: number,
-  ): Promise<AskResponse>;
-  /** 重发该会话挂起的那张卡（/pull）；没有挂起项时 absent */
-  replay(sessionId: string): Promise<'sent' | 'absent'>;
-  /** 会话回收：该会话的挂起项按取消结束；无归属传 undefined */
-  cancel(sessionId: string | undefined): void;
-  dispose(): void;
+  ): AskHandle;
 }
-
-/**
- * 入站配对：只给会话层用，功能层的 Ask 门面上没有这两个方法。
- *
- * 文本回答与按钮点击都先经过会话层，命中后才由它结算对应请求。
- */
-export interface AskControl {
-  /** 点击：按 button_data 里的请求 id 找回提问；返回是否消费这次点击 */
-  handleButton(raw: string, clicker: string | undefined): boolean;
-  /** 文本作答：按会话找回正在等回答的提问；返回是否消费这条文本 */
-  answerText(sessionId: string, text: string): boolean;
-}
-
-// ── 入站：ChatPort ──
 
 export interface InboundMessage {
   readonly senderId: string;
@@ -109,38 +98,16 @@ export interface InboundMessage {
   readonly quote?: Quote;
 }
 
-/** 已经落到某个会话的消息：会话归属由会话层填，功能层只处理内容 */
-export interface SessionMessage {
-  readonly sessionId: string;
-  readonly text: string;
-  readonly attachments: readonly Attachment[];
-  /** 这条消息引用了别的消息；即使内容取不到也在 */
-  readonly quote?: Quote;
-}
-
-export interface InboundClick {
-  /** 按钮 action 的 data（平台原样） */
-  readonly data: string;
-  /** 点击者 openid；平台没给时缺省，身份校验由装配处先做 */
-  readonly clicker?: string;
-}
-
 /**
- * 会话层入站：三类帧各有接收方。
+ * 会话层入站：两类帧各有接收方。
  *
  * 一条入站消息只进其中一个方法——回答文本被问句消费后就不再当普通消息。
- * answer 在 concurrencyGuard 之前调用；message 先建会话、补 sessionId，再交给功能层。
+ * submitText 在 concurrencyGuard 之前调用；message 先建会话、补 sessionId，
+ * 再交给功能层。按钮点击按请求 id 直接配对，不进会话层。
  */
 export interface InboundPort {
   /** 待答问题的回答；返回 true 表示这条消息已被消费 */
-  answer(senderId: string, text: string): boolean;
+  submitText(senderId: string, text: string): boolean;
   /** 普通消息：落到某个会话，产出一轮对话 */
   message(message: InboundMessage): Promise<void> | void;
-  /** 按钮点击；点击者身份由适配器先校验，返回是否命中待答项 */
-  click(click: InboundClick): boolean;
-}
-
-/** 功能层入站：只收已经落到某个会话的消息 */
-export interface ChatPort {
-  message(message: SessionMessage): Promise<void> | void;
 }

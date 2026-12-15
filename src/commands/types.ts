@@ -4,7 +4,7 @@
  * 命令只拿到这条消息的事实：命令名、原文、正文、发送者与引用的内容。
  * 平台事件怎么变成这些字段，由 gateway 的适配器负责。
  */
-import type { Send, SendText } from '../features/ports.ts';
+import type { OutboundPort, SendText } from '../features/ports.ts';
 import type { Quote } from '../features/inbound.ts';
 import type { SessionManager } from '../features/session/index.ts';
 import type { QQTermConfig } from '../config.ts';
@@ -27,7 +27,7 @@ export interface CommandDeps {
   /** 无会话归属的回复：命令文本统一从这里发出 */
   sendText: SendText;
   /** 发送端口（\/get 的文件）：与正文共用同一条队列，单测可缺省 */
-  send?: Send;
+  send?: Pick<OutboundPort, 'file'>;
   /** 只读 git 执行器：/diff 用；缺省走真实 git，单测注入假实现 */
   git?: GitRunner;
 }

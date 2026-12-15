@@ -1,32 +1,31 @@
 /**
- * 会话层入站 — 回答、普通消息、按钮点击进入功能层之前的最后一段。
+ * 会话层入站 — 回答与普通消息进入功能层之前的最后一段。
  *
  * 会话归属与建会话都在这里：普通消息先落到一个会话，再把 sessionId 交给功能层；
- * 回答文本只按显式 target 或当前会话来配对，不猜着送给别的会话。
+ * 回答文本只按显式 target 或当前会话来配对，不猜着送给别的会话。按钮点击按请求
+ * id 直接配对，不经过会话层。
  * 创建失败与建树/团队/设置的补告警也在这里发，功能层只处理已经建好的会话。
  */
 import type { SessionManager } from './index.ts';
 import { WorktreeError, worktreeErrorText, worktreeReceipt } from './index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../../types.ts';
-import type { AskControl, ChatPort, InboundMessage, InboundPort, SendText } from '../ports.ts';
-import { hasInboundContent } from '../inbound.ts';
+import type { InboundMessage, InboundPort, SendText } from '../ports.ts';
+import { handleInbound, hasInboundContent } from '../inbound.ts';
 
 export interface SessionInboundDeps {
   manager: SessionManager;
   logger: Logger;
-  /** 发提示文本（已接 Send 的无归属路径：分片 + 排队 + 重试） */
+  /** 发提示文本（已接出站的无归属路径：分片 + 排队 + 重试） */
   sendText: SendText;
-  ask: AskControl;
-  chat: ChatPort;
 }
 
 export function createSessionInbound(deps: SessionInboundDeps): InboundPort {
-  const { manager, logger, sendText, ask, chat } = deps;
+  const { manager, logger, sendText } = deps;
 
   return {
     // 回答走问答通道：命中就由中间件停掉这条消息，不再当成新提问
-    answer(senderId, text) {
+    submitText(senderId, text) {
       return manager.questionChannel?.tryAnswer('c2c', senderId, text.trim()) ?? false;
     },
 
@@ -35,17 +34,12 @@ export function createSessionInbound(deps: SessionInboundDeps): InboundPort {
       const record = await createSession(manager, logger, sendText, frame);
       if (record === undefined) return;
       // 会话归属已经确定：功能层只看内容和 sessionId，不再看发信人
-      await chat.message({
+      await handleInbound({
         text: frame.text,
         attachments: frame.attachments,
         ...(frame.quote === undefined ? {} : { quote: frame.quote }),
         sessionId: record.sessionId,
-      });
-    },
-
-    click(click) {
-      // owner 校验在装配处（网关事件携带点击者身份）完成
-      return ask.handleButton(click.data, click.clicker);
+      }, manager, logger, sendText);
     },
   };
 }

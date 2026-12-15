@@ -7,20 +7,20 @@ import type { PlatformPort } from './platform-port.ts';
 import { createDelivery } from './delivery.ts';
 import type { Outbox } from './outbox.ts';
 import { errorMessage } from '../features/shared/utils.ts';
-import type { DropReason, Send } from '../features/ports.ts';
+import type { DropReason } from '../features/ports.ts';
 
 export type { QQBotSender } from './platform-port.ts';
-export type { DropReason, Send, SendText } from '../features/ports.ts';
+export type { DropReason, SendText } from '../features/ports.ts';
 
-export interface Outbound extends Send {
+export interface Outbound {
   /**
-   * 正文 / 文件 / 图片的交接结果：门面（Send）按 void 暴露，实现把结局返回出来，
-   * 让 Ask 与测试能等到「已发 / 已入队 / 判死」；功能层拿不到这个返回值。
+   * 正文 / 文件 / 图片的交接结果：公共出站端口按 void 暴露，实现把结局返回出来，
+   * 让提问卡片与测试能等到「已发 / 已入队 / 判死」；功能层拿不到这个返回值。
    */
   text(markdown: string, ttlMs?: number): Promise<DropReason | undefined>;
   file(path: string): Promise<DropReason | undefined>;
   image(mediaType: string, bytes: Uint8Array): Promise<DropReason | undefined>;
-  /** 卡片：Ask 专用，形状不出现在 Send 契约里；整帧不切分。 */
+  /** 卡片：投递层内部使用，形状不出现在 OutboundPort 契约里；整帧不切分。 */
   card(
     markdown: string,
     keyboard: InlineKeyboard | undefined,

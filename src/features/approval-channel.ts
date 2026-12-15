@@ -6,12 +6,12 @@
  *
  * 每个会话同一时间最多一个 pending 审批（审批是阻塞式的）；outcome 是 dsh
  * 协议的闭合集合，无 allow-always，只提供「允许一次 / 拒绝」两个按钮。
- * 卡片投递、点击配对、超时与取消都在 Ask 里，这里只维护「交还宿主」所需的挂起项。
+ * 卡片投递、点击配对、超时与取消都在投递层，这里只维护「交还宿主」所需的挂起项。
  */
 import type { Logger } from '../types.ts';
 import { errorMessage } from './shared/utils.ts';
 import { buildApprovalOptions, buildApprovalText } from './approval-renderer.ts';
-import type { Ask, AskResponse } from './ports.ts';
+import type { AskHandle, AskResponse, OutboundPort } from './ports.ts';
 import type { SessionPresenter } from './session-source.ts';
 import type { SessionManager } from './session/session-manager.ts';
 import type { SessionRecord } from './session/types.ts';
@@ -66,6 +66,7 @@ export interface ApprovalChannelContext {
 interface PendingApproval {
   request: ApprovalRequest;
   resolve: (outcome: ApprovalOutcome) => void;
+  handle?: AskHandle;
   onAbort?: () => void;
   /** 交回宿主 answerer（渠道释放时用） */
   handoff?: () => Promise<ApprovalOutcome>;
@@ -112,13 +113,13 @@ function outcomeOf(response: AskResponse): ApprovalOutcome {
 export class ApprovalChannel {
   private readonly pending = new Map<string, PendingApproval>();
   private readonly manager: SessionManager;
-  private readonly ask: Ask;
+  private readonly ask: Pick<OutboundPort, 'ask'>;
   private readonly logger: Logger;
   private readonly present: SessionPresenter;
 
   public constructor(
     manager: SessionManager,
-    ask: Ask,
+    ask: Pick<OutboundPort, 'ask'>,
     logger: Logger,
     present: SessionPresenter,
   ) {
@@ -156,7 +157,7 @@ export class ApprovalChannel {
     if (!entry) return;
     this.pending.delete(sessionId);
     this.removeAbort(entry);
-    this.ask.cancel(sessionId);
+    entry.handle?.abandon();
     entry.resolve('cancelled');
   }
 
@@ -170,7 +171,7 @@ export class ApprovalChannel {
     if (entry === undefined) return;
     this.pending.delete(sessionId);
     this.removeAbort(entry);
-    this.ask.cancel(sessionId);
+    entry.handle?.abandon();
     if (entry.handoff === undefined) {
       entry.resolve('cancelled');
       return;
@@ -189,9 +190,12 @@ export class ApprovalChannel {
    * 旧消息上的按钮与新卡上的按钮都还能点；不给纯文本兜底，理由与首次发出时
    * 相同（没按钮的审批卡无法作答）。
    */
-  public async replayPending(sessionId: string): Promise<'sent' | 'absent'> {
-    if (!this.pending.has(sessionId)) return 'absent';
-    return this.ask.replay(sessionId);
+  public hasPending(sessionId: string): boolean {
+    return this.pending.has(sessionId);
+  }
+
+  public replayPending(sessionId: string): void {
+    this.pending.get(sessionId)?.handle?.replay();
   }
 
   /** 走 QQ 通道：先登记待批，再投递卡片；投递失败留在队列里，等重连重发 */
@@ -210,19 +214,22 @@ export class ApprovalChannel {
         const onAbort = (): void => {
           if (this.pending.get(sessionId) !== entry) return;
           this.pending.delete(sessionId);
-          this.ask.cancel(sessionId);
+          entry.handle?.abandon();
           resolve('cancelled');
         };
         entry.onAbort = onAbort;
         request.signal.addEventListener('abort', onAbort, { once: true });
       }
       this.pending.set(sessionId, entry);
-      void this.ask.ask(
+      const handle = this.ask.ask(
         sessionId,
         this.present(sessionId, buildApprovalText(request, commandOf(request)), false),
         buildApprovalOptions(),
         false,
-      ).then((response) => {
+        false,
+      );
+      entry.handle = handle;
+      void handle.response.then((response) => {
         if (this.pending.get(sessionId) !== entry) return;
         this.pending.delete(sessionId);
         this.removeAbort(entry);

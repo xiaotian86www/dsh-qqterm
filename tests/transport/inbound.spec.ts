@@ -6,7 +6,7 @@
  * prompt 在排队」。会话内的先后由宿主 next-turn inbox 保证，这里只验证派发。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { createChatPort } from '../../src/features/inbound.ts';
+import { handleInbound } from '../../src/features/inbound.ts';
 import { createHostAdapter } from '../../src/host/adapter.ts';
 import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { InboundMessage } from '../../src/features/ports.ts';
@@ -29,8 +29,7 @@ async function deliver(
   quote?: InboundMessage['quote'],
   sessionId = 'session-a',
 ): Promise<void> {
-  const port = createChatPort({ manager, logger, sendText });
-  await port.message({ ...messageOf(text, quote), sessionId });
+  await handleInbound({ ...messageOf(text, quote), sessionId }, manager, logger, sendText);
 }
 
 /**

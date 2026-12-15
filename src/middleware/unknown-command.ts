@@ -124,7 +124,7 @@ export interface UnknownCommandGuardOptions {
    * 传函数以便每次消息现查：可选能力晚挂载时白名单立刻跟上，不在构造期固化。
    */
   commandNames: readonly string[] | (() => readonly string[]);
-  /** 发回复用的函数（bootstrap 注入 Send 的无归属路径：分片 + 排队 + 重试） */
+  /** 发回复用的函数（bootstrap 注入的出站无归属路径：分片 + 排队 + 重试） */
   sendText: SendText;
 }
 

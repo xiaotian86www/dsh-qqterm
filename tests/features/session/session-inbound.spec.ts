@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createSessionInbound } from '../../../src/features/session/inbound.ts';
 import { WorktreeError } from '../../../src/features/session/worktree.ts';
 import type { SessionManager, SessionRecord } from '../../../src/features/session/index.ts';
-import type { ChatPort, InboundMessage } from '../../../src/features/ports.ts';
+import type { InboundMessage } from '../../../src/features/ports.ts';
 import type { Logger } from '../../../src/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -15,30 +15,28 @@ function recordOf(sessionId = 'session-a'): SessionRecord {
 }
 
 function managerOf(record: SessionRecord): SessionManager {
-  return { getOrCreate: vi.fn(async () => record) } as unknown as SessionManager;
+  return {
+    getOrCreate: vi.fn(async () => record),
+    findBySessionId: vi.fn((sessionId: string) => sessionId === record.sessionId ? record : undefined),
+    submitPrompt: vi.fn(async (target: SessionRecord, text: string) => {
+      target.lastPrompt = text;
+      return { messageId: 'm1', placement: 'started' as const };
+    }),
+    isCurrentSession: vi.fn(() => true),
+    sessionTitle: vi.fn(() => undefined),
+    canMutateQueue: vi.fn(() => false),
+  } as unknown as SessionManager;
 }
 
 function failingManager(error: unknown): SessionManager {
-  return { getOrCreate: vi.fn(async () => { throw error; }) } as unknown as SessionManager;
-}
-
-function chatOf(): ChatPort & { message: ReturnType<typeof vi.fn> } {
-  return { message: vi.fn(async () => {}) } as unknown as ChatPort & { message: ReturnType<typeof vi.fn> };
-}
-
-const askOf = () => ({ handleButton: vi.fn(() => false) as never, answerText: vi.fn() as never });
-
-function portOf(
-  manager: SessionManager,
-  sendText: ReturnType<typeof vi.fn>,
-  chat = chatOf(),
-  ask = askOf(),
-) {
   return {
-    port: createSessionInbound({ manager, logger, sendText, ask: ask as never, chat }),
-    chat,
-    ask,
-  };
+    getOrCreate: vi.fn(async () => { throw error; }),
+    submitPrompt: vi.fn(),
+  } as unknown as SessionManager;
+}
+
+function portOf(manager: SessionManager, sendText: ReturnType<typeof vi.fn>) {
+  return { port: createSessionInbound({ manager, logger, sendText }) };
 }
 
 function messageOf(text = 'hi'): InboundMessage {
@@ -54,13 +52,14 @@ function sentTexts(sendText: ReturnType<typeof vi.fn>): string[] {
 describe('会话层入站：创建与告警', () => {
   it('建树失败：说清会话没创建，重发会重新尝试', async () => {
     const sendText = sendTextOf();
-    const { port, chat } = portOf(failingManager(new WorktreeError('create', 'fatal: cannot lock ref')), sendText);
+    const manager = failingManager(new WorktreeError('create', 'fatal: cannot lock ref'));
+    const { port } = portOf(manager, sendText);
 
     await port.message(messageOf());
 
     expect(sentTexts(sendText).at(-1)).toBe('❌ 没能建工作树: fatal: cannot lock ref');
     expect(logger.error).toHaveBeenCalledWith('ERROR creating session: fatal: cannot lock ref');
-    expect(chat.message).not.toHaveBeenCalled();
+    expect(manager.submitPrompt).not.toHaveBeenCalled();
   });
 
   it('建树失败且读到了父分支：点明从哪个分支拉', async () => {
@@ -135,22 +134,24 @@ describe('会话层入站：创建与告警', () => {
 });
 
 describe('会话层入站：帧路由', () => {
-  it('建好会话后把 sessionId 一并交给功能层', async () => {
-    const { port, chat } = portOf(managerOf(recordOf('session-x')), sendTextOf());
+  it('建好会话后把消息连同会话交给入站处理', async () => {
+    const record = recordOf('session-x');
+    const manager = managerOf(record);
+    const { port } = portOf(manager, sendTextOf());
 
     await port.message(messageOf('你好'));
 
-    expect(chat.message).toHaveBeenCalledWith({ text: '你好', attachments: [], sessionId: 'session-x' });
+    expect(manager.submitPrompt).toHaveBeenCalledWith(record, '你好');
   });
 
   it('没有内容的消息不建会话', async () => {
     const manager = managerOf(recordOf());
-    const { port, chat } = portOf(manager, sendTextOf());
+    const { port } = portOf(manager, sendTextOf());
 
     await port.message({ senderId: 'u1', text: '   ', attachments: [] });
 
     expect(manager.getOrCreate).not.toHaveBeenCalled();
-    expect(chat.message).not.toHaveBeenCalled();
+    expect(manager.submitPrompt).not.toHaveBeenCalled();
   });
 
   it('文本回答委托当前会话的问答通道', () => {
@@ -159,15 +160,7 @@ describe('会话层入站：帧路由', () => {
     } as unknown as SessionManager;
     const { port } = portOf(manager, sendTextOf());
 
-    expect(port.answer('u1', ' 1 ')).toBe(true);
+    expect(port.submitText('u1', ' 1 ')).toBe(true);
     expect(manager.questionChannel!.tryAnswer).toHaveBeenCalledWith('c2c', 'u1', '1');
-  });
-
-  it('按钮点击委托问答通道', () => {
-    const { port, ask } = portOf(managerOf(recordOf()), sendTextOf());
-
-    port.click({ data: 'x', clicker: 'u1' });
-
-    expect(ask.handleButton).toHaveBeenCalledWith('x', 'u1');
   });
 });
