@@ -8,7 +8,7 @@ import type { PluginInstaller } from '../../src/plugins/index.ts';
 import type { PluginOpState, PluginUpdateCheck } from '../../src/plugins/state.ts';
 import type { BundleInfoLike } from '../../src/plugins/types.ts';
 import type { Reloader } from '../../src/reload/index.ts';
-import type { BusySession, SessionManager } from '../../src/session/index.ts';
+import type { BusySession, SessionManager } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { pluginsCommand } from '../../src/commands/plugins.ts';
 

@@ -41,8 +41,8 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import { ownerOnlyAuth } from './auth.ts';
 import { ArgError, parseArgs, quoteArg } from './args.ts';
 import type { CommandArgs } from './args.ts';
-import { getScopePeer, formatRelativeTime, shortSessionId } from '../shared/index.ts';
-import { cleanInline, clip, commandLink, commandLinkRaw } from '../shared/inline.ts';
+import { getScopePeer, formatRelativeTime, shortSessionId } from '../features/shared/index.ts';
+import { cleanInline, clip, commandLink, commandLinkRaw } from '../features/shared/inline.ts';
 import {
   sessionDiffLink,
   sessionReferenceLink,
@@ -58,10 +58,10 @@ import type {
   SwitchSessionOutcome,
   WorkspaceGroup,
   WorkspaceSession,
-} from '../session/index.ts';
+} from '../features/session/index.ts';
 import type { ChatScope, ReplyTarget } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
-import { pageCount, pageLinks, pageOutOfRange, pageSlice } from '../shared/paging.ts';
+import { errorMessage } from '../features/shared/utils.ts';
+import { pageCount, pageLinks, pageOutOfRange, pageSlice } from '../features/shared/paging.ts';
 
 /** 标题渲染上限（日志标题可能很长） */
 const TITLE_MAX = 28;

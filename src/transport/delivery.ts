@@ -4,16 +4,14 @@ import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { renderPrompt, renderText, type Frame } from './content.ts';
 import { classifyDeliveryError, noticeFor, type ChannelFault, type PlatformPort } from './platform-port.ts';
-import { UNSCOPED_KEY } from './outbox.ts';
 import type { DeliveryOutcome, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 import type { DropReason } from '../features/ports.ts';
 
 export type { DropReason } from '../features/ports.ts';
 
 interface RequestBase {
-  readonly sessionId?: string;
   readonly ttlMs?: number;
 }
 
@@ -64,10 +62,8 @@ function longestLink(text: string): number {
   return longest;
 }
 
-function labelOf(kind: string, sessionId?: string, name?: string): string {
-  const base = name === undefined ? kind : `${kind} ${name}`;
-  if (sessionId === undefined) return base;
-  return `${base} ${sessionId.slice(0, 8)}`;
+function labelOf(kind: string, name?: string): string {
+  return name === undefined ? kind : `${kind} ${name}`;
 }
 
 export function createDelivery(options: DeliveryOptions): Delivery {
@@ -133,14 +129,14 @@ export function createDelivery(options: DeliveryOptions): Delivery {
   };
 
   const deliverText = async (request: TextDeliveryRequest): Promise<DropReason | undefined> => {
-    const label = labelOf('text', request.sessionId);
+    const label = labelOf('text');
     const frames = request.keyboard === undefined
       ? renderText(request.markdown, chat.capacity)
       : renderPrompt(request.markdown, chat.capacity, request.keyboard).slice(0, 1);
     if (frames.length === 0) return undefined;
 
     const { run, failedAt } = framesRun(frames, label);
-    const outcome = await outbox.deliver(request.sessionId ?? UNSCOPED_KEY, label, run, {
+    const outcome = await outbox.deliver(label, run, {
       ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
       onDiscard: onQueuedDiscard,
     });
@@ -154,11 +150,10 @@ export function createDelivery(options: DeliveryOptions): Delivery {
   };
 
   const deliverFile = async (request: FileDeliveryRequest): Promise<DropReason | undefined> => {
-    const label = labelOf('media', request.sessionId, request.name);
+    const label = labelOf('media', request.name);
     const notify = (reason: DiscardReason): Promise<void> => tell(mediaNotice(request.name, reason));
     let missing = false;
     const outcome = await outbox.deliver(
-      request.sessionId ?? UNSCOPED_KEY,
       label,
       async () => {
         const result = await retryOnce(request.run, label);

@@ -8,15 +8,15 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type QQTermConfig } from './config.ts';
 import { bootstrapGateway } from './gateway/index.ts';
-import type { DshAgentRegistry } from './session/index.ts';
-import { getProfileDir, outsideHmrTransaction, resolveEnv } from './shared/index.ts';
+import type { DshAgentRegistry } from './features/session/index.ts';
+import { getProfileDir, outsideHmrTransaction, resolveEnv } from './features/shared/index.ts';
 import { ensureCredentials, persistCredentialsToProfile, registerBoundCredentialRoutes } from './setup/index.ts';
 import type { Logger } from './types.ts';
 import { listPanelCommands } from './features/command-panel.ts';
 import { commandPanelCatalog } from './commands/panel-catalog.ts';
-import type { PanelCommandWire } from './shared/bind-protocol.ts';
+import type { PanelCommandWire } from './features/shared/bind-protocol.ts';
 import type { SlashCommand } from './commands/types.ts';
-import { errorMessage } from './shared/utils.ts';
+import { errorMessage } from './features/shared/utils.ts';
 
 // ── Cordis 插件元数据 ──
 export const name = 'qqterm';

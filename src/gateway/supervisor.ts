@@ -10,7 +10,7 @@
  * READY/RESUMED 就主动断开重来、stop() 后不再重试。连接内部的重连仍归 SDK。
  */
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 export type GatewayPhase = 'starting' | 'connected' | 'retrying' | 'stopped';
 

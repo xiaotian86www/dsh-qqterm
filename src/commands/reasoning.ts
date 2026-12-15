@@ -8,8 +8,8 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer } from '../shared/index.ts';
-import { commandLinkRaw } from '../shared/inline.ts';
+import { getScopePeer } from '../features/shared/index.ts';
+import { commandLinkRaw } from '../features/shared/inline.ts';
 import { effortLabel } from '../model/effort-label.ts';
 import type { EffortOption } from '../model/types.ts';
 

@@ -6,8 +6,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandDeps, CommandContext } from '../../src/commands/types.ts';
-import type { SessionManager } from '../../src/session/index.ts';
-import type { SessionRecord } from '../../src/session/types.ts';
+import type { SessionManager } from '../../src/features/session/index.ts';
+import type { SessionRecord } from '../../src/features/session/types.ts';
 import { stopCommand } from '../../src/commands/misc.ts';
 
 const PEER = 'user1';
@@ -51,6 +51,13 @@ function makeManager(over: {
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
     listWorkspaceGroups: vi.fn(async () => over.groups
       ?? [{ sessions: (over.acquired ?? []).map((record) => ({ id: record.sessionId })) }]),
+    sessionTitle: vi.fn((id: string) => {
+      const matched = [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
+        .find((record) => record.sessionId === id);
+      const events = matched?.agent.session.snapshotEvents() ?? [];
+      const last = [...events].reverse().find((event) => event.type === 'session/title');
+      return typeof last?.data?.title === 'string' ? last.data.title : undefined;
+    }),
     switchSession: vi.fn(async () => over.switchOutcome ?? { ok: true as const }),
   } as unknown as SessionManager;
 }

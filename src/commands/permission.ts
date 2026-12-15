@@ -14,9 +14,9 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer } from '../shared/index.ts';
-import { commandLinkRaw } from '../shared/inline.ts';
-import type { PermissionPresetEntry } from '../session/index.ts';
+import { getScopePeer } from '../features/shared/index.ts';
+import { commandLinkRaw } from '../features/shared/inline.ts';
+import type { PermissionPresetEntry } from '../features/session/index.ts';
 
 /** 宿主权限预设的中文名（宿主只给 id，Web 端的文案在客户端 locale 里） */
 const PRESET_LABELS: Record<string, string> = {

@@ -5,13 +5,9 @@
  * 用它兜底，用户不必重打原文。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { getScopePeer } from '../shared/index.ts';
-import {
-  queuedPromptReceipt,
-  sessionTitleOf,
-  steeredPromptReceipt,
-} from '../features/session-source.ts';
-import { RECEIPT_TTL_MS } from '../shared/receipt.ts';
+import { getScopePeer } from '../features/shared/index.ts';
+import { queuedPromptReceipt, steeredPromptReceipt } from '../features/session-source.ts';
+import { RECEIPT_TTL_MS } from '../features/shared/receipt.ts';
 
 /** 新会话没有上一条可重发 */
 const NO_PROMPT = '⚠️ 没有可重发的消息';
@@ -26,8 +22,7 @@ export function retryCommand({ manager, sendText }: CommandDeps): SlashCommand {
       const outcome = await manager.retryLastPrompt(scope, peerId);
       if (outcome.ok) {
         if (outcome.placement === 'started') return '✅ 已重发上一条消息';
-        const record = manager.findBySessionId(outcome.sessionId);
-        const title = record === undefined ? undefined : sessionTitleOf(record);
+        const title = manager.sessionTitle(outcome.sessionId);
         const current = manager.isCurrentSession(outcome.sessionId);
         const text = outcome.placement === 'queued'
           ? queuedPromptReceipt(

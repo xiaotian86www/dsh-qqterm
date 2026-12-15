@@ -2,7 +2,7 @@
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, resolve } from 'node:path';
-import { cleanInline, clip, commandLink } from '../shared/inline.ts';
+import { cleanInline, clip, commandLink } from './shared/inline.ts';
 
 const LOCAL_PATH = /^(?:[\/\\]|\.{1,2}[\/\\]|[a-z]:[\/\\])/i;
 

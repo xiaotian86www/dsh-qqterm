@@ -1,11 +1,5 @@
 /** 工具结果 → QQ markdown；只负责排版，showToolResults 开关在 outbound 层判定。 */
 
-export interface ToolsRegistryLike {
-  get(name: string, scope?: unknown): {
-    presentResult?(args: unknown, result: unknown): unknown;
-  } | undefined;
-}
-
 export interface ToolResultData {
   message: {
     content: Array<{ type: string; content?: unknown; isError?: boolean }>;
@@ -29,14 +23,18 @@ export function formatToolResult(
   name: string,
   rawArgs: string,
   data: ToolResultData,
-  toolsRegistry: ToolsRegistryLike | undefined,
-  agent: unknown,
+  presentView?: () => unknown,
 ): string | null {
   if (data.error) {
     return formatError(name, rawArgs, data, data.error);
   }
 
-  const view = presentResultView(name, rawArgs, data, toolsRegistry, agent);
+  let view: ToolResultView | undefined;
+  try {
+    view = presentView?.() as ToolResultView | undefined;
+  } catch {
+    view = undefined;
+  }
   if (view) {
     const rendered = renderView(name, view);
     if (rendered) return rendered;
@@ -93,30 +91,6 @@ function inline(text: string, limit: number): string {
   return oneLine.length <= limit ? oneLine : `${oneLine.slice(0, limit)}…`;
 }
 
-function presentResultView(
-  name: string,
-  rawArgs: string,
-  data: ToolResultData,
-  toolsRegistry: ToolsRegistryLike | undefined,
-  agent: unknown,
-): ToolResultView | undefined {
-  if (!toolsRegistry) return undefined;
-
-  try {
-    const tool = toolsRegistry.get(name, agent);
-    if (tool?.presentResult === undefined) return undefined;
-
-    const block = data.message.content[0];
-    const content = block !== undefined && block.type === 'tool-result' ? block.content : [];
-    return tool.presentResult(JSON.parse(rawArgs), {
-      content,
-      isError: block?.isError === true,
-      ...(data.meta !== undefined ? { meta: data.meta } : {}),
-    }) as ToolResultView | undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 function renderView(name: string, view: ToolResultView): string | null {
   const header = `🔧 \`${name}\` 完成`;

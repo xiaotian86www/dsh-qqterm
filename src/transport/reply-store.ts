@@ -1,10 +1,10 @@
 /** 被动回复凭证唯一事实源：msg_id 与用量落盘，event_id 只在内存。 */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { writeJsonAtomic } from '../shared/json-file.ts';
-import { PLUGIN_HOME } from '../shared/dirs.ts';
+import { writeJsonAtomic } from '../features/shared/json-file.ts';
+import { PLUGIN_HOME } from '../features/shared/dirs.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 export interface ResolvedReplyTarget extends ReplyTarget {
   msgId?: string;

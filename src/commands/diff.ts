@@ -17,9 +17,9 @@ import { findRepoRoot, readWorktreeStateFrom, type WorktreeState } from '../shel
 import { fileDiff } from '../transport/file-diff.ts';
 import { renderChangeLine, renderGitSummary } from '../transport/git-summary.ts';
 import { sessionTargetLabel } from '../features/session-source.ts';
-import { getScopePeer } from '../shared/index.ts';
-import { errorMessage } from '../shared/utils.ts';
-import type { SessionManager, WorkspaceSession } from '../session/index.ts';
+import { getScopePeer } from '../features/shared/index.ts';
+import { errorMessage } from '../features/shared/utils.ts';
+import type { SessionManager, WorkspaceSession } from '../features/session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { ChatScope, Logger } from '../types.ts';
 

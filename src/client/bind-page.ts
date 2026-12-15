@@ -21,7 +21,7 @@ import {
   BIND_STATE_PATH,
   BIND_UNBIND_PATH,
   type BindStateWire,
-} from '../shared/bind-protocol.ts';
+} from '../features/shared/bind-protocol.ts';
 
 /** 轮询间隔（毫秒）：活跃轮询 / 失败退避 */
 const ACTIVE_POLL_MS = 2000;

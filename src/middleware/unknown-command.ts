@@ -15,7 +15,7 @@
  */
 import type { Middleware } from '@tencent-connect/qqbot-nodejs';
 import type { SendText } from '../features/ports.ts';
-import { commandLink } from '../shared/inline.ts';
+import { commandLink } from '../features/shared/inline.ts';
 
 
 /** 指令前缀：半角 `/` 与中文输入法下很容易打出的全角 `／` */

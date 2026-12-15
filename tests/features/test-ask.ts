@@ -13,7 +13,7 @@ export function testLogger(): Logger {
 export function createTestAsk(send: Pick<Outbound, 'card'>, opts?: { owner?: string; logger?: Logger }): Ask {
   const owner = opts?.owner ?? 'peer-qq';
   return createAsk({
-    sendCard: (sessionId, markdown, keyboard, ttlMs) => send.card(sessionId, markdown, keyboard, ttlMs),
+    sendCard: (markdown, keyboard, ttlMs) => send.card(markdown, keyboard, ttlMs),
     logger: opts?.logger ?? testLogger(),
     isOwner: (clicker) => owner !== '' && clicker === owner,
   });

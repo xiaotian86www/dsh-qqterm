@@ -18,7 +18,7 @@ import {
   envelopeFormatter,
 } from '@tencent-connect/qqbot-nodejs';
 import type { QQTermConfig } from '../config.ts';
-import type { SessionManager } from '../session/index.ts';
+import type { SessionManager } from '../features/session/index.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
 import type { Logger } from '../types.ts';

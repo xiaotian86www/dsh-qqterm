@@ -2,9 +2,10 @@
 /**
  * 分层门禁：按方向矩阵检查 src/** 的跨层引用。
  *
- * 允许的方向只写「A 能依赖谁」；同层、src/shared/** 与根级 src/types.ts、
- * src/config.ts 对所有层开放。装配根（src 下的单文件）不参与检查。
- * 新目录没有登记就是只能引用自己与共享：先补矩阵，再使用。
+ * 允许的方向只写「A 能依赖谁」；同层与根级 src/types.ts、src/config.ts 对所有层开放。
+ * 功能层（features）是核心：只允许自身相对引用与 node 内置模块，不得依赖任何
+ * 宿主 SDK、第三方包或兄弟层。装配根（src 下的单文件）不参与检查。
+ * 新目录没有登记就是只能引用自己：先补矩阵，再使用。
  *
  *   node scripts/check-layering.mjs
  */
@@ -16,18 +17,17 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, 'src');
 
 const LAYERS = {
-  client: [],
-  commands: ['features', 'middleware', 'model', 'plugins', 'reload', 'session', 'shell', 'transport'],
+  client: ['features'],
+  commands: ['features', 'middleware', 'model', 'plugins', 'reload', 'shell', 'transport'],
   features: [],
-  gateway: ['commands', 'features', 'media', 'middleware', 'plugins', 'reload', 'session', 'transport'],
-  host: [],
-  media: [],
+  gateway: ['commands', 'features', 'host', 'media', 'middleware', 'model', 'plugins', 'reload', 'transport'],
+  host: ['features'],
+  media: ['features'],
   middleware: ['features', 'transport'],
-  model: ['host'],
+  model: ['features'],
   plugins: ['commands', 'features'],
   reload: ['features'],
-  session: ['features', 'host', 'model'],
-  setup: [],
+  setup: ['features'],
   shell: [],
   transport: ['features', 'media', 'shell'],
 };
@@ -54,12 +54,12 @@ function lineAt(text, index) {
   return line;
 }
 
-/** src 内的层级归属：direct child of src 是装配根（null），根级共享文件是 shared */
+/** src 内的层级归属：direct child of src 是根级文件（null）；其余取第一段目录 */
 function layerOf(abs) {
   const rel = relative(srcDir, abs);
   if (rel.startsWith('..') || rel.startsWith(sep)) return null;
   const parts = rel.split(sep);
-  if (parts.length === 1) return 'shared';
+  if (parts.length === 1) return null;
   return parts[0];
 }
 
@@ -68,23 +68,33 @@ const files = sourceFiles(srcDir).filter((file) => relative(srcDir, file).split(
 
 for (const file of files) {
   const source = relative(srcDir, file).split(sep)[0];
-  if (source === 'shared') continue;
   const allowed = LAYERS[source] ?? [];
   const text = readFileSync(file, 'utf8');
   for (const pattern of PATTERNS) {
     pattern.lastIndex = 0;
     for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
       const spec = match[1];
-      if (!spec.startsWith('.')) continue;
-      const targetLayer = layerOf(resolve(dirname(file), spec));
-      if (targetLayer === null || targetLayer === 'shared' || targetLayer === source) continue;
-      if (allowed.includes(targetLayer)) continue;
-      violations.push({
-        file: relative(root, file).split(sep).join('/'),
-        line: lineAt(text, match.index),
-        spec,
-        why: `${source} 不得依赖 ${targetLayer}`,
-      });
+      if (spec.startsWith('.')) {
+        const targetLayer = layerOf(resolve(dirname(file), spec));
+        if (targetLayer === null || targetLayer === source) continue;
+        if (allowed.includes(targetLayer)) continue;
+        violations.push({
+          file: relative(root, file).split(sep).join('/'),
+          line: lineAt(text, match.index),
+          spec,
+          why: `${source} 不得依赖 ${targetLayer}`,
+        });
+        continue;
+      }
+      // 功能层零外部依赖：只允许 node 内置模块，宿主 SDK / 第三方包一律禁止
+      if (source === 'features' && !spec.startsWith('node:')) {
+        violations.push({
+          file: relative(root, file).split(sep).join('/'),
+          line: lineAt(text, match.index),
+          spec,
+          why: 'features 只用 node 内置模块与自身相对引用，不得依赖外部模块',
+        });
+      }
     }
   }
 }

@@ -45,9 +45,9 @@ describe('Outbox', () => {
     const outbox = new Outbox({ logger });
     const run = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(undefined);
 
-    await expect(outbox.deliver('s1', 'sendMarkdown', run)).resolves.toBe('queued');
+    await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('queued');
     expect(run).toHaveBeenCalledTimes(1);
-    expect(outbox.pendingCount('s1')).toBe(1);
+    expect(outbox.pendingCount()).toBe(1);
 
     await outbox.flush();
     expect(outbox.pendingCount()).toBe(0);
@@ -59,7 +59,7 @@ describe('Outbox', () => {
     const outbox = new Outbox({ logger });
     const run = vi.fn().mockRejectedValue(new Error('timeout'));
 
-    await expect(outbox.deliver('s1', 'sendMarkdown', run)).resolves.toBe('queued');
+    await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('queued');
     await outbox.flush();
     expect(run).toHaveBeenCalledTimes(2);
     expect(outbox.pendingCount()).toBe(1);
@@ -73,7 +73,7 @@ describe('Outbox', () => {
       .mockRejectedValueOnce(new Error('timeout'))
       .mockRejectedValueOnce(new Error('message too long'));
 
-    await expect(outbox.deliver('s1', 'sendMarkdown', run, { onDiscard: onDrop })).resolves.toBe('queued');
+    await expect(outbox.deliver('sendMarkdown', run, { onDiscard: onDrop })).resolves.toBe('queued');
     expect(onDrop).not.toHaveBeenCalled();
 
     await outbox.flush();
@@ -91,9 +91,9 @@ describe('Outbox', () => {
       order.push(label);
     };
 
-    await outbox.deliver('s1', 'a', send('a'));
-    await outbox.deliver('s1', 'b', send('b'));
-    await outbox.deliver('s1', 'c', send('c'));
+    await outbox.deliver('a', send('a'));
+    await outbox.deliver('b', send('b'));
+    await outbox.deliver('c', send('c'));
     expect(order).toEqual([]);
     expect(outbox.pendingCount()).toBe(3);
 
@@ -106,8 +106,8 @@ describe('Outbox', () => {
   it('flush 遇到仍不可用就停在队首，不丢消息', async () => {
     const logger = createLogger();
     const outbox = new Outbox({ logger });
-    await outbox.deliver('s1', 'sendMarkdown', async () => { throw new Error('timeout'); });
-    await outbox.deliver('s1', 'sendMarkdown', async () => { throw new Error('timeout'); });
+    await outbox.deliver('sendMarkdown', async () => { throw new Error('timeout'); });
+    await outbox.deliver('sendMarkdown', async () => { throw new Error('timeout'); });
 
     await outbox.flush();
     expect(outbox.pendingCount()).toBe(2);
@@ -121,7 +121,7 @@ describe('Outbox', () => {
     const flip = vi.fn<() => Promise<void>>()
       .mockRejectedValueOnce(new Error('timeout'))
       .mockRejectedValue(authError);
-    await outbox.deliver('s1', 'sendMarkdown', flip);
+    await outbox.deliver('sendMarkdown', flip);
     expect(outbox.pendingCount()).toBeGreaterThan(0);
 
     // flush 时队首撞上 401：整条渠道失效，队列清空并通知
@@ -135,7 +135,7 @@ describe('Outbox', () => {
     const outbox = new Outbox({ logger });
     const run = vi.fn(async () => { throw new Error('message too long'); });
 
-    await expect(outbox.deliver('s1', 'sendMarkdown', run)).resolves.toBe('oversize');
+    await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('oversize');
     expect(run).toHaveBeenCalledTimes(1);
     expect(outbox.pendingCount()).toBe(0);
   });
@@ -145,7 +145,7 @@ describe('Outbox', () => {
     const run = vi.fn(async () => {});
     const onDiscard = vi.fn();
 
-    await expect(outbox.deliver('s1', 'receipt', run, { ttlMs: 0, onDiscard })).resolves.toBe('expired');
+    await expect(outbox.deliver('receipt', run, { ttlMs: 0, onDiscard })).resolves.toBe('expired');
     expect(run).not.toHaveBeenCalled();
     expect(onDiscard).toHaveBeenCalledWith('expired');
     expect(outbox.pendingCount()).toBe(0);
@@ -161,12 +161,12 @@ describe('Outbox', () => {
       let down = true;
 
       // 第一条试发失败后入队，有效期 50ms
-      await expect(outbox.deliver('s1', 'receipt', async () => {
+      await expect(outbox.deliver('receipt', async () => {
         if (down) throw new Error('timeout');
         order.push('expired');
       }, { ttlMs: 50, onDiscard })).resolves.toBe('queued');
       // 第二条没有有效期，排在它后面
-      await expect(outbox.deliver('s1', 'notice', async () => {
+      await expect(outbox.deliver('notice', async () => {
         if (down) throw new Error('timeout');
         order.push('notice');
       })).resolves.toBe('queued');
@@ -189,12 +189,12 @@ describe('Outbox', () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
 
-    const first = outbox.deliver('s1', 'a', async () => {
+    const first = outbox.deliver('a', async () => {
       order.push('a:start');
       await gate;
       order.push('a:end');
     });
-    const second = outbox.deliver('s1', 'b', async () => { order.push('b'); });
+    const second = outbox.deliver('b', async () => { order.push('b'); });
     await Promise.resolve();
     expect(order).toEqual(['a:start']);
 

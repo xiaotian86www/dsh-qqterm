@@ -1,7 +1,7 @@
 /** 非当前会话的署名与行内入口；只拼链接，不判断会话状态。 */
-import { shortSessionId } from '../shared/utils.ts';
-import { commandLink } from '../shared/inline.ts';
-import { sessionReferenceToken } from '../shared/session-reference.ts';
+import { shortSessionId } from './shared/utils.ts';
+import { commandLink } from './shared/inline.ts';
+import { sessionReferenceToken } from './shared/session-reference.ts';
 
 const TITLE_MAX = 20;
 
@@ -199,8 +199,10 @@ export interface SessionView {
  *
  * 由功能层在装配处提供，投递层只调用；投递层因此不需要知道会话标题、当前指针与归档能力。
  */
-export function createSessionPresenter(view: SessionView): (sessionId: string, markdown: string, withFooter: boolean) => string {
-  return (sessionId, markdown, withFooter) => {
+export type SessionPresenter = (sessionId: string, markdown: string, withFooter?: boolean) => string;
+
+export function createSessionPresenter(view: SessionView): SessionPresenter {
+  return (sessionId, markdown, withFooter = true) => {
     if (view.isCurrent(sessionId)) return markdown;
     return decorateSessionMessage(
       markdown,

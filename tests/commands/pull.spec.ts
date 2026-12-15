@@ -7,10 +7,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
-import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../src/session/index.ts';
+import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { pullCommand } from '../../src/commands/pull.ts';
-import type { PullSnapshot } from '../../src/session/pull.ts';
+import type { PullSnapshot } from '../../src/features/session/pull.ts';
 import type { OutboundFeature } from '../../src/features/outbound.ts';
 
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);

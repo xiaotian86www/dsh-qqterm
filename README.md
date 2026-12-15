@@ -400,7 +400,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 src/
 ├── index.ts                     # Cordis 插件入口：inject、命令注册、事件接线
 ├── config.ts                    # 配置 Schema
-├── host/adapter.ts              # 宿主端口：会话、生成、配置、命令与事件
+├── host/adapter.ts              # 实现 HostPort：宿主会话、生成、配置、命令与事件
 ├── setup/                       # 凭据绑定
 │   ├── binding-service.ts       # 扫码绑定状态机
 │   ├── bind-routes.ts           # 端内绑定页路由
@@ -414,23 +414,20 @@ src/
 │   ├── gateway-session.ts       # 单连接生命周期
 │   └── middleware-setup.ts      # 中间件链
 ├── transport/                   # 出站投递
-│   ├── send.ts                  # 发送门面：署名后交给投递层
+│   ├── send.ts                  # 发送门面：成形内容交给投递层
 │   ├── delivery.ts              # 投递：成形 → 排队 → 超长告警 → 重试 → 告知
 │   ├── ask.ts                   # 交互请求：请求 id、点击配对、超时与终态
 │   ├── platform-port.ts         # QQ 出站帧、容量、owner 校验与故障分类
 │   ├── outbox.ts                # 待发队列
+│   ├── outbound-images.ts       # 绑定聊天目标的图片发送
 │   └── chunker.ts               # Markdown 感知切分
-├── session/                     # 会话
-│   ├── session-manager.ts       # 当前会话、已获取集合
-│   ├── inbound.ts               # 入站：建会话、归属与补告警
-│   ├── worktree.ts              # 工作树创建与恢复
-│   └── session-id.ts            # 会话 id 与短 id
-├── model/                       # 模型 / 思考强度 / preset
+├── model/                       # 模型发现与思考强度（实现 ModelPort）
 │   ├── model-resolver.ts        # 解析顺序
-│   ├── prefs-store.ts           # 偏好持久化
 │   └── settings-reader.ts       # settings.yaml 只读
-├── features/                    # 功能层：交互特性与端口契约
-│   ├── ports.ts                 # 端口契约：Send / Ask / ChatPort 与共享类型
+├── features/                    # 功能层：会话、入站、交互与端口契约（只依赖自身与 node）
+│   ├── ports.ts                 # 端口契约：Send / Ask / ChatPort / InboundPort 与共享类型
+│   ├── host-port.ts             # HostPort 契约
+│   ├── model-port.ts            # ModelPort 契约
 │   ├── session-source.ts        # 非当前会话署名与行内入口
 │   ├── prompt-body.ts           # 提示词正文拼装
 │   ├── tool-presenter.ts        # 工具结果排版
@@ -445,14 +442,20 @@ src/
 │   ├── retry-channel.ts         # 失败重发
 │   ├── session-confirm.ts       # 重置会话确认（/clear）
 │   ├── command-panel.ts         # 指令面板
-│   └── command-menu.ts          # 自定义菜单
+│   ├── command-menu.ts          # 自定义菜单
+│   ├── session/                 # 会话归属、当前会话与已获取集合
+│   │   ├── session-manager.ts   # 当前会话、已获取集合
+│   │   ├── prefs-store.ts       # 会话偏好持久化
+│   │   ├── inbound.ts           # 入站：建会话、归属与补告警
+│   │   ├── worktree.ts          # 工作树创建与恢复
+│   │   └── session-id.ts        # 会话 id 与短 id
+│   └── shared/                  # 共享工具（分页、内联指令、数据目录、分片）
 ├── middleware/                  # 入站中间件
 │   ├── question-answer.ts       # 答案处理
 │   ├── unknown-command.ts       # 拼错指令拦截
 │   ├── multiline-command.ts     # 多行指令
 │   └── attachment.ts            # 附件
 ├── media/                       # 媒体发送与 TTL 清理
-├── shared/                      # 共享工具（分页、内联指令、数据目录）
 ├── reload/                      # /plugins reload
 ├── plugins/                     # /plugins 安装与更新
 └── commands/                    # 斜杠命令

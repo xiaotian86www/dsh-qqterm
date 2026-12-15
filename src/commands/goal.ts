@@ -7,7 +7,7 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
-import { getScopePeer } from '../shared/index.ts';
+import { getScopePeer } from '../features/shared/index.ts';
 
 /** /goal — 转发宿主的长期目标命令 */
 export function goalCommand({ manager }: CommandDeps): SlashCommand {
@@ -34,7 +34,7 @@ export function goalCommand({ manager }: CommandDeps): SlashCommand {
         targetId: peerId,
       });
       // 参数原样透传：create / edit / pause / resume / clear 由宿主解析
-      const run = await manager.runHostCommand(record.agent, 'goal', raw === '' ? [] : [raw]);
+      const run = await manager.runHostCommand(record.sessionId, 'goal', raw === '' ? [] : [raw]);
 
       if (run.kind === 'unsupported') return '⚠️ 当前 preset 没有目标能力';
       if (run.kind === 'threw') return `❌ 目标操作失败: ${run.message}`;

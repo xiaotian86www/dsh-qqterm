@@ -12,7 +12,7 @@ import { downloadQuoteAttachments } from '../transport/attachment.ts';
 import { isQuoteResolvable } from '../features/prompt-body.ts';
 import type { MediaConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 /** 引用了消息但内容取不到：命令不执行，什么都不动 */
 export const QUOTE_UNRESOLVED = '❌ 引用内容取不到，没有执行';

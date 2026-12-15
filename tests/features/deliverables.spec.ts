@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DeliverablesDeliverer } from '../../src/features/deliverables.ts';
 import type { DeliverablesSender } from '../../src/features/deliverables.ts';
-import type { SessionRecord } from '../../src/session/index.ts';
 import type { QQTermConfig } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
 
 const logger: Logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+const present = (_sessionId: string, markdown: string): string => markdown;
 
 function createSender(): DeliverablesSender {
   // 端口替身：文件是否存在由投递器先判；真实分类与队列在 send.spec 覆盖
@@ -20,7 +20,7 @@ function createSender(): DeliverablesSender {
 
 /** 从发送端口的入参里取正文：端口只说「这句话」 */
 function sentTexts(sender: DeliverablesSender): string[] {
-  return (sender.text as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1] as string);
+  return (sender.text as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0] as string);
 }
 
 function createConfig(): QQTermConfig {
@@ -29,9 +29,6 @@ function createConfig(): QQTermConfig {
   } as unknown as QQTermConfig;
 }
 
-function createRecord(): SessionRecord {
-  return { sessionKey: 'k', sessionId: 's', replyTarget: { scope: 'c2c', targetId: 'u' } } as unknown as SessionRecord;
-}
 
 describe('DeliverablesDeliverer', () => {
   it('存在的文件按路径交给发送端口', async () => {
@@ -42,14 +39,13 @@ describe('DeliverablesDeliverer', () => {
     await writeFile(md, 'y');
 
     const sender = createSender();
-    const deliverer = new DeliverablesDeliverer(sender, createConfig(), logger);
+    const deliverer = new DeliverablesDeliverer(sender, createConfig(), logger, present);
 
-    await deliverer.deliver(createRecord(), [{ path: png }, { path: md, description: '文档' }]);
+    await deliverer.deliver('s', [{ path: png }, { path: md, description: '文档' }]);
 
     expect(sender.file).toHaveBeenCalledTimes(2);
-    expect((sender.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe('s');
-    expect((sender.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]).toBe(png);
-    expect((sender.file as ReturnType<typeof vi.fn>).mock.calls[1]?.[1]).toBe(md);
+    expect((sender.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe(png);
+    expect((sender.file as ReturnType<typeof vi.fn>).mock.calls[1]?.[0]).toBe(md);
     expect(sentTexts(sender)).toHaveLength(0); // 全部送达，无需降级提示
   });
 
@@ -59,9 +55,9 @@ describe('DeliverablesDeliverer', () => {
     await writeFile(ok, 'x');
 
     const sender = createSender();
-    const deliverer = new DeliverablesDeliverer(sender, createConfig(), logger);
+    const deliverer = new DeliverablesDeliverer(sender, createConfig(), logger, present);
 
-    await deliverer.deliver(createRecord(), [{ path: ok }, { path: join(dir, 'gone.txt') }]);
+    await deliverer.deliver('s', [{ path: ok }, { path: join(dir, 'gone.txt') }]);
 
     expect(sender.file).toHaveBeenCalledTimes(1);
     const texts = sentTexts(sender);
@@ -76,9 +72,9 @@ describe('DeliverablesDeliverer', () => {
     await writeFile(outside, 'x');
 
     const sender = createSender();
-    const deliverer = new DeliverablesDeliverer(sender, createConfig(), logger);
+    const deliverer = new DeliverablesDeliverer(sender, createConfig(), logger, present);
 
-    await deliverer.deliver(createRecord(), [{ path: outside }]);
+    await deliverer.deliver('s', [{ path: outside }]);
 
     expect(sender.file).toHaveBeenCalledTimes(1);
   });
@@ -94,9 +90,9 @@ describe('DeliverablesDeliverer', () => {
     const sender = createSender();
     const config = createConfig();
     (config as { sendFile: { maxFiles: number } }).sendFile.maxFiles = 2;
-    const deliverer = new DeliverablesDeliverer(sender, config, logger);
+    const deliverer = new DeliverablesDeliverer(sender, config, logger, present);
 
-    await deliverer.deliver(createRecord(), files);
+    await deliverer.deliver('s', files);
 
     expect(sender.file).toHaveBeenCalledTimes(2);
     const texts = sentTexts(sender);
@@ -104,15 +100,20 @@ describe('DeliverablesDeliverer', () => {
     expect(texts[0]).toContain('c.txt');
   });
 
-  it('未送达提示按会话发出：署名与入队交给发送端口', async () => {
+  it('未送达提示在交给发送端口前已按会话成形', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-qqterm-dlv-'));
     const sender = createSender();
-    const deliverer = new DeliverablesDeliverer(sender, createConfig(), logger);
+    const marked: string[] = [];
+    const deliverer = new DeliverablesDeliverer(sender, createConfig(), logger, (sessionId, markdown) => {
+      const out = `[${sessionId}] ${markdown}`;
+      marked.push(out);
+      return out;
+    });
 
-    await deliverer.deliver(createRecord(), [{ path: join(dir, 'gone.txt') }]);
+    await deliverer.deliver('s', [{ path: join(dir, 'gone.txt') }]);
 
     const call = (sender.text as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(call?.[0]).toBe('s'); // 会话归属：署名由发送端口按当前会话决定
+    expect(call?.[0]).toBe(marked[0]);
     expect(sentTexts(sender)[0]).toContain('gone.txt');
   });
 });

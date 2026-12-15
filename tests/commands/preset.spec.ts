@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
-import type { PresetEntry, SessionManager } from '../../src/session/index.ts';
+import type { PresetEntry, SessionManager } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { presetCommand } from '../../src/commands/preset.ts';
 import { buildCommandList } from '../../src/commands/index.ts';

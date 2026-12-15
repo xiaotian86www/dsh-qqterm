@@ -6,12 +6,12 @@
  * 重启即丢。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import type { SessionManager } from '../session/index.ts';
+import type { SessionManager } from '../features/session/index.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { ownerOnlyAuth } from './auth.ts';
-import { getScopePeer } from '../shared/index.ts';
+import { getScopePeer } from '../features/shared/index.ts';
 import type { ChatScope } from '../types.ts';
-import { commandLinkRaw } from '../shared/inline.ts';
+import { commandLinkRaw } from '../features/shared/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
 
 /** 一个开关命令的差异面：查看与设置的结构完全一样 */

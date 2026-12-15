@@ -5,6 +5,8 @@
  * 实现、网关适配器调用，ChatPort 由功能层实现、会话层调用。方向相反，所以是同
  * 一份契约里的几组门面，不是一个类：一个类只能由一个实现方提供，另一侧就必然
  * 越界。契约跟功能层放在一起：其它层依赖功能层，功能层不依赖其它层。
+ * Send 只接收已经成形的正文、文件与图片：目标聊天由装配处绑定，署名与尾部动作
+ * 由功能层在调用前拼好；不传会话归属，投递层也不判断会话是否当前。
  */
 import type { Attachment, Quote } from './inbound.ts';
 
@@ -19,23 +21,23 @@ export type DropReason = 'transient' | 'blocked' | 'oversize' | 'unavailable' | 
  */
 export interface Send {
   /**
-   * 正文；sessionId 是队列归属，没有归属传 undefined。
-   * ttlMs 不填表示不过期；正文按上限切分，不整帧保留。
+   * 正文；ttlMs 不填表示不过期，正文按上限切分、不整帧保留。
+   * 调用前必须已经拼好署名与尾部动作。
    */
-  text(sessionId: string | undefined, markdown: string, ttlMs?: number): void;
+  text(markdown: string, ttlMs?: number): void;
   /**
    * 本地文件；路径即内容，文件名从路径取，排队轮到时才读取。
    * 轮到发送时文件已消失由投递层记日志并按已接手结束。
    */
-  file(sessionId: string | undefined, path: string): void;
+  file(path: string): void;
   /**
    * 图片；mediaType 是图片 MIME，bytes 是内容。
    * 投递层只按字节发送，不据此改写内容。
    */
-  image(sessionId: string | undefined, mediaType: string, bytes: Uint8Array): void;
+  image(mediaType: string, bytes: Uint8Array): void;
 }
 
-/** 没有会话归属、按回执有效期发送的便捷形态（命令回复、公告）。 */
+/** 按回执有效期发送的便捷形态（命令回复、公告）。 */
 export type SendText = (markdown: string, ttlMs?: number) => void;
 
 // ── 出站：Ask ──
@@ -67,7 +69,7 @@ export type AskResponse =
  *
  * 功能层只说问什么、有哪些选项、单选还是多选；按钮、编号、文本解析与超时
  * 都由投递层决定。答案只从这次调用返回的 Promise 回来，没有第二条通道。
- * 文本作答与按钮点击的配对属于会话层，不在这个门面上。
+ * 文本作答与按钮点击的配对由入站功能层完成，不在这个门面上。
  * ttlMs 不填表示不过期，正数同时是卡片有效期与回答截止时间。
  */
 export interface Ask {

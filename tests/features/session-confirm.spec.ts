@@ -11,6 +11,7 @@ import {
   type SessionConfirmRequest,
 } from '../../src/features/session-confirm.ts';
 import type { Logger } from '../../src/types.ts';
+import type { SessionManager } from '../../src/features/session/index.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 
 type ChannelSender = Pick<Outbound, 'text' | 'card'>;
@@ -28,12 +29,12 @@ interface SentMessage {
 
 function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSender {
   return {
-    card: vi.fn(async (_sessionId: string | undefined, markdown: string, keyboard: unknown) => {
+    card: vi.fn(async (markdown: string, keyboard: unknown) => {
       if (opts?.fail) return 'transient';
       sent.push({ text: markdown, opts: { keyboard } });
       return undefined;
     }),
-    text: vi.fn(async (_sessionId: string | undefined, markdown: string) => {
+    text: vi.fn(async (markdown: string) => {
       sent.push({ text: markdown });
       return undefined;
     }),
@@ -48,7 +49,7 @@ function createChannel(
   const manager = { currentSessionId: () => opts?.currentId };
   const logger = opts?.logger ?? createLogger();
   const ask = createTestAsk(sender, { owner: 'U1', logger });
-  const channel = new SessionConfirmChannel(manager, ask, sender, logger);
+  const channel = new SessionConfirmChannel(manager as unknown as SessionManager, ask, sender, logger);
   return { channel, ask, sender, logger };
 }
 

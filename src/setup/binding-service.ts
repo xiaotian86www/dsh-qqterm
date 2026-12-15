@@ -12,7 +12,7 @@ import type { Logger } from '../types.ts';
 import type { QrPresenter } from './presenters.ts';
 import { renderQrSvgDataUrl } from './qr-svg.ts';
 import type { SetupCredentials } from './persist.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 /** connector 连接函数签名（可注入便于测试） */
 export type ConnectFn = (callbacks: QrConnectCallbacks, options?: QrConnectOptions) => () => void;

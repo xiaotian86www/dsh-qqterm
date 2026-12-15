@@ -2,7 +2,7 @@
 // 平台层只发帧、只翻译异常，不切分、不改写、不重试、不判成败；身份校验也收在这里。
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { ReplyTarget } from '../types.ts';
-import { errorMessage, isOwner } from '../shared/utils.ts';
+import { errorMessage, isOwner } from '../features/shared/utils.ts';
 import type { Frame } from './content.ts';
 import type { DropReason } from '../features/ports.ts';
 

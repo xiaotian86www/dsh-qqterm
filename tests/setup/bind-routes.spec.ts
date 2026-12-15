@@ -27,7 +27,7 @@ import { DEFAULT_PANEL_COMMANDS } from '../../src/config.ts';
 
 /** 默认 unbind/persist 实现依赖 getProfileDir：用可控 mock 替换（其余导出保留） */
 const profileDirState = vi.hoisted(() => ({ dir: undefined as string | undefined }));
-vi.mock('../../src/shared/index.ts', async (importOriginal) => {
+vi.mock('../../src/features/shared/index.ts', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, getProfileDir: () => profileDirState.dir };
 });

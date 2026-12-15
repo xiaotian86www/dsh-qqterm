@@ -1,13 +1,11 @@
-// Outbox：一条会话一条 FIFO，没有会话的共用一条；顺序、有效期与补发都归队列。
+// Outbox：同一聊天只有一条发送 FIFO；顺序、有效期与补发都归队列。
 // 补发遇到仍 transient 就停在这条上；内容类或过期单条丢弃、不挡后面的。队列在内存里，不落盘。
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 import { classifyDeliveryError, type ChannelFault } from './platform-port.ts';
 import type { DropReason } from '../features/ports.ts';
 
 export { classifyDeliveryError, type ChannelFault } from './platform-port.ts';
-
-export const UNSCOPED_KEY = '';
 
 const MAX_PENDING = 200;
 
@@ -50,8 +48,8 @@ function isExpired(item: QueuedSend, now: number): boolean {
 }
 
 export class Outbox {
-  private readonly queues = new Map<string, QueuedSend[]>();
-  private readonly chains = new Map<string, Promise<void>>();
+  private queue: QueuedSend[] = [];
+  private chain: Promise<void> = Promise.resolve();
   private readonly logger: Logger;
   private readonly classify: (err: unknown) => ChannelFault;
   private readonly onChannelBroken: ((reason: string) => void) | undefined;
@@ -63,12 +61,7 @@ export class Outbox {
     this.onChannelBroken = options.onChannelBroken;
   }
 
-  private hasPending(key?: string): boolean {
-    return this.pendingCount(key) > 0;
-  }
-
   public deliver(
-    key: string,
     label: string,
     run: () => Promise<unknown>,
     options: DeliverOptions = {},
@@ -80,53 +73,43 @@ export class Outbox {
       ...(expiresAt === undefined ? {} : { expiresAt }),
       ...(options.onDiscard === undefined ? {} : { onDiscard: options.onDiscard }),
     };
-    return this.onChain(key, () => this.attempt(key, item));
+    return this.onChain(() => this.attempt(item));
   }
 
   public async flush(): Promise<void> {
-    if (this.flushing || this.queues.size === 0) return;
+    if (this.flushing || this.queue.length === 0) return;
     this.flushing = true;
     try {
-      for (const key of [...this.queues.keys()]) {
-        await this.onChain(key, () => this.drain(key));
-        if (this.queues.size === 0) return;
-      }
+      await this.onChain(() => this.drain());
     } finally {
       this.flushing = false;
     }
   }
 
   public clear(): void {
-    if (this.queues.size > 0) this.logger.warn(`qqterm: dropping ${this.pendingCount()} queued message(s)`);
-    this.queues.clear();
+    if (this.queue.length > 0) this.logger.warn(`qqterm: dropping ${this.pendingCount()} queued message(s)`);
+    this.queue = [];
   }
 
-  public pendingCount(key?: string): number {
-    if (key !== undefined) return this.queues.get(key)?.length ?? 0;
-    let total = 0;
-    for (const queue of this.queues.values()) total += queue.length;
-    return total;
+  public pendingCount(): number {
+    return this.queue.length;
   }
 
-  private onChain<T>(key: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.chains.get(key) ?? Promise.resolve();
+  private onChain<T>(task: () => Promise<T>): Promise<T> {
+    const previous = this.chain;
     const result = previous.then(() => task());
-    const settled = result.then(() => {}, () => {});
-    this.chains.set(key, settled);
-    void settled.then(() => {
-      if (this.chains.get(key) === settled) this.chains.delete(key);
-    });
+    this.chain = result.then(() => {}, () => {});
     return result;
   }
 
-  private async attempt(key: string, item: QueuedSend): Promise<DeliveryOutcome> {
+  private async attempt(item: QueuedSend): Promise<DeliveryOutcome> {
     if (isExpired(item, Date.now())) {
       this.logDiscard(item, 'expired');
       await item.onDiscard?.('expired');
       return 'expired';
     }
-    if (this.hasPending(key)) {
-      await this.enqueue(key, item);
+    if (this.queue.length > 0) {
+      await this.enqueue(item);
       return 'queued';
     }
 
@@ -141,53 +124,46 @@ export class Outbox {
         return failure;
       }
       this.logger.error(`qqterm: ${item.label} failed, queued until the channel recovers: ${errorText(err)}`);
-      await this.enqueue(key, item);
+      await this.enqueue(item);
       return 'queued';
     }
   }
 
-  private async enqueue(key: string, item: QueuedSend): Promise<void> {
-    let queue = this.queues.get(key);
-    if (queue === undefined) {
-      queue = [];
-      this.queues.set(key, queue);
-    }
-    await this.purgeExpired(queue);
-    if (queue.length >= MAX_PENDING) {
-      const dropped = queue.shift();
+  private async enqueue(item: QueuedSend): Promise<void> {
+    await this.purgeExpired();
+    if (this.queue.length >= MAX_PENDING) {
+      const dropped = this.queue.shift();
       if (dropped !== undefined) {
         this.logDiscard(dropped, 'overflow');
         await dropped.onDiscard?.('overflow');
       }
     }
-    queue.push(item);
+    this.queue.push(item);
   }
 
-  private async purgeExpired(queue: QueuedSend[]): Promise<void> {
+  private async purgeExpired(): Promise<void> {
     const now = Date.now();
-    for (let i = queue.length - 1; i >= 0; i -= 1) {
-      const item = queue[i]!;
+    for (let i = this.queue.length - 1; i >= 0; i -= 1) {
+      const item = this.queue[i]!;
       if (!isExpired(item, now)) continue;
-      queue.splice(i, 1);
+      this.queue.splice(i, 1);
       this.logDiscard(item, 'expired');
       await item.onDiscard?.('expired');
     }
   }
 
-  private async drain(key: string): Promise<void> {
-    const queue = this.queues.get(key);
-    if (queue === undefined) return;
-    while (queue.length > 0) {
-      const item = queue[0]!;
+  private async drain(): Promise<void> {
+    while (this.queue.length > 0) {
+      const item = this.queue[0]!;
       if (isExpired(item, Date.now())) {
-        queue.shift();
+        this.queue.shift();
         this.logDiscard(item, 'expired');
         await item.onDiscard?.('expired');
         continue;
       }
       try {
         await item.run();
-        queue.shift();
+        this.queue.shift();
       } catch (err) {
         const failure = this.classify(err);
         if (failure === 'unavailable') {
@@ -195,18 +171,17 @@ export class Outbox {
           return;
         }
         if (failure === 'oversize' || failure === 'blocked') {
-          queue.shift();
+          this.queue.shift();
           this.logger.error(`qqterm: ${item.label} dropped after recovery (${failure}): ${errorText(err)}`);
           await item.onDiscard?.(failure);
           continue;
         }
         this.logger.warn(
-          `qqterm: ${item.label} still failing (${queue.length} message(s) waiting): ${errorText(err)}`,
+          `qqterm: ${item.label} still failing (${this.queue.length} message(s) waiting): ${errorText(err)}`,
         );
         break;
       }
     }
-    if (queue.length === 0) this.queues.delete(key);
   }
 
   private logDiscard(item: QueuedSend, reason: DiscardReason): void {
@@ -216,7 +191,7 @@ export class Outbox {
   private breakChannel(err: unknown): 'unavailable' {
     const reason = errorText(err);
     this.logger.error(`qqterm: QQ channel is no longer usable (${reason})`);
-    this.queues.clear();
+    this.queue = [];
     this.onChannelBroken?.(reason);
     return 'unavailable';
   }

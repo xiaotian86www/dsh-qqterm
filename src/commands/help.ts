@@ -7,7 +7,7 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { commandLink } from '../shared/inline.ts';
+import { commandLink } from '../features/shared/inline.ts';
 import { visibleCommands } from './availability.ts';
 import { COMMAND_GROUPS } from './catalog.ts';
 import {

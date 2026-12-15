@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { SessionRecord } from '../../src/session/index.ts';
+import type { SessionRecord } from '../../src/features/session/index.ts';
 import {
   UNNAMED_SESSION_TITLE,
   decorateSessionMessage,

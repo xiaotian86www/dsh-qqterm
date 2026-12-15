@@ -70,7 +70,6 @@ describe('/get', () => {
     const text = await run('photo.png', send);
     expect(text).toEqual({ kind: 'noop' });
     expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]).toEqual([
-      undefined,
       join(root, 'photo.png'),
     ]);
   });
@@ -87,7 +86,7 @@ describe('/get', () => {
     writeFileSync(file, 'x');
     const text = await run(file, send);
     expect(text).toEqual({ kind: 'noop' });
-    expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]).toBe(file);
+    expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe(file);
   });
 
   it('文件不存在与目录分别提示', async () => {
@@ -106,7 +105,7 @@ describe('/get', () => {
     writeFileSync(join(root, 'my notes.md'), 'x');
     const send = makeSend();
     await run('my notes.md', send);
-    expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]).toBe(join(root, 'my notes.md'));
+    expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe(join(root, 'my notes.md'));
   });
 
   it('相对路径跟着当前目录走', async () => {
@@ -114,7 +113,7 @@ describe('/get', () => {
     cwdSpy.mockReturnValue(outside);
     const send = makeSend();
     await run('shifted.txt', send);
-    expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]).toBe(join(outside, 'shifted.txt'));
+    expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe(join(outside, 'shifted.txt'));
   });
 
   it('发送通道不可用时如实拒绝', async () => {

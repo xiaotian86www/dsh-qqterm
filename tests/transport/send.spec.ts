@@ -8,7 +8,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import { createOutbound, type Outbound } from '../../src/transport/send.ts';
 import { createPlatformPort, type QQBotSender } from '../../src/transport/platform-port.ts';
-import { createSessionPresenter } from '../../src/features/session-source.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
 
@@ -48,7 +47,6 @@ function makeOutbound(script: Array<Error | undefined> = [], current = true, lim
   const sender = createOutbound({
     chat: createPlatformPort(bot, { owner: 'u1', limit }),
     logger,
-    decorate: createSessionPresenter(view(current)),
     outbox,
     sendFile: (path) => sendFile(path),
     sendImage: async () => {},
@@ -65,7 +63,7 @@ describe('正文：可切分的一段话', () => {
     const { sender, calls } = makeOutbound();
     const body = ['第一行内容比较长一些', '第二行内容比较长一些', '第三行内容比较长一些'].join('\n');
 
-    const result = await sender.text(undefined, text(body));
+    const result = await sender.text(text(body));
 
     expect(result).toBeUndefined();
     expect(calls.length).toBeGreaterThan(1);
@@ -79,14 +77,14 @@ describe('正文：可切分的一段话', () => {
 
   it('空正文不发', async () => {
     const { sender, calls } = makeOutbound();
-    const result = await sender.text(undefined, text(''));
+    const result = await sender.text(text(''));
     expect(result).toBeUndefined();
     expect(calls).toHaveLength(0);
   });
 
   it('网络类失败重试一次后成功', async () => {
     const { sender, calls } = makeOutbound([netError('ETIMEDOUT')]);
-    const result = await sender.text(undefined, text('hello'));
+    const result = await sender.text(text('hello'));
     expect(result).toBeUndefined();
     expect(calls).toHaveLength(1);
   });
@@ -94,7 +92,7 @@ describe('正文：可切分的一段话', () => {
   it('命令回复里的超限标签在切分前规整，不交给平台拒', async () => {
     const { sender, calls } = makeOutbound([], true, 4000);
     const tag = '<qqbot-cmd-input text="/get ' + 'b'.repeat(120) + '" show="文件"/>';
-    await sender.text(undefined, text('下载 ' + tag));
+    await sender.text(text('下载 ' + tag));
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).not.toContain('qqbot-cmd-input');
     expect(calls[0]?.body).toContain('`/get ');
@@ -102,7 +100,7 @@ describe('正文：可切分的一段话', () => {
 
   it('命令回复里的围栏语言原样保留', async () => {
     const { sender, calls } = makeOutbound([], true, 4000);
-    await sender.text(undefined, text('📝 app.ts\n\n```diff\n-a\n+b\n```\n\n```patch\n-x\n+y\n```'));
+    await sender.text(text('📝 app.ts\n\n```diff\n-a\n+b\n```\n\n```patch\n-x\n+y\n```'));
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toContain('```diff');
@@ -113,48 +111,19 @@ describe('正文：可切分的一段话', () => {
 
   it('内容类失败不重试：发一条事实提示，结局是未送达', async () => {
     const { sender, calls } = makeOutbound([apiError(40054007)]);
-    const result = await sender.text(undefined, text('hello'));
+    const result = await sender.text(text('hello'));
     expect(result).toBe('oversize');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，未送达。');
   });
 });
 
-describe('会话归属：署名与补发', () => {
-  it('当前会话不加署名', async () => {
-    const { sender, calls } = makeOutbound([], true);
-    await sender.text('sess-1', text('正文'));
-    expect(calls[0]?.body).toBe('正文');
-  });
-
-  it('非当前会话加来源头与回复入口', async () => {
-    const { sender, calls } = makeOutbound([], false);
-    await sender.text('abcd1234-xyz', text('正文'));
-    const body = calls.map(call => call.body).join('');
-    expect(body).toContain('> `#abcd1234` · 标题');
-    expect(body).toContain('/to #abcd1234');
-    expect(body).toContain('正文');
-  });
-
-  it('非当前会话超长：每条都留正文，末条不会只剩链接行', async () => {
-    // 正文顶到上限时，尾部链接行不能单独切成一条只有 <qqbot-cmd-input> 的消息
-    const { sender, calls } = makeOutbound([], false, 400);
-    await sender.text('abcd1234-xyz', text('a'.repeat(800)));
-
-    expect(calls.length).toBeGreaterThan(1);
-    expect(calls.every(call => call.body.length <= 400)).toBe(true);
-    expect(calls[0]?.body.startsWith('> `#abcd1234`')).toBe(true);
-    expect(calls[calls.length - 1]?.body).toContain('show="切换"');
-    for (const call of calls) {
-      expect(call.body.replace(/<qqbot-cmd-input[^>]*\/>/g, '').trim()).not.toBe('');
-    }
-  });
-
+describe('补发与失败后重试', () => {
   it('分片后仍被判超长：记日志并换提示语，不再折半重切', async () => {
     const { sender, calls } = makeOutbound([apiError(40054007)], true, 400);
     const body = 'A'.repeat(800);
 
-    const result = await sender.text('sess-1', text(body));
+    const result = await sender.text(text(body));
 
     // 第一片被拒后换成提示语：这是拆分漏了限制的证据，不是靠对半切能解决的。
     // 切分假设已失效，剩余分片不再发（否则尾巴会单独甩出去）
@@ -168,7 +137,7 @@ describe('会话归属：署名与补发', () => {
 
   it('整条按上限放得下仍被拒：换成提示语，不把正文对半切开', async () => {
     const { sender, calls } = makeOutbound([apiError(40054007)], true, 4000);
-    const result = await sender.text('sess-1', text('A'.repeat(150)));
+    const result = await sender.text(text('A'.repeat(150)));
     expect(result).toBe('oversize');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，未送达。');
@@ -177,7 +146,7 @@ describe('会话归属：署名与补发', () => {
   it('超限标签在切分前就退成可复制原文，不进平台', async () => {
     const { sender, calls } = makeOutbound([], true, 4000);
     const tag = '<qqbot-cmd-input text="/get ' + 'a'.repeat(120) + '" show="文件"/>';
-    await sender.text('sess-1', text('下载 ' + tag));
+    await sender.text(text('下载 ' + tag));
 
     // 平台属性上限由 chunker.ts 的 fitInlineTags 在切分前处理：发送路径不依赖平台拒绝后再改
     expect(calls).toHaveLength(1);
@@ -190,18 +159,18 @@ describe('会话归属：署名与补发', () => {
     const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
     const body = ['第一段内容', '第二段内容', '第三段内容'].join('\n');
 
-    const result = await sender.text('sess-1', text(body));
+    const result = await sender.text(text(body));
 
     expect(result).toBeUndefined();
     expect(calls).toHaveLength(0);
-    expect(outbox.pendingCount('sess-1')).toBe(1);
+    expect(outbox.pendingCount()).toBe(1);
     // 一条消息就是一个队列项：恢复后一次补完，不会剩下半截
     expect(outbox.pendingCount()).toBe(1);
 
     await sender.flush();
 
     expect(calls.map(call => call.body).join('')).toBe(body);
-    expect(outbox.pendingCount('sess-1')).toBe(0);
+    expect(outbox.pendingCount()).toBe(0);
   });
 
   it('中途断网：已送达的分片不重发，恢复后从断点续发', async () => {
@@ -212,12 +181,12 @@ describe('会话归属：署名与补发', () => {
     );
     const body = ['第一段内容很长', '第二段内容很长', '第三段内容很长'].join('\n');
 
-    const result = await sender.text('sess-1', text(body));
+    const result = await sender.text(text(body));
 
     expect(result).toBeUndefined();
     expect(calls).toHaveLength(2);
     const before = calls.map(call => call.body);
-    expect(outbox.pendingCount('sess-1')).toBe(1);
+    expect(outbox.pendingCount()).toBe(1);
 
     await sender.flush();
 
@@ -235,7 +204,7 @@ describe('会话归属：署名与补发', () => {
       apiError(40054007),
     ]);
     // 单条放得下：入队后补发时平台才说超长
-    const result = await sender.text('sess-1', text('A'.repeat(10)));
+    const result = await sender.text(text('A'.repeat(10)));
     expect(result).toBeUndefined();
 
     await sender.flush();
@@ -246,9 +215,9 @@ describe('会话归属：署名与补发', () => {
 
   it('不给有效期表示不过期：网络失败后照常入队补发', async () => {
     const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
-    const result = await sender.text('sess-1', text('正文'));
+    const result = await sender.text(text('正文'));
     expect(result).toBeUndefined();
-    expect(outbox.pendingCount('sess-1')).toBe(1);
+    expect(outbox.pendingCount()).toBe(1);
 
     await sender.flush();
 
@@ -256,11 +225,11 @@ describe('会话归属：署名与补发', () => {
     expect(outbox.pendingCount()).toBe(0);
   });
 
-  it('没有会话归属的正文进统一队列，恢复后补发', async () => {
+  it('网络失败入统一队列，恢复后补发', async () => {
     const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
-    const result = await sender.text(undefined, text('正文'));
+    const result = await sender.text(text('正文'));
     expect(result).toBeUndefined();
-    expect(outbox.pendingCount('')).toBe(1);
+    expect(outbox.pendingCount()).toBe(1);
 
     await sender.flush();
 
@@ -270,7 +239,7 @@ describe('会话归属：署名与补发', () => {
 
   it('drop 丢弃积压', async () => {
     const { sender, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
-    await sender.text('sess-1', text('正文'));
+    await sender.text(text('正文'));
     expect(outbox.pendingCount()).toBe(1);
     sender.drop();
     expect(outbox.pendingCount()).toBe(0);
@@ -278,7 +247,7 @@ describe('会话归属：署名与补发', () => {
 
   it('风控拦截：只发一条替代文案，不重复', async () => {
     const { sender, calls } = makeOutbound([apiError(40034006)]);
-    const result = await sender.text('sess-1', text('正文'));
+    const result = await sender.text(text('正文'));
     expect(result).toBe('blocked');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('❌ 上一条消息被 QQ 拦截，未送达。');
@@ -288,7 +257,7 @@ describe('会话归属：署名与补发', () => {
 describe('卡片', () => {
   it('带键盘发出', async () => {
     const { sender, calls } = makeOutbound();
-    const result = await sender.card(undefined, '卡片正文', KEYBOARD);
+    const result = await sender.card('卡片正文', KEYBOARD);
     expect(result).toBeUndefined();
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('卡片正文');
@@ -297,7 +266,7 @@ describe('卡片', () => {
 
   it('键盘送不到：不改发纯文本，按拦截如实判未送达并告知', async () => {
     const { sender, calls } = makeOutbound([apiError(40034006)]);
-    const result = await sender.card(undefined, '卡片正文', KEYBOARD);
+    const result = await sender.card('卡片正文', KEYBOARD);
     expect(result).toBe('blocked');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('❌ 上一条消息被 QQ 拦截，未送达。');
@@ -306,7 +275,7 @@ describe('卡片', () => {
 
   it('卡片超长：日志留下片长与容量，并告知未送达', async () => {
     const { sender, calls } = makeOutbound([apiError(40054007)], true, 20);
-    const result = await sender.card(undefined, '卡片正文'.repeat(6), KEYBOARD);
+    const result = await sender.card('卡片正文'.repeat(6), KEYBOARD);
     expect(result).toBe('oversize');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('❌ 上一条消息超过长度上限，未送达。');
@@ -315,9 +284,9 @@ describe('卡片', () => {
 
   it('网络失败与正文一样入队，恢复后补发', async () => {
     const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
-    const result = await sender.card('sess-1', '卡片正文', KEYBOARD);
+    const result = await sender.card('卡片正文', KEYBOARD);
     expect(result).toBeUndefined();
-    expect(outbox.pendingCount('sess-1')).toBe(1);
+    expect(outbox.pendingCount()).toBe(1);
 
     await sender.flush();
 
@@ -326,19 +295,11 @@ describe('卡片', () => {
     expect(calls[0]?.keyboard).toBe(KEYBOARD);
   });
 
-  it('非当前会话只加来源行，不带尾部动作行', async () => {
-    const { sender, calls } = makeOutbound([], false);
-    await sender.card('abcd1234-xyz', '卡片正文', KEYBOARD);
-    expect(calls[0]?.body.startsWith('> `#abcd1234` · 标题\n\n卡片正文')).toBe(true);
-    expect(calls[0]?.body).not.toContain('show="切换"');
-    expect(calls[0]?.body).not.toContain('/to #abcd1234');
-  });
-
 
   it('空卡片不发，直接算送达', async () => {
     const { sender, calls } = makeOutbound();
 
-    const result = await sender.card(undefined, '', KEYBOARD);
+    const result = await sender.card('', KEYBOARD);
 
     expect(result).toBeUndefined();
     expect(calls).toHaveLength(0);
@@ -351,7 +312,7 @@ describe('媒体：同一条队列，同一个失败策略', () => {
   it('媒体成功送达一次，文件名从路径取', async () => {
     const { sender, sendFile } = makeOutbound();
 
-    const result = await sender.file('sess-1', imagePath);
+    const result = await sender.file(imagePath);
 
     expect(result).toBeUndefined();
     expect(sendFile).toHaveBeenCalledWith(imagePath);
@@ -364,7 +325,7 @@ describe('媒体：同一条队列，同一个失败策略', () => {
       .mockRejectedValueOnce(netError('ECONNRESET'))
       .mockResolvedValueOnce('sent');
 
-    const result = await sender.file('sess-1', imagePath);
+    const result = await sender.file(imagePath);
 
     expect(result).toBeUndefined();
     expect(sendFile).toHaveBeenCalledTimes(2);
@@ -375,7 +336,7 @@ describe('媒体：同一条队列，同一个失败策略', () => {
     const report = join('tmp', '报告.pdf');
     sendFile.mockRejectedValue(apiError(40034006));
 
-    const result = await sender.file('sess-1', report);
+    const result = await sender.file(report);
 
     expect(result).toBe('blocked');
     expect(sendFile).toHaveBeenCalledTimes(1);
@@ -389,10 +350,10 @@ describe('媒体：同一条队列，同一个失败策略', () => {
       .mockRejectedValueOnce(netError('ECONNRESET'))
       .mockResolvedValueOnce('sent');
 
-    const result = await sender.file('sess-1', imagePath);
+    const result = await sender.file(imagePath);
 
     expect(result).toBeUndefined();
-    expect(outbox.pendingCount('sess-1')).toBe(1);
+    expect(outbox.pendingCount()).toBe(1);
 
     await sender.flush();
 
@@ -407,7 +368,7 @@ describe('媒体：同一条队列，同一个失败策略', () => {
       .mockRejectedValueOnce(netError('ECONNRESET'))
       .mockRejectedValueOnce(apiError(40034006));
 
-    const result = await sender.file('sess-1', imagePath);
+    const result = await sender.file(imagePath);
     expect(result).toBeUndefined();
 
     await sender.flush();
@@ -420,7 +381,7 @@ describe('媒体：同一条队列，同一个失败策略', () => {
     const { sender, calls, sendFile } = makeOutbound();
     sendFile.mockResolvedValueOnce('missing');
 
-    const result = await sender.file('sess-1', imagePath);
+    const result = await sender.file(imagePath);
 
     expect(result).toBeUndefined();
     expect(sendFile).toHaveBeenCalledTimes(1);

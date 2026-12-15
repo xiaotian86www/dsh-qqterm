@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
-import type { SessionManager, WorkspaceGroup, WorkspaceSession } from '../../src/session/index.ts';
+import type { SessionManager, WorkspaceGroup, WorkspaceSession } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { resolveSessionTarget, sessionAdminAuth, sessionsCommand } from '../../src/commands/sessions.ts';
 

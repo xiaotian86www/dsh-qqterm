@@ -6,7 +6,7 @@
  */
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { commandLinkRaw } from '../shared/inline.ts';
+import { commandLinkRaw } from '../features/shared/inline.ts';
 import { changeKind, type ChangeKind, type ChangedFile, type WorktreeState } from '../shell/git-status.ts';
 
 export interface GitSummaryOptions {

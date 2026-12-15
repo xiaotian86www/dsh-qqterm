@@ -14,7 +14,7 @@ import type { Logger, RawAttachment } from '../types.ts';
 import type { Attachment, AttachmentKind } from '../features/inbound.ts';
 import type { MediaConfig } from '../config.ts';
 import { MEDIA_ROOT } from '../media/media-cleaner.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 /** 下载超时（毫秒） */
 const DOWNLOAD_TIMEOUT_MS = 120_000;

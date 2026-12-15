@@ -11,7 +11,8 @@
  * 本文件只认 ports.ts 的 ChatPort / InboundMessage，不碰 SDK 类型：
  * 平台字段的换算在 gateway/inbound-adapter.ts，发送在 transport/。
  */
-import { queuedPromptReceipt, sessionTitleOf, steeredPromptReceipt, type SessionTitleEventLike } from './session-source.ts';
+import { queuedPromptReceipt, steeredPromptReceipt } from './session-source.ts';
+import type { SessionManager } from './session/session-manager.ts';
 import type { Logger } from '../types.ts';
 import type { ChatPort, InboundMessage, SendText, SessionMessage } from './ports.ts';
 import { buildQuotePart, isQuoteResolvable, quoteAttachmentLines, renderMediaLine } from './prompt-body.ts';
@@ -42,25 +43,8 @@ export interface Quote {
   readonly attachments: readonly Attachment[];
 }
 
-/** 入站功能要用的会话记录：只要 id 与能读出标题的 agent */
-export interface ChatSessionRecordLike {
-  sessionId: string;
-  agent: { session: { snapshotEvents(): readonly SessionTitleEventLike[] } };
-}
-
-/** 入站功能要用的会话能力；由会话层实现，装配处原样传入 */
-export interface ChatManagerLike {
-  findBySessionId(sessionId: string): ChatSessionRecordLike | undefined;
-  submitPrompt(
-    record: ChatSessionRecordLike,
-    text: string,
-  ): Promise<{ messageId: string; placement: 'started' | 'queued' | 'steered' }>;
-  isCurrentSession(sessionId: string): boolean;
-  canMutateQueue(): boolean;
-}
-
 export interface InboundDeps {
-  manager: ChatManagerLike;
+  manager: SessionManager;
   logger: Logger;
   /** 发提示文本（已接 Send 的无归属路径：分片 + 排队 + 重试） */
   sendText: SendText;
@@ -87,7 +71,7 @@ export function hasInboundContent(message: InboundMessage): boolean {
  */
 async function handleInbound(
   message: SessionMessage,
-  manager: ChatManagerLike,
+  manager: SessionManager,
   logger: Logger,
   sendText: SendText,
 ): Promise<void> {
@@ -113,7 +97,7 @@ async function handleInbound(
   // 排队 / 插话的回执是提示，不挡返回：发不出去只记日志，消息已经交给宿主
   if (submitted.placement !== 'started') {
     const current = manager.isCurrentSession(record.sessionId);
-    const title = sessionTitleOf(record);
+    const title = manager.sessionTitle(record.sessionId);
     const receipt = submitted.placement === 'queued'
       ? queuedPromptReceipt(record.sessionId, title, submitted.messageId, current, manager.canMutateQueue())
       : steeredPromptReceipt(record.sessionId, title, current);

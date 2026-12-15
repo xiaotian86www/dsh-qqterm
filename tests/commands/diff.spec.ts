@@ -11,7 +11,7 @@ import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
 import type { GitResult, GitRunner } from '../../src/shell/git.ts';
-import type { SessionManager, WorkspaceSession } from '../../src/session/index.ts';
+import type { SessionManager, WorkspaceSession } from '../../src/features/session/index.ts';
 import { diffCommand } from '../../src/commands/diff.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
