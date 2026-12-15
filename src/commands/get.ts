@@ -53,7 +53,7 @@ export function getCommand({ config, logger, send }: CommandDeps): SlashCommand 
       if (!isFile) return `⚠️ 不是文件: \`${target}\``;
 
       // 文件在声明后、排队轮到时消失，是投递层内部的事：它记日志并结束，不再回问命令
-      send.file(undefined, target);
+      send.file(target);
       return { kind: 'noop' as const };
     },
   };

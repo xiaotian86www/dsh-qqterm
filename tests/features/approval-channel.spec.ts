@@ -1,14 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { EventOptions } from '@deepseek-ai/cordis';
+type EventOptions = { global?: boolean; prepend?: boolean };
 import {
   ApprovalChannel,
   type ApprovalOutcome,
   type ApprovalRequest,
-  type ApprovalSessionRecordLike,
   type ApprovalChannelContext,
 } from '../../src/features/approval-channel.ts';
 import { buildApprovalText } from '../../src/features/approval-renderer.ts';
 import type { ChatScope, Logger } from '../../src/types.ts';
+import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 import type { Ask } from '../../src/transport/ask.ts';
 import { createTestAsk, testLogger } from './test-ask.ts';
@@ -25,7 +25,7 @@ interface SentMessage {
 /** 发送端口的最小替身：卡片落地成正文与键盘，结局一律「已送达」 */
 function createSender(sent: SentMessage[]): Pick<Outbound, 'card'> {
   return {
-    card: vi.fn(async (_sessionId: string | undefined, markdown: string, keyboard?: unknown) => {
+    card: vi.fn(async (markdown: string, keyboard?: unknown) => {
       sent.push({
         text: markdown,
         ...(keyboard === undefined ? {} : { opts: { keyboard } }),
@@ -37,8 +37,8 @@ function createSender(sent: SentMessage[]): Pick<Outbound, 'card'> {
 
 const sessionKey = (scope: ChatScope, peerId: string): string => `qqterm:app:${scope}:${peerId}`;
 
-function makeRecord(key: string): ApprovalSessionRecordLike {
-  return { sessionId: key };
+function makeRecord(key: string): SessionRecord {
+  return { sessionId: key } as unknown as SessionRecord;
 }
 
 function qqManager() {
@@ -112,7 +112,7 @@ interface Harness {
 
 function setup(opts?: {
   sent?: SentMessage[];
-  manager?: { findBySessionId: (id: string) => ApprovalSessionRecordLike | undefined };
+  manager?: { findBySessionId: (id: string) => SessionRecord | undefined };
   owner?: string;
   logger?: Logger;
   sender?: Pick<Outbound, 'card'>;
@@ -120,7 +120,7 @@ function setup(opts?: {
   const sent = opts?.sent ?? [];
   const logger = opts?.logger ?? createLogger();
   const ask = createTestAsk(opts?.sender ?? createSender(sent), { owner: opts?.owner ?? 'peer-qq', logger });
-  const ch = new ApprovalChannel(opts?.manager ?? qqManager(), ask, logger);
+  const ch = new ApprovalChannel((opts?.manager ?? qqManager()) as unknown as SessionManager, ask, logger, (_sessionId, markdown) => markdown);
   const captured = installAndCapture(ch);
   return { ch, ask, ...captured };
 }

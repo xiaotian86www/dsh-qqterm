@@ -7,7 +7,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
-import { WorktreeError, type SessionManager } from '../../src/session/index.ts';
+import { WorktreeError, type SessionManager } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import type { CommandDeps } from '../../src/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../src/commands/session.ts';

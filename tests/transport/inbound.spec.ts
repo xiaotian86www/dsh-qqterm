@@ -7,8 +7,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { createChatPort } from '../../src/features/inbound.ts';
-import { createQQUserMessage } from '../../src/session/user-message.ts';
-import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
+import { createHostAdapter } from '../../src/host/adapter.ts';
+import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { InboundMessage } from '../../src/features/ports.ts';
 import type { Logger } from '../../src/types.ts';
 
@@ -78,12 +78,13 @@ function managerOf(
     // 入站只消费 submitPrompt 的结果，落点判定在 manager 单测里覆盖
     submitPrompt: vi.fn((record: SessionRecord, text: string) => {
       record.lastPrompt = text;
-      const message = createQQUserMessage(text);
+      const message = createHostAdapter({} as never).createUserMessage(text) as { id: string }; 
       record.agent.followup(message);
       return { messageId: message.id, placement };
     }),
     isCurrentSession: vi.fn(() => true),
     canMutateQueue: vi.fn(() => canMutateQueue),
+    sessionTitle: vi.fn(() => undefined),
     findBySessionId: vi.fn((id: string) => records.find(record => record.sessionId === id)),
   } as unknown as SessionManager;
 }

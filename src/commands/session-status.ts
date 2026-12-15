@@ -12,9 +12,9 @@
  *   - `/status` 是会话相关的完整状态，想知道「这个会话现在什么样」看它。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import type { SessionContextUsage, SessionManager, SessionTurnProgress } from '../session/index.ts';
+import type { SessionContextUsage, SessionManager, SessionTurnProgress } from '../features/session/index.ts';
 import type { ChatScope } from '../types.ts';
-import { getScopePeer, num, replyTargetOf } from '../shared/index.ts';
+import { getScopePeer, num, replyTargetOf } from '../features/shared/index.ts';
 import {
   sessionDiffLink,
   sessionLinkRow,
@@ -23,7 +23,6 @@ import {
   sessionStatusLink,
   sessionStopLink,
   sessionTargetLabel,
-  sessionTitleOf,
 } from '../features/session-source.ts';
 import { effortLabel } from '../model/effort-label.ts';
 import { presetLabel } from './permission.ts';
@@ -35,8 +34,8 @@ import {
   sessionActivity,
 } from './sessions.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { errorMessage } from '../shared/utils.ts';
-import { commandLink } from '../shared/inline.ts';
+import { errorMessage } from '../features/shared/utils.ts';
+import { commandLink } from '../features/shared/inline.ts';
 
 /** 上下文占用：占用 / 窗口 / 剩余（窗口没上报时只给占用量） */
 function renderContext(ctx: SessionContextUsage): string | undefined {
@@ -99,18 +98,17 @@ async function renderStatus(
   sessionId?: string,
 ): Promise<string> {
   const status = manager.getStatus(scope, peerId, sessionId);
-  const record = manager.getSessionRecord(scope, peerId, sessionId);
 
   const lines: string[] = ['### 📊 会话状态', ''];
 
+  const displaySessionId = status.sessionId;
   // 会话：标题 + 短 id（标题还没生成时只给 id）
-  const running = record?.agent.status === 'running';
+  const running = displaySessionId !== undefined && manager.isRunningSession(displaySessionId);
   // 后台任务只属于已获取的会话；没有会话时不查，避免把替身 / 宿主残留读成状态
   const jobs = status.active ? manager.liveJobCount(scope, peerId, sessionId) : 0;
   const activity = sessionActivity(running, jobs);
-  const displaySessionId = record?.sessionId ?? status.sessionId;
   if (status.active && displaySessionId) {
-    const title = record === undefined ? undefined : sessionTitleOf(record);
+    const title = manager.sessionTitle(displaySessionId);
     lines.push(`**会话**: ${sessionTargetLabel(displaySessionId, title)}`);
 
     // 状态：生成中（⚡）与等后台任务（⏳）互斥、生成优先；空闲是默认态。

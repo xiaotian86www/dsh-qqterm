@@ -22,7 +22,7 @@ import {
   outsideHmrTransaction,
   resolveProfileDir,
   type LoaderLike,
-} from '../shared/index.ts';
+} from '../features/shared/index.ts';
 import type { Logger } from '../types.ts';
 import type { SendText } from '../features/ports.ts';
 import {

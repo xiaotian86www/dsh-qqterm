@@ -17,12 +17,12 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, optionValue, parseArgs } from './args.ts';
 import type { CommandSpec } from './args.ts';
-import { getScopePeer, replyTargetOf } from '../shared/index.ts';
-import { errorMessage } from '../shared/utils.ts';
-import { pickPullUnits } from '../session/pull.ts';
+import { getScopePeer, replyTargetOf } from '../features/shared/index.ts';
+import { errorMessage } from '../features/shared/utils.ts';
+import { pickPullUnits } from '../features/session/pull.ts';
 import { sessionTargetLabel, UNNAMED_SESSION_TITLE } from '../features/session-source.ts';
 import { flattenGroups, resolveSessionTarget } from './sessions.ts';
-import type { SessionRecord, SwitchSessionOutcome, WorkspaceSession } from '../session/index.ts';
+import type { SessionRecord, SwitchSessionOutcome, WorkspaceSession } from '../features/session/index.ts';
 
 const USAGE = [
   '### 📖 /pull 用法',

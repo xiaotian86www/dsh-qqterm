@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import type { MessageContentBlock, SessionEventPreparer } from '../features/events.ts';
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 export interface AttachmentRef {
   attachmentId: string;

@@ -7,8 +7,8 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { CommandContext } from '../../src/commands/types.ts';
-import type { SessionManager } from '../../src/session/index.ts';
-import type { HostCommandRun } from '../../src/session/types.ts';
+import type { SessionManager } from '../../src/features/session/index.ts';
+import type { HostCommandRun } from '../../src/features/session/types.ts';
 import type { Logger } from '../../src/types.ts';
 import { compactCommand } from '../../src/commands/session.ts';
 
@@ -21,7 +21,7 @@ function makeCtx(): CommandContext {
 
 function makeManager(run: HostCommandRun) {
   return {
-    getOrCreate: vi.fn(async () => ({ agent: AGENT })),
+    getOrCreate: vi.fn(async () => ({ sessionId: 's1', agent: AGENT })),
     runHostCommand: vi.fn(async () => run),
   };
 }
@@ -37,7 +37,7 @@ describe('/compact', () => {
     const manager = makeManager({ kind: 'success', text: 'Compacted 2 history items (~300 tokens).' });
 
     await expect(run(manager)).resolves.toBe('✅ 压缩完成: Compacted 2 history items (~300 tokens).');
-    expect(manager.runHostCommand).toHaveBeenCalledWith(AGENT, 'compact');
+    expect(manager.runHostCommand).toHaveBeenCalledWith('s1', 'compact');
   });
 
   it('success 且文案说没有可压缩历史，也是成功', async () => {

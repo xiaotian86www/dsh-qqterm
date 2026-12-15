@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  OutboundImages,
   segmentMessageContent,
   splitMarkdownImages,
 } from '../../src/features/outbound-images.ts';
+import { OutboundImages } from '../../src/transport/outbound-images.ts';
 
 const ref = { bytes: new Uint8Array([1, 2, 3]), mediaType: 'image/png' };
 

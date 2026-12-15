@@ -7,13 +7,13 @@
  */
 import type { SlashCommand, CommandDeps } from './types.ts';
 import type { SendText } from '../features/ports.ts';
-import { errorText } from '../shared/index.ts';
+import { errorText } from '../features/shared/index.ts';
 import { renderPluginCheck, renderPluginList } from '../plugins/format.ts';
 import type { PluginInstaller } from '../plugins/index.ts';
-import type { BusySession } from '../session/index.ts';
+import type { BusySession } from '../features/session/index.ts';
 import { ownerOnlyAuth } from './auth.ts';
 import { ArgError, optionValue, parseArgs } from './args.ts';
-import { commandLink } from '../shared/inline.ts';
+import { commandLink } from '../features/shared/inline.ts';
 
 /** 用法页：没有 hmr 服务时 `reload` 整条不出现，免得用户看到一条注定回「不支持」的子命令 */
 function usageFor(reloadable: boolean): string {

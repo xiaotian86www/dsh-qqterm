@@ -9,7 +9,6 @@ import type { AskOption, DropReason } from '../../src/features/ports.ts';
 import { testLogger } from '../features/test-ask.ts';
 
 interface Sent {
-  sessionId: string | undefined;
   markdown: string;
   keyboard?: InlineKeyboard;
   ttlMs?: number;
@@ -23,9 +22,8 @@ const OPTIONS: AskOption[] = [
 function setup(opts?: { owner?: string; results?: Array<DropReason | undefined> }) {
   const sent: Sent[] = [];
   const results = [...(opts?.results ?? [])];
-  const sendCard: SendCard = vi.fn(async (sessionId, markdown, keyboard, ttlMs) => {
+  const sendCard: SendCard = vi.fn(async (markdown, keyboard, ttlMs) => {
     sent.push({
-      sessionId,
       markdown,
       ...(keyboard === undefined ? {} : { keyboard }),
       ...(ttlMs === undefined ? {} : { ttlMs }),
@@ -96,7 +94,7 @@ describe('ask 生成卡片', () => {
     expect(sent[0]!.keyboard).toBeUndefined();
     expect(sent[1]!.keyboard).toBeUndefined();
     expect(sent[0]!.markdown).toBe('说说看');
-    expect(sent[1]!.sessionId).toBe(sessionB);
+    expect(sent[1]!.markdown).toBe('选哪些');
   });
 
   it('ttlMs 透传给发送层', async () => {

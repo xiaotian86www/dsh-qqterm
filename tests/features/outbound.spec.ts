@@ -9,7 +9,7 @@ import { createPlatformPort } from '../../src/transport/platform-port.ts';
 import { createOutbound } from '../../src/transport/send.ts';
 import { createSessionPresenter } from '../../src/features/session-source.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
-import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
+import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { QQTermConfig } from '../../src/config.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
 
@@ -72,8 +72,8 @@ function setup(opts?: {
     isCurrentSession: vi.fn(() => opts?.current ?? true),
     directoryForAgent: vi.fn(() => opts?.dir),
     workspaceRegistryAvailable: vi.fn(() => opts?.archivable ?? false),
-    // 真实 SessionManager 的标题来自会话日志；假 manager 也按同一来源给
     sessionTitle: vi.fn((id: string) => (id === 'sess-qq' ? sessionTitleOf(record) : undefined)),
+    sessionReferencesAvailable: vi.fn(() => false),
     ...(opts?.retryChannel !== undefined ? { retryChannel: opts.retryChannel } : {}),
   } as unknown as SessionManager;
   const logger = createLogger();
@@ -86,13 +86,13 @@ function setup(opts?: {
   const sender = createOutbound({
     chat: createPlatformPort(bot, { owner: config.access.owner }),
     logger,
-    decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox,
     sendFile: (path) => sendFile(path),
     sendImage: async (mediaType, bytes) => { await opts?.images?.send(mediaType, bytes); },
   });
+  const present = createSessionPresenter(sessionViewOf(manager));
   const outbound = createOutboundRouter(
-    manager, sender, config, logger, undefined, opts?.deliverer,
+    manager, sender, config, logger, opts?.deliverer as never, present,
   );
   return { outbound, sender, bot, record, outbox, sendFile };
 }
@@ -318,7 +318,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     await Promise.resolve();
 
     expect(deliver).toHaveBeenCalledTimes(1);
-    expect(deliver).toHaveBeenCalledWith(record, [{ path: '/tmp/report.xlsx' }]);
+    expect(deliver).toHaveBeenCalledWith(record.sessionId, [{ path: '/tmp/report.xlsx' }]);
     // 顺序由会话队列保证（每个文件一项媒体内容）；这里只确认正文与投递都发生了
     expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
   });
@@ -336,7 +336,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     await Promise.resolve();
 
     expect(deliver).toHaveBeenCalledTimes(1);
-    expect(deliver).toHaveBeenCalledWith(record, [{ path: '/tmp/a.png' }, { path: '/tmp/b.png' }]);
+    expect(deliver).toHaveBeenCalledWith(record.sessionId, [{ path: '/tmp/a.png' }, { path: '/tmp/b.png' }]);
   });
 
   it('assistant/message 不等在途文本：文件投递各自由会话队列排在正文之后', async () => {
@@ -358,12 +358,12 @@ describe('OutboundRouter: deliverables/presented', () => {
     const sender = createOutbound({
       chat: createPlatformPort(bot, { owner: config.access.owner }),
       logger,
-      decorate: createSessionPresenter(sessionViewOf(manager)),
       outbox: new Outbox({ logger }),
       sendFile: async () => 'sent',
       sendImage: async () => {},
     });
-    const outbound = createOutboundRouter(manager, sender, config, logger, undefined, { deliver });
+    const present = createSessionPresenter(sessionViewOf(manager));
+    const outbound = createOutboundRouter(manager, sender, config, logger, { deliver } as never, present);
 
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, presentedEvent('c1', [{ path: '/tmp/a.png' }]));
     outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, {
@@ -426,7 +426,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     await vi.advanceTimersByTimeAsync(0);
     for (let i = 0; i < 4; i++) await Promise.resolve();
 
-    expect(offer).toHaveBeenCalledWith(record, { code: 'RATE_LIMIT', message: '429: {"type":"server_error"}' }, 0);
+    expect(offer).toHaveBeenCalledWith(record.sessionId, '原文', { code: 'RATE_LIMIT', message: '429: {"type":"server_error"}' }, 0);
     expect(bot.sendMarkdown).not.toHaveBeenCalled();
   });
 
@@ -445,7 +445,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     await vi.advanceTimersByTimeAsync(0);
     for (let i = 0; i < 4; i++) await Promise.resolve();
 
-    expect(offer.mock.calls[0]?.[2]).toBe(3);
+    expect(offer.mock.calls[0]?.[3]).toBe(3);
   });
 
   it('第 4 次起每次重试都提示，前三次静默', async () => {

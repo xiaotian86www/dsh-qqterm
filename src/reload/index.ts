@@ -36,7 +36,7 @@ import {
   errorText,
   resolveProfileDir,
   type LoaderLike,
-} from '../shared/index.ts';
+} from '../features/shared/index.ts';
 import type { Logger } from '../types.ts';
 import {
   describeReloadState,

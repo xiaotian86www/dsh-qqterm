@@ -10,9 +10,9 @@
  */
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { PLUGIN_HOME } from '../shared/dirs.ts';
-import { readJsonFile, writeJsonFile } from '../shared/json-file.ts';
-import { errorText, formatRelativeTime } from '../shared/utils.ts';
+import { PLUGIN_HOME } from '../features/shared/dirs.ts';
+import { readJsonFile, writeJsonFile } from '../features/shared/json-file.ts';
+import { errorText, formatRelativeTime } from '../features/shared/utils.ts';
 import type { Logger } from '../types.ts';
 
 export { errorText };

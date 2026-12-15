@@ -8,11 +8,19 @@
  * 协议的闭合集合，无 allow-always，只提供「允许一次 / 拒绝」两个按钮。
  * 卡片投递、点击配对、超时与取消都在 Ask 里，这里只维护「交还宿主」所需的挂起项。
  */
-import type { EventOptions } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from './shared/utils.ts';
 import { buildApprovalOptions, buildApprovalText } from './approval-renderer.ts';
 import type { Ask, AskResponse } from './ports.ts';
+import type { SessionPresenter } from './session-source.ts';
+import type { SessionManager } from './session/session-manager.ts';
+import type { SessionRecord } from './session/types.ts';
+
+/** waterfall 注册选项（结构对齐宿主，不引入宿主类型） */
+interface EventOptions {
+  global?: boolean;
+  prepend?: boolean;
+}
 
 // ── 最小契约（对齐 dsh-user-approval，避免硬依赖） ──
 
@@ -43,15 +51,6 @@ export interface ApprovalRequest {
 }
 
 // ── 依赖接口（结构化，便于单测） ──
-
-export interface ApprovalSessionRecordLike {
-  /** 宿主会话 id，挂起项的键 */
-  sessionId: string;
-}
-
-export interface ApprovalChannelManagerLike {
-  findBySessionId(sessionId: string): ApprovalSessionRecordLike | undefined;
-}
 
 /** approval/request waterfall 的 answerer handler */
 export interface ApprovalChannelContext {
@@ -112,18 +111,21 @@ function outcomeOf(response: AskResponse): ApprovalOutcome {
 
 export class ApprovalChannel {
   private readonly pending = new Map<string, PendingApproval>();
-  private readonly manager: ApprovalChannelManagerLike;
+  private readonly manager: SessionManager;
   private readonly ask: Ask;
   private readonly logger: Logger;
+  private readonly present: SessionPresenter;
 
   public constructor(
-    manager: ApprovalChannelManagerLike,
+    manager: SessionManager,
     ask: Ask,
     logger: Logger,
+    present: SessionPresenter,
   ) {
     this.manager = manager;
     this.ask = ask;
     this.logger = logger;
+    this.present = present;
   }
 
   /**
@@ -194,7 +196,7 @@ export class ApprovalChannel {
 
   /** 走 QQ 通道：先登记待批，再投递卡片；投递失败留在队列里，等重连重发 */
   private park(
-    record: ApprovalSessionRecordLike,
+    record: SessionRecord,
     request: ApprovalRequest,
     delegate: () => Promise<ApprovalOutcome>,
   ): Promise<ApprovalOutcome> {
@@ -217,7 +219,7 @@ export class ApprovalChannel {
       this.pending.set(sessionId, entry);
       void this.ask.ask(
         sessionId,
-        buildApprovalText(request, commandOf(request)),
+        this.present(sessionId, buildApprovalText(request, commandOf(request)), false),
         buildApprovalOptions(),
         false,
       ).then((response) => {

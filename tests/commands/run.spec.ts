@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CommandDeps, CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
-import type { SessionManager } from '../../src/session/index.ts';
+import type { SessionManager } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { buildCommandList } from '../../src/commands/index.ts';
 import { displayArg, parseRunArgs, runCommand } from '../../src/commands/run.ts';

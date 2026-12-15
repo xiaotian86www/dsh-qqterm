@@ -15,12 +15,12 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
-import type { PanelCommandWire } from '../shared/bind-protocol.ts';
+import type { PanelCommandWire } from '../features/shared/bind-protocol.ts';
 import { BindingService } from './binding-service.ts';
 import { mountBindRoutes } from './bind-routes.ts';
 import { createBrowserPresenter, createTerminalPresenter, isDesktopHost } from './presenters.ts';
 import { persistCredentialsToProfile, type SetupCredentials } from './persist.ts';
-import { getProfileDir } from '../shared/index.ts';
+import { getProfileDir } from '../features/shared/index.ts';
 
 export type { SetupCredentials } from './persist.ts';
 export { persistCredentialsToProfile } from './persist.ts';

@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
-import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../src/session/index.ts';
+import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { toCommand } from '../../src/commands/to.ts';
 import type { InboundQuoteState } from '../../src/transport/inbound-state.ts';
@@ -72,6 +72,12 @@ function makeManager(over: {
     fillSessionTitles: vi.fn(async () => {}),
     hasLiveSession: vi.fn(() => over.live ?? true),
     findBySessionId: vi.fn(() => over.record),
+    sessionTitle: vi.fn((id: string) => {
+      if (over.record?.sessionId !== id) return undefined;
+      const events = over.record.agent.session.snapshotEvents();
+      const last = [...events].reverse().find((event) => event.type === 'session/title');
+      return typeof last?.data?.title === 'string' ? last.data.title : undefined;
+    }),
     isCurrentSession: vi.fn(() => over.current ?? false),
     sessionReferencesAvailable: vi.fn(() => over.referenceable ?? false),
     canMutateQueue: vi.fn(() => over.canMutateQueue ?? true),

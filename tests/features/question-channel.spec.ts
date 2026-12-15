@@ -4,10 +4,11 @@ import {
   type UserQuestion,
   type UserQuestionRequest,
   type UserQuestionResult,
-  type QuestionSessionRecordLike,
 } from '../../src/features/question-channel.ts';
 import { formatQuestion, questionOptions } from '../../src/features/question-renderer.ts';
 import type { ChatScope, Logger } from '../../src/types.ts';
+import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
+import type { SessionPresenter } from '../../src/features/session-source.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 
 type ChannelSender = Pick<Outbound, 'text' | 'file' | 'card'>;
@@ -27,19 +28,19 @@ interface SentMessage {
 /** 发送端口的最小替身：键盘被拒就是没送到，端口不改发别的 */
 function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queued?: boolean }): ChannelSender {
   return {
-    card: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard: unknown) => {
+    card: vi.fn(async (markdown: string, keyboard: unknown) => {
       if (opts?.queued) return undefined;
       if (opts?.failKeyboard) return 'blocked';
-      sent.push({ text: markdown, opts: { keyboard }, session: sessionId });
+      sent.push({ text: markdown, opts: { keyboard } });
       return undefined;
     }),
-    text: vi.fn(async (sessionId: string | undefined, markdown: string) => {
-      sent.push({ text: markdown, session: sessionId });
+    text: vi.fn(async (markdown: string) => {
+      sent.push({ text: markdown });
       return undefined;
     }),
-    file: vi.fn(async (sessionId: string | undefined, name: string) => {
+    file: vi.fn(async (name: string) => {
       if (opts?.queued) return undefined;
-      sent.push({ text: name, session: sessionId });
+      sent.push({ text: name });
       return undefined;
     }),
   };
@@ -47,13 +48,13 @@ function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queu
 
 const sessionKey = (scope: ChatScope, peerId: string): string => `qqterm:app:${scope}:${peerId}`;
 
-function makeRecord(sessionId: string, scope: ChatScope = 'c2c'): QuestionSessionRecordLike {
-  return { sessionId, scope };
+function makeRecord(sessionId: string, scope: ChatScope = 'c2c'): SessionRecord {
+  return { sessionId, scope } as unknown as SessionRecord;
 }
 
 function createManager(opts?: {
-  findBySessionId?: (id: string) => QuestionSessionRecordLike | undefined;
-  getSessionRecord?: (scope: ChatScope, peerId: string) => QuestionSessionRecordLike | undefined;
+  findBySessionId?: (id: string) => SessionRecord | undefined;
+  getSessionRecord?: (scope: ChatScope, peerId: string) => SessionRecord | undefined;
   isCurrentSession?: (id: string) => boolean;
   sessionTitle?: (id: string) => string | undefined;
 }) {
@@ -77,12 +78,13 @@ function setup(opts?: {
   sender?: ChannelSender;
   askTimeoutMs?: number;
   logger?: Logger;
+  present?: SessionPresenter;
 }): Harness {
   const sent: SentMessage[] = [];
   const logger = opts?.logger ?? createLogger();
   const sender = opts?.sender ?? createSender(sent);
   const ask = createTestAsk(sender, { owner: 'U1', logger });
-  const ch = new QuestionChannel(opts?.manager ?? createManager(), ask, sender, { askTimeoutMs: opts?.askTimeoutMs ?? 60_000 }, logger);
+  const ch = new QuestionChannel((opts?.manager ?? createManager()) as unknown as SessionManager, ask, sender, { askTimeoutMs: opts?.askTimeoutMs ?? 60_000 }, logger, opts?.present ?? ((_sessionId, markdown) => markdown));
   return { ch, ask, sent, logger };
 }
 
@@ -358,8 +360,8 @@ describe('QuestionChannel buttons（经 Ask）', () => {
 });
 
 describe('QuestionChannel: 多会话 routing', () => {
-  function recordFor(sessionId: string, peerId: string): QuestionSessionRecordLike {
-    return { sessionId, peerId, scope: 'c2c', replyTarget: { scope: 'c2c', targetId: peerId } };
+  function recordFor(sessionId: string, peerId: string): SessionRecord {
+    return { sessionId, peerId, scope: 'c2c', replyTarget: { scope: 'c2c', targetId: peerId } } as unknown as SessionRecord;
   }
 
   it('answer(sessionId, text) 不依赖 current', async () => {
@@ -511,9 +513,9 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
       manager,
       logger,
       sender: {
-        card: vi.fn(async (sessionId: string | undefined, markdown: string, keyboard: unknown) => {
+        card: vi.fn(async (markdown: string, keyboard: unknown) => {
           if (down) return undefined;
-          sent.push({ text: markdown, opts: { keyboard }, session: sessionId });
+          sent.push({ text: markdown, opts: { keyboard } });
           return undefined;
         }),
         text: vi.fn(async () => undefined),
@@ -557,13 +559,18 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
 });
 
 describe('来源行', () => {
-  it('提问与超时提示都带上会话 id，署名统一交给发送端口', async () => {
+  it('提问与超时提示都经会话署名成形后再交给发送端口', async () => {
     const sent: SentMessage[] = [];
+    const presented: Array<{ sessionId: string; markdown: string; withFooter: boolean | undefined }> = [];
     const record = makeRecord('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
     const { ch } = setup({
       manager: createManager({ findBySessionId: () => record }),
       sender: createSender(sent),
       askTimeoutMs: 30,
+      present: (sessionId, markdown, withFooter) => {
+        presented.push({ sessionId, markdown, withFooter });
+        return `> #${sessionId.slice(0, 8)} · 标题\n\n${markdown}`;
+      },
     });
 
     const p = ch.askViaQQ(record, { questions: [q2()] });
@@ -571,8 +578,12 @@ describe('来源行', () => {
     await sleep(10);
 
     expect(sent).toHaveLength(2);
-    expect(sent[0]!.session).toBe('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
-    expect(sent[1]!.text).toBe('⚠️ 提问已超时，未收到回答。');
-    expect(sent[1]!.session).toBe('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
+    expect(presented).toHaveLength(2);
+    expect(presented[0]!.sessionId).toBe('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
+    expect(presented[0]!.withFooter).toBe(false);
+    expect(presented[1]!.sessionId).toBe('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
+    expect(presented[1]!.withFooter).toBeUndefined();
+    expect(sent[0]!.text).toContain('> #session-');
+    expect(sent[1]!.text).toBe('> #session- · 标题\n\n⚠️ 提问已超时，未收到回答。');
   });
 });

@@ -19,7 +19,7 @@ import {
   updateProfileConfig,
   type SetupCredentials,
 } from './persist.ts';
-import { getProfileDir } from '../shared/index.ts';
+import { getProfileDir } from '../features/shared/index.ts';
 import { AccessControlSchema, PanelConfigSchema } from '../config.ts';
 import {
   BIND_CONFIG_PATH,
@@ -29,8 +29,8 @@ import {
   BIND_UNBIND_PATH,
   type BindStateWire,
   type PanelCommandWire,
-} from '../shared/bind-protocol.ts';
-import { errorMessage } from '../shared/utils.ts';
+} from '../features/shared/bind-protocol.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 // 协议单一来源：shared/bind-protocol.ts（类型 + 路径常量，客户端共用）
 export { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_REFRESH_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH };

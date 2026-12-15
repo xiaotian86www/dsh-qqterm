@@ -24,7 +24,7 @@ import type { Logger } from '../types.ts';
 import { ArgError, optionValue, parseArgs, parseRest } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
 import { sessionAdminAuth } from './sessions.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 import {
   buildShellArgv,
   execRoot,

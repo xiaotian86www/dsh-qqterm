@@ -10,18 +10,13 @@
  * 「放弃」会清掉待重发状态。按钮由 Ask 配对，这里只做重发与回执。
  */
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from './shared/utils.ts';
 import type { Send as ChannelSender } from './ports.ts';
 import type { Ask } from './ports.ts';
 import { buildRetryOptions, formatRetryOffer, formatTurnFailure, type TurnFailureInfo } from './retry-renderer.ts';
+import type { SessionPresenter } from './session-source.ts';
 
 // ── 依赖接口（结构化，便于单测） ──
-
-/** 重发只需要会话 id 与原文；功能层不看会话记录的其它字段 */
-export interface RetrySessionRecordLike {
-  sessionId: string;
-  lastPrompt?: string;
-}
 
 /**
  * 把一条原文重新交给宿主（轮次失败后的「重发」）。
@@ -29,14 +24,15 @@ export interface RetrySessionRecordLike {
  * 功能层只决定「要重发」；成消息、排队还是插话由会话层实现（装配处接到
  * `manager.submitPrompt`），重发与普通入站因此走同一条路。
  */
-export type RetryResend = (record: RetrySessionRecordLike, text: string) => Promise<unknown>;
+export type RetryResend = (sessionId: string, text: string) => Promise<unknown>;
 
 export interface RetryChannelConfigLike {
   retryOffer: { enabled: boolean };
 }
 
 interface PendingRetry {
-  record: RetrySessionRecordLike;
+  sessionId: string;
+  lastPrompt: string;
 }
 
 export class RetryChannel {
@@ -49,6 +45,7 @@ export class RetryChannel {
   private readonly logger: Logger;
   /** 重发原文交给会话层的入口；功能层不构造宿主消息 */
   private readonly resendPrompt: RetryResend;
+  private readonly present: SessionPresenter;
 
   public constructor(
     ask: Ask,
@@ -56,12 +53,14 @@ export class RetryChannel {
     config: RetryChannelConfigLike,
     logger: Logger,
     resendPrompt: RetryResend,
+    present: SessionPresenter,
   ) {
     this.ask = ask;
     this.sender = sender;
     this.config = config;
     this.logger = logger;
     this.resendPrompt = resendPrompt;
+    this.present = present;
   }
 
   /** 是否启用（关闭时调用方直接发普通失败文案） */
@@ -76,23 +75,23 @@ export class RetryChannel {
    *          未启用，调用方自己发普通失败文案。
    */
   public offer(
-    record: RetrySessionRecordLike,
+    sessionId: string,
+    lastPrompt: string | undefined,
     failure: TurnFailureInfo,
     retries: number,
   ): boolean {
     if (!this.enabled) return false;
-    const prompt = record.lastPrompt;
-    if (prompt === undefined || prompt.trim() === '') return false;
+    if (lastPrompt === undefined || lastPrompt.trim() === '') return false;
 
-    const sessionId = record.sessionId;
+    const prompt = lastPrompt;
     // 上一张卡还挂着：直接作废，避免两张卡都能点
     this.cancelPending(sessionId);
 
-    const entry: PendingRetry = { record };
+    const entry: PendingRetry = { sessionId, lastPrompt: prompt };
     this.pending.set(sessionId, entry);
     void this.ask.ask(
       sessionId,
-      formatRetryOffer(failure, retries),
+      this.present(sessionId, formatRetryOffer(failure, retries), false),
       buildRetryOptions(),
       false,
     ).then((response) => {
@@ -105,7 +104,7 @@ export class RetryChannel {
             this.send(sessionId, '✅ 已放弃重发');
             return;
           }
-          void this.resend(entry.record, sessionId);
+          void this.resend(entry.sessionId, entry.lastPrompt);
           return;
         }
         case 'not-asked': {
@@ -134,14 +133,13 @@ export class RetryChannel {
   }
 
   /** 重发原文：唯一的「开新一轮」入口 */
-  private async resend(record: RetrySessionRecordLike, sessionId: string): Promise<void> {
-    const prompt = record.lastPrompt;
-    if (prompt === undefined || prompt.trim() === '') {
+  private async resend(sessionId: string, prompt: string): Promise<void> {
+    if (prompt.trim() === '') {
       this.send(sessionId, '⚠️ 找不到上一条消息');
       return;
     }
     try {
-      await this.resendPrompt(record, prompt);
+      await this.resendPrompt(sessionId, prompt);
     } catch (err) {
       const message = errorMessage(err);
       this.logger.error(`qqterm: retry followup failed sessionId=${sessionId}: ${message}`);
@@ -153,6 +151,6 @@ export class RetryChannel {
   }
 
   private send(sessionId: string, body: string): void {
-    this.sender.text(sessionId, body);
+    this.sender.text(this.present(sessionId, body));
   }
 }

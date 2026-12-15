@@ -15,7 +15,7 @@ import type {
   DshAgentHandle,
   DshAgentRegistry,
   SessionEventLike,
-} from '../../src/session/types.ts';
+} from '../../src/features/session/types.ts';
 
 /** 端到端用例里唯一的 QQ 用户（白名单 owner） */
 export const OWNER = 'owner-openid';

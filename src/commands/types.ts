@@ -6,7 +6,7 @@
  */
 import type { Send, SendText } from '../features/ports.ts';
 import type { Quote } from '../features/inbound.ts';
-import type { SessionManager } from '../session/index.ts';
+import type { SessionManager } from '../features/session/index.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { Reloader } from '../reload/index.ts';
 import type { PluginInstaller } from '../plugins/index.ts';

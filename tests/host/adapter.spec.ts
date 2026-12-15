@@ -653,12 +653,13 @@ describe('jobs（可选服务）', () => {
   });
 
   describe('宿主服务读取（HostPort）', () => {
-    it('onHost 统一带 global，并把事件负载原样交给监听器', () => {
+    it('onAgentDisposed / onSessionArchived 统一带 global，并把事件负载原样交给监听器', () => {
       const on = vi.fn();
       const adapter = createHostAdapter(makeCtx({ on }));
       const handler = vi.fn();
 
-      adapter.onHost('agent/disposed', handler);
+      adapter.onAgentDisposed(handler);
+      adapter.onSessionArchived(handler);
       expect(on.mock.calls[0]?.[0]).toBe('agent/disposed');
       expect(on.mock.calls[0]?.[2]).toEqual({ global: true });
 

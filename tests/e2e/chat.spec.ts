@@ -15,7 +15,7 @@ import { join } from 'node:path';
 /** 插件数据目录（隔离 PrefsStore 写盘） */
 const env = vi.hoisted(() => ({ home: '' }));
 
-vi.mock('../../src/shared/dirs.ts', () => ({
+vi.mock('../../src/features/shared/dirs.ts', () => ({
   get PLUGIN_HOME() { return env.home; },
   resolveAgentCwd: (cwd: string | undefined) => cwd || `${env.home}/workspace`,
 }));
@@ -27,9 +27,11 @@ vi.mock('../../src/model/settings-reader.ts', () => ({
   },
 }));
 
-const { SessionManager } = await import('../../src/session/session-manager.ts');
+const { SessionManager } = await import('../../src/features/session/session-manager.ts');
+const { createHostAdapter } = await import('../../src/host/adapter.ts');
+const { ModelResolver } = await import('../../src/model/model-resolver.ts');
 const { createChatPort } = await import('../../src/features/inbound.ts');
-const { createSessionInbound } = await import('../../src/session/inbound.ts');
+const { createSessionInbound } = await import('../../src/features/session/inbound.ts');
 const { toInboundMessage } = await import('../../src/gateway/inbound-adapter.ts');
 const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
@@ -54,17 +56,18 @@ async function settle(): Promise<void> {
 function setup(): { host: Host; bot: Bot; manager: Manager } {
   const host = createHostFixture({ home: env.home });
   const bot = fakeQQBot();
-  const manager = new SessionManager(host.ctx, host.agents, host.config, host.logger);
+  const hostPort = createHostAdapter(host.ctx, host.logger);
+  const manager = new SessionManager(hostPort, new ModelResolver(hostPort, host.logger), host.agents, host.config, host.logger);
   const sender = createOutbound({
     chat: createPlatformPort(bot, { owner: host.config.access.owner }),
     logger: host.logger,
-    decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox: new Outbox({ logger: host.logger }),
     sendFile: async () => 'sent',
     sendImage: async () => {},
   });
-  const outbound = createOutboundRouter(manager, sender, host.config, host.logger);
-  outbound.install(host.ctx as unknown as Parameters<typeof outbound.install>[0]);
+  const present = createSessionPresenter(sessionViewOf(manager));
+  const outbound = createOutboundRouter(manager, sender, host.config, host.logger, undefined, present);
+  outbound.install(hostPort);
   return { host, bot, manager };
 }
 

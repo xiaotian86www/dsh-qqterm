@@ -6,8 +6,8 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { CommandContext } from '../../src/commands/types.ts';
-import type { SessionManager } from '../../src/session/index.ts';
-import type { HostCommandRun } from '../../src/session/types.ts';
+import type { SessionManager } from '../../src/features/session/index.ts';
+import type { HostCommandRun } from '../../src/features/session/types.ts';
 import type { Logger } from '../../src/types.ts';
 import { goalCommand } from '../../src/commands/goal.ts';
 
@@ -30,7 +30,7 @@ function makeCtx(raw = ''): CommandContext {
 
 function makeManager(run: HostCommandRun) {
   return {
-    getOrCreate: vi.fn(async () => ({ agent: AGENT })),
+    getOrCreate: vi.fn(async () => ({ sessionId: 's1', agent: AGENT })),
     runHostCommand: vi.fn(async () => run),
   };
 }
@@ -46,14 +46,14 @@ describe('/goal', () => {
     const manager = makeManager({ kind: 'success', text: GOAL_VIEW });
 
     await expect(run(manager, 'ship it')).resolves.toBe(`✅ ${GOAL_VIEW}`);
-    expect(manager.runHostCommand).toHaveBeenCalledWith(AGENT, 'goal', ['ship it']);
+    expect(manager.runHostCommand).toHaveBeenCalledWith('s1', 'goal', ['ship it']);
   });
 
   it('不带参数时也转发，参数列表为空', async () => {
     const manager = makeManager({ kind: 'success', text: 'No goal is currently set.\nUsage: /goal' });
 
     await expect(run(manager)).resolves.toBe('✅ No goal is currently set.\nUsage: /goal');
-    expect(manager.runHostCommand).toHaveBeenCalledWith(AGENT, 'goal', []);
+    expect(manager.runHostCommand).toHaveBeenCalledWith('s1', 'goal', []);
   });
 
   it('失败时同样原样带出宿主文本', async () => {

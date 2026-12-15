@@ -7,9 +7,10 @@
  * 发新命令 / 会话被释放都会作废旧卡片。卡片投递与点击配对在 Ask 里。
  */
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from './shared/utils.ts';
 import type { AskOption, Send as ChannelSender } from './ports.ts';
 import type { Ask } from './ports.ts';
+import type { SessionManager } from './session/session-manager.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
 
@@ -19,10 +20,6 @@ export interface SessionConfirmRequest {
   currentId?: string;
   /** 用户确认后真正执行的动作，返回回执文案 */
   run: () => Promise<string>;
-}
-
-export interface SessionConfirmManagerLike {
-  currentSessionId?(): string | undefined;
 }
 
 interface PendingConfirm {
@@ -56,13 +53,13 @@ export function buildConfirmOptions(): AskOption[] {
 export class SessionConfirmChannel {
   /** 同一聊天只留最新一张卡：发新卡即作废旧卡 */
   private pending?: PendingConfirm;
-  private readonly manager: SessionConfirmManagerLike;
+  private readonly manager: SessionManager;
   private readonly ask: Ask;
   private readonly sender: ChannelSender;
   private readonly logger: Logger;
 
   public constructor(
-    manager: SessionConfirmManagerLike,
+    manager: SessionManager,
     ask: Ask,
     sender: ChannelSender,
     logger: Logger,
@@ -113,7 +110,7 @@ export class SessionConfirmChannel {
 
   private async execute(pending: PendingConfirm): Promise<void> {
     // 卡片发出后会话变了（例如 Web 端切了会话）：别把新会话停掉
-    const currentId = this.manager.currentSessionId?.();
+    const currentId = this.manager.currentSessionId();
     if (pending.currentId !== undefined && currentId !== pending.currentId) {
       this.reply('⚠️ 当前会话已变化，重新发一次命令。');
       return;
@@ -128,6 +125,6 @@ export class SessionConfirmChannel {
   }
 
   private reply(text: string): void {
-    this.sender.text(undefined, text);
+    this.sender.text(text);
   }
 }

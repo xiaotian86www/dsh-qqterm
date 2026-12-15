@@ -4,7 +4,7 @@
  * 职责：
  *   1. 解析新建会话的默认模型路由（核心默认值）
  *   2. 列出可用 providers 和模型
- *   3. 保存「新会话创建前」的 preset（按 sessionId，创建时消费）
+ *   3. 读取模型的思考强度档位
  *
  * 默认值（从高到低）：
  *   settings.yaml 的 agent-default-model（只读）
@@ -14,98 +14,24 @@
  * 模型选择本身由宿主记录在会话里（`model/selection`），插件不另存一份，
  * 新会话自然走上面的默认链。
  */
-import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import type { ModelRoute, ModelEntry, EffortOption, ReasoningInfo } from './types.ts';
-import { PrefsStore } from './prefs-store.ts';
+import type { ModelPort, ModelRoute, ModelEntry, EffortOption, ReasoningInfo } from '../features/model-port.ts';
 import { SettingsReader } from './settings-reader.ts';
-import { errorMessage } from '../shared/utils.ts';
-import type { AgentDefaultModelLike, HostAdapter, LlmServiceLike } from '../host/adapter.ts';
+import { errorMessage } from '../features/shared/utils.ts';
+import type { AgentDefaultModelLike, HostPort, LlmServiceLike } from '../features/host-port.ts';
 
-export class ModelResolver {
-  private readonly prefs: PrefsStore;
+export class ModelResolver implements ModelPort {
   private readonly settings: SettingsReader;
-  private readonly host: HostAdapter;
+  private readonly host: HostPort;
   private readonly logger?: Logger;
 
   constructor(
-    host: HostAdapter,
-    config: QQTermConfig,
+    host: HostPort,
     logger?: Logger,
   ) {
     this.host = host;
     this.logger = logger;
-    this.prefs = new PrefsStore(
-      config.debug ? (msg) => this.logger?.debug(msg) : undefined,
-      { onError: (msg) => this.logger?.warn(`qqterm: ${msg}`) },
-    );
     this.settings = new SettingsReader();
-  }
-
-  /**
-   * 获取指定 sessionKey 的最新 sessionId（重启恢复用）
-   */
-  getSessionId(sessionKey: string): string | undefined {
-    return this.prefs.getSessionId(sessionKey);
-  }
-
-  /**
-   * 记录指定 sessionKey 的最新 sessionId 并持久化
-   */
-  setSessionId(sessionKey: string, sessionId: string): void {
-    this.prefs.setSessionId(sessionKey, sessionId);
-  }
-
-  /**
-   * 清除指定 sessionKey 的 sessionId 记录
-   */
-  clearSessionId(sessionKey: string): void {
-    this.prefs.clearSessionId(sessionKey);
-  }
-
-  /**
-   * 列出所有 sessionKey → sessionId 映射（删除会话后把悬空映射换成新 id）
-   */
-  listSessionIdEntries(): Array<[string, string]> {
-    return this.prefs.sessionIdEntries();
-  }
-
-  /**
-   * 上次和这个聊天交互的 QQ 用户（启动恢复时的回复目标）
-   */
-  getTarget(sessionKey: string): string | undefined {
-    return this.prefs.getTarget(sessionKey);
-  }
-
-  /**
-   * 上次记下的聊天工作目录（启动时优先用它当初值）
-   */
-  getDirectory(sessionKey: string): string | undefined {
-    return this.prefs.getDirectory(sessionKey);
-  }
-
-  /**
-   * 记下这个聊天当前的工作目录（值不变时不写盘）
-   */
-  setDirectory(sessionKey: string, directory: string): void {
-    this.prefs.setDirectory(sessionKey, directory);
-  }
-
-  /**
-   * 记下这个聊天的最后交互用户（值不变时不写盘）
-   */
-  setTarget(sessionKey: string, targetId: string): void {
-    this.prefs.setTarget(sessionKey, targetId);
-  }
-
-  /** 置顶的工作区 id，最近置顶的在前 */
-  getWorkspacePins(): string[] {
-    return this.prefs.getWorkspacePins();
-  }
-
-  /** 置顶 / 取消置顶一个工作区（状态没变时不写盘） */
-  setWorkspacePinned(workspaceId: string, pinned: boolean): void {
-    this.prefs.setWorkspacePinned(workspaceId, pinned);
   }
 
   /**

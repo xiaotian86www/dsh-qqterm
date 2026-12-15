@@ -16,10 +16,10 @@ import {
   worktreeReceipt,
   type ChangeWorkspaceOutcome,
   type WorktreeReceiptFacts,
-} from '../session/index.ts';
+} from '../features/session/index.ts';
 import { buildPromptBody } from '../features/prompt-body.ts';
 import { takeQuote } from './quote.ts';
-import { getScopePeer } from '../shared/index.ts';
+import { getScopePeer } from '../features/shared/index.ts';
 import {
   sessionDiffLink,
   sessionReplyLink,
@@ -27,7 +27,7 @@ import {
   sessionStatusLink,
   sessionStopLink,
 } from '../features/session-source.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 /**
  * 有会话时的二次确认。
@@ -501,7 +501,7 @@ export function compactCommand({ manager }: CommandDeps): SlashCommand {
         scope,
         targetId: peerId,
       });
-      const run = await manager.runHostCommand(record.agent, 'compact');
+      const run = await manager.runHostCommand(record.sessionId, 'compact');
 
       // 文本是宿主原文：不估占比、不做映射（真实占用要等下一轮请求才更新）
       if (run.kind === 'unsupported') return '⚠️ 当前 preset 没有压缩能力';

@@ -2,14 +2,13 @@
 // 请求 id 由这里生成并塞进按钮 data，点击事件按 id 找回提问——不由每个通道各解析一遍。
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 import type { Ask, AskAnswer, AskControl, AskOption, AskResponse, DropReason } from '../features/ports.ts';
 
 export type { Ask, AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/ports.ts';
 
 /** 卡片发送能力：Ask 专用，公共 Send 契约里没有 keyboard。 */
 export type SendCard = (
-  sessionId: string | undefined,
   markdown: string,
   keyboard: InlineKeyboard | undefined,
   ttlMs?: number,
@@ -164,7 +163,7 @@ export function createAsk(options: CreateAskOptions): Ask & AskControl {
   const dispatch = async (pending: PendingAsk): Promise<void> => {
     let dropped: DropReason | undefined;
     try {
-      dropped = await sendCard(pending.sessionId, pending.markdown, pending.keyboard, pending.ttlMs);
+      dropped = await sendCard(pending.markdown, pending.keyboard, pending.ttlMs);
     } catch (err) {
       logger.warn(`qqterm: ask send failed sessionId=${pending.sessionId ?? '-'}: ${errorMessage(err)}`);
       settle(pending, { state: 'not-asked' });
@@ -231,7 +230,7 @@ export function createAsk(options: CreateAskOptions): Ask & AskControl {
     replay: async (sessionId) => {
       const pending = bySlot.get(sessionId);
       if (pending === undefined) return 'absent';
-      const dropped = await sendCard(pending.sessionId, pending.markdown, pending.keyboard, pending.ttlMs);
+      const dropped = await sendCard(pending.markdown, pending.keyboard, pending.ttlMs);
       if (dropped !== undefined) throw new Error(`undelivered (${dropped})`);
       return 'sent';
     },

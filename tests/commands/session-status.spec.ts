@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
-import type { SessionManager, SessionTurnProgress } from '../../src/session/index.ts';
+import type { SessionManager, SessionTurnProgress } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { sessionStatusCommand } from '../../src/commands/session-status.ts';
 
@@ -68,15 +68,25 @@ function makeManager(options: StubOptions = {}) {
     }
     : undefined;
 
+  let lookupRecord: (id?: string) => { agent?: { status?: string; session?: { snapshotEvents?: () => unknown[] } } } | undefined = () => undefined;
   const manager = {
     sessionReferencesAvailable: vi.fn(() => options.referenceable ?? false),
-    getStatus: vi.fn(() => ({
-      active,
-      sessionId: active ? SESSION_ID : undefined,
-      provider: 'deepseek',
-      model: 'deepseek-v4',
-      preset: active ? 'default' : undefined,
-    })),
+    isRunningSession: vi.fn((id: string) => lookupRecord(id)?.agent?.status === 'running'),
+    sessionTitle: vi.fn((id: string) => {
+      const events = lookupRecord(id)?.agent?.session?.snapshotEvents?.() ?? [];
+      const titleEvent = [...events].reverse().find((event) => (event as { type?: string }).type === 'session/title') as { data?: { title?: string } } | undefined;
+      return titleEvent?.data?.title;
+    }),
+    getStatus: vi.fn((_scope: unknown, _peer: unknown, sessionId?: string) => {
+      const found = lookupRecord(sessionId);
+      return {
+        active: found !== undefined,
+        sessionId: found?.sessionId,
+        provider: 'deepseek',
+        model: 'deepseek-v4',
+        preset: found === undefined ? undefined : 'default',
+      };
+    }),
     getSessionRecord: vi.fn(() => record),
     listAcquiredSessions: vi.fn(() => (active ? [record] : [])),
     isCurrentSession: vi.fn(() => active),
@@ -116,6 +126,7 @@ function makeManager(options: StubOptions = {}) {
     }]),
     switchSession: vi.fn(async () => ({ ok: true })),
   } as unknown as SessionManager;
+  lookupRecord = (id?: string) => (manager.getSessionRecord as unknown as (scope: unknown, peer: unknown, id?: string) => { agent?: { status?: string; session?: { snapshotEvents?: () => unknown[] } } } | undefined)(undefined, undefined, id);
   return manager;
 }
 

@@ -1,14 +1,6 @@
-/** 助手消息内容块 → 文本/图片段；以及把图片字节发成 QQ 图片。 */
-import type { ReplyTarget } from '../types.ts';
+/** 助手消息内容块 → 文本/图片段（纯数据，不碰平台发送）。 */
 import type { MessageContentBlock } from './events.ts';
 import { resolveLocalFile } from './file-links.ts';
-
-export interface ImageSenderLike {
-  sendImage(
-    target: ReplyTarget,
-    source: { buffer: Buffer },
-  ): Promise<unknown>;
-}
 
 export type MessageSegment =
   | { kind: 'text'; text: string }
@@ -79,19 +71,4 @@ export function splitMarkdownImages(text: string, cwd: string | undefined): Mess
 
   pushText(text.slice(last));
   return segments;
-}
-
-export class OutboundImages {
-  private readonly bot: ImageSenderLike;
-  private readonly target: ReplyTarget;
-
-  public constructor(bot: ImageSenderLike, peer: string) {
-    this.bot = bot;
-    this.target = { scope: 'c2c', targetId: peer };
-  }
-
-  public async send(_mediaType: string, bytes: Uint8Array): Promise<void> {
-    // QQ 按字节识别图片；MIME 只保留在端口上，不参与上传。
-    await this.bot.sendImage(this.target, { buffer: Buffer.from(bytes) });
-  }
 }

@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../src/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
-import type { SessionManager, SessionRecord } from '../../src/session/index.ts';
+import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import { unqueueCommand } from '../../src/commands/misc.ts';
 import { buildCommandList } from '../../src/commands/index.ts';
@@ -68,6 +68,13 @@ function makeManager(over: {
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
     removeQueued: vi.fn(async () => over.remove ?? { ok: true as const }),
     isCurrentSession: vi.fn((id: string) => over.current?.sessionId === id),
+    sessionTitle: vi.fn((id: string) => {
+      const matched = [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
+        .find((record) => record.sessionId === id);
+      const events = matched?.agent.session.snapshotEvents() ?? [];
+      const last = [...events].reverse().find((event) => event.type === 'session/title');
+      return typeof last?.data?.title === 'string' ? last.data.title : undefined;
+    }),
     canMutateQueue: vi.fn(() => true),
     listWorkspaceGroups: vi.fn(async () => over.groups
       ?? [{ sessions: (over.acquired ?? []).map((record) => ({ id: record.sessionId })) }]),

@@ -5,17 +5,9 @@ import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import type { PresentedFileRef } from './events.ts';
 import type { Send } from './ports.ts';
+import type { SessionPresenter } from './session-source.ts';
 
 export type DeliverablesSender = Pick<Send, 'text' | 'file'>;
-
-/** 投递只按会话 id 找目标；功能层不看会话记录的其它字段 */
-export interface DeliverableRecordLike {
-  sessionId: string;
-}
-
-export interface DeliverablesDelivererLike {
-  deliver(record: DeliverableRecordLike, files: PresentedFileRef[]): Promise<void>;
-}
 
 function isFile(path: string): boolean {
   try {
@@ -29,18 +21,25 @@ function missedText(names: readonly string[]): string {
   return ['📎 已生成文件（未能直接发送）：', ...names.map((name) => `- ${name}`)].join('\n');
 }
 
-export class DeliverablesDeliverer implements DeliverablesDelivererLike {
+export class DeliverablesDeliverer {
   private readonly sender: DeliverablesSender;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
+  private readonly present: SessionPresenter;
 
-  public constructor(sender: DeliverablesSender, config: QQTermConfig, logger: Logger) {
+  public constructor(
+    sender: DeliverablesSender,
+    config: QQTermConfig,
+    logger: Logger,
+    present: SessionPresenter,
+  ) {
     this.sender = sender;
     this.config = config;
     this.logger = logger;
+    this.present = present;
   }
 
-  public async deliver(record: DeliverableRecordLike, files: PresentedFileRef[]): Promise<void> {
+  public async deliver(sessionId: string, files: PresentedFileRef[]): Promise<void> {
     const limit = Math.max(1, this.config.sendFile.maxFiles);
     const missed: string[] = [];
 
@@ -55,10 +54,10 @@ export class DeliverablesDeliverer implements DeliverablesDelivererLike {
         missed.push(display);
         continue;
       }
-      this.sender.file(record.sessionId, file.path);
+      this.sender.file(file.path);
     }
 
-    if (missed.length > 0) this.sender.text(record.sessionId, missedText(missed));
+    if (missed.length > 0) this.sender.text(this.present(sessionId, missedText(missed)));
     this.logger.debug(`qqterm: deliverables delivered missed=${missed.length}`);
   }
 }

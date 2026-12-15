@@ -13,6 +13,9 @@ import type { ChatScope, Logger } from '../types.ts';
 import type { Send as ChannelSender } from './ports.ts';
 import type { Ask, AskControl } from './ports.ts';
 import { formatQuestion, questionOptions } from './question-renderer.ts';
+import type { SessionPresenter } from './session-source.ts';
+import type { SessionManager } from './session/session-manager.ts';
+import type { SessionRecord } from './session/types.ts';
 
 // ── 最小契约（对齐 dsh-user-questions，避免硬依赖） ──
 
@@ -56,20 +59,6 @@ export interface QuestionChannelContext {
 
 // ── 依赖接口（结构化，便于单测） ──
 
-export interface QuestionSessionRecordLike {
-  sessionId: string;
-  /** 该会话属于哪个 QQ 用户（路由提示用） */
-  peerId?: string;
-  scope: ChatScope;
-}
-
-export interface QuestionChannelManagerLike {
-  findBySessionId(sessionId: string): QuestionSessionRecordLike | undefined;
-  getSessionRecord(scope: ChatScope, peerId: string): QuestionSessionRecordLike | undefined;
-  /** 会话标题（非当前会话的来源行用）；缺省时来源行只有 id */
-  sessionTitle?(sessionId: string): string | undefined;
-}
-
 export interface QuestionChannelConfigLike {
   askTimeoutMs: number;
 }
@@ -92,7 +81,7 @@ class QuestionChannelError extends Error {
 // ── 每会话状态机 ──
 
 interface PendingEntry {
-  record: QuestionSessionRecordLike;
+  record: SessionRecord;
   request: UserQuestionRequest;
   resolve: (result: UserQuestionResult) => void;
   reject: (err: Error) => void;
@@ -110,24 +99,27 @@ export class QuestionChannel {
   private readonly pending = new Map<string, PendingEntry>();
   /** `/to #id` 空文本进入的「下一条消息作为回答」模式：peerId → sessionId */
   private readonly answerTargets = new Map<string, string>();
-  private readonly manager: QuestionChannelManagerLike;
+  private readonly manager: SessionManager;
   private readonly ask: Ask & AskControl;
   private readonly sender: ChannelSender;
   private readonly config: QuestionChannelConfigLike;
   private readonly logger: Logger;
+  private readonly present: SessionPresenter;
 
   public constructor(
-    manager: QuestionChannelManagerLike,
+    manager: SessionManager,
     ask: Ask & AskControl,
     sender: ChannelSender,
     config: QuestionChannelConfigLike,
     logger: Logger,
+    present: SessionPresenter,
   ) {
     this.manager = manager;
     this.ask = ask;
     this.sender = sender;
     this.config = config;
     this.logger = logger;
+    this.present = present;
   }
 
   /**
@@ -254,7 +246,7 @@ export class QuestionChannel {
 
   /** 走 QQ 通道：先登记待答，再投递首题 */
   private askViaQQ(
-    record: QuestionSessionRecordLike,
+    record: SessionRecord,
     request: UserQuestionRequest,
     nextFn?: () => Promise<UserQuestionResult>,
   ): Promise<UserQuestionResult> {
@@ -316,7 +308,7 @@ export class QuestionChannel {
     const ttlMs = this.config.askTimeoutMs > 0 ? this.config.askTimeoutMs : undefined;
     const response = await this.ask.ask(
       sessionId,
-      formatQuestion(question, withButtons, sessionId),
+      this.present(sessionId, formatQuestion(question, withButtons, sessionId), false),
       options,
       question.multiSelect === true,
       ttlMs,
@@ -337,7 +329,7 @@ export class QuestionChannel {
         this.pending.delete(sessionId);
         this.clearAnswerTargets(sessionId);
         this.removeAbort(entry);
-        this.sender.text(sessionId, '⚠️ 提问已超时，未收到回答。');
+        this.sender.text(this.present(sessionId, '⚠️ 提问已超时，未收到回答。'));
         entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
         return;
       }

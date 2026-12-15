@@ -7,11 +7,12 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
-import { SessionManager, type DshAgentRegistry, type SessionRecord } from '../session/index.ts';
-import { createOutboundRouter, sessionViewOf, type OutboundHost } from '../features/outbound.ts';
+import { SessionManager, type DshAgentRegistry } from '../features/session/index.ts';
+import { createHostAdapter } from '../host/adapter.ts';
+import { ModelResolver } from '../model/model-resolver.ts';
+import { createOutboundRouter, sessionViewOf } from '../features/outbound.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
-import type { ToolsRegistryLike } from '../features/tool-presenter.ts';
 import { createOutbound, type Outbound } from '../transport/send.ts';
 import type { SendText } from '../features/ports.ts';
 import { createSessionPresenter } from '../features/session-source.ts';
@@ -23,10 +24,10 @@ import { SessionConfirmChannel } from '../features/session-confirm.ts';
 import { createAsk } from '../transport/ask.ts';
 import { createPlatformPort, type QQBotSender } from '../transport/platform-port.ts';
 import { createChatPort } from '../features/inbound.ts';
-import { createSessionInbound } from '../session/inbound.ts';
+import { createSessionInbound } from '../features/session/inbound.ts';
 import { toInboundMessage } from './inbound-adapter.ts';
-import { buildUserAgent, outsideHmrTransaction, shortSessionId } from '../shared/index.ts';
-import { commandLink } from '../shared/inline.ts';
+import { buildUserAgent, outsideHmrTransaction, shortSessionId } from '../features/shared/index.ts';
+import { commandLink } from '../features/shared/inline.ts';
 import type { QQTermConfig } from '../config.ts';
 import type { SlashCommand } from '../commands/types.ts';
 import type { Logger } from '../types.ts';
@@ -35,7 +36,7 @@ import { createGatewaySession } from './gateway-session.ts';
 import { createGatewaySupervisor } from './supervisor.ts';
 import { startMediaCleanup } from '../media/media-cleaner.ts';
 import { createMediaSender, type MediaSenderLike } from '../media/send-media.ts';
-import { OutboundImages, type ImageSenderLike } from '../features/outbound-images.ts';
+import { OutboundImages, type ImageSenderLike } from '../transport/outbound-images.ts';
 import { createEventImagePreparer, type AttachmentReaderLike } from './image-source.ts';
 import { DeliverablesDeliverer } from '../features/deliverables.ts';
 import { formatPanelSummary, syncCommandPanels } from '../features/command-panel.ts';
@@ -44,7 +45,7 @@ import { syncCommandMenu } from '../features/command-menu.ts';
 import { createReloader } from '../reload/index.ts';
 import { createPluginInstaller } from '../plugins/index.ts';
 import { startUpdateCheck } from '../plugins/updater.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 /**
  * 网关「连接可用」回调：全新握手发 ready，续传（热重载 / 断线重连）只发 resumed，
@@ -72,7 +73,9 @@ export async function bootstrapGateway(
   logger: Logger,
   options: BootstrapOptions = {},
 ): Promise<void> {
-  const manager = new SessionManager(ctx, agents, config, logger);
+  const hostPort = createHostAdapter(ctx, logger);
+  const modelResolver = new ModelResolver(hostPort, logger);
+  const manager = new SessionManager(hostPort, modelResolver, agents, config, logger);
   // 被动回复凭证：msg_id 与用量落盘，重启/热重载后仍能走被动回复
   const replyStore = new ReplyStore({ appId: config.appId, logger });
   // ── 初始化 QQ Bot SDK ──
@@ -126,11 +129,11 @@ export async function bootstrapGateway(
     logger,
   );
 
+  // 非当前会话的署名与尾部动作由功能层在调用 Send 之前拼好
+  const present = createSessionPresenter(sessionViewOf(manager));
   const sender: Outbound = createOutbound({
     chat,
     logger,
-    // 非当前会话的署名由功能层提供，投递层只调用
-    decorate: createSessionPresenter(sessionViewOf(manager)),
     outbox,
     sendFile: async (path) => (await mediaSender.send(path)).outcome,
     sendImage: (mediaType, bytes) => outboundImages.send(mediaType, bytes),
@@ -138,14 +141,14 @@ export async function bootstrapGateway(
   senderHolder.current = sender;
   // 卡片的请求 id、点击配对、超时与终态都在 Ask 里；功能层不再各自解析按钮。
   const ask = createAsk({
-    sendCard: (sessionId, markdown, keyboard, ttlMs) => sender.card(sessionId, markdown, keyboard, ttlMs),
+    sendCard: (markdown, keyboard, ttlMs) => sender.card(markdown, keyboard, ttlMs),
     logger,
     isOwner: (clicker) => chat.isOwner(clicker),
   });
   // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：同一个 Send，
-  // 不署名，进统一队列（无归属键）。
+  // 不署名，进统一队列。
   const sendText: SendText = (body, ttlMs = REPLY_WINDOW_MS) => {
-    sender.text(undefined, body, ttlMs);
+    sender.text(body, ttlMs);
   };
 
   // 入站端口分两层：会话层负责建会话、配对回答与补发创建期的告警；
@@ -159,12 +162,9 @@ export async function bootstrapGateway(
   const installer = createPluginInstaller(ctx, logger, { notify: sendText });
 
   // ── 出站：dsh session/event → QQ 消息 ──
-  // tools 服务（工具结果结构化展示）
-  const toolsRegistry = (ctx as unknown as { tools?: ToolsRegistryLike }).tools;
-
   // 交付物投递：present 声明的文件在轮末发送到当前会话（outbound 路由触发）
   // 非当前会话的来源头 + 尾部链接行由发送端口统一加，这里不再重复
-  const deliverablesDeliverer = new DeliverablesDeliverer(sender, config, logger);
+  const deliverablesDeliverer = new DeliverablesDeliverer(sender, config, logger, present);
 
   // 先于中间件链创建：`/pull` 的重发要复用这条链，命令表构造时需要
   const outbound = createOutboundRouter(
@@ -172,15 +172,11 @@ export async function bootstrapGateway(
     sender,
     config,
     logger,
-    toolsRegistry,
     deliverablesDeliverer,
+    present,
   );
   // 功能层自己注册宿主回调；装配处只把订阅入口交进来。
-  const host = ctx as unknown as OutboundHost;
-  outbound.install({
-    on: (event, handler, options) => host.on(event, handler, options),
-    prepareEvent,
-  });
+  outbound.install(hostPort, prepareEvent);
 
   // ── 中间件链 ──
   const commands = setupMiddlewares({
@@ -210,18 +206,22 @@ export async function bootstrapGateway(
   });
 
   // ── 问答通道（ask_user_question → QQ 文本 + 按钮） ──
-  const questionChannel = new QuestionChannel(manager, ask, sender, config, logger);
+  const questionChannel = new QuestionChannel(manager, ask, sender, config, logger, present);
   manager.questionChannel = questionChannel;
   questionChannel.install(ctx);
 
   // ── 审批通道（approval/request → QQ 两按钮审批） ──
-  const approvalChannel = new ApprovalChannel(manager, ask, logger);
+  const approvalChannel = new ApprovalChannel(manager, ask, logger, present);
   manager.approvalChannel = approvalChannel;
   approvalChannel.install(ctx as unknown as ApprovalChannelContext);
 
   // ── 重发通道（轮次失败 → 「重发 / 放弃」卡片） ──
   // 不 install：它不订阅宿主事件，只被 outbound 的失败告知与 interaction 分发调用
-  manager.retryChannel = new RetryChannel(ask, sender, config, logger, (record, text) => manager.submitPrompt(record as SessionRecord, text));
+  manager.retryChannel = new RetryChannel(ask, sender, config, logger, (sessionId, text) => {
+    const record = manager.findBySessionId(sessionId);
+    if (record === undefined) return Promise.reject(new Error(`会话不存在: ${sessionId}`));
+    return manager.submitPrompt(record, text);
+  }, present);
 
   // ── 会话确认通道（/clear、/new 在会话还在时先问一次） ──
   // 同样不 install：只被命令层发起、被 interaction 分发调用

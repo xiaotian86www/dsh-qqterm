@@ -7,7 +7,7 @@
  */
 import { spawn } from 'node:child_process';
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 /** 呈现策略接口：二维码事件的通知接收方 */
 export interface QrPresenter {

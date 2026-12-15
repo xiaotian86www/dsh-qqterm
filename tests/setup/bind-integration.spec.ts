@@ -15,11 +15,11 @@ import type { QrConnectCallbacks, QrConnectOptions } from '@tencent-connect/qqbo
 import { registerBindRoutes, type WebRoute } from '../../src/setup/bind-routes.ts';
 import { BindingService } from '../../src/setup/binding-service.ts';
 import { persistCredentialsToProfile } from '../../src/setup/persist.ts';
-import { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH } from '../../src/shared/bind-protocol.ts';
+import { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH } from '../../src/features/shared/bind-protocol.ts';
 
 /** 默认 persist 依赖 getProfileDir：用可控 mock 替换（其余导出保留） */
 const profileDirState = vi.hoisted(() => ({ dir: undefined as string | undefined }));
-vi.mock('../../src/shared/index.ts', async (importOriginal) => {
+vi.mock('../../src/features/shared/index.ts', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, getProfileDir: () => profileDirState.dir };
 });

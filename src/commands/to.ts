@@ -14,7 +14,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
-import { getScopePeer, shortSessionId } from '../shared/index.ts';
+import { getScopePeer, shortSessionId } from '../features/shared/index.ts';
 import {
   queuedPromptReceipt,
   sessionDiffLink,
@@ -23,15 +23,14 @@ import {
   sessionReplyLink,
   sessionStopLink,
   sessionTargetLabel,
-  sessionTitleOf,
   steeredPromptReceipt,
 } from '../features/session-source.ts';
-import { RECEIPT_TTL_MS } from '../shared/receipt.ts';
+import { RECEIPT_TTL_MS } from '../features/shared/receipt.ts';
 import { flattenGroups, resolveSessionTarget } from './sessions.ts';
 import { buildPromptBody } from '../features/prompt-body.ts';
 import { takeQuote } from './quote.ts';
-import type { SessionRecord, WorkspaceSession } from '../session/index.ts';
-import { errorMessage } from '../shared/utils.ts';
+import type { WorkspaceSession } from '../features/session/index.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 const USAGE = [
   '### 📖 /to 用法',
@@ -135,10 +134,7 @@ export function toCommand({ manager, config, logger, sendText }: CommandDeps): S
       }
 
       // 名字：列表里有就用列表的标题，否则从已获取会话的日志里捞一次
-      if (title === undefined) {
-        const record: SessionRecord | undefined = manager.findBySessionId(sessionId);
-        title = record === undefined ? undefined : sessionTitleOf(record);
-      }
+      if (title === undefined) title = manager.sessionTitle(sessionId);
       const label = sessionTargetLabel(sessionId, title);
 
       // 目标在等回答时，这条文本是答案不是新 prompt：答案不接受引用，整条拒绝

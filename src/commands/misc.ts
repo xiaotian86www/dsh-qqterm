@@ -9,11 +9,10 @@
 import type { CommandContext } from './types.ts';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { ChatScope } from '../types.ts';
-import type { SessionManager, SessionRecord } from '../session/index.ts';
-import { getScopePeer, replyTargetOf } from '../shared/index.ts';
-import { shortSessionId } from '../shared/utils.ts';
+import type { SessionManager, SessionRecord } from '../features/session/index.ts';
+import { getScopePeer, replyTargetOf } from '../features/shared/index.ts';
+import { shortSessionId } from '../features/shared/utils.ts';
 import {
-  sessionTitleOf,
   sourceTitle,
   steeredPromptReceipt,
   unqueuedPromptReceipt,
@@ -44,12 +43,13 @@ function stopActivityReceipt(outcome: { cancelled: boolean; jobs: number }): str
  * 取不到标题时只给 id；标题经 `sourceTitle` 压成一行并截断，避免撑破反馈行数。
  */
 function stoppedTargetReceipt(
+  manager: SessionManager,
   record: SessionRecord,
   outcome: { cancelled: boolean; jobs: number },
 ): string {
   const id = `#${shortSessionId(record.sessionId)}`;
   if (outcome.cancelled) {
-    const title = sessionTitleOf(record);
+    const title = manager.sessionTitle(record.sessionId);
     const head = title === undefined ? '⛔ 已中止' : `⛔ 已中止「${sourceTitle(title)}」`;
     return outcome.jobs > 0
       ? `${head}，并停止 ${outcome.jobs} 个后台任务 · ${id}`
@@ -118,7 +118,7 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
       );
       if (!opened.ok) return opened.text;
       const { record } = opened;
-      return stoppedTargetReceipt(record, manager.stopSessionActivity(record.sessionId));
+      return stoppedTargetReceipt(manager, record, manager.stopSessionActivity(record.sessionId));
     },
   };
 }
@@ -233,7 +233,7 @@ export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashC
       if (outcome.ok) {
         const text = steeredPromptReceipt(
           record.sessionId,
-          sessionTitleOf(record),
+          manager.sessionTitle(record.sessionId),
           manager.isCurrentSession(record.sessionId),
         );
         // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown
@@ -314,7 +314,7 @@ export function unqueueCommand({ manager, logger, sendText }: CommandDeps): Slas
       if (outcome.ok) {
         const text = unqueuedPromptReceipt(
           record.sessionId,
-          sessionTitleOf(record),
+          manager.sessionTitle(record.sessionId),
           manager.isCurrentSession(record.sessionId),
         );
         // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown

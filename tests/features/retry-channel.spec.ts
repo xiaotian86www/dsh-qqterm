@@ -7,7 +7,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { decorateSessionMessage } from '../../src/features/session-source.ts';
 import { RetryChannel, type RetryResend } from '../../src/features/retry-channel.ts';
-import type { SessionRecord } from '../../src/session/index.ts';
+import type { SessionRecord } from '../../src/features/session/index.ts';
 import type { Logger } from '../../src/types.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 
@@ -26,22 +26,17 @@ interface SentMessage {
 
 function createSender(
   sent: SentMessage[],
-  opts?: { failKeyboard?: boolean; queued?: boolean; current?: boolean; title?: string },
+  opts?: { failKeyboard?: boolean; queued?: boolean },
 ): ChannelSender {
-  const decorate = (body: string, sessionId: string | undefined, withFooter: boolean): string => (
-    sessionId !== undefined && opts?.current === false
-      ? decorateSessionMessage(body, sessionId, opts.title, false, false, withFooter)
-      : body
-  );
   return {
-    card: vi.fn(async (session: string | undefined, markdown: string, keyboard: unknown) => {
+    card: vi.fn(async (markdown: string, keyboard: unknown) => {
       if (opts?.queued) return undefined;
       if (opts?.failKeyboard) return 'blocked';
-      sent.push({ text: decorate(markdown, session, false), opts: { keyboard } });
+      sent.push({ text: markdown, opts: { keyboard } });
       return undefined;
     }),
-    text: vi.fn(async (session: string | undefined, markdown: string) => {
-      sent.push({ text: decorate(markdown, session, true) });
+    text: vi.fn(async (markdown: string) => {
+      sent.push({ text: markdown });
       return undefined;
     }),
   };
@@ -71,12 +66,15 @@ function createChannel(
   const sender = createSender(sent, {
     failKeyboard: opts?.failKeyboard,
     queued: opts?.queued,
-    current: opts?.current,
-    title: opts?.title,
   });
+  const present = (sessionId: string, markdown: string, withFooter = true): string => (
+    opts?.current === false
+      ? decorateSessionMessage(markdown, sessionId, opts.title, false, false, withFooter)
+      : markdown
+  );
   const ask = createTestAsk(sender, { owner: 'U1', logger });
   const resend = vi.fn<RetryResend>(async () => undefined);
-  const channel = new RetryChannel(ask, sender, { retryOffer: { enabled: opts?.enabled ?? true } }, logger, resend);
+  const channel = new RetryChannel(ask, sender, { retryOffer: { enabled: opts?.enabled ?? true } }, logger, resend, present);
   return { channel, ask, sender, logger, resend };
 }
 
@@ -95,7 +93,7 @@ describe('RetryChannel.offer', () => {
   it('可重试失败挂两个按钮，正文含真实重试次数与原因', async () => {
     const sent: SentMessage[] = [];
     const { channel } = createChannel(sent);
-    expect(await channel.offer(makeRecord(), failure, 5)).toBe(true);
+    expect(await channel.offer(makeRecord().sessionId, PROMPT, failure, 5)).toBe(true);
 
     const text = sent[0]?.text ?? '';
     expect(text).toContain('⚠️ 上游服务异常，重试 5 次未成功');
@@ -108,14 +106,14 @@ describe('RetryChannel.offer', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ lastPrompt: null });
     const { channel } = createChannel(sent);
-    expect(await channel.offer(record, failure, 5)).toBe(false);
+    expect(await channel.offer(record.sessionId, record.lastPrompt, failure, 5)).toBe(false);
     expect(sent).toHaveLength(0);
   });
 
   it('配置关闭时交给调用方发普通失败文案', async () => {
     const sent: SentMessage[] = [];
     const { channel } = createChannel(sent, { enabled: false });
-    expect(await channel.offer(makeRecord(), failure, 5)).toBe(false);
+    expect(await channel.offer(makeRecord().sessionId, PROMPT, failure, 5)).toBe(false);
     expect(channel.enabled).toBe(false);
     expect(sent).toHaveLength(0);
   });
@@ -124,7 +122,7 @@ describe('RetryChannel.offer', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord();
     const { channel, resend } = createChannel(sent, { failKeyboard: true });
-    expect(channel.offer(record, failure, 2)).toBe(true);
+    expect(channel.offer(record.sessionId, record.lastPrompt, failure, 2)).toBe(true);
     await sleep(10);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.text).toContain('❌ 本轮失败');
@@ -135,7 +133,7 @@ describe('RetryChannel.offer', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel, ask, resend } = createChannel(sent, { queued: true });
-    expect(await channel.offer(record, failure, 1)).toBe(true);
+    expect(await channel.offer(record.sessionId, record.lastPrompt, failure, 1)).toBe(true);
     expect(sent).toHaveLength(0);
 
     expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'U1')).toBe(false);
@@ -146,7 +144,7 @@ describe('RetryChannel.offer', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel } = createChannel(sent, { current: false, title: '修登录' });
-    await channel.offer(record, failure, 1);
+    await channel.offer(record.sessionId, record.lastPrompt, failure, 1);
     expect(sent[0]?.text.startsWith('> `#')).toBe(true);
     expect(sent[0]?.text).toContain('修登录');
   });
@@ -157,12 +155,12 @@ describe('RetryChannel 按钮（经 Ask）', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel, ask, resend } = createChannel(sent);
-    await channel.offer(record, failure, 1);
+    await channel.offer(record.sessionId, record.lastPrompt, failure, 1);
 
     expect(ask.handleButton(buttonDataOf(sent, 'resend'), 'U1')).toBe(true);
     await sleep(10);
     expect(resend).toHaveBeenCalledTimes(1);
-    expect(resend.mock.calls[0]?.[0]).toBe(record);
+    expect(resend.mock.calls[0]?.[0]).toBe(record.sessionId);
     expect(resend.mock.calls[0]?.[1]).toBe(PROMPT);
     await sleep(10);
     expect(sent.at(-1)?.text).toContain('✅ 已重发上一条消息');
@@ -172,7 +170,7 @@ describe('RetryChannel 按钮（经 Ask）', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel, ask, resend } = createChannel(sent);
-    await channel.offer(record, failure, 1);
+    await channel.offer(record.sessionId, record.lastPrompt, failure, 1);
 
     expect(ask.handleButton(buttonDataOf(sent, 'discard'), 'U1')).toBe(true);
     expect(resend).not.toHaveBeenCalled();
@@ -184,7 +182,7 @@ describe('RetryChannel 按钮（经 Ask）', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel, ask, resend } = createChannel(sent);
-    await channel.offer(record, failure, 1);
+    await channel.offer(record.sessionId, record.lastPrompt, failure, 1);
 
     const data = buttonDataOf(sent, 'resend');
     expect(ask.handleButton(data, 'U1')).toBe(true);
@@ -197,7 +195,7 @@ describe('RetryChannel 按钮（经 Ask）', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel, ask, resend } = createChannel(sent);
-    await channel.offer(record, failure, 1);
+    await channel.offer(record.sessionId, record.lastPrompt, failure, 1);
 
     expect(ask.handleButton(buttonDataOf(sent, 'resend'), 'U2')).toBe(false);
     expect(resend).not.toHaveBeenCalled();
@@ -207,7 +205,7 @@ describe('RetryChannel 按钮（经 Ask）', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel, ask, resend } = createChannel(sent);
-    await channel.offer(record, failure, 1);
+    await channel.offer(record.sessionId, record.lastPrompt, failure, 1);
 
     expect(ask.handleButton(JSON.stringify({ t: 'approval', d: 'deny' }), 'U1')).toBe(false);
     expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'U1')).toBe(false);
@@ -219,7 +217,7 @@ describe('RetryChannel 按钮（经 Ask）', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel, ask, resend } = createChannel(sent);
-    await channel.offer(record, failure, 1);
+    await channel.offer(record.sessionId, record.lastPrompt, failure, 1);
 
     await sleep(30);
     expect(ask.handleButton(buttonDataOf(sent, 'resend'), 'U1')).toBe(true);
@@ -231,7 +229,7 @@ describe('RetryChannel 按钮（经 Ask）', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel, ask } = createChannel(sent);
-    await channel.offer(record, failure, 1);
+    await channel.offer(record.sessionId, record.lastPrompt, failure, 1);
 
     channel.uninstall();
     expect(ask.handleButton(buttonDataOf(sent, 'resend'), 'U1')).toBe(false);
