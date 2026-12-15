@@ -179,17 +179,15 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
             case 'approval': {
               const channel = manager.approvalChannel;
               if (channel === undefined) return STALE_APPROVAL;
-              if ((await channel.replayPending(sessionId)) === 'absent') {
-                return STALE_APPROVAL;
-              }
+              if (!channel.hasPending(sessionId)) return STALE_APPROVAL;
+              channel.replayPending(sessionId);
               break;
             }
             case 'question': {
               const channel = manager.questionChannel;
               if (channel === undefined) return STALE_QUESTION;
-              if ((await channel.replayPending(sessionId)) === 'absent') {
-                return STALE_QUESTION;
-              }
+              if (!channel.hasPending(sessionId)) return STALE_QUESTION;
+              channel.replayPending(sessionId);
               break;
             }
             case 'message': {

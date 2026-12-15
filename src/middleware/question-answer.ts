@@ -10,10 +10,10 @@ import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 /** 返回 true 表示这条消息被当成答案消费掉了 */
 export type AnswerInbound = (senderId: string, text: string) => boolean;
 
-export function questionAnswer(answer: AnswerInbound) {
+export function questionAnswer(submitText: AnswerInbound) {
   return async (ctx: MiddlewareContext, next: () => Promise<void>): Promise<void> => {
     // 链路前面已由 accessPolicy 拦掉非私聊消息，这里 scope 恒为 c2c
-    if (answer(ctx.message.senderId, ctx.message.content)) {
+    if (submitText(ctx.message.senderId, ctx.message.content)) {
       // 答案消息被截获（不再走到 bot.on('message')）；回复凭证已由链路上的
       // replyRecorder 登记过，这里不再单独补录。
       ctx.stop('question-answer');

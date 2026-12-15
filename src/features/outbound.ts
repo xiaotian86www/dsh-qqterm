@@ -3,7 +3,7 @@
  */
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import type { Send } from './ports.ts';
+import type { OutboundPort } from './ports.ts';
 import { sessionDiffLink, type SessionPresenter, type SessionView } from './session-source.ts';
 import { formatToolResult, type ToolResultData } from './tool-presenter.ts';
 import type { DeliverablesDeliverer } from './deliverables.ts';
@@ -68,7 +68,7 @@ class OutboundRouter {
   private readonly presentedCalls = new Map<string, Set<string>>();
   private readonly retryCounts = new Map<string, RetryEvent>();
   private readonly manager: SessionManager;
-  private readonly sender: Send;
+  private readonly sender: Pick<OutboundPort, 'text' | 'file' | 'image'>;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
   private readonly deliverer: Pick<DeliverablesDeliverer, 'deliver'> | undefined;
@@ -77,7 +77,7 @@ class OutboundRouter {
 
   public constructor(
     manager: SessionManager,
-    sender: Send,
+    sender: Pick<OutboundPort, 'text' | 'file' | 'image'>,
     config: QQTermConfig,
     logger: Logger,
     deliverer: Pick<DeliverablesDeliverer, 'deliver'> | undefined,
@@ -304,7 +304,7 @@ export function sessionViewOf(manager: SessionManager): SessionView {
 
 export function createOutboundRouter(
   manager: SessionManager,
-  sender: Send,
+  sender: Pick<OutboundPort, 'text' | 'file' | 'image'>,
   config: QQTermConfig,
   logger: Logger,
   deliverer: Pick<DeliverablesDeliverer, 'deliver'> | undefined,

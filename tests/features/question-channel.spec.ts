@@ -12,7 +12,7 @@ import type { SessionPresenter } from '../../src/features/session-source.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 
 type ChannelSender = Pick<Outbound, 'text' | 'file' | 'card'>;
-import type { Ask } from '../../src/transport/ask.ts';
+import type { AskDelivery } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
 function createLogger(): Logger {
@@ -68,7 +68,7 @@ function createManager(opts?: {
 
 interface Harness {
   ch: QuestionChannel;
-  ask: Ask;
+  ask: AskDelivery;
   sent: SentMessage[];
   logger: Logger;
 }

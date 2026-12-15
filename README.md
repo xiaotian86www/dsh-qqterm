@@ -425,7 +425,7 @@ src/
 │   ├── model-resolver.ts        # 解析顺序
 │   └── settings-reader.ts       # settings.yaml 只读
 ├── features/                    # 功能层：会话、入站、交互与端口契约（只依赖自身与 node）
-│   ├── ports.ts                 # 端口契约：Send / Ask / ChatPort / InboundPort 与共享类型
+│   ├── ports.ts                 # 端口契约：OutboundPort / InboundPort 与共享类型
 │   ├── host-port.ts             # HostPort 契约
 │   ├── model-port.ts            # ModelPort 契约
 │   ├── session-source.ts        # 非当前会话署名与行内入口

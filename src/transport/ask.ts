@@ -1,13 +1,13 @@
-// 交互门面：卡片的注册、配对、文本解析、超时与终态都在这里；功能层只拿 AskResponse。
+// 交互门面：卡片的注册、配对、文本解析、超时与终态都在这里；功能层只拿按题的句柄。
 // 请求 id 由这里生成并塞进按钮 data，点击事件按 id 找回提问——不由每个通道各解析一遍。
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../features/shared/utils.ts';
-import type { Ask, AskAnswer, AskControl, AskOption, AskResponse, DropReason } from '../features/ports.ts';
+import type { AskAnswer, AskHandle, AskOption, AskResponse, DropReason } from '../features/ports.ts';
 
-export type { Ask, AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/ports.ts';
+export type { AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/ports.ts';
 
-/** 卡片发送能力：Ask 专用，公共 Send 契约里没有 keyboard。 */
+/** 卡片发送能力：投递层内部共用，公共 OutboundPort 里没有 keyboard。 */
 export type SendCard = (
   markdown: string,
   keyboard: InlineKeyboard | undefined,
@@ -16,6 +16,8 @@ export type SendCard = (
 
 export interface CreateAskOptions {
   readonly sendCard: SendCard;
+  /** 回绝不支持文本的回答、告知回放失败；都是投递层的即时提示 */
+  readonly sendText: (markdown: string) => void;
   readonly logger: Logger;
   /** 点击者必须是绑定用户；identity 最终归平台适配器，这里再复核一次 */
   readonly isOwner: (clicker: string | undefined) => boolean;
@@ -24,11 +26,11 @@ export interface CreateAskOptions {
 interface PendingAsk {
   readonly id: string;
   readonly sessionId?: string;
-  readonly slot: string;
   readonly markdown: string;
   readonly keyboard?: InlineKeyboard;
   readonly options: readonly AskOption[];
   readonly multiSelect: boolean;
+  readonly allowCustom: boolean;
   readonly ttlMs?: number;
   resolve(response: AskResponse): void;
   timer?: ReturnType<typeof setTimeout>;
@@ -115,42 +117,64 @@ function buildKeyboard(options: readonly AskOption[], id: string): InlineKeyboar
 
 const NUMBER_LIST = /^[0-9０-９]+(?:[\s,，、;；/]+[0-9０-９]+)*$/;
 
+const REPLAY_FAILURE: Record<DropReason, string> = {
+  transient: '发送失败',
+  blocked: '被平台拦截',
+  oversize: '内容超过长度上限',
+  unavailable: '通道不可用',
+  expired: '卡片已过期',
+  overflow: '发送队列已满',
+};
+
 function parseText(pending: PendingAsk, text: string): AskAnswer | undefined {
   const content = text.trim();
   if (content === '') return undefined;
 
   const options = pending.options;
-  if (options.length === 0) return { values: [], custom: content };
+  if (options.length > 0) {
+    // 带选项时只认编号或完整 label；认不出就继续等，避免一句无关文本把审批结算掉。
+    const normalized = content.toLowerCase();
+    const labels = options.filter((option) => option.label.trim().toLowerCase() === normalized);
+    if (labels.length > 0) return { values: labels.map((option) => option.value) };
 
-  // 带选项时只认编号或完整 label；认不出就继续等，避免一句无关文本把审批结算掉。
-  const normalized = content.toLowerCase();
-  const labels = options.filter((option) => option.label.trim().toLowerCase() === normalized);
-  if (labels.length > 0) return { values: labels.map((option) => option.value) };
-
-  if (NUMBER_LIST.test(content)) {
-    const numbers = content
-      .split(/[\s,，、;；/]+/)
-      .map((part) => Number(part.replace(/[０-９]/g, (char) => String(char.charCodeAt(0) - 0xff10))));
-    if (!pending.multiSelect && numbers.length > 1) return undefined;
-    const values = numbers.map((number) => options[number - 1]?.value);
-    if (values.some((value) => value === undefined)) return undefined;
-    return { values: [...new Set(values as string[])] };
+    if (NUMBER_LIST.test(content)) {
+      const numbers = content
+        .split(/[\s,，、;；/]+/)
+        .map((part) => Number(part.replace(/[０-９]/g, (char) => String(char.charCodeAt(0) - 0xff10))));
+      if (!pending.multiSelect && numbers.length > 1) return undefined;
+      const values = numbers.map((number) => options[number - 1]?.value);
+      if (values.some((value) => value === undefined)) return undefined;
+      return { values: [...new Set(values as string[])] };
+    }
   }
 
-  return undefined;
+  // 认不出时是否接受自由文本由这道题自己声明；带选项也不会因此变出 custom。
+  return pending.allowCustom ? { values: [], custom: content } : undefined;
 }
 
-export function createAsk(options: CreateAskOptions): Ask & AskControl {
-  const { sendCard, logger, isOwner } = options;
+export interface AskDelivery {
+  ask(
+    sessionId: string | undefined,
+    markdown: string,
+    options: readonly AskOption[] | undefined,
+    multiSelect: boolean,
+    allowCustom: boolean,
+    ttlMs?: number,
+  ): AskHandle;
+  /** 点击：按 button_data 里的请求 id 找回提问；返回是否消费这次点击 */
+  handleButton(raw: string, clicker: string | undefined): boolean;
+  dispose(): void;
+}
+
+export function createAsk(options: CreateAskOptions): AskDelivery {
+  const { sendCard, sendText, logger, isOwner } = options;
   const byId = new Map<string, PendingAsk>();
-  const bySlot = new Map<string, PendingAsk>();
   let seq = 0;
 
   const settle = (pending: PendingAsk, response: AskResponse): void => {
     if (byId.get(pending.id) !== pending) return;
     if (pending.timer !== undefined) clearTimeout(pending.timer);
     byId.delete(pending.id);
-    bySlot.delete(pending.slot);
     pending.resolve(response);
   };
 
@@ -172,13 +196,26 @@ export function createAsk(options: CreateAskOptions): Ask & AskControl {
     if (dropped !== undefined) settle(pending, { state: 'not-asked' });
   };
 
-  return {
-    ask: (sessionId, markdown, options, multiSelect, ttlMs) => {
-      const list = options ?? [];
-      const slot = sessionId ?? '';
-      const previous = bySlot.get(slot);
-      if (previous !== undefined) settle(previous, { state: 'cancelled' });
+  const replay = (pending: PendingAsk): void => {
+    void (async () => {
+      let dropped: DropReason | undefined;
+      try {
+        dropped = await sendCard(pending.markdown, pending.keyboard, pending.ttlMs);
+      } catch (err) {
+        logger.warn(`qqterm: ask replay failed sessionId=${pending.sessionId ?? '-'}: ${errorMessage(err)}`);
+        sendText('❌ 回放失败：卡片没能发出');
+        return;
+      }
+      if (dropped !== undefined) {
+        logger.warn(`qqterm: ask replay dropped sessionId=${pending.sessionId ?? '-'} reason=${dropped}`);
+        sendText(`❌ 回放失败：${REPLAY_FAILURE[dropped]}`);
+      }
+    })();
+  };
 
+  return {
+    ask: (sessionId, markdown, options, multiSelect, allowCustom, ttlMs) => {
+      const list = options ?? [];
       seq += 1;
       const id = `a${Date.now().toString(36)}${seq.toString(36)}`;
       let resolve!: (response: AskResponse) => void;
@@ -188,22 +225,44 @@ export function createAsk(options: CreateAskOptions): Ask & AskControl {
       const pending: PendingAsk = {
         id,
         ...(sessionId === undefined ? {} : { sessionId }),
-        slot,
         markdown,
         ...(list.length === 0 || multiSelect ? {} : { keyboard: buildKeyboard(list, id) }),
         options: list,
         multiSelect,
+        allowCustom,
         ...(ttlMs === undefined ? {} : { ttlMs }),
         resolve,
       };
       byId.set(id, pending);
-      bySlot.set(slot, pending);
       if (ttlMs !== undefined && ttlMs > 0) {
         pending.timer = setTimeout(() => settle(pending, { state: 'timeout' }), ttlMs);
         pending.timer.unref?.();
       }
       void dispatch(pending);
-      return answer;
+
+      return {
+        response: answer,
+        submit: (text) => {
+          if (byId.get(id) !== pending) return false;
+          const content = text.trim();
+          if (content === '') return false;
+          const parsed = parseText(pending, content);
+          if (parsed === undefined) {
+            // 只可能是这道题不允许自由文本且文本认不出：回绝这条输入，题目继续等。
+            sendText('❌ 这个问题不支持文本回答');
+            return true;
+          }
+          settle(pending, { state: 'answered', answer: parsed });
+          return true;
+        },
+        abandon: () => {
+          settle(pending, { state: 'cancelled' });
+        },
+        replay: () => {
+          if (byId.get(id) !== pending) return;
+          replay(pending);
+        },
+      };
     },
 
     handleButton: (raw, clicker) => {
@@ -216,29 +275,6 @@ export function createAsk(options: CreateAskOptions): Ask & AskControl {
       if (option === undefined) return false;
       settle(pending, { state: 'answered', answer: { values: [option.value] } });
       return true;
-    },
-
-    answerText: (sessionId, text) => {
-      const pending = bySlot.get(sessionId);
-      if (pending === undefined) return false;
-      const answer = parseText(pending, text);
-      if (answer === undefined) return false;
-      settle(pending, { state: 'answered', answer });
-      return true;
-    },
-
-    replay: async (sessionId) => {
-      const pending = bySlot.get(sessionId);
-      if (pending === undefined) return 'absent';
-      const dropped = await sendCard(pending.markdown, pending.keyboard, pending.ttlMs);
-      if (dropped !== undefined) throw new Error(`undelivered (${dropped})`);
-      return 'sent';
-    },
-
-    cancel: (sessionId) => {
-      const slot = sessionId ?? '';
-      const pending = bySlot.get(slot);
-      if (pending !== undefined) settle(pending, { state: 'cancelled' });
     },
 
     dispose: () => {

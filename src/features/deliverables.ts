@@ -4,10 +4,10 @@ import { basename } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import type { PresentedFileRef } from './events.ts';
-import type { Send } from './ports.ts';
+import type { OutboundPort } from './ports.ts';
 import type { SessionPresenter } from './session-source.ts';
 
-export type DeliverablesSender = Pick<Send, 'text' | 'file'>;
+export type DeliverablesSender = Pick<OutboundPort, 'text' | 'file'>;
 
 function isFile(path: string): boolean {
   try {

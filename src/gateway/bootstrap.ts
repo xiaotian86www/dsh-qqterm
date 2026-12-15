@@ -1,7 +1,7 @@
 /**
  * 网关组装 — 创建 bot、编排中间件、注册事件、出站、生命周期
  *
- * 将 QQ 消息平台作为 dsh 前端协议驱动：入站消息 → ChatPort → dsh agent，
+ * 将 QQ 消息平台作为 dsh 前端协议驱动：入站消息 → InboundPort → dsh agent，
  * dsh session/event → 功能层出站路由 → QQ 出站。
  */
 import type { Context } from '@deepseek-ai/cordis';
@@ -14,7 +14,7 @@ import { createOutboundRouter, sessionViewOf } from '../features/outbound.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from '../transport/reply-store.ts';
 import { createReplyAwareBot } from '../transport/reply-bot.ts';
 import { createOutbound, type Outbound } from '../transport/send.ts';
-import type { SendText } from '../features/ports.ts';
+import type { OutboundPort, SendText } from '../features/ports.ts';
 import { createSessionPresenter } from '../features/session-source.ts';
 import { Outbox } from '../transport/outbox.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
@@ -23,7 +23,6 @@ import { RetryChannel } from '../features/retry-channel.ts';
 import { SessionConfirmChannel } from '../features/session-confirm.ts';
 import { createAsk } from '../transport/ask.ts';
 import { createPlatformPort, type QQBotSender } from '../transport/platform-port.ts';
-import { createChatPort } from '../features/inbound.ts';
 import { createSessionInbound } from '../features/session/inbound.ts';
 import { toInboundMessage } from './inbound-adapter.ts';
 import { buildUserAgent, outsideHmrTransaction, shortSessionId } from '../features/shared/index.ts';
@@ -129,7 +128,7 @@ export async function bootstrapGateway(
     logger,
   );
 
-  // 非当前会话的署名与尾部动作由功能层在调用 Send 之前拼好
+  // 非当前会话的署名与尾部动作由功能层在调用出站端口之前拼好
   const present = createSessionPresenter(sessionViewOf(manager));
   const sender: Outbound = createOutbound({
     chat,
@@ -139,22 +138,34 @@ export async function bootstrapGateway(
     sendImage: (mediaType, bytes) => outboundImages.send(mediaType, bytes),
   });
   senderHolder.current = sender;
-  // 卡片的请求 id、点击配对、超时与终态都在 Ask 里；功能层不再各自解析按钮。
-  const ask = createAsk({
-    sendCard: (markdown, keyboard, ttlMs) => sender.card(markdown, keyboard, ttlMs),
-    logger,
-    isOwner: (clicker) => chat.isOwner(clicker),
-  });
-  // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：同一个 Send，
-  // 不署名，进统一队列。
+  // 只有一句话、没有会话归属的路径（命令回复、入站兜底、公告）：不署名，进统一队列。
   const sendText: SendText = (body, ttlMs = REPLY_WINDOW_MS) => {
     sender.text(body, ttlMs);
   };
+  // 卡片的请求 id、点击配对、超时与终态都在投递层；功能层只拿本次提问的句柄。
+  const ask = createAsk({
+    sendCard: (markdown, keyboard, ttlMs) => sender.card(markdown, keyboard, ttlMs),
+    sendText: (body) => sendText(body),
+    logger,
+    isOwner: (clicker) => chat.isOwner(clicker),
+  });
+  // 功能层看到的出站是同一个端口：正文、文件、图片与提问都从这里过。
+  const outboundPort: OutboundPort = {
+    text: (body, ttlMs) => {
+      void sender.text(body, ttlMs);
+    },
+    file: (path) => {
+      void sender.file(path);
+    },
+    image: (mediaType, bytes) => {
+      void sender.image(mediaType, bytes);
+    },
+    ask: (sessionId, markdown, options, multiSelect, allowCustom, ttlMs) =>
+      ask.ask(sessionId, markdown, options, multiSelect, allowCustom, ttlMs),
+  };
 
-  // 入站端口分两层：会话层负责建会话、配对回答与补发创建期的告警；
-  // 功能层只收到带 sessionId 的普通消息。
-  const featureChat = createChatPort({ manager, logger, sendText });
-  const inbound = createSessionInbound({ manager, logger, sendText, ask, chat: featureChat });
+  // 入站由会话层建会话、配对回答与补发创建期的告警；功能层只处理会话内容。
+  const inbound = createSessionInbound({ manager, logger, sendText });
 
   // 热重载能力：hmr 是可选服务，profile 未启用时命令只提示、不做任何事
   const reloader = createReloader(ctx, logger, { notify: sendText });
@@ -189,7 +200,7 @@ export async function bootstrapGateway(
     installer,
     replay: outbound,
     sendText,
-    send: sender,
+    send: outboundPort,
     inbound,
   });
   options.onCommandsReady?.(commands);
@@ -206,18 +217,18 @@ export async function bootstrapGateway(
   });
 
   // ── 问答通道（ask_user_question → QQ 文本 + 按钮） ──
-  const questionChannel = new QuestionChannel(manager, ask, sender, config, logger, present);
+  const questionChannel = new QuestionChannel(manager, outboundPort, outboundPort, config, logger, present);
   manager.questionChannel = questionChannel;
   questionChannel.install(ctx);
 
   // ── 审批通道（approval/request → QQ 两按钮审批） ──
-  const approvalChannel = new ApprovalChannel(manager, ask, logger, present);
+  const approvalChannel = new ApprovalChannel(manager, outboundPort, logger, present);
   manager.approvalChannel = approvalChannel;
   approvalChannel.install(ctx as unknown as ApprovalChannelContext);
 
   // ── 重发通道（轮次失败 → 「重发 / 放弃」卡片） ──
   // 不 install：它不订阅宿主事件，只被 outbound 的失败告知与 interaction 分发调用
-  manager.retryChannel = new RetryChannel(ask, sender, config, logger, (sessionId, text) => {
+  manager.retryChannel = new RetryChannel(outboundPort, outboundPort, config, logger, (sessionId, text) => {
     const record = manager.findBySessionId(sessionId);
     if (record === undefined) return Promise.reject(new Error(`会话不存在: ${sessionId}`));
     return manager.submitPrompt(record, text);
@@ -225,7 +236,7 @@ export async function bootstrapGateway(
 
   // ── 会话确认通道（/clear、/new 在会话还在时先问一次） ──
   // 同样不 install：只被命令层发起、被 interaction 分发调用
-  manager.sessionConfirmChannel = new SessionConfirmChannel(manager, ask, sender, logger);
+  manager.sessionConfirmChannel = new SessionConfirmChannel(manager, outboundPort, outboundPort, logger);
 
   // ── 按钮点击回调（interaction）：统一分发到问答/审批通道 ──
   bot.on('interaction', async (_iCtx: unknown, event: InteractionEvent) => {
@@ -235,7 +246,7 @@ export async function bootstrapGateway(
     replyStore.recordEvent('c2c', event.user_openid, event.id);
 
     const raw = event.data?.resolved?.button_data;
-    const matched = raw !== undefined && inbound.click({ data: raw, clicker: event.user_openid });
+    const matched = raw !== undefined && ask.handleButton(raw, event.user_openid);
     // ack 是入站回执，不是出站消息：当场回，不进发送队列
     void bot.acknowledgeInteraction(event.id, matched ? 0 : 3).catch((err: unknown) => {
       logger.warn(`qqterm: interaction ack failed: ${errorMessage(err)}`);

@@ -1,5 +1,5 @@
 /**
- * ChatPort：唯一直接调用 QQ bot 的地方。
+ * PlatformPort：唯一直接调用 QQ bot 的地方。
  *
  * 目标在创建时绑定，调用点只交一帧；身份校验也收在这里。分类与措辞是纯函数，
  * 不挂在连接对象上。
@@ -25,7 +25,7 @@ function apiError(bizCode: number): Error {
   return Object.assign(new Error('biz ' + bizCode), { bizCode });
 }
 
-describe('ChatPort 接口', () => {
+describe('PlatformPort 接口', () => {
   it('不带键盘：只转发，目标在创建时绑定', async () => {
     const sendMarkdown = vi.fn(async () => ({}));
     const chat = createPlatformPort(fakeBot(sendMarkdown), { owner: 'u1' });

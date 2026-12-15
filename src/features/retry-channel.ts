@@ -7,12 +7,11 @@
  *
  * 只在 turn/end 的失败可重试（RETRYABLE_FAILURE_CODES）且拿到原文时挂按钮；
  * 卡片不过期（重发的是上一条消息，什么时候点都成立），会话回收、用户点
- * 「放弃」会清掉待重发状态。按钮由 Ask 配对，这里只做重发与回执。
+ * 「放弃」会清掉待重发状态。按钮由投递层配对，这里只做重发与回执。
  */
 import type { Logger } from '../types.ts';
 import { errorMessage } from './shared/utils.ts';
-import type { Send as ChannelSender } from './ports.ts';
-import type { Ask } from './ports.ts';
+import type { AskHandle, OutboundPort } from './ports.ts';
 import { buildRetryOptions, formatRetryOffer, formatTurnFailure, type TurnFailureInfo } from './retry-renderer.ts';
 import type { SessionPresenter } from './session-source.ts';
 
@@ -33,14 +32,15 @@ export interface RetryChannelConfigLike {
 interface PendingRetry {
   sessionId: string;
   lastPrompt: string;
+  handle?: AskHandle;
 }
 
 export class RetryChannel {
   /** 待确认的重发：sessionId → 状态（同一会话只留最新一张卡） */
   private readonly pending = new Map<string, PendingRetry>();
   /** 卡片 / 文本 + 非当前会话署名：署名规则只在发送端口里实现一次 */
-  private readonly sender: ChannelSender;
-  private readonly ask: Ask;
+  private readonly sender: Pick<OutboundPort, 'text'>;
+  private readonly ask: Pick<OutboundPort, 'ask'>;
   private readonly config: RetryChannelConfigLike;
   private readonly logger: Logger;
   /** 重发原文交给会话层的入口；功能层不构造宿主消息 */
@@ -48,8 +48,8 @@ export class RetryChannel {
   private readonly present: SessionPresenter;
 
   public constructor(
-    ask: Ask,
-    sender: ChannelSender,
+    ask: Pick<OutboundPort, 'ask'>,
+    sender: Pick<OutboundPort, 'text'>,
     config: RetryChannelConfigLike,
     logger: Logger,
     resendPrompt: RetryResend,
@@ -89,12 +89,15 @@ export class RetryChannel {
 
     const entry: PendingRetry = { sessionId, lastPrompt: prompt };
     this.pending.set(sessionId, entry);
-    void this.ask.ask(
+    const handle = this.ask.ask(
       sessionId,
       this.present(sessionId, formatRetryOffer(failure, retries), false),
       buildRetryOptions(),
       false,
-    ).then((response) => {
+      false,
+    );
+    entry.handle = handle;
+    void handle.response.then((response) => {
       // 被新卡作废 / 会话回收 / 卸载：终态已由那条路径处理
       if (this.pending.get(sessionId) !== entry) return;
       this.pending.delete(sessionId);
@@ -121,14 +124,15 @@ export class RetryChannel {
 
   /** 会话回收 / 卸载时清掉待确认状态，避免闭包泄漏 */
   public cancelPending(sessionId: string): void {
-    if (!this.pending.has(sessionId)) return;
+    const entry = this.pending.get(sessionId);
+    if (!entry) return;
     this.pending.delete(sessionId);
-    this.ask.cancel(sessionId);
+    entry.handle?.abandon();
   }
 
   /** 卸载：清掉全部待确认状态 */
   public uninstall(): void {
-    for (const sessionId of [...this.pending.keys()]) this.ask.cancel(sessionId);
+    for (const entry of this.pending.values()) entry.handle?.abandon();
     this.pending.clear();
   }
 

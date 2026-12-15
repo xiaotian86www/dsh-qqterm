@@ -15,7 +15,7 @@ import type { SessionManager } from '../../src/features/session/index.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 
 type ChannelSender = Pick<Outbound, 'text' | 'card'>;
-import type { Ask } from '../../src/transport/ask.ts';
+import type { AskDelivery } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
 function createLogger(): Logger {
@@ -44,7 +44,7 @@ function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSe
 function createChannel(
   sent: SentMessage[],
   opts?: { fail?: boolean; currentId?: string | undefined; logger?: Logger },
-): { channel: SessionConfirmChannel; ask: Ask; sender: ChannelSender; logger: Logger } {
+): { channel: SessionConfirmChannel; ask: AskDelivery; sender: ChannelSender; logger: Logger } {
   const sender = createSender(sent, { fail: opts?.fail });
   const manager = { currentSessionId: () => opts?.currentId };
   const logger = opts?.logger ?? createLogger();
