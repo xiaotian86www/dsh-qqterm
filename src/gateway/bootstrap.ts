@@ -28,9 +28,11 @@ import { toInboundMessage } from './inbound-adapter.ts';
 import { buildUserAgent, outsideHmrTransaction, shortSessionId } from '../features/shared/index.ts';
 import { commandLink } from '../features/shared/inline.ts';
 import type { QQTermConfig } from '../config.ts';
-import type { SlashCommand } from '../commands/types.ts';
+import type { SlashCommand } from '../features/commands/types.ts';
 import type { Logger } from '../types.ts';
 import { setupMiddlewares } from './middleware-setup.ts';
+import { buildCommandList } from '../features/commands/index.ts';
+import { createShellPort } from '../shell/local-shell.ts';
 import { createGatewaySession } from './gateway-session.ts';
 import { createGatewaySupervisor } from './supervisor.ts';
 import { startMediaCleanup } from '../media/media-cleaner.ts';
@@ -39,7 +41,7 @@ import { OutboundImages, type ImageSenderLike } from '../transport/outbound-imag
 import { createEventImagePreparer, type AttachmentReaderLike } from './image-source.ts';
 import { DeliverablesDeliverer } from '../features/deliverables.ts';
 import { formatPanelSummary, syncCommandPanels } from '../features/command-panel.ts';
-import { commandPanelCatalog } from '../commands/panel-catalog.ts';
+import { commandPanelCatalog } from '../features/commands/panel-catalog.ts';
 import { syncCommandMenu } from '../features/command-menu.ts';
 import { createReloader } from '../reload/index.ts';
 import { createPluginInstaller } from '../plugins/index.ts';
@@ -92,7 +94,7 @@ export async function bootstrapGateway(
     logger,
   } as ConstructorParameters<typeof QQBot>[0]);
   logger.info(`QQBot SDK initialized (UA: ${userAgent})`);
-  // 所有发送方法统一接管被动回复凭证（含 SDK 内部 slashCommand 的回复）
+  // 所有发送方法统一接管被动回复凭证
   createReplyAwareBot(bot, replyStore);
 
   // SDK 的 start() 一次失败就结束，不会自己再 start。没有这层监督，一次 token
@@ -162,9 +164,6 @@ export async function bootstrapGateway(
     ask: (request) => ask.ask(request),
   };
 
-  // 入站由会话层建会话、配对回答与补发创建期的告警；功能层只处理会话内容。
-  const inbound = createSessionInbound({ manager, logger, sendText });
-
   // 热重载能力：hmr 是可选服务，profile 未启用时命令只提示、不做任何事
   const reloader = createReloader(ctx, logger, { notify: sendText });
   // 插件安装能力：pluginManager 由宿主提供（web / desktop / CLI profile 都有）
@@ -187,21 +186,30 @@ export async function bootstrapGateway(
   // 功能层自己注册宿主回调；装配处只把订阅入口交进来。
   outbound.install(hostPort, prepareEvent);
 
-  // ── 中间件链 ──
-  const commands = setupMiddlewares({
-    bot,
-    config,
+  // 命令表由功能层构造：入站分发、指令面板与菜单共用同一份。
+  const commands = buildCommandList({
     manager,
     logger,
-    replyStore,
     reloader,
     installer,
     replay: outbound,
     sendText,
-    send: outboundPort,
-    inbound,
+    sendFile: (path) => outboundPort.file(path),
+    shell: createShellPort(config),
+    gitSummaryMaxFiles: config.gitSummary.maxFiles,
+  });
+  // 入站由功能层统一分流：命令 / 回答 / 未知指令 / 普通提示词。
+  const inbound = createSessionInbound({
+    manager,
+    logger,
+    sendText,
+    commands,
+    maxQueue: config.maxQueue,
   });
   options.onCommandsReady?.(commands);
+
+  // ── 中间件链 ──
+  setupMiddlewares({ bot, config, logger, replyStore });
 
   // ── 入站：经过中间件链后的消息交给 dsh agent ──
   bot.on('message', async (mCtx: MiddlewareContext) => {
@@ -233,7 +241,7 @@ export async function bootstrapGateway(
   }, present);
 
   // ── 会话确认通道（/clear、/new 在会话还在时先问一次） ──
-  // 同样不 install：只被命令层发起、被 interaction 分发调用
+  // 同样不 install：只被命令发起、被 interaction 分发调用
   manager.sessionConfirmChannel = new SessionConfirmChannel(manager, outboundPort, outboundPort, logger);
 
   // ── 按钮点击回调（interaction）：统一分发到问答/审批通道 ──
@@ -324,7 +332,7 @@ export async function bootstrapGateway(
     if (config.menu.autoSync) {
       void (async () => {
         try {
-          const result = await syncCommandMenu(bot.api, logger);
+          const result = await syncCommandMenu(bot.api, commands, logger);
           logger.info(`自定义菜单已同步: ${result.count} 项`);
         } catch (err) {
           logger.warn(`qqterm: 自定义菜单同步失败: ${errorMessage(err)}`);

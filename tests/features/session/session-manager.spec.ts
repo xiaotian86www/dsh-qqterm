@@ -10,8 +10,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
-import { compactCommand } from '../../../src/commands/session.ts';
-import type { CommandDeps } from '../../../src/commands/types.ts';
+import { compactCommand } from '../../../src/features/commands/session.ts';
+import type { CommandDeps } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { Logger } from '../../../src/types.ts';
 import type { DshAgent, DshAgentHandle, DshAgentRegistry, SessionEventLike } from '../../../src/features/session/types.ts';
@@ -503,7 +503,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     });
     const manager = createManager(registry);
 
-    // /compact 走 slashCommand（在 concurrencyGuard 之前），与普通消息不串行
+    // 命令由功能层直接执行，与普通消息不串行
     const compacting = compactCommand({ manager } as unknown as CommandDeps).handler({
       name: 'compact',
       raw: '',

@@ -33,13 +33,13 @@ import {
   readPluginUpdateCache,
   writePluginOpState,
   writePluginUpdateCache,
-  type PluginAction,
-  type PluginOpNotice,
   type PluginOpState,
   type PluginUpdateCache,
   type PluginUpdateCheck,
 } from './state.ts';
-import { pickLatestVersion, renderPluginResult } from './format.ts';
+import { pickLatestVersion, renderPluginResult } from '../features/commands/plugin-format.ts';
+import type { PluginInstaller, PluginOpRequest } from '../features/commands/plugin-admin.ts';
+export type { PluginInstaller, PluginOpRequest };
 import type {
   BundleInfoLike,
   ChangeResultLike,
@@ -56,38 +56,6 @@ const OP_DELAY_MS = 200;
 const STALE_MS = 600_000;
 /** 结果轮询间隔（reconcile 通常在一秒内落盘） */
 const POLL_MS = 2_000;
-
-/** 一次安装 / 更新的请求 */
-export interface PluginOpRequest {
-  action: PluginAction;
-  /** 展示与重试用的原始目标（install 是 spec，update 是包名） */
-  target: string;
-  /** install 实际提交的 spec（缺省用 target） */
-  spec?: string;
-  /** update 的目标版本；缺省由 registry 上最新的可用版本决定 */
-  version?: string;
-  /** 用户显式批准的构建脚本包名 */
-  approvedBuilds?: string[];
-  notify?: PluginOpNotice;
-}
-
-export interface PluginInstaller {
-  /** 全部已安装 bundle（含官方；列表渲染只取第三方） */
-  list(): Promise<BundleInfoLike[]>;
-  find(name: string): Promise<BundleInfoLike | undefined>;
-  /** 上一个操作还在跑时返回它的状态（命令据此拒绝新请求，避免覆盖结果） */
-  pending(): PluginOpState | undefined;
-  /** 写状态并调度一次操作；结论由注入的 notify 补发 */
-  run(request: PluginOpRequest): void;
-  /** 新 fiber 连上、或下一条命令开始前：补发上一次操作的结果 */
-  announce(): Promise<void>;
-  /** 上次操作的一句话描述（`/status` 用） */
-  describe(): string | undefined;
-  /** 后台检查的结果（没有检查记录时 undefined）；列表据此标新版本 */
-  updates(): PluginUpdateCache | undefined;
-  /** 查一遍 registry，把可更新的版本写进缓存；失败按包跳过，不抛错 */
-  checkUpdates(): Promise<PluginUpdateCheck>;
-}
 
 export interface PluginInstallerOptions {
   /** 状态文件路径（单测注入临时目录，避免读写真实的 ~/.dsh-qqterm） */

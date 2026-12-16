@@ -14,13 +14,12 @@ import { PLUGIN_HOME } from '../features/shared/dirs.ts';
 import { readJsonFile, writeJsonFile } from '../features/shared/json-file.ts';
 import { errorText, formatRelativeTime } from '../features/shared/utils.ts';
 import type { Logger } from '../types.ts';
+import type { ReloadNotice } from '../features/commands/plugin-admin.ts';
+export type { ReloadNotice };
 
 export { errorText };
 
 export type ReloadPhase = 'done' | 'failed';
-
-/** 重载结果的通知：唯一绑定用户是固定目标，这里只标记「需要补发结果」 */
-export type ReloadNotice = true;
 
 export interface ReloadState {
   /** 这一轮的结论；undefined 表示还没跑完（只有 startedAt 与 notify） */

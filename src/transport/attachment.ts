@@ -224,8 +224,7 @@ export async function downloadMediaAttachments(
 
 /**
  * 下载引用消息的附件：转成 RawAttachment 结构复用 downloadMediaAttachments。
- * 语音没有可下载内容（ASR 文本直接来自 quote.attachments），由下载器按类型跳过；
- * 命令路径（/new、/to）在中间件之后才解析引用，也需要自己调这个函数。
+ * 语音没有可下载内容（ASR 文本直接来自 quote.attachments），由下载器按类型跳过。
  */
 export async function downloadQuoteAttachments(
   attachments: readonly Attachment[],

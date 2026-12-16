@@ -73,7 +73,7 @@ export async function handleInbound(
 
   // ── 构建 UserMessage → 交给宿主 ──
   // submitPrompt 统一决定排队还是插话（读宿主 ui-conversation.busyEnter），并记下
-  // 消息 id 与落点。这里绝不能 await whenIdle()：concurrencyGuard 以 QQ 用户为键，
+  // 消息 id 与落点。这里绝不能 await whenIdle()：入站合并队列以 QQ 用户为键，
   // 处理函数挂到本轮结束会把同一个人的所有消息串成一条队列——正在生成的会话会挡住
   // 另一个空闲会话（多会话下表现为「消息发给空闲会话，却在排队」）。
   const submitted = await manager.submitPrompt(record, agentBody);

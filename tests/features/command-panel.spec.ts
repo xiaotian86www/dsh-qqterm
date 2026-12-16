@@ -2,9 +2,9 @@
  * 指令面板同步：元素构造（宽度/截断/场景筛选）与创建/更新语义
  */
 import { describe, it, expect, vi } from 'vitest';
-import type { SlashCommand } from '../../src/commands/types.ts';
-import { COMMAND_GROUPS } from '../../src/commands/catalog.ts';
-import { commandPanelCatalog } from '../../src/commands/panel-catalog.ts';
+import type { SlashCommand } from '../../src/features/commands/types.ts';
+import { COMMAND_GROUPS } from '../../src/features/commands/catalog.ts';
+import { commandPanelCatalog } from '../../src/features/commands/panel-catalog.ts';
 import type { OpenApiLike } from '../../src/types.ts';
 import {
   PANEL_DESC_MAX,

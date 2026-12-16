@@ -10,36 +10,80 @@ import type { SessionManager } from './index.ts';
 import { WorktreeError, worktreeErrorText, worktreeReceipt } from './index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import type { Logger } from '../../types.ts';
-import type { InboundPort, OutboundPort } from '../ports.ts';
+import type { InboundMessage, InboundPort, OutboundPort } from '../ports.ts';
 import { handleInbound, hasInboundContent } from '../inbound.ts';
+import { createCommandRouter } from '../commands/dispatch.ts';
+import type { SlashCommand } from '../commands/types.ts';
 
 export interface SessionInboundDeps {
   manager: SessionManager;
   logger: Logger;
   /** 发提示文本（已接出站的无归属路径：分片 + 排队 + 重试） */
   sendText: OutboundPort['text'];
+  /** 功能层命令目录：入站命令解析的唯一来源 */
+  commands: readonly SlashCommand[];
+  /** 普通提示词的合并缓冲上限 */
+  maxQueue: number;
 }
 
 export function createSessionInbound(deps: SessionInboundDeps): InboundPort {
-  const { manager, logger, sendText } = deps;
+  const { manager, logger, sendText, commands, maxQueue } = deps;
+  const router = createCommandRouter(commands, { manager, logger, sendText });
+  let busy = false;
+  const buffered: InboundMessage[] = [];
+
+  async function process(frame: InboundMessage): Promise<void> {
+    if (!hasInboundContent(frame)) return;
+    const record = await createSession(manager, logger, sendText);
+    if (record === undefined) return;
+    await handleInbound({
+      text: frame.text,
+      attachments: frame.attachments,
+      ...(frame.quote === undefined ? {} : { quote: frame.quote }),
+      sessionId: record.sessionId,
+    }, manager, logger, sendText);
+  }
 
   return {
-    // 回答走问答通道：命中就由中间件停掉这条消息，不再当成新提问
-    submitText(text) {
-      return manager.questionChannel?.tryAnswer(text.trim()) ?? false;
-    },
-
     async message(frame) {
-      if (!hasInboundContent(frame)) return;
-      const record = await createSession(manager, logger, sendText);
-      if (record === undefined) return;
-      await handleInbound({
-        text: frame.text,
-        attachments: frame.attachments,
-        ...(frame.quote === undefined ? {} : { quote: frame.quote }),
-        sessionId: record.sessionId,
-      }, manager, logger, sendText);
+      if (await router.handle(frame)) return;
+      if (busy) {
+        if (buffered.length >= maxQueue) {
+          logger.debug?.('qqterm: 入站合并缓冲已满，丢弃消息');
+          return;
+        }
+        buffered.push(frame);
+        return;
+      }
+
+      busy = true;
+      let failure: unknown;
+      let current: InboundMessage | undefined = frame;
+      try {
+        while (current !== undefined) {
+          try {
+            await process(current);
+          } catch (err) {
+            if (current === frame && failure === undefined) failure = err;
+            else logger.error(`ERROR processing message: ${errorMessage(err)}`);
+          }
+          current = buffered.length === 0 ? undefined : mergeInbound(buffered.splice(0));
+        }
+      } finally {
+        busy = false;
+      }
+      if (failure !== undefined) throw failure;
     },
+  };
+}
+
+function mergeInbound(messages: readonly InboundMessage[]): InboundMessage {
+  if (messages.length === 1) return messages[0]!;
+  const quote = messages.find((message) => message.quote !== undefined)?.quote;
+  return {
+    text: messages.filter((message) => message.text !== '').map((message) => message.text).join('\n'),
+    attachments: messages.flatMap((message) => message.attachments),
+    ...(quote === undefined ? {} : { quote }),
   };
 }
 

@@ -5,7 +5,7 @@
  * AskHandle，等待回答、提交文本、放弃与回放都落在本次提问上。目标聊天由装配处
  * 绑定，署名与尾部动作由功能层在调用前拼好；投递层不判断会话是否当前。
  *
- * 入站只有 InboundPort：会话层建会话、把带 sessionId 的消息交给功能层路由。
+ * 入站只有 InboundPort：命令、回答与普通消息统一在功能层分流，会话层只为普通消息建会话。
  * 契约跟功能层放在一起：其它层依赖功能层，功能层不依赖其它层。
  */
 import type { Attachment, Quote } from './inbound.ts';
@@ -97,15 +97,13 @@ export interface InboundMessage {
 }
 
 /**
- * 会话层入站：两类帧各有接收方。
+ * 会话层入站：一条入站消息统一从 message 进入功能层。
  *
- * 一条入站消息只进其中一个方法——回答文本被问句消费后就不再当普通消息。
- * submitText 在 concurrencyGuard 之前调用；message 先建会话、补 sessionId，
- * 再交给功能层。按钮点击按请求 id 直接配对，不进会话层。
+ * 命令、待答回答、未知指令与普通提示词都在功能层内按顺序分流；回答被问句消费后
+ * 不再当普通消息，命令不建会话也不进入普通提示词的并发合并队列。按钮点击按请求
+ * id 直接配对，不进会话层。
  */
 export interface InboundPort {
-  /** 待答问题的回答；返回 true 表示这条消息已被消费 */
-  submitText(text: string): boolean;
-  /** 普通消息：落到某个会话，产出一轮对话 */
+  /** 入站消息：落到某个会话，或由命令/回答消费 */
   message(message: InboundMessage): Promise<void> | void;
 }

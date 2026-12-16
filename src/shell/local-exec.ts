@@ -31,10 +31,8 @@ export interface LocalExecStream {
 
 /** 一次执行的完整结果 */
 export interface LocalExecResult {
-  /** 退出码（null = 没等到正常退出：超时、信号终止或启动失败） */
   readonly exitCode: number | null;
   readonly timedOut: boolean;
-  /** 生效的超时毫秒数 */
   readonly timeoutMs: number;
   readonly stdout: LocalExecStream;
   readonly stderr: LocalExecStream;

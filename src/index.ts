@@ -13,9 +13,9 @@ import { getProfileDir, outsideHmrTransaction, resolveEnv } from './features/sha
 import { ensureCredentials, persistCredentialsToProfile, registerBoundCredentialRoutes } from './setup/index.ts';
 import type { Logger } from './types.ts';
 import { listPanelCommands } from './features/command-panel.ts';
-import { commandPanelCatalog } from './commands/panel-catalog.ts';
+import { commandPanelCatalog } from './features/commands/panel-catalog.ts';
 import type { PanelCommandWire } from './features/shared/bind-protocol.ts';
-import type { SlashCommand } from './commands/types.ts';
+import type { SlashCommand } from './features/commands/types.ts';
 import { errorMessage } from './features/shared/utils.ts';
 
 // ── Cordis 插件元数据 ──

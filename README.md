@@ -458,7 +458,7 @@ src/
 ├── media/                       # 媒体发送与 TTL 清理
 ├── reload/                      # /plugins reload
 ├── plugins/                     # /plugins 安装与更新
-└── commands/                    # 斜杠命令
+└── shell/                       # 本地执行（实现 ShellPort）
 ```
 
 ## 会话路由

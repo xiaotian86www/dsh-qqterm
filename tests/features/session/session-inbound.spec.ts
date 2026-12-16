@@ -6,6 +6,7 @@ import { createSessionInbound } from '../../../src/features/session/inbound.ts';
 import { WorktreeError } from '../../../src/features/session/worktree.ts';
 import type { SessionManager, SessionRecord } from '../../../src/features/session/index.ts';
 import type { InboundMessage } from '../../../src/features/ports.ts';
+import type { SlashCommand } from '../../../src/features/commands/types.ts';
 import type { Logger } from '../../../src/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -35,8 +36,12 @@ function failingManager(error: unknown): SessionManager {
   } as unknown as SessionManager;
 }
 
-function portOf(manager: SessionManager, sendText: ReturnType<typeof vi.fn>) {
-  return { port: createSessionInbound({ manager, logger, sendText }) };
+function portOf(
+  manager: SessionManager,
+  sendText: ReturnType<typeof vi.fn>,
+  commands: readonly SlashCommand[] = [],
+) {
+  return { port: createSessionInbound({ manager, logger, sendText, commands, maxQueue: 20 }) };
 }
 
 function messageOf(text = 'hi'): InboundMessage {
@@ -154,13 +159,43 @@ describe('会话层入站：帧路由', () => {
     expect(manager.submitPrompt).not.toHaveBeenCalled();
   });
 
-  it('文本回答委托当前会话的问答通道', () => {
+  it('文本回答从统一消息入口进入问答通道，不建会话', async () => {
     const manager = {
+      ...managerOf(recordOf()),
       questionChannel: { tryAnswer: vi.fn(() => true) },
     } as unknown as SessionManager;
     const { port } = portOf(manager, sendTextOf());
 
-    expect(port.submitText(' 1 ')).toBe(true);
+    await port.message({ text: ' 1 ', attachments: [] });
+
     expect(manager.questionChannel!.tryAnswer).toHaveBeenCalledWith('1');
+    expect(manager.getOrCreate).not.toHaveBeenCalled();
+  });
+
+  it('处理中的普通消息按 merge 合并成下一条，顺序不变', async () => {
+    const record = recordOf('session-q');
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => { start = resolve; });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const manager = {
+      ...managerOf(record),
+      getOrCreate: vi.fn(async () => {
+        start();
+        await gate;
+        return record;
+      }),
+    } as unknown as SessionManager;
+    const { port } = portOf(manager, sendTextOf());
+
+    const first = port.message(messageOf('一'));
+    await started;
+    const second = port.message(messageOf('二'));
+    const third = port.message(messageOf('三'));
+    await Promise.all([second, third]);
+    release();
+    await first;
+
+    expect(vi.mocked(manager.submitPrompt).mock.calls.map((call) => call[1])).toEqual(['一', '二\n三']);
   });
 });

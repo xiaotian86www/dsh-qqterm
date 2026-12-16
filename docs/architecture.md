@@ -19,13 +19,13 @@
 | 会话 | 列表、切换与接回、新建（落点 / 工作树 / 团队 / 后台）、改名、归档、启动恢复、拉取 |
 | 配置 | 模型、思考强度、权限、preset（当前与默认）、工作区 / 树 / 团队状态、置顶 |
 | 交互 | 审批、提问、确认、重试询问 |
-| 文件与执行 | `/get`、`/ls`、`/run` |
+| 文件与执行 | `/diff`、`/get`、`/ls`、`/run` |
 | 通道 | 面板与菜单同步、点击 ack、长消息分片、失败告知、断线重连、扫码绑定 |
-| 命令 | 宿主命令转发、QQ 侧路由命令 |
+| 命令 | 宿主命令转发、QQ 侧路由与通用命令 |
 
 ## 3. 端口与抽象
 
-功能层是核心，包含会话归属、入站路由、共享工具与全部端口契约（`src/features/`）。宿主、模型、投递与装配层都依赖功能层，功能层不反向依赖任何兄弟层，也不 import 宿主 SDK、cordis 或第三方包——只允许自身相对引用与 `node:*` 内置模块。
+功能层是核心，包含会话归属、入站路由、命令、共享工具与全部端口契约（`src/features/`）。宿主、模型、投递与装配层都依赖功能层，功能层不反向依赖任何兄弟层，也不 import 宿主 SDK、cordis 或第三方包——只允许自身相对引用与 `node:*` 内置模块。
 
 这条边界由 `scripts/check-layering.mjs` 按 §6 的方向矩阵守着：它扫描 `src/**` 的跨层相对引用与功能层的裸模块导入，不在矩阵里的方向会被 CI 拦下。
 
@@ -54,16 +54,15 @@
 
 ### 3.3 入站契约：功能层入口
 
-网关适配器只翻帧。普通消息先到功能层的入站端口（`InboundPort`，实现于 `src/features/session/inbound.ts`）；会话归属确定后，功能层内部把带 `sessionId` 的消息交给后续路由。SDK 的事件、上下文与附件字段名只出现在适配器里。
+网关适配器只翻帧。所有入站消息统一到功能层的入站端口（`InboundPort`，实现于 `src/features/session/inbound.ts`）；命令、待答回答、未知指令与普通提示词都在功能层内按顺序分流，会话归属确定后再把带 `sessionId` 的消息交给后续路由。SDK 的事件、上下文与附件字段名只出现在适配器里。
 
 ```ts
 export interface InboundPort {
-  submitText(text: string): boolean;  // true 表示这条消息已被待答问题消费
   message(message: InboundMessage): Promise<void> | void;
 }
 ```
 
-`submitText` 在并发锁之前调用；它只把文本交给本次提问的句柄。认不出的文本在不允许自定义时由投递层回绝，仍算已消费，不会转成普通提示词；返回 false 表示空文本或本题已结束，这条文本继续走普通消息。`message` 先落到一个会话（必要时创建），再把 `sessionId` 交给后续路由；普通消息的会话归属由 `src/features/session/` 决定，功能层其余部分不再自己找当前会话。
+`message` 进入功能层后先解析 `/` 命令（含 `/help`、别名、全角前缀与多行参数）；命中就执行命令，不建会话、不进入普通提示词的并发合并队列。未命中时把文本交给当前提问的句柄；认不出的文本在不允许自定义时由投递层回绝，仍算已消费，不会转成普通提示词。再往后，凡是以 `/` 或 `／` 开头但没有命中任何已注册命令的文本都按未知指令回执，不再当普通提示词；其余普通消息才落到一个会话（必要时创建），并把 `sessionId` 交给后续路由；普通消息的会话归属由 `src/features/session/` 决定，功能层其余部分不再自己找当前会话。
 
 按钮点击不进 `InboundPort`：装配处把按钮数据交给投递层，按请求 id 配对后确认点击；功能层不持有请求 id。帧里只有功能要的事实（谁说的、说了什么、带了什么附件、引用了什么），不含队列；身份与访问校验（owner、群消息拦截）在适配器完成。连接状态也不进契约：补发、恢复、面板同步由装配处消费，没有功能需要「连上了」。
 
@@ -144,7 +143,9 @@ export interface AskHandle {
 - 投递层实现 `OutboundPort`，向上只暴露这一个出站接口；生命周期（订阅断线、卸载交还）由装配处持有。
 - 出站路由属于功能层：它通过 `HostPort.onSessionEvent` 订阅 `session/event`，判断事件、成形消息，再调 `OutboundPort`；装配处不代它转发事件。装配处只把宿主附件图片读成字节与 MIME 后交给功能层，投递层不接触宿主附件服务。
 - 连接恢复后由装配处调 `Outbound.flush()` 补发积压；永久断线时调 `drop()` 丢弃积压并释放会话，功能层不调这两个动作。
-- 会话归属、回答配对与建会话都在功能层（`src/features/session/`）；网关适配器订阅入站事件，普通消息交给 `InboundPort.message`、文本回答交给 `InboundPort.submitText`，按钮点击交给投递层按请求 id 配对，连接状态交给装配处。
+- 会话归属、回答配对、命令解析与建会话都在功能层（`src/features/session/` 与 `src/features/commands/`）；网关适配器订阅入站事件，所有入站消息统一交给 `InboundPort.message`，按钮点击交给投递层按请求 id 配对，连接状态交给装配处。
+- 入站附件（当前消息与引用附件）在网关中间件链中、进入功能层之前下载落盘，适配器只把已有本地路径写进 `InboundMessage`，功能层不下载附件。
+- 命令全部归功能层（`src/features/commands/`），依赖只经功能层端口注入；命令表由功能层的 `buildCommandList` 生成，同时供入站解析、帮助、指令面板与菜单初始化使用。通道自己的扩展命令 `/diff`、`/get`、`/ls`、`/run` 也在这层：工作目录与起进程经功能层的 `ShellPort` 注入，由 shell 层实现；文件发送经 `OutboundPort`。
 - 宿主适配层与模型层只实现功能层端口；宿主 SDK 类型、事件与错误只在适配层出现。
 
 每层不知道什么：
@@ -160,13 +161,13 @@ export interface AskHandle {
 ## 5. 判定规则
 
 1. 所有发给用户的正文、文件与图片都经 `OutboundPort`；提问经 `ask` 的句柄，卡片只经投递层内部的私有投递入口，功能层不碰键盘。`OutboundPort` 不带会话归属，目标聊天由装配处绑定。点击 ack、面板与菜单同步是平台动作，由装配处直接调用。
-2. 功能层只 import 自身相对路径与 `node:*`；对外只认自己定义的端口（`HostPort` / `ModelPort` / `OutboundPort` / `InboundPort`），不 import 宿主 SDK、cordis、第三方包或兄弟层，也不得 import 投递实现（`outbox`、`chunker`、`platform-port`、`delivery`、`send`）。
-3. 投递层不 import `host/`、`commands/`；宿主层与模型层只实现功能层端口，不反向被功能层依赖。
-4. `InboundPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。`submitText` 只把文本交给待答句柄，`message` 只收普通消息；按钮点击不进 `InboundPort`。
+2. 功能层只 import 自身相对路径与 `node:*`；对外只认自己定义的端口（`HostPort` / `ModelPort` / `OutboundPort` / `InboundPort` / `ShellPort`），不 import 宿主 SDK、cordis、第三方包或兄弟层，也不得 import 投递实现（`outbox`、`chunker`、`platform-port`、`delivery`、`send`）。
+3. 投递层不 import `host/`、`shell/`；宿主层、模型层与 shell 层只实现功能层端口，不反向被功能层依赖。
+4. `InboundPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。`message` 统一承载命令、回答与普通消息，由功能层按顺序分流；按钮点击不进 `InboundPort`。
 5. 告知（拦截、超长、丢弃、文本回答被回绝）只由投递层发，功能层不重复播报。
 6. 终态只在投递层给出：`OutboundPort` 的发送动作不回执，功能层无从推断「有没有发出去」；提问只能拿 `AskResponse`，不自行推断或播报终态。
 7. `ask` 的请求 id 由投递层生成，功能层不持有、不用它撤卡；放弃只经本题的 `abandon`，不存在跨题撤销。
-8. `/ls`、`/run` 留在功能层，不引入下层抽象。
+8. 通道扩展命令 `/diff`、`/get`、`/ls`、`/run` 与通用命令同在功能层：本地执行（含 git）经 `ShellPort` 取得，不 import shell 实现；`/get` 只把路径交给 `OutboundPort` 的文件发送，不自己判断发送成败。
 9. 宿主能力只转发；插件不判宿主私有状态。
 
 ## 6. 分层门禁
@@ -176,12 +177,11 @@ export interface AskHandle {
 | 层 | 可依赖 |
 |---|---|
 | features | —（只允许自身相对引用与 `node:*` 内置模块） |
-| shell | — |
+| shell | features |
 | host、media、model、reload、setup、client | features |
 | middleware | features、transport |
-| plugins | commands、features |
-| transport | features、media、shell |
-| commands | features、middleware、model、plugins、reload、shell、transport |
-| gateway | commands、features、host、media、middleware、model、plugins、reload、transport |
+| plugins | features |
+| transport | features、media |
+| gateway | features、host、media、middleware、model、plugins、reload、shell、transport |
 
 新增目录必须先在 `LAYERS` 登记；未登记的层只能引用自己与共享，否则门禁报错。功能层不依赖任何兄弟层，其它层可以依赖它——方向只有从外向内。

@@ -1,19 +1,13 @@
 /**
- * 平台适配器 — SDK 事件与命令上下文 → 功能层契约
+ * 平台适配器 — SDK 入站事件 → 功能层契约
  *
- * 只做字段名与形状的翻译：不判会话、不拼正文、不下载附件、不决定谁被消费。
- * SDK 类型只出现在这个文件与 gateway 的装配处。
+ * 只做字段名与形状的翻译：不判会话、不拼正文、不下载附件、不决定谁被消费，
+ * 命令解析也交给功能层。SDK 类型只出现在这个文件与 gateway 的装配处。
  */
-import type {
-  MiddlewareContext,
-  SlashCommand as SdkSlashCommand,
-  SlashCommandHandlerContext,
-} from '@tencent-connect/qqbot-nodejs';
+import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import type { InboundMessage } from '../features/ports.ts';
 import type { Attachment, Quote } from '../features/inbound.ts';
-import type { CommandContext, SlashCommand } from '../commands/types.ts';
 import { quoteAttachmentsOf, type InboundState } from '../transport/inbound-state.ts';
-import { restoreText } from '../middleware/multiline-command.ts';
 import { classifyContentType } from '../transport/attachment.ts';
 /** 平台把没有正文的引用标成这个字符串 */
 const EMPTY_QUOTE_TEXT = '[empty message]';
@@ -93,32 +87,4 @@ export function toInboundMessage(ctx: MiddlewareContext): InboundMessage {
     attachments: attachmentsOf(ctx),
     ...(quote === undefined ? {} : { quote }),
   };
-}
-
-/** 被 slashCommand 中间件匹配后的命令上下文 */
-export function toCommandContext(ctx: SlashCommandHandlerContext): CommandContext {
-  const quote = quoteOf(ctx.state as InboundState);
-  return {
-    name: ctx.command.name,
-    raw: restoreText(ctx.command.raw),
-    text: ctx.message.content ?? '',
-    ...(quote === undefined ? {} : { quote }),
-  };
-}
-
-/** 插件命令 → SDK 命令表；usage 可能是 getter，按取值时机原样保留 */
-export function toSdkCommands(commands: readonly SlashCommand[]): SdkSlashCommand[] {
-  return commands.map((command) => {
-    const sdk: SdkSlashCommand = {
-      name: command.name,
-      ...(command.description === undefined ? {} : { description: command.description }),
-      ...(command.hidden === undefined ? {} : { hidden: command.hidden }),
-      ...(command.scope === undefined ? {} : { scope: command.scope }),
-      handler: ctx => command.handler(toCommandContext(ctx)),
-    };
-    if (command.usage !== undefined) {
-      Object.defineProperty(sdk, 'usage', { get: () => command.usage, enumerable: true });
-    }
-    return sdk;
-  });
 }

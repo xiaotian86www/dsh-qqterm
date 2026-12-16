@@ -38,6 +38,8 @@ import {
   type LoaderLike,
 } from '../features/shared/index.ts';
 import type { Logger } from '../types.ts';
+import type { Reloader } from '../features/commands/plugin-admin.ts';
+export type { Reloader };
 import {
   describeReloadState,
   readReloadState,
@@ -61,20 +63,6 @@ interface HmrLike {
 /** AsyncLocalStorage 的最小接口：只用 exit */
 interface ExecutingLike {
   exit<T>(callback: () => T): T;
-}
-
-export interface Reloader {
-  /** 当前 profile 是否可用热重载（未启用时为 false，命令据此提示） */
-  readonly available: boolean;
-  /** 写状态并调度一次重载；结论由注入的 notify 补发 */
-  run(notice?: ReloadNotice): void;
-  /** 上次重载的一句话描述（`/status` 用） */
-  describe(): string | undefined;
-  /**
-   * 新 fiber 连上、或下一条命令开始前：补发上一次重载留下的结果。
-   * 结论还没落盘时交给后台轮询，不阻塞调用方。
-   */
-  announce(): Promise<void>;
 }
 
 /** 构造参数 */

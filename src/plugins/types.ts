@@ -5,6 +5,8 @@
  * 命令真正用到的形状，避免为了几个类型新增 peerDependency。字段含义见宿主
  * 的 `lib/types/types.d.ts`。
  */
+import type { BundleInfoLike, PluginVersionLike } from '../features/commands/plugin-admin.ts';
+export type { BundleInfoLike, PluginVersionLike };
 
 /** 操作失败原因（宿主的 ManagementError.code） */
 export type PluginErrorCode =
@@ -42,34 +44,6 @@ export interface ChangeResultLike {
   /** 装上的版本（manifest 声明时才有） */
   version?: string;
   bundle?: string;
-}
-
-/** `listBundles()` 的一行：只取命令要用到的字段 */
-export interface BundleInfoLike {
-  name: string;
-  official: boolean;
-  version?: string;
-  installed: boolean;
-  enabled: boolean;
-  /**
-   * 宿主能怎么替换这个包：`registry` 才可由 `listVersions` 查新版本；
-   * 本地 tgz / 目录安装不含此字段。宿主 0.2.2-rc.1 起由 `update` 取代 `updatable`。
-   */
-  update?: 'registry' | 'git';
-  removable: boolean;
-  source?: string;
-  description?: string;
-  installTarget?: { spec: string; version: string };
-}
-
-/** registry 上的一个版本 */
-export interface PluginVersionLike {
-  version: string;
-  tags: readonly string[];
-  prerelease: boolean;
-  deprecated?: string;
-  bundle: boolean;
-  incompatible?: unknown;
 }
 
 /** `listVersions()`：只列比已安装版本更新的版本 */
