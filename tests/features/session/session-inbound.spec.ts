@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSessionInbound } from '../../../src/features/session/inbound.ts';
 import { WorktreeError } from '../../../src/features/session/worktree.ts';
-import type { SessionManager, SessionRecord } from '../../../src/features/session/index.ts';
+import type { SessionManager, SessionOpenResult, SessionRecord } from '../../../src/features/session/index.ts';
 import type { InboundMessage } from '../../../src/features/ports.ts';
 import type { SlashCommand } from '../../../src/features/commands/types.ts';
 import type { Logger } from '../../../src/types.ts';
@@ -15,9 +15,16 @@ function recordOf(sessionId = 'session-a'): SessionRecord {
   return { sessionId } as SessionRecord;
 }
 
-function managerOf(record: SessionRecord): SessionManager {
+type CreationFacts = Partial<Pick<SessionOpenResult, 'worktreeReceipt' | 'teamError' | 'settingWarning'>>;
+
+function managerOf(record: SessionRecord, facts: CreationFacts = {}): SessionManager {
+  let first = true;
   return {
-    getOrCreate: vi.fn(async () => record),
+    getOrCreateResult: vi.fn(async () => {
+      const opened = first ? { ...facts, record } : { record };
+      first = false;
+      return opened;
+    }),
     findBySessionId: vi.fn((sessionId: string) => sessionId === record.sessionId ? record : undefined),
     submitPrompt: vi.fn(async (target: SessionRecord, text: string) => {
       target.lastPrompt = text;
@@ -26,13 +33,15 @@ function managerOf(record: SessionRecord): SessionManager {
     isCurrentSession: vi.fn(() => true),
     sessionTitle: vi.fn(() => undefined),
     canMutateQueue: vi.fn(() => false),
+    tryAnswer: vi.fn(() => false),
   } as unknown as SessionManager;
 }
 
 function failingManager(error: unknown): SessionManager {
   return {
-    getOrCreate: vi.fn(async () => { throw error; }),
+    getOrCreateResult: vi.fn(async () => { throw error; }),
     submitPrompt: vi.fn(),
+    tryAnswer: vi.fn(() => false),
   } as unknown as SessionManager;
 }
 
@@ -105,15 +114,13 @@ describe('会话层入站：创建与告警', () => {
 
   it('新会话建了树：回执只发一次，之后不再重复', async () => {
     const record = recordOf();
-    record.worktreeReceipt = { baseCommit: '6b1f02c0ffee', parent: 'main' };
-    const manager = managerOf(record);
+    const manager = managerOf(record, { worktreeReceipt: { baseCommit: '6b1f02c0ffee', parent: 'main' } });
     const first = sendTextOf();
     const { port } = portOf(manager, first);
 
     await port.message(messageOf('一'));
 
     expect(sentTexts(first)).toContain('✅ 已开启新会话（从 `main` 拉出新工作树）');
-    expect(record.worktreeReceipt).toBeUndefined();
 
     const second = sendTextOf();
     await portOf(manager, second).port.message(messageOf('二'));
@@ -122,15 +129,13 @@ describe('会话层入站：创建与告警', () => {
 
   it('团队模式没开成：补一句，也只发一次', async () => {
     const record = recordOf();
-    record.teamError = 'agentTeams 未启用';
-    const manager = managerOf(record);
+    const manager = managerOf(record, { teamError: 'agentTeams 未启用' });
     const first = sendTextOf();
     const { port } = portOf(manager, first);
 
     await port.message(messageOf('一'));
 
     expect(sentTexts(first)).toContain('⚠️ 团队模式没开: agentTeams 未启用');
-    expect(record.teamError).toBeUndefined();
 
     const second = sendTextOf();
     await portOf(manager, second).port.message(messageOf('二'));
@@ -155,21 +160,21 @@ describe('会话层入站：帧路由', () => {
 
     await port.message({ text: '   ', attachments: [] });
 
-    expect(manager.getOrCreate).not.toHaveBeenCalled();
+    expect(manager.getOrCreateResult).not.toHaveBeenCalled();
     expect(manager.submitPrompt).not.toHaveBeenCalled();
   });
 
   it('文本回答从统一消息入口进入问答通道，不建会话', async () => {
     const manager = {
       ...managerOf(recordOf()),
-      questionChannel: { tryAnswer: vi.fn(() => true) },
+      tryAnswer: vi.fn(() => true),
     } as unknown as SessionManager;
     const { port } = portOf(manager, sendTextOf());
 
     await port.message({ text: ' 1 ', attachments: [] });
 
-    expect(manager.questionChannel!.tryAnswer).toHaveBeenCalledWith('1');
-    expect(manager.getOrCreate).not.toHaveBeenCalled();
+    expect(manager.tryAnswer).toHaveBeenCalledWith('1');
+    expect(manager.getOrCreateResult).not.toHaveBeenCalled();
   });
 
   it('处理中的普通消息按 merge 合并成下一条，顺序不变', async () => {
@@ -180,10 +185,10 @@ describe('会话层入站：帧路由', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const manager = {
       ...managerOf(record),
-      getOrCreate: vi.fn(async () => {
+      getOrCreateResult: vi.fn(async () => {
         start();
         await gate;
-        return record;
+        return { record };
       }),
     } as unknown as SessionManager;
     const { port } = portOf(manager, sendTextOf());

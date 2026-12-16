@@ -44,7 +44,7 @@ describe('OutboundImages.send', () => {
     const bot = { sendImage: vi.fn().mockResolvedValue({}) };
     const images = new OutboundImages(bot, 'user1');
 
-    await images.send(ref.mediaType, ref.bytes);
+    await images.send(ref.bytes);
 
     expect(bot.sendImage).toHaveBeenCalledWith(
       { scope: 'c2c', targetId: 'user1' },
@@ -56,7 +56,7 @@ describe('OutboundImages.send', () => {
     const bot = { sendImage: vi.fn().mockRejectedValue(new Error('boom')) };
     const images = new OutboundImages(bot, 'user1');
 
-    await expect(images.send(ref.mediaType, ref.bytes)).rejects.toThrow('boom');
+    await expect(images.send(ref.bytes)).rejects.toThrow('boom');
     expect(bot.sendImage).toHaveBeenCalledTimes(1);
   });
 });

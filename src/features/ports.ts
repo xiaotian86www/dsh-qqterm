@@ -78,10 +78,10 @@ export interface OutboundPort {
    */
   file(path: string): void;
   /**
-   * 图片；mediaType 是图片 MIME，bytes 是内容。
+   * 图片；bytes 是内容。
    * 投递层只按字节发送，不据此改写内容。
    */
-  image(mediaType: string, bytes: Uint8Array): void;
+  image(bytes: Uint8Array): void;
   /**
    * 向用户要一次作答。sessionId 只是配对关联键；按钮、编号、文本解析与超时
    * 都由投递层决定。文本作答与按钮点击都汇入同一个 response。

@@ -123,6 +123,16 @@ describe('host adapter', () => {
     const adapter = createHostAdapter(ctx as never);
     expect((await adapter.listSessions())[0]).toMatchObject({ updatedAt: 100, blank: false });
   });
+
+  it('listSessions：后端故障不抛错，记日志并返回空数组', async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+    const adapter = createHostAdapter(makeCtx({
+      sessionQuery: { listSessions: async () => { throw new Error('EIO'); } },
+    }), logger);
+
+    await expect(adapter.listSessions()).resolves.toEqual([]);
+    expect(logger.warn).toHaveBeenCalled();
+  });
 });
 
 describe('会话归档（workspaceRegistry）', () => {
@@ -184,7 +194,7 @@ describe('会话归档（workspaceRegistry）', () => {
 
     expect(outcome.ok).toBe(false);
     expect(outcome.ok === false && outcome.reason).toBe('failed');
-    expect(outcome.ok === false && outcome.message).toContain('EIO');
+    expect(outcome.ok === false && outcome.message).toBe('EIO');
   });
 
   it('unarchiveSession 成功返回 ok', async () => {
@@ -207,8 +217,8 @@ describe('workspaceRegistry 可选', () => {
     expect(adapter.defaultWorkspacePath()).toBe('/ws');
     expect(adapter.archivedSessionIds().size).toBe(0);
     expect(adapter.pinnedSessionIds().size).toBe(0);
-    expect(await adapter.archiveSession('s1')).toMatchObject({ ok: false, reason: 'unavailable' });
-    expect(await adapter.unarchiveSession('s1')).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(await adapter.archiveSession('s1')).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await adapter.unarchiveSession('s1')).toEqual({ ok: false, reason: 'unavailable' });
     await expect(adapter.attachSessionToWorkspace('s1', '/proj')).resolves.toBeUndefined();
   });
 
@@ -569,9 +579,20 @@ describe('workingDirectory（已写进 inject）', () => {
     });
   }
 
-  it('defaultWorkspacePath 回退到 workingDirectory.defaultDirectory', () => {
-    const adapter = createHostAdapter(ctxWith({ defaultDirectory: 'D:\\ws' }));
+  it('defaultWorkspacePath 取 workingDirectory.defaultDirectory，不看工作区标题', () => {
+    const list = vi.fn(() => [{
+      id: 'w1',
+      title: 'default-workspace',
+      path: 'D:\\Documents\\default-workspace',
+      sessionIds: [],
+      attachSession: async () => {},
+    }]);
+    const adapter = createHostAdapter(makeCtx({
+      workingDirectory: { defaultDirectory: 'D:\\ws' },
+      workspaceRegistry: { list },
+    }));
     expect(adapter.defaultWorkspacePath()).toBe('D:\\ws');
+    expect(list).not.toHaveBeenCalled();
   });
 
   it('sessionDirectory 优先用 workingDirectory.get(session)', () => {
@@ -776,14 +797,170 @@ describe('jobs（可选服务）', () => {
 
       const agentDefaultModel = {
         currentSelection: () => ({ provider: 'p', model: 'm' }),
-        saveSelection: async () => undefined,
+        saveSelection: vi.fn(async () => undefined),
       };
       services.agentDefaultModel = agentDefaultModel;
-      expect(adapter.agentDefaultModel()).toBe(agentDefaultModel);
+      expect(adapter.agentDefaultModel().currentSelection()).toEqual({ provider: 'p', model: 'm' });
+      await adapter.agentDefaultModel().saveSelection({ provider: 'x', model: 'y' });
+      expect(agentDefaultModel.saveSelection).toHaveBeenCalledWith({ provider: 'x', model: 'y' });
 
       const llm = { listProviders: () => [], listModels: async () => [] };
       services.llm = llm;
       expect(adapter.llm()).toBe(llm);
     });
+
+    it('agentDefaultModel：缺失或无效选择时由适配层回落插件默认，ModelResolver 只读这一处', async () => {
+      const { ModelResolver } = await import('../../src/model/model-resolver.ts');
+      const fallback = { provider: 'deepseek-official', model: 'deepseek-v4-flash' };
+
+      const absent = createHostAdapter(makeCtx());
+      expect(absent.agentDefaultModel().currentSelection()).toEqual(fallback);
+      expect(new ModelResolver(absent).resolveDefault()).toEqual(fallback);
+      await expect(absent.agentDefaultModel().saveSelection({ provider: 'x', model: 'y' }))
+        .rejects.toThrow(/unavailable/);
+
+      const invalid = createHostAdapter(makeCtx({
+        agentDefaultModel: { currentSelection: () => ({}), saveSelection: async () => undefined },
+      }));
+      expect(invalid.agentDefaultModel().currentSelection()).toEqual(fallback);
+
+      const service = {
+        currentSelection: () => ({ provider: 'p', model: 'm' }),
+        saveSelection: vi.fn(async () => undefined),
+      };
+      const present = createHostAdapter(makeCtx({ agentDefaultModel: service }));
+      expect(present.agentDefaultModel().currentSelection()).toEqual({ provider: 'p', model: 'm' });
+      expect(new ModelResolver(present).resolveDefault()).toEqual({ provider: 'p', model: 'm' });
+    });
+  });
+});
+
+describe('请求与事件边界（HostPort 适配）', () => {
+  interface Listener {
+    handler: (...args: unknown[]) => unknown;
+    options?: { global?: boolean; prepend?: boolean };
+  }
+
+  function ctxWithEvents(services: Record<string, unknown> = {}) {
+    const listeners = new Map<string, Listener>();
+    const on = vi.fn((event: string, handler: (...args: unknown[]) => unknown, options?: Listener['options']) => {
+      listeners.set(event, { handler, options });
+      return () => true;
+    });
+    return { ctx: makeCtx({ ...services, on }), listeners };
+  }
+
+  it('onRequests：两个瀑布事件都以 global+prepend 注册，归一后交给功能处理器', async () => {
+    const { ctx, listeners } = ctxWithEvents();
+    const adapter = createHostAdapter(ctx);
+    const seen: unknown[] = [];
+
+    const handlers: Parameters<typeof adapter.onRequests>[0] = {
+      question: async (request, next) => {
+        seen.push(request);
+        return request.sessionId === 'sess-web' ? next() : { answers: [] };
+      },
+      approval: async (request, next) => {
+        seen.push(request);
+        return request.sessionId === 'sess-web' ? next() : 'unavailable';
+      },
+    };
+    adapter.onRequests(handlers);
+
+    const question = listeners.get('user-questions/request');
+    const approval = listeners.get('approval/request');
+    expect(question?.options).toEqual({ global: true, prepend: true });
+    expect(approval?.options).toEqual({ global: true, prepend: true });
+
+    const nextQuestion = vi.fn(async () => ({ answers: [{ id: 'q', selected: ['web'] }] }));
+    await question!.handler(
+      { questions: [{ id: 'q', question: '选哪个？' }], agent: { id: 'sess-qq' } },
+      nextQuestion,
+    );
+    expect(seen[0]).toEqual({
+      questions: [{ id: 'q', question: '选哪个？' }],
+      sessionId: 'sess-qq',
+    });
+    expect(nextQuestion).not.toHaveBeenCalled();
+
+    await question!.handler({ questions: [], agent: { id: 'sess-web' } }, nextQuestion);
+    expect(nextQuestion).toHaveBeenCalledTimes(1);
+
+    const events = [{ type: 'tool/call', data: { callId: 'c1', arguments: JSON.stringify({ command: 'ls -la' }) } }];
+    const nextApproval = vi.fn(async () => 'allowed-once');
+    await approval!.handler(
+      {
+        agent: { id: 'sess-qq', session: { snapshotEvents: () => events } },
+        toolName: 'bash',
+        callId: 'c1',
+        reason: '列目录',
+      },
+      nextApproval,
+    );
+    expect(seen[2]).toEqual({
+      sessionId: 'sess-qq',
+      toolName: 'bash',
+      callId: 'c1',
+      command: 'ls -la',
+      reason: '列目录',
+    });
+    expect(nextApproval).not.toHaveBeenCalled();
+
+    await approval!.handler({ agent: { id: 'sess-web' }, toolName: 'bash' }, nextApproval);
+    expect(nextApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it('onSessionEvent：进入功能回调前读成图片字节，读不到不影响事件', async () => {
+    const attachments = {
+      readImage: vi.fn(async () => ({ data: new Uint8Array([1, 2, 3]) })),
+    };
+    const { ctx, listeners } = ctxWithEvents({ attachments });
+    const adapter = createHostAdapter(ctx);
+    const seen: Array<{ sessionId: string; event: unknown }> = [];
+    adapter.onSessionEvent((sessionId, event) => {
+      seen.push({ sessionId, event });
+    });
+    expect(listeners.get('session/event')?.options).toEqual({ global: true });
+
+    listeners.get('session/event')!.handler({ header: { id: 'sess-qq' } }, {
+      type: 'assistant/message',
+      data: { message: { content: [
+        { type: 'image', attachment: { attachmentId: 'a1', mediaType: 'image/png' } },
+      ] } },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.sessionId).toBe('sess-qq');
+    const event = seen[0]!.event as { data: { message: { content: Array<{ image?: { mediaType: string; bytes: Uint8Array } }> } } };
+    const block = event.data.message.content[0];
+    expect(block?.image?.mediaType).toBe('image/png');
+    expect(Array.from(block?.image?.bytes ?? [])).toEqual([1, 2, 3]);
+  });
+
+  it('sessionLog：持久化日志里的 assistant/message 图片也归一成字节', async () => {
+    const attachments = {
+      readImage: vi.fn(async () => ({ data: new Uint8Array([4, 5]) })),
+    };
+    const adapter = createHostAdapter(makeCtx({
+      attachments,
+      sessionQuery: {
+        readSession: async () => ({
+          events: [{
+            seq: 1,
+            type: 'assistant/message',
+            data: { message: { content: [
+              { type: 'image', attachment: { attachmentId: 'a2', mediaType: 'image/jpeg' } },
+            ] } },
+          }],
+        }),
+      },
+    }));
+
+    const events = await adapter.sessionLog('s1');
+    const event = events?.[0] as { data: { message: { content: Array<{ image?: { mediaType: string; bytes: Uint8Array } }> } } } | undefined;
+    const block = event?.data.message.content[0];
+    expect(block?.image?.mediaType).toBe('image/jpeg');
+    expect(Array.from(block?.image?.bytes ?? [])).toEqual([4, 5]);
   });
 });

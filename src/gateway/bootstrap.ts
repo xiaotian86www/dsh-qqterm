@@ -7,7 +7,6 @@ import { createPlatformRuntime } from '../platform/index.ts';
 import {
   attachHostLifecycle,
   createHostAdapter,
-  createHostEventPreparer,
   createPluginInstaller,
   createReloader,
   startUpdateCheck,
@@ -63,21 +62,19 @@ export async function bootstrapGateway(
     outbox,
     sendFile: platform.sendFile,
     sendImage: platform.sendImage,
+    isOwner: platform.chat.isOwner,
   });
   senderHolder.current = sender;
   const sendText: OutboundPort['text'] = (body, ttlMs = platform.defaultTextTtlMs) => {
     sender.text(body, ttlMs);
   };
-  const ask = platform.bindAsk(
-    (markdown, keyboard, ttlMs) => sender.card(markdown, keyboard, ttlMs),
-    (body) => sendText(body),
-  );
   const outboundPort: OutboundPort = {
     text: sendText,
     file: (path) => { void sender.file(path); },
-    image: (mediaType, bytes) => { void sender.image(mediaType, bytes); },
-    ask,
+    image: (bytes) => { void sender.image(bytes); },
+    ask: sender.ask,
   };
+  platform.setButtonHandler((raw, clicker) => sender.handleButton(raw, clicker));
 
   const reloader = createReloader(ctx, logger, { notify: sendText });
   const installer = createPluginInstaller(ctx, logger, { notify: sendText });
@@ -91,11 +88,9 @@ export async function bootstrapGateway(
     shell: createShellPort(config),
     reloader,
     installer,
-    prepareEvent: createHostEventPreparer(ctx, logger),
   });
   featuresRef.current = features;
   options.onCommandsReady?.(features.commands);
-  features.install(ctx);
 
   platform.setInbound(async (message) => {
     // 能收到消息就说明通道通了：先把上次没发出去的补发掉，再处理这一条
@@ -136,6 +131,7 @@ export async function bootstrapGateway(
       logger.info('Shutting down');
       await supervisor.stop();
       await features.disposeAll();
+      sender.dispose();
       platform.dispose();
     },
   });

@@ -9,21 +9,17 @@
 import type { Logger } from '../types.ts';
 import { errorMessage } from './shared/utils.ts';
 import type { AskHandle, AskOption, OutboundPort } from './ports.ts';
-import type { SessionManager } from './session/session-manager.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
 
 export interface SessionConfirmRequest {
   action: SessionConfirmAction;
-  /** 发起确认时的当前会话 id：点按钮时会话变了就作废，避免停掉别的会话 */
-  currentId?: string;
   /** 用户确认后真正执行的动作，返回回执文案 */
   run: () => Promise<string>;
 }
 
 interface PendingConfirm {
   action: SessionConfirmAction;
-  currentId?: string;
   run: () => Promise<string>;
   handle?: AskHandle;
 }
@@ -53,18 +49,15 @@ export function buildConfirmOptions(): AskOption[] {
 export class SessionConfirmChannel {
   /** 同一聊天只留最新一张卡：发新卡即作废旧卡 */
   private pending?: PendingConfirm;
-  private readonly manager: SessionManager;
   private readonly ask: Pick<OutboundPort, 'ask'>;
   private readonly sender: Pick<OutboundPort, 'text'>;
   private readonly logger: Logger;
 
   public constructor(
-    manager: SessionManager,
     ask: Pick<OutboundPort, 'ask'>,
     sender: Pick<OutboundPort, 'text'>,
     logger: Logger,
   ) {
-    this.manager = manager;
     this.ask = ask;
     this.sender = sender;
     this.logger = logger;
@@ -75,7 +68,6 @@ export class SessionConfirmChannel {
     this.cancelPending();
     const entry: PendingConfirm = {
       action: request.action,
-      ...(request.currentId === undefined ? {} : { currentId: request.currentId }),
       run: request.run,
     };
     this.pending = entry;
@@ -112,12 +104,6 @@ export class SessionConfirmChannel {
   }
 
   private async execute(pending: PendingConfirm): Promise<void> {
-    // 卡片发出后会话变了（例如 Web 端切了会话）：别把新会话停掉
-    const currentId = this.manager.currentSessionId();
-    if (pending.currentId !== undefined && currentId !== pending.currentId) {
-      this.reply('⚠️ 当前会话已变化，重新发一次命令。');
-      return;
-    }
     try {
       this.reply(await pending.run());
     } catch (err) {

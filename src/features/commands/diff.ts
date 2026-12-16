@@ -9,7 +9,6 @@
 import { statSync } from 'node:fs';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
-import { matchSessionTarget } from './sessions.ts';
 import { resolveLsTarget } from './ls.ts';
 import {
   createGitRunner,
@@ -22,7 +21,7 @@ import { fileDiff } from './file-diff.ts';
 import { renderChangeLine, renderGitSummary } from './git-summary.ts';
 import { sessionTargetLabel } from '../session-source.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { SessionManager, WorkspaceSession } from '../session/index.ts';
+import type { SessionManager } from '../session/index.ts';
 import type { Logger } from '../../types.ts';
 
 const USAGE = [
@@ -112,37 +111,17 @@ async function sessionDiff(
   logger: Logger | undefined,
   raw: string,
 ): Promise<string> {
-  type Candidate = { id: string; title?: string };
-  const known = new Map<string, WorkspaceSession>();
-  let entries: Candidate[] = [];
-  try {
-    const groups = await manager.listWorkspaceGroups();
-    for (const group of groups) {
-      for (const session of group.sessions) {
-        if (known.has(session.id)) continue;
-        known.set(session.id, session);
-        entries.push(session);
-      }
-    }
-  } catch (err) {
-    logger?.warn(`/diff 列举会话失败: ${errorMessage(err)}`);
-  }
-  if (entries.length === 0) {
-    entries = manager.listAcquiredSessions().map((record) => ({ id: record.sessionId }));
-  }
-
-  const target = matchSessionTarget(entries, raw);
-  if (!target.ok) return `⚠️ ${target.error}`;
-  const sessionId = target.entry.id;
-  const entry = known.get(sessionId);
-  if (entry !== undefined) await manager.fillSessionTitles([entry]);
+  const resolved = await manager.resolveSessionTarget(raw);
+  if (!resolved.ok) return `⚠️ ${resolved.error}`;
+  const target: { id: string; title?: string } = { id: resolved.target.sessionId };
+  await manager.fillSessionTitles([target]);
   return sessionDiffFor(
     manager,
     runner,
     maxFiles,
     logger,
-    sessionId,
-    entry?.title ?? manager.sessionTitle(sessionId),
+    target.id,
+    target.title ?? manager.sessionTitle(target.id),
   );
 }
 

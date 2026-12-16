@@ -32,7 +32,6 @@ import {
   type MessageContentBlock,
   type PresentedFileRef,
   type RawSessionEvent,
-  type SessionEventPreparer,
   type RetryEvent,
 } from './events.ts';
 import { errorMessage } from './shared/utils.ts';
@@ -41,7 +40,7 @@ import type { HostPort } from './host-port.ts';
 
 export interface OutboundFeature {
   /** 功能层自己注册宿主回调；装配处只把订阅入口交进来。 */
-  install(host: HostPort, prepareEvent?: SessionEventPreparer): void;
+  install(host: HostPort): void;
   routeSessionEvent(sessionId: string, event: RawSessionEvent): void;
   replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void>;
 }
@@ -68,7 +67,6 @@ class OutboundRouter {
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
   private readonly deliverer: Pick<DeliverablesDeliverer, 'deliver'> | undefined;
-  private readonly preparer: SessionEventPreparer;
   private readonly present: SessionPresenter;
 
   public constructor(
@@ -77,7 +75,6 @@ class OutboundRouter {
     config: QQTermConfig,
     logger: Logger,
     deliverer: Pick<DeliverablesDeliverer, 'deliver'> | undefined,
-    preparer: SessionEventPreparer,
     present: SessionPresenter,
   ) {
     this.manager = manager;
@@ -85,7 +82,6 @@ class OutboundRouter {
     this.config = config;
     this.logger = logger;
     this.deliverer = deliverer;
-    this.preparer = preparer;
     this.present = present;
   }
 
@@ -132,21 +128,21 @@ class OutboundRouter {
       .flatMap((segment) => (segment.kind === 'text' ? splitMarkdownImages(segment.text, cwd) : [segment]))
       .map((segment) => {
         if (segment.kind !== 'text') return segment;
-        const text = closeOpenFence(segment.text);
-        if (text === segment.text) return segment;
-        this.logger.warn(`qqterm: 模型正文的围栏没有闭合，已补上收尾（会话 ${record.sessionId}）`);
-        return { ...segment, text };
+        const closed = closeOpenFence(segment.text);
+        if (closed !== segment.text) {
+          this.logger.warn(`qqterm: 模型正文的围栏没有闭合，已补上收尾（会话 ${record.sessionId}）`);
+        }
+        return { ...segment, text: rewriteLocalFileLinks(closed, cwd) };
       });
     this.queueSegments(record, segments);
   }
 
   async replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void> {
     if (delivery.content.length > 0) {
-      const prepared = await this.preparer({
+      const event = parseEvent({
         type: 'assistant/message',
         data: { message: { content: [...delivery.content] } },
       });
-      const event = parseEvent(prepared);
       if (event?.type === 'assistant/message') this.onMessage(record, event);
     }
     if (delivery.files.length === 0 || this.deliverer === undefined) return;
@@ -174,7 +170,7 @@ class OutboundRouter {
 
   private queueImages(images: ReadonlyArray<{ mediaType: string; bytes: Uint8Array }>): void {
     for (const image of images) {
-      this.sender.image(image.mediaType, image.bytes);
+      this.sender.image(image.bytes);
     }
   }
 
@@ -265,9 +261,8 @@ class OutboundRouter {
     failure: { code: string; message: string },
     retries: number,
   ): void {
-    const channel = this.manager.retryChannel;
-    if (channel !== undefined && RETRYABLE_FAILURE_CODES.has(failure.code)
-      && channel.offer(record.sessionId, record.lastPrompt, failure, retries)) return;
+    if (RETRYABLE_FAILURE_CODES.has(failure.code)
+      && this.manager.offerRetry(record, failure, retries)) return;
     const canRetry = RETRYABLE_FAILURE_CODES.has(failure.code) && (record.lastPrompt ?? '').trim() !== '';
     this.sender.text(this.present(record.sessionId, this.compose(record, formatTurnFailure(failure, canRetry))));
   }
@@ -278,9 +273,8 @@ class OutboundRouter {
   }
 
   private replyBody(record: SessionRecord, text: string, withFooter: boolean): string {
-    const body = this.compose(record, text);
-    if (!withFooter || !this.manager.isCurrentSession(record.sessionId)) return body;
-    return `${body}\n\n${sessionDiffLink(record.sessionId)}`;
+    if (!withFooter || !this.manager.isCurrentSession(record.sessionId)) return text;
+    return `${text}\n\n${sessionDiffLink(record.sessionId)}`;
   }
 
   private send(record: SessionRecord, text: string): void {
@@ -306,24 +300,22 @@ export function createOutboundRouter(
   deliverer: Pick<DeliverablesDeliverer, 'deliver'> | undefined,
   present: SessionPresenter,
 ): OutboundFeature {
-  let prepareEvent: SessionEventPreparer | undefined;
   const router = new OutboundRouter(
     manager,
     sender,
     config,
     logger,
     deliverer,
-    async (event) => (prepareEvent === undefined ? event : prepareEvent(event)),
     present,
   );
   const feature: OutboundFeature = {
-    install(host, eventPreparer) {
-      prepareEvent = eventPreparer;
+    install(host) {
       host.onSessionEvent((sessionId, event) => {
-        void (async () => {
-          const prepared = prepareEvent === undefined ? event : await prepareEvent(event);
-          feature.routeSessionEvent(sessionId, prepared);
-        })();
+        try {
+          feature.routeSessionEvent(sessionId, event);
+        } catch (err) {
+          logger.error(`qqterm: 会话事件处理失败 sessionId=${sessionId} type=${event.type}: ${errorMessage(err)}`);
+        }
       });
     },
     routeSessionEvent: (sessionId, event) => router.route(sessionId, event),

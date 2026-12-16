@@ -15,26 +15,20 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionContextUsage, SessionManager, SessionTurnProgress } from '../session/index.ts';
 import { num } from '../shared/index.ts';
 import {
-  sessionDiffLink,
   sessionLinkRow,
-  sessionReferenceLink,
-  sessionReplyLink,
-  sessionStatusLink,
-  sessionStopLink,
   sessionTargetLabel,
+  sessionTitleOf,
 } from '../session-source.ts';
 import { effortLabel } from '../shared/effort-label.ts';
 import { presetLabel } from './permission.ts';
 import {
-  openNamedSession,
-  resolveNamedSession,
+  openTargetSession,
   RUNNING_MARK,
   WAITING_MARK,
   sessionActivity,
 } from './sessions.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { errorMessage } from '../shared/utils.ts';
-import { commandLink } from '../shared/inline.ts';
 
 /** 上下文占用：占用 / 窗口 / 剩余（窗口没上报时只给占用量） */
 function renderContext(ctx: SessionContextUsage): string | undefined {
@@ -94,18 +88,21 @@ async function renderStatus(
   manager: SessionManager,
   sessionId?: string,
 ): Promise<string> {
-  const status = manager.getStatus(sessionId);
+  // getStatus 会多扫一遍事件算没人读的消息数；状态卡只需要记录与生效模型
+  const record = manager.getSessionRecord(sessionId);
+  const route = manager.getEffectiveModel(sessionId);
+  const active = record !== undefined;
+  const displaySessionId = record?.sessionId;
 
   const lines: string[] = ['### 📊 会话状态', ''];
 
-  const displaySessionId = status.sessionId;
   // 会话：标题 + 短 id（标题还没生成时只给 id）
   const running = displaySessionId !== undefined && manager.isRunningSession(displaySessionId);
   // 后台任务只属于已获取的会话；没有会话时不查，避免把替身 / 宿主残留读成状态
-  const jobs = status.active ? manager.liveJobCount(sessionId) : 0;
+  const jobs = active ? manager.liveJobCount(sessionId) : 0;
   const activity = sessionActivity(running, jobs);
-  if (status.active && displaySessionId) {
-    const title = manager.sessionTitle(displaySessionId);
+  if (record && displaySessionId) {
+    const title = sessionTitleOf(record);
     lines.push(`**会话**: ${sessionTargetLabel(displaySessionId, title)}`);
 
     // 状态：生成中（⚡）与等后台任务（⏳）互斥、生成优先；空闲是默认态。
@@ -138,7 +135,7 @@ async function renderStatus(
   }
 
   // 工作树：只有会话日志里有建树记录时才出现；工作区行给的是主仓库，树路径与分支放这里
-  const worktree = manager.worktreeOf(sessionId);
+  const worktree = active ? manager.worktreeOf(sessionId) : undefined;
 
   // 工作区：会话建在哪个目录（读不到就跳过，不影响其它字段）；分支属于这个目录，
   // 但树会话只显示树的分支，工作区行不再重复主仓库的分支
@@ -158,18 +155,18 @@ async function renderStatus(
   }
 
   // 团队模式：读会话日志投影；宿主没装团队包时整行不出现（能力面缩小，不解释）
-  if (status.active) {
+  if (active) {
     const team = manager.teamEnabled(sessionId);
     if (team !== undefined) lines.push(`**团队**: ${team ? '开' : '关'}`);
   }
 
   // 模型 / 思考强度 / preset / 权限：没有会话时展示部署默认值（新建会话会用它），
   // 与各命令的「当前」口径一致，不另标默认
-  if (status.model) {
+  if (route.model) {
     // 思考强度是模型选择的一部分：档位只写短名，用括号跟在模型后
     const effort = await manager.getEffortView(sessionId);
     const effortText = effort.current ? `（${effortLabel(effort.current)}）` : '';
-    lines.push(`**模型**: ${status.provider}/${status.model}${effortText}`);
+    lines.push(`**模型**: ${route.provider}/${route.model}${effortText}`);
   }
   const preset = manager.getEffectivePreset(sessionId);
   if (preset) lines.push(`**Preset**: ${preset}`);
@@ -183,38 +180,21 @@ async function renderStatus(
   }
 
   // 上下文只在会话已建立时有意义；消息数与累计 token 不在这里重复
-  if (status.active) {
+  if (active) {
     const contextLine = renderContext(manager.getContextUsage(sessionId));
     if (contextLine) lines.push(`**上下文**: ${contextLine}`);
   }
 
-  // 底部动作行：「回复」「状态」与「停止」入口始终在——看状态往往连着看好几次，
-  // 点一下就能重看同一张卡；停止不按此刻是否在生成决定（QQ 不能编辑消息，点开时那个
-  // 结论早就过期了），写「停止」：/stop 停的就是这个会话的前后台，不按当前在跑什么改说法。
-  // 链接都带会话 id：这张卡是哪个会话的现场，点开就还回到那个会话，之后指针换了
-  // 也不受影响。引用入口不按是否为当前会话区分：能在别的会话里引用它，就给它这个入口。
-  if (sessionId === undefined || manager.isCurrentSession(sessionId)) {
-    const statusLink = displaySessionId === undefined
-      ? commandLink('/status', '状态')
-      : sessionStatusLink(displaySessionId);
-    const links: string[] = [];
-    if (displaySessionId !== undefined) links.push(sessionReplyLink(displaySessionId));
-    if (displaySessionId !== undefined && manager.sessionReferencesAvailable()) {
-      links.push(sessionReferenceLink(displaySessionId));
-    }
-    links.push(statusLink);
-    if (displaySessionId !== undefined) links.push(sessionDiffLink(displaySessionId));
-    if (displaySessionId !== undefined) links.push(sessionStopLink(displaySessionId));
-    lines.push('', links.join(' · '));
-  } else {
-    // 看的是别的会话：给回它、重看状态、切过去与停它的入口
-    lines.push('', sessionLinkRow(
-      sessionId,
-      false,
-      true,
-      manager.sessionReferencesAvailable(),
-    ));
-  }
+  // 底部动作行统一由 session-source 拼：当前会话不给「切换」「归档」，非当前给切换；
+  // 状态卡始终带「状态」入口，无会话时只剩这一个入口。停止入口恒定给：点开时
+  // 是否在生成已经变了，由 /stop 自己回答。
+  const current = sessionId === undefined || manager.isCurrentSession(sessionId);
+  const referenceable = displaySessionId !== undefined && manager.sessionReferencesAvailable();
+  lines.push('', sessionLinkRow(displaySessionId, {
+    current,
+    inspectable: true,
+    referenceable,
+  }));
 
   return lines.join('\n');
 }
@@ -245,23 +225,13 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
       let sessionId: string | undefined;
       const targetArg = parsed.words[0];
       if (targetArg !== undefined) {
-        const target = await resolveNamedSession(manager, targetArg, logger);
-        if (!target.ok) {
-          sendText(`⚠️ ${target.text}`);
-          return;
-        }
-        // 状态卡只能读记录：冷会话不接回来，读到的就是部署默认值，不是它的现场
-        const opened = await openNamedSession(
-          manager,
-          target.entry,
-          '读取会话状态',
-          logger,
-        );
+        // 状态卡读的是会话记录：冷会话先接回已获取集合，读到的才是它的现场
+        const opened = await openTargetSession(manager, targetArg, '读取会话状态');
         if (!opened.ok) {
           sendText(opened.text);
           return;
         }
-        sessionId = target.entry.id;
+        sessionId = opened.record.sessionId;
       }
 
       let text: string;

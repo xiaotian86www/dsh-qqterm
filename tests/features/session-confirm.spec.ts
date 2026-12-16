@@ -1,8 +1,8 @@
 /**
  * 「重置会话」的二次确认卡片。
  *
- * 命令层把动作包成闭包交给这里，只有点了「确认」才执行；旧卡片、
- * 会话在点击前被换掉，都不能把动作跑掉。
+ * 命令层把动作包成闭包交给这里，只有点了「确认」才执行；旧卡片
+ * 不能再把动作跑掉。
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
@@ -11,11 +11,10 @@ import {
   type SessionConfirmRequest,
 } from '../../src/features/session-confirm.ts';
 import type { Logger } from '../../src/types.ts';
-import type { SessionManager } from '../../src/features/session/index.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 
 type ChannelSender = Pick<Outbound, 'text' | 'card'>;
-import type { AskDelivery } from '../../src/platform/ask.ts';
+import type { AskDelivery } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
 function createLogger(): Logger {
@@ -43,20 +42,18 @@ function createSender(sent: SentMessage[], opts?: { fail?: boolean }): ChannelSe
 
 function createChannel(
   sent: SentMessage[],
-  opts?: { fail?: boolean; currentId?: string | undefined; logger?: Logger },
+  opts?: { fail?: boolean; logger?: Logger },
 ): { channel: SessionConfirmChannel; ask: AskDelivery; sender: ChannelSender; logger: Logger } {
   const sender = createSender(sent, { fail: opts?.fail });
-  const manager = { currentSessionId: () => opts?.currentId };
   const logger = opts?.logger ?? createLogger();
   const ask = createTestAsk(sender, { owner: 'U1', logger });
-  const channel = new SessionConfirmChannel(manager as unknown as SessionManager, ask, sender, logger);
+  const channel = new SessionConfirmChannel(ask, sender, logger);
   return { channel, ask, sender, logger };
 }
 
-function request(action: SessionConfirmRequest['action'] = 'reset', currentId?: string): SessionConfirmRequest {
+function request(action: SessionConfirmRequest['action'] = 'reset'): SessionConfirmRequest {
   return {
     action,
-    ...(currentId === undefined ? {} : { currentId }),
     run: vi.fn(async () => '✅ 已执行'),
   };
 }
@@ -170,19 +167,6 @@ describe('SessionConfirmChannel 按钮（经 Ask）', () => {
 
     expect(req.run).not.toHaveBeenCalled();
     expect(sent[1]!.text).toBe('✅ 已取消');
-  });
-
-  it('卡片发出后会话被换掉：拒绝执行，提示重新发命令', async () => {
-    const sent: SentMessage[] = [];
-    const { channel, ask } = createChannel(sent, { currentId: 'sess-2' });
-    const req = request('reset', 'sess-1');
-    await channel.offer(req);
-
-    expect(ask.handleButton(buttonDataOf(sent[0]!.opts?.keyboard, 'yes'), 'U1')).toBe(true);
-    await sleep(10);
-
-    expect(req.run).not.toHaveBeenCalled();
-    expect(sent[1]!.text).toBe('⚠️ 当前会话已变化，重新发一次命令。');
   });
 
   it('执行抛错时回原因，不让异常冒到网关', async () => {

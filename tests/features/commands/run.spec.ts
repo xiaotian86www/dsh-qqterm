@@ -55,7 +55,6 @@ function resultOf(patch: Partial<LocalExecResult> = {}): LocalExecResult {
   return {
     exitCode: 0,
     timedOut: false,
-    timeoutMs: 120_000,
     stdout: { text: '', truncated: false },
     stderr: { text: '', truncated: false },
     ...patch,
@@ -164,9 +163,9 @@ describe('/run 执行', () => {
     expect(text).toContain('boom');
   });
 
-  it('超时：按执行面给的超时时间标注已中止', async () => {
-    spawn.mockResolvedValue(resultOf({ timedOut: true, exitCode: null, timeoutMs: 5_000 }));
-    const { text } = await run('"sleep 100"');
+  it('超时：按请求的超时时间标注已中止', async () => {
+    spawn.mockResolvedValue(resultOf({ timedOut: true, exitCode: null }));
+    const { text } = await run('--timeout 5 "sleep 100"');
 
     expect(text.startsWith('❌ 执行超时 · 已中止 · 5.0s')).toBe(true);
   });
@@ -193,13 +192,12 @@ describe('/run 执行', () => {
     expect(text).not.toContain('\u001B');
   });
 
-  it('执行面先截断时保留它给出的省略号行，不重复裁剪', async () => {
-    spawn.mockResolvedValue(resultOf({ stdout: { text: 'head\n…\ntail', truncated: true } }));
+  it('执行面标记 truncated 时展示仍只按命令层上限裁剪一次', async () => {
+    spawn.mockResolvedValue(resultOf({ stdout: { text: 'a'.repeat(4_000), truncated: true } }));
     const { text } = await run('"true"');
 
-    expect(text).toContain('head\n…\ntail');
-    expect(text).not.toContain('…tail');
-    expect(text).not.toContain('只保留了输出末尾');
+    expect(text).toContain('a'.repeat(1_000) + '\n…\n' + 'a'.repeat(2_000));
+    expect(text.match(/\n…\n/g)).toHaveLength(1);
   });
 
   it('起不了进程时如实说失败并 warn', async () => {

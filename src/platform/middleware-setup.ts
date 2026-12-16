@@ -20,7 +20,7 @@ import type { Logger } from '../types.ts';
 import { attachmentProcessor } from './inbound-attachment.ts';
 import { replyRecorder } from './reply-recorder.ts';
 import type { ReplyStore } from './reply-store.ts';
-import { QUOTE_CONTENT_LIMIT } from './inbound-state.ts';
+import { QUOTE_CONTENT_LIMIT } from '../features/prompt-body.ts';
 
 /** setupMiddlewares 的依赖（位置参数一多就会数错，收成一个对象） */
 export interface MiddlewareSetupOptions {
@@ -76,7 +76,6 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): void {
   bot.use(quoteRef({
     maxSize: 500,
     preferMsgElements: true,
-    // 与 prompt-body 的 QUOTE_CONTENT_LIMIT 一致，store 命中时才判得出是否被截断
     contentLimit: QUOTE_CONTENT_LIMIT,
   }));
 

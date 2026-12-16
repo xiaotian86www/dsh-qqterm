@@ -2,17 +2,15 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   QuestionChannel,
   type UserQuestion,
-  type UserQuestionRequest,
   type UserQuestionResult,
 } from '../../src/features/question-channel.ts';
 import { formatQuestion, questionOptions } from '../../src/features/question-renderer.ts';
 import type { Logger } from '../../src/types.ts';
-import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { SessionPresenter } from '../../src/features/session-source.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 
 type ChannelSender = Pick<Outbound, 'text' | 'file' | 'card'>;
-import type { AskDelivery } from '../../src/platform/ask.ts';
+import type { AskDelivery } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
 function createLogger(): Logger {
@@ -47,24 +45,13 @@ function createSender(sent: SentMessage[], opts?: { failKeyboard?: boolean; queu
 }
 
 const sessionKey = (scope: string, peerId: string): string => `qqterm:app:${scope}:${peerId}`;
-let activeRecord: SessionRecord | undefined;
 
-function makeRecord(sessionId: string): SessionRecord {
-  return { sessionId } as unknown as SessionRecord;
+function answerCurrent(ch: QuestionChannel, text: string): boolean {
+  return ch.answer(sessionKey('c2c', 'U1'), text);
 }
 
-function createManager(opts?: {
-  findBySessionId?: (id: string) => SessionRecord | undefined;
-  getSessionRecord?: () => SessionRecord | undefined;
-  isCurrentSession?: (id: string) => boolean;
-  sessionTitle?: (id: string) => string | undefined;
-}) {
-  return {
-    findBySessionId: opts?.findBySessionId ?? (() => undefined),
-    getSessionRecord: opts?.getSessionRecord ?? (() => activeRecord),
-    isCurrentSession: opts?.isCurrentSession ?? (() => true),
-    sessionTitle: opts?.sessionTitle ?? (() => undefined),
-  };
+function askOn(ch: QuestionChannel, sessionId: string, questions: UserQuestion[] = [q2()]): Promise<UserQuestionResult> {
+  return ch.handleRequest({ questions, sessionId }, async () => ({ answers: [] }));
 }
 
 interface Harness {
@@ -75,7 +62,6 @@ interface Harness {
 }
 
 function setup(opts?: {
-  manager?: ReturnType<typeof createManager>;
   sender?: ChannelSender;
   askTimeoutMs?: number;
   logger?: Logger;
@@ -85,7 +71,7 @@ function setup(opts?: {
   const logger = opts?.logger ?? createLogger();
   const sender = opts?.sender ?? createSender(sent);
   const ask = createTestAsk(sender, { owner: 'U1', logger });
-  const ch = new QuestionChannel((opts?.manager ?? createManager()) as unknown as SessionManager, ask, sender, { askTimeoutMs: opts?.askTimeoutMs ?? 60_000 }, logger, opts?.present ?? ((_sessionId, markdown) => markdown));
+  const ch = new QuestionChannel(ask, sender, { askTimeoutMs: opts?.askTimeoutMs ?? 60_000 }, logger, opts?.present ?? ((_sessionId, markdown) => markdown));
   return { ch, ask, sent, logger };
 }
 
@@ -96,10 +82,8 @@ function startAsk(
   questions: UserQuestion[],
   signal?: AbortSignal,
 ): Promise<UserQuestionResult> {
-  const key = sessionKey(scope, peerId);
-  activeRecord = makeRecord(key);
-  const request: UserQuestionRequest = { questions, ...(signal ? { signal } : {}) };
-  return ch.askViaQQ(activeRecord, request);
+  const sessionId = sessionKey(scope, peerId);
+  return ch.handleRequest({ questions, sessionId, ...(signal ? { signal } : {}) }, async () => ({ answers: [] }));
 }
 
 /** 取第 n 条已发卡片上第 row 行按钮的 button_data */
@@ -196,12 +180,12 @@ describe('questionOptions', () => {
   });
 });
 
-describe('QuestionChannel.tryAnswer', () => {
+describe('QuestionChannel.answer（显式 sessionId）', () => {
   it('resolves single-question and consumes the message', async () => {
     const { ch } = setup();
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
-    expect(ch.tryAnswer('2')).toBe(true);
+    expect(answerCurrent(ch, '2')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['B'] }] });
   });
 
@@ -214,35 +198,35 @@ describe('QuestionChannel.tryAnswer', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toContain('问题1');
 
-    expect(ch.tryAnswer('1')).toBe(true);
+    expect(answerCurrent(ch, '1')).toBe(true);
     await sleep(20);
     expect(sent).toHaveLength(2);
     expect(sent[1]!.text).toContain('问题2');
 
-    expect(ch.tryAnswer('2')).toBe(true);
+    expect(answerCurrent(ch, '2')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'a', selected: ['A1'] }, { id: 'b', selected: ['B2'] }] });
   });
 
   it('ignores empty text and returns false when no pending question', async () => {
     const { ch } = setup();
-    expect(ch.tryAnswer('1')).toBe(false);
+    expect(answerCurrent(ch, '1')).toBe(false);
 
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
-    expect(ch.tryAnswer('')).toBe(false);
-    ch.tryAnswer('1');
+    expect(answerCurrent(ch, '')).toBe(false);
+    answerCurrent(ch, '1');
     await p;
   });
 });
 
-describe('QuestionChannel.askViaQQ', () => {
+describe('QuestionChannel.handleRequest 直接作答', () => {
   it('attaches keyboard for single-select', async () => {
     const { ch, sent } = setup();
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
     expect(sent[0]?.opts?.keyboard).toBeDefined();
     expect(sent[0]?.text).toContain('点击下方按钮选择');
-    ch.tryAnswer('1');
+    answerCurrent(ch, '1');
     await p;
   });
 
@@ -252,7 +236,7 @@ describe('QuestionChannel.askViaQQ', () => {
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await expect(p).rejects.toThrow('could not be delivered');
     expect(sent).toHaveLength(0);
-    expect(ch.tryAnswer('1')).toBe(false);
+    expect(answerCurrent(ch, '1')).toBe(false);
   });
 
   it('网络失败交给队列：提问保持待答，不 reject', async () => {
@@ -262,7 +246,7 @@ describe('QuestionChannel.askViaQQ', () => {
     await sleep(20);
     expect(sent).toHaveLength(0);
 
-    expect(ch.tryAnswer('1')).toBe(true);
+    expect(answerCurrent(ch, '1')).toBe(true);
     await expect(p).resolves.toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
   });
 
@@ -283,7 +267,7 @@ describe('QuestionChannel.askViaQQ', () => {
     const p2 = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
     await expect(p1).rejects.toThrow('superseded');
-    ch.tryAnswer('1');
+    answerCurrent(ch, '1');
     await p2;
   });
 
@@ -320,7 +304,7 @@ describe('QuestionChannel buttons（经 Ask）', () => {
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(20);
     expect(ask.handleButton(buttonDataOf(sent, 0, 0), undefined)).toBe(false);
-    ch.tryAnswer('1');
+    answerCurrent(ch, '1');
     await p;
   });
 
@@ -341,7 +325,7 @@ describe('QuestionChannel buttons（经 Ask）', () => {
     expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 9 }), 'U2')).toBe(false);
     expect(ask.handleButton(JSON.stringify({ a: 'stale', i: 0 }), 'nobody')).toBe(false);
     expect(ask.handleButton(buttonDataOf(sent), 'forwarded')).toBe(false);
-    ch.tryAnswer('1');
+    ch.answer(sessionKey('c2c', 'U2'), '1');
     await p;
   });
 
@@ -362,33 +346,18 @@ describe('QuestionChannel buttons（经 Ask）', () => {
 });
 
 describe('QuestionChannel: 多会话 routing', () => {
-  function recordFor(sessionId: string): SessionRecord {
-    return { sessionId } as unknown as SessionRecord;
-  }
-
   it('answer(sessionId, text) 不依赖 current', async () => {
     const { ch } = setup();
-    const p = ch.askViaQQ(recordFor('sess-a'), { questions: [q2()] });
+    const p = askOn(ch, 'sess-a');
     await sleep(20);
 
     expect(ch.answer('sess-a', '2')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['B'] }] });
   });
 
-  it('beginAnswerMode：下一条普通文本作为该会话答案，整组结束后退出', async () => {
-    const { ch } = setup();
-    const p = ch.askViaQQ(recordFor('sess-a'), { questions: [q2()] });
-    await sleep(20);
-
-    ch.beginAnswerMode('sess-a');
-    expect(ch.tryAnswer('2')).toBe(true);
-    expect(await p).toEqual({ answers: [{ id: 'q', selected: ['B'] }] });
-    expect(ch.tryAnswer('随便聊聊')).toBe(false);
-  });
-
   it('非当前会话点击按请求 id 找回 pending', async () => {
     const { ch, ask, sent } = setup();
-    const p = ch.askViaQQ(recordFor('sess-a'), { questions: [q2()] });
+    const p = askOn(ch, 'sess-a');
     await sleep(20);
 
     expect(ask.handleButton(buttonDataOf(sent, 0, 1), 'U1')).toBe(true);
@@ -397,7 +366,7 @@ describe('QuestionChannel: 多会话 routing', () => {
 
   it('点击者不是 owner 时忽略', async () => {
     const { ch, ask, sent } = setup();
-    const p = ch.askViaQQ(recordFor('sess-a'), { questions: [q2()] });
+    const p = askOn(ch, 'sess-a');
     await sleep(20);
 
     expect(ask.handleButton(buttonDataOf(sent), 'U2')).toBe(false);
@@ -416,86 +385,43 @@ describe('QuestionChannel.cancelPending', () => {
   });
 });
 
-describe('QuestionChannel.install routing（user-questions/request waterfall）', () => {
-  interface Listener {
-    handler: (...args: unknown[]) => unknown;
-    options?: { global?: boolean; prepend?: boolean };
-  }
-
-  function makeEventCtx() {
-    const listeners = new Map<string, Listener>();
-    const on = vi.fn((event: string, handler: (...args: unknown[]) => unknown, options?: Listener['options']) => {
-      listeners.set(event, { handler, options });
-      return () => true;
-    });
-    return { on, listeners };
-  }
-
-  function installChannel(ch: QuestionChannel) {
-    const ctx = makeEventCtx();
-    ch.install(ctx as unknown as Parameters<QuestionChannel['install']>[0]);
-    const listener = ctx.listeners.get('user-questions/request');
-    if (!listener) throw new Error('waterfall listener not registered');
-    return { ctx, handler: listener.handler, options: listener.options };
-  }
-
-  function routedSetup() {
-    const record = makeRecord('sess-qq');
-    const manager = createManager({
-      findBySessionId: (id) => (id === 'sess-qq' ? record : undefined),
-      getSessionRecord: () => record,
-    });
-    return { record, manager };
-  }
-
-  it('registers a global, prepended waterfall listener', () => {
-    const { ch } = setup();
-    const { options } = installChannel(ch);
-    expect(options).toEqual({ global: true, prepend: true });
-  });
-
-  it('routes QQ sessions to QQ and delegates others', async () => {
-    const { manager } = routedSetup();
-    const { ch, sent } = setup({ manager });
-    const { handler } = installChannel(ch);
+describe('QuestionChannel.handleRequest routing（中性提问请求）', () => {
+  it('缺 sessionId 交还宿主，带 sessionId 的走 QQ', async () => {
+    const { ch, sent } = setup();
 
     const next = vi.fn(async () => ({ answers: [] }));
-    await handler({ questions: [q2('x')], agent: { id: 'sess-web' } }, next);
+    await ch.handleRequest({ questions: [q2('x')] }, next);
     expect(next).toHaveBeenCalledTimes(1);
 
-    const p = handler({ questions: [q2()], agent: { id: 'sess-qq' } }, next) as Promise<UserQuestionResult>;
+    const p = ch.handleRequest({ questions: [q2()], sessionId: 'sess-qq' }, next);
     await sleep(10);
     expect(sent).toHaveLength(1);
-    expect(ch.tryAnswer('1')).toBe(true);
+    expect(ch.answer('sess-qq', '1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
     expect(next).toHaveBeenCalledTimes(1);
   });
 
   it('投递进了队列也留在待答队列，可正常作答，不退回宿主', async () => {
     const sent: SentMessage[] = [];
-    const { manager } = routedSetup();
-    const { ch, logger } = setup({ manager, sender: createSender(sent, { queued: true }) });
-    const { handler } = installChannel(ch);
+    const { ch, logger } = setup({ sender: createSender(sent, { queued: true }) });
 
     const next = vi.fn(async () => ({ answers: [{ id: 'q', selected: ['web'] }] }));
-    const p = handler({ questions: [q2()], agent: { id: 'sess-qq' } }, next) as Promise<UserQuestionResult>;
+    const p = ch.handleRequest({ questions: [q2()], sessionId: 'sess-qq' }, next);
     await sleep(10);
     expect(sent).toHaveLength(0);
     expect(next).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
 
-    expect(ch.tryAnswer('1')).toBe(true);
+    expect(ch.answer('sess-qq', '1')).toBe(true);
     expect(await p).toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
     expect(next).not.toHaveBeenCalled();
   });
 
   it('handoffPending 把挂起的提问交还宿主，不判成中止', async () => {
-    const { manager } = routedSetup();
-    const { ch, sent } = setup({ manager });
-    const { handler } = installChannel(ch);
+    const { ch, sent } = setup();
 
     const next = vi.fn(async () => ({ answers: [{ id: 'q', selected: ['web'] }] }));
-    const p = handler({ questions: [q2()], agent: { id: 'sess-qq' } }, next) as Promise<UserQuestionResult>;
+    const p = ch.handleRequest({ questions: [q2()], sessionId: 'sess-qq' }, next);
     await sleep(10);
     expect(sent).toHaveLength(1);
 
@@ -508,10 +434,8 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
   it('下一题投递失败也不结束整组：补发后继续在 QQ 作答', async () => {
     const sent: SentMessage[] = [];
     let down = false;
-    const { manager } = routedSetup();
     const logger = createLogger();
     const { ch } = setup({
-      manager,
       logger,
       sender: {
         card: vi.fn(async (markdown: string, keyboard: unknown) => {
@@ -522,26 +446,25 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
         text: vi.fn(async () => undefined),
       },
     });
-    const { handler } = installChannel(ch);
 
     const next = vi.fn(async () => ({ answers: [
       { id: 'q1', selected: ['web-1'] },
       { id: 'q2', selected: ['web-2'] },
     ] }));
-    const p = handler(
-      { questions: [q2('q1'), q2('q2')], agent: { id: 'sess-qq' } },
+    const p = ch.handleRequest(
+      { questions: [q2('q1'), q2('q2')], sessionId: 'sess-qq' },
       next,
-    ) as Promise<UserQuestionResult>;
+    );
 
     await sleep(10);
     down = true;
-    expect(ch.tryAnswer('1')).toBe(true);
+    expect(ch.answer('sess-qq', '1')).toBe(true);
     await sleep(10);
     expect(sent).toHaveLength(1);
     expect(next).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
 
-    expect(ch.tryAnswer('2')).toBe(true);
+    expect(ch.answer('sess-qq', '2')).toBe(true);
     expect(await p).toEqual({ answers: [
       { id: 'q1', selected: ['A'] },
       { id: 'q2', selected: ['B'] },
@@ -551,7 +474,6 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
 
   it('uninstall 只清理 pending，不再改写服务方法', async () => {
     const { ch } = setup();
-    installChannel(ch);
     const p = startAsk(ch, 'c2c', 'U1', [q2()]);
     await sleep(10);
     ch.uninstall();
@@ -563,8 +485,8 @@ describe('来源行', () => {
   it('提问与超时提示都经会话署名成形后再交给发送端口', async () => {
     const sent: SentMessage[] = [];
     const presented: Array<{ sessionId: string; markdown: string; withFooter: boolean | undefined }> = [];
-    const record = makeRecord('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
-    const { ch } = setup({ manager: createManager({ findBySessionId: () => record, getSessionRecord: () => record }),
+    const sessionId = 'session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e';
+    const { ch } = setup({
       sender: createSender(sent),
       askTimeoutMs: 30,
       present: (sessionId, markdown, withFooter) => {
@@ -573,7 +495,7 @@ describe('来源行', () => {
       },
     });
 
-    const p = ch.askViaQQ(record, { questions: [q2()] });
+    const p = ch.handleRequest({ questions: [q2()], sessionId }, async () => ({ answers: [] }));
     await expect(p).rejects.toThrow('timed out');
     await sleep(10);
 

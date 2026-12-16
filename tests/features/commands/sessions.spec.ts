@@ -11,6 +11,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, WorkspaceGroup, WorkspaceSession } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { resolveSessionTarget, sessionsCommand } from '../../../src/features/commands/sessions.ts';
+import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -50,22 +51,36 @@ function groupsOf(...sessions: WorkspaceSession[]): WorkspaceGroup[] {
 
 type ManagerStub = Partial<Record<
   'listWorkspaceGroups'
-  | 'fillSessionTitles' | 'fillSessionWorktrees' | 'switchSession' | 'renameSessionWithOpen'
+  | 'switchSession' | 'renameSessionWithOpen'
   | 'archiveSession' | 'unarchiveSession' | 'workspaceRegistryAvailable' | 'hasWorktree'
   | 'sessionReferencesAvailable' | 'setWorkspacePinned',
   unknown
 >>;
 
 function makeManager(over: ManagerStub = {}) {
-  return {
+  const manager = {
     // 默认一个 repo 工作区里只有一条会话；用例直接注入 listWorkspaceGroups
     listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ workspace: 'repo' }))),
-    fillSessionTitles: vi.fn(async () => {}),
-    fillSessionWorktrees: vi.fn(async () => {}),
+    resolveSessionTarget: vi.fn(async (raw: string) => {
+      const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions)
+        .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
+      const matched = matchSessionTarget(entries, raw);
+      if (!matched.ok) return { ok: false as const, error: matched.error };
+      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+    }),
     switchSession: vi.fn(async () => ({ ok: true })),
     renameSessionWithOpen: vi.fn(async () => ({ ok: true, title: '改好的名字' })),
-    archiveSession: vi.fn(async () => ({ ok: true })),
-    unarchiveSession: vi.fn(async () => ({ ok: true })),
+    archiveSession: vi.fn(async (id: string) => {
+      const sessions = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);
+      return sessions.find((session) => session.id === id)?.archived
+        ? { ok: true, alreadyArchived: true }
+        : { ok: true };
+    }),
+    unarchiveSession: vi.fn(async (id: string) => {
+      const sessions = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);
+      const found = sessions.find((session) => session.id === id);
+      return found !== undefined && !found.archived ? { ok: true, notArchived: true } : { ok: true };
+    }),
     // 默认有 workspaceRegistry；没有的部署由用例显式传 false
     workspaceRegistryAvailable: vi.fn(() => true),
     // 默认没有跨会话引用：给了服务才该出现「引用」入口
@@ -73,7 +88,8 @@ function makeManager(over: ManagerStub = {}) {
     // 默认没有工作树；归档回执据此决定要不要交代清理策略
     hasWorktree: vi.fn(() => false),
     ...over,
-  } as unknown as SessionManager;
+  };
+  return manager as unknown as SessionManager;
 }
 
 function makeCtx(raw: string): CommandContext {
@@ -200,24 +216,6 @@ describe('/sessions 列表', () => {
     expect(lineOf('#cccc3333')).toContain('show="#cccc3333 · 还没查 · ');
     expect(lineOf('#bbbb2222')).not.toContain('🌳');
     expect(lineOf('#cccc3333')).not.toContain('🌳');
-  });
-
-  it('只为当页要展示的行补工作树标记', async () => {
-    const sessions = Array.from({ length: 12 }, (_, index) => entry({
-      id: `session-${String(index).padStart(8, '0')}`,
-      title: `会话 ${index}`,
-    }));
-    const fillSessionWorktrees = vi.fn(async (_entries: readonly WorkspaceSession[]) => {});
-    const manager = makeManager({
-      listWorkspaceGroups: vi.fn(async () => groupsOf(...sessions)),
-      fillSessionWorktrees,
-    });
-
-    await run(manager, '');
-
-    expect(fillSessionWorktrees).toHaveBeenCalledTimes(1);
-    const passed = fillSessionWorktrees.mock.calls[0]?.[0] ?? [];
-    expect(passed).toHaveLength(10);
   });
 
   it('当前行在本页时只在行尾标 ✅，同样给回复入口', async () => {
@@ -1097,9 +1095,10 @@ describe('/sessions resume', () => {
   it('已是当前会话时直接提示', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ current: true }))),
+      switchSession: vi.fn(async () => ({ ok: true, reason: 'same' })),
     });
     expect(await run(manager, 'resume #11111111')).toBe('✅ 已是当前会话');
-    expect(manager.switchSession).not.toHaveBeenCalled();
+    expect(manager.switchSession).toHaveBeenCalledWith(entry().id);
   });
 
   it('会话不存在 / 被别的端占用 / 切换失败各有明确文案', async () => {
@@ -1283,7 +1282,7 @@ describe('/sessions archive', () => {
     const text = await run(manager, 'archive session-old');
     expect(text.startsWith('⚠️ 没有可归档的会话')).toBe(true);
     expect(text).toContain('本来就在归档里');
-    expect(manager.archiveSession).not.toHaveBeenCalled();
+    expect(manager.archiveSession).toHaveBeenCalledWith('session-old');
   });
 
   it('会话仍在运行时如实报告', async () => {
@@ -1466,9 +1465,9 @@ describe('/sessions unarchive', () => {
     expect(text).toContain('不能按序号选');
   });
 
-  it('没有归档时说明用法', async () => {
+  it('目标不在清单里时如实回绝', async () => {
     const manager = makeManager();
-    expect(await run(manager, 'unarchive 22222222')).toContain('没有已归档的会话');
+    expect(await run(manager, 'unarchive 22222222')).toContain('没有匹配的会话');
   });
 
   it('目标没有归档时不重复操作', async () => {
@@ -1479,7 +1478,7 @@ describe('/sessions unarchive', () => {
       )),
     });
     const text = await run(manager, 'unarchive #cccc1111');
-    expect(manager.unarchiveSession).not.toHaveBeenCalled();
+    expect(manager.unarchiveSession).toHaveBeenCalledWith('session-cccc1111');
     expect(text).toContain('没有归档');
   });
 

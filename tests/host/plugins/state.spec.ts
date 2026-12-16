@@ -47,7 +47,7 @@ describe('readPluginOpState / writePluginOpState', () => {
       target: 'dsh-foo@1.2.0',
       name: 'dsh-foo',
       version: '1.2.0',
-      notify: { targetId: 'u1' },
+      notify: true,
     };
 
     writePluginOpState(path, state);
@@ -82,7 +82,7 @@ describe('readPluginOpState / writePluginOpState', () => {
 
   it('notify 清空后不落进文件', () => {
     const path = join(tempDir(), 'state.json');
-    writePluginOpState(path, { startedAt: 1, phase: 'done', action: 'update', target: 'x', notify: { targetId: 'u1' } });
+    writePluginOpState(path, { startedAt: 1, phase: 'done', action: 'update', target: 'x', notify: true });
     writePluginOpState(path, { startedAt: 1, phase: 'done', action: 'update', target: 'x', notify: undefined });
     expect(readPluginOpState(path)?.notify).toBeUndefined();
   });

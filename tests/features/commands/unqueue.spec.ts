@@ -10,6 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, SessionRecord } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { unqueueCommand } from '../../../src/features/commands/misc.ts';
+import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 import { buildCommandList } from '../../../src/features/commands/index.ts';
 import { visibleCommands } from '../../../src/features/commands/availability.ts';
 
@@ -59,7 +60,30 @@ function makeManager(over: {
   remove?: RemoveResult;
   groups?: unknown[];
 } = {}) {
-  return {
+  const manager = {
+    resolveSessionTarget: vi.fn(async (raw: string) => {
+      const entries = (await manager.listWorkspaceGroups())
+        .flatMap((group) => (group as { sessions?: { id: string; title?: string }[] }).sessions ?? [])
+        .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
+      const matched = matchSessionTarget(entries, raw);
+      if (!matched.ok) return { ok: false as const, error: matched.error };
+      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+    }),
+    openSessionTarget: vi.fn(async (raw: string) => {
+      const resolved = await manager.resolveSessionTarget(raw);
+      if (!resolved.ok) return { ok: false as const, stage: 'resolve' as const, error: resolved.error };
+      const { target } = resolved;
+      let record = manager.getSessionRecord(target.sessionId);
+      if (record === undefined) {
+        const switched = await manager.switchSession(target.sessionId, { openOnly: true });
+        if (!switched.ok) {
+          return { ok: false as const, stage: 'open' as const, target, reason: switched.reason ?? 'failed', ...(switched.message === undefined ? {} : { message: switched.message }) };
+        }
+        record = manager.getSessionRecord(target.sessionId);
+      }
+      if (record === undefined) return { ok: false as const, stage: 'open' as const, target, reason: 'failed' as const, message: '会话没接回来' };
+      return { ok: true as const, target, record };
+    }),
     getSessionRecord: vi.fn((sessionId?: string) => sessionId === undefined
       ? over.current
       : [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
@@ -79,7 +103,8 @@ function makeManager(over: {
     listWorkspaceGroups: vi.fn(async () => over.groups
       ?? [{ sessions: (over.acquired ?? []).map((record) => ({ id: record.sessionId })) }]),
     switchSession: vi.fn(async () => ({ ok: true as const })),
-  } as unknown as SessionManager;
+  };
+  return manager as unknown as SessionManager & typeof manager;
 }
 
 function makeCtx(raw: string): CommandContext {

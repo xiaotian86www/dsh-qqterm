@@ -24,7 +24,7 @@ import type { Logger } from '../../types.ts';
 import { ArgError, optionValue, parseArgs, parseRest } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
 import { errorMessage } from '../shared/utils.ts';
-import type { ShellRunResult } from '../shell-port.ts';
+import { ShellRunError, type ShellRunResult } from '../shell-port.ts';
 
 /** 默认超时：够跑构建与测试，又不至于让一句命令挂到说不出话 */
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -143,21 +143,28 @@ async function execute(shell: CommandDeps['shell'], request: RunRequest, logger:
       timeoutMs: request.timeoutMs,
     });
   } catch (err) {
-    const message = errorMessage(err);
-    logger?.warn(`/run 执行失败: ${message}`);
-    return `❌ 执行失败: ${message}`;
+    logger?.warn(`/run 执行失败: ${errorMessage(err)}`);
+    return runFailureText(err);
   }
   const elapsed = Date.now() - started;
 
-  return renderRun(outcome, elapsed, cwd);
+  return renderRun(outcome, elapsed, cwd, request.timeoutMs);
+}
+
+/** 起不了进程：错误码在这里换成用户看得懂的文案 */
+function runFailureText(err: unknown): string {
+  if (err instanceof ShellRunError && err.code === 'shell-not-configured') {
+    return '❌ 执行失败: 没有配置 shell';
+  }
+  return `❌ 执行失败: ${errorMessage(err)}`;
 }
 
 /** 渲染成「首行结论 + 字段行 + 输出块」 */
-function renderRun(outcome: ShellRunResult, elapsedMs: number, directory: string): string {
+function renderRun(outcome: ShellRunResult, elapsedMs: number, directory: string, timeoutMs: number): string {
   // 一条字段写清「最终真正跑的是什么」：可执行文件、参数与命令都在这行里
   const invoked = outcome.argv.map(displayArg).join(' ');
   const head = [
-    headline(elapsedMs, outcome),
+    headline(elapsedMs, outcome, timeoutMs),
     invoked.includes('\n') ? `**命令**:\n${fence(invoked)}` : `**命令**: ${inlineCode(invoked)}`,
     `**目录**: ${inlineCode(directory)}`,
   ];
@@ -166,9 +173,9 @@ function renderRun(outcome: ShellRunResult, elapsedMs: number, directory: string
 }
 
 /** 首行结论：成功 / 失败 / 超时，都带耗时 */
-function headline(elapsedMs: number, result: ShellRunResult): string {
+function headline(elapsedMs: number, result: ShellRunResult, timeoutMs: number): string {
   if (result.timedOut) {
-    return `❌ 执行超时 · 已中止 · ${formatDuration(result.timeoutMs || elapsedMs)}`;
+    return `❌ 执行超时 · 已中止 · ${formatDuration(timeoutMs || elapsedMs)}`;
   }
   if (result.exitCode === 0) return `✅ 执行完成 · 退出码 0 · ${formatDuration(elapsedMs)}`;
   return `❌ 执行失败 · 退出码 ${result.exitCode ?? '无'} · ${formatDuration(elapsedMs)}`;

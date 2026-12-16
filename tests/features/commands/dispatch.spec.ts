@@ -13,7 +13,7 @@ function message(text: string, extra: Partial<InboundMessage> = {}): InboundMess
 }
 
 function managerOf(tryAnswer?: (text: string) => boolean): SessionManager {
-  return { questionChannel: tryAnswer === undefined ? undefined : { tryAnswer } } as unknown as SessionManager;
+  return { tryAnswer: tryAnswer ?? vi.fn(() => false) } as unknown as SessionManager;
 }
 
 describe('findCommandInvocation', () => {

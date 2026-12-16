@@ -12,7 +12,7 @@ import type { Logger } from '../../src/types.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 
 type ChannelSender = Pick<Outbound, 'text' | 'card'>;
-import type { AskDelivery } from '../../src/platform/ask.ts';
+import type { AskDelivery } from '../../src/transport/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
 function createLogger(): Logger {
@@ -73,7 +73,12 @@ function createChannel(
       : markdown
   );
   const ask = createTestAsk(sender, { owner: 'U1', logger });
-  const resend = vi.fn<RetryResend>(async () => undefined);
+  const resend = vi.fn<RetryResend>(async (sessionId: string) => ({
+    ok: true,
+    sessionId,
+    messageId: 'm1',
+    placement: 'started',
+  }));
   const channel = new RetryChannel(ask, sender, { retryOffer: { enabled: opts?.enabled ?? true } }, logger, resend, present);
   return { channel, ask, sender, logger, resend };
 }

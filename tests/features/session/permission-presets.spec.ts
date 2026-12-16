@@ -199,7 +199,7 @@ describe('读取当前权限', () => {
     expect(manager.getPermissionPreset()).toBe('workspace-write');
   });
 
-  it('部署默认被写坏（auto 不能当默认）时回正到配置预设，并写回 settings', () => {
+  it('部署默认被写坏（auto 不能当默认）时只读回退到配置预设，不在读时写回', () => {
     const settings = { update: vi.fn(async () => {}) };
     const service = {
       names: ['read-only', 'workspace-write', 'auto'],
@@ -218,28 +218,26 @@ describe('读取当前权限', () => {
     const manager = createManager(service, undefined, undefined, settings);
 
     expect(manager.getPermissionPreset()).toBe('read-only');
-    expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'read-only' });
+    expect(settings.update).not.toHaveBeenCalled();
   });
 
-  it('写坏之前读到过的默认值优先于目录兜底', () => {
-    let broken = false;
+  it('宿主默认预设写坏时新建会话前回正配置，不阻塞新会话', async () => {
     const settings = { update: vi.fn(async () => {}) };
     const service = {
       names: ['read-only', 'workspace-write', 'auto'],
       get defaultPreset(): string {
-        if (broken) throw new Error('permission: unknown default preset "auto"');
-        return 'workspace-write';
+        throw new Error('permission: unknown default preset "auto"');
       },
       current: vi.fn(() => 'workspace-write'),
+      optionOf: vi.fn(),
       set: vi.fn(),
       catalog: vi.fn(() => ({ options: [], defaultOptions: [{ value: 'read-only' }], defaultPreset: 'read-only' })),
     } as unknown as PermissionPresetsLike;
     const manager = createManager(service, undefined, undefined, settings);
 
-    expect(manager.getPermissionPreset()).toBe('workspace-write');
-    broken = true;
-    expect(manager.getPermissionPreset()).toBe('workspace-write');
-    expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'workspace-write' });
+    await manager.getOrCreate();
+
+    expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'read-only' });
   });
 });
 
@@ -252,7 +250,7 @@ describe('切换权限', () => {
     const outcome = await manager.setPermissionPreset('auto');
 
     // 回执要能说清「只作用于会话」，所以 unchanged 也带 sessionOnly
-    expect(outcome).toEqual({ ok: true, preset: 'auto', unchanged: true, sessionOnly: true });
+    expect(outcome).toMatchObject({ ok: true, preset: 'auto', unchanged: true, sessionOnly: true });
     expect(set).not.toHaveBeenCalled();
   });
 
@@ -263,7 +261,7 @@ describe('切换权限', () => {
 
     const outcome = await manager.setPermissionPreset('workspace-write');
 
-    expect(outcome).toEqual({ ok: true, preset: 'workspace-write', unchanged: true });
+    expect(outcome).toMatchObject({ ok: true, preset: 'workspace-write', unchanged: true });
     expect(set).not.toHaveBeenCalled();
     expect(settings.update).not.toHaveBeenCalled();
     expect(manager.getSessionRecord()).toBeUndefined();
@@ -277,7 +275,7 @@ describe('切换权限', () => {
 
     const outcome = await manager.setPermissionPreset('auto');
 
-    expect(outcome).toEqual({ ok: true, preset: 'auto', sessionOnly: true });
+    expect(outcome).toMatchObject({ ok: true, preset: 'auto', sessionOnly: true });
     expect(set).toHaveBeenCalledWith(record.agent.session, 'auto');
     // auto 是会话级选项：写不进部署默认，也不该试着写
     expect(settings.update).not.toHaveBeenCalled();
@@ -291,13 +289,13 @@ describe('切换权限', () => {
 
     const outcome = await manager.setPermissionPreset('read-only');
 
-    expect(outcome).toEqual({ ok: true, preset: 'read-only' });
+    expect(outcome).toMatchObject({ ok: true, preset: 'read-only' });
     expect(set).toHaveBeenCalledWith(record.agent.session, 'read-only');
     expect(settings.update).not.toHaveBeenCalled();
 
     const withDefault = await manager.setPermissionPreset('read-only', { writeDefault: true });
 
-    expect(withDefault).toEqual({ ok: true, preset: 'read-only', defaultChanged: true });
+    expect(withDefault).toMatchObject({ ok: true, preset: 'read-only', defaultChanged: true });
     expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'read-only' });
   });
 
@@ -309,7 +307,7 @@ describe('切换权限', () => {
 
     const pending = await manager.setPermissionPreset('read-only');
 
-    expect(pending).toEqual({ ok: true, preset: 'read-only' });
+    expect(pending).toMatchObject({ ok: true, preset: 'read-only' });
     expect(settings.update).not.toHaveBeenCalled();
     expect(manager.getPermissionPreset()).toBe('read-only');
     expect(set).not.toHaveBeenCalled();
@@ -318,7 +316,7 @@ describe('切换权限', () => {
 
     const outcome = await manager.setPermissionPreset('read-only', { writeDefault: true });
 
-    expect(outcome).toEqual({ ok: true, preset: 'read-only', defaultChanged: true });
+    expect(outcome).toMatchObject({ ok: true, preset: 'read-only', defaultChanged: true });
     expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'read-only' });
   });
 
@@ -329,7 +327,7 @@ describe('切换权限', () => {
 
     const outcome = await manager.setPermissionPreset('auto');
 
-    expect(outcome).toEqual({ ok: true, preset: 'auto', sessionOnly: true });
+    expect(outcome).toMatchObject({ ok: true, preset: 'auto', sessionOnly: true });
     expect(settings.update).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
     expect(manager.getSessionRecord()).toBeUndefined();

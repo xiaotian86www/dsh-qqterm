@@ -9,6 +9,7 @@ import type { CommandDeps, CommandContext } from '../../../src/features/commands
 import type { SessionManager } from '../../../src/features/session/index.ts';
 import type { SessionRecord } from '../../../src/features/session/types.ts';
 import { stopCommand } from '../../../src/features/commands/misc.ts';
+import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 
 const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
 const OTHER = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
@@ -40,7 +41,7 @@ function makeManager(over: {
   groups?: unknown[];
   switchOutcome?: { ok: boolean; reason?: string; message?: string };
 } = {}) {
-  return {
+  const manager = {
     getSessionRecord: vi.fn((sessionId?: string) => sessionId === undefined
       ? over.current
       : [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
@@ -58,7 +59,30 @@ function makeManager(over: {
       return typeof last?.data?.title === 'string' ? last.data.title : undefined;
     }),
     switchSession: vi.fn(async () => over.switchOutcome ?? { ok: true as const }),
+    resolveSessionTarget: vi.fn(async (raw: string) => {
+      const groups = await manager.listWorkspaceGroups();
+      const entries = groups.flatMap((group) => group.sessions.map((entry) => ({ id: entry.id, ...(entry.title === undefined ? {} : { title: entry.title }) })));
+      const matched = matchSessionTarget(entries, raw);
+      if (!matched.ok) return { ok: false as const, error: matched.error };
+      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+    }),
+    openSessionTarget: vi.fn(async (raw: string) => {
+      const resolved = await manager.resolveSessionTarget(raw);
+      if (!resolved.ok) return { ok: false as const, stage: 'resolve' as const, error: resolved.error };
+      const target = resolved.target;
+      let record = manager.getSessionRecord(target.sessionId);
+      if (record === undefined) {
+        const switched = await manager.switchSession(target.sessionId, { openOnly: true });
+        if (!switched.ok) {
+          return { ok: false as const, stage: 'open' as const, target, reason: switched.reason ?? 'failed', ...(switched.message === undefined ? {} : { message: switched.message }) };
+        }
+        record = manager.getSessionRecord(target.sessionId);
+      }
+      if (record === undefined) return { ok: false as const, stage: 'open' as const, target, reason: 'failed' as const, message: '会话没接回来' };
+      return { ok: true as const, target, record };
+    }),
   } as unknown as SessionManager;
+  return manager;
 }
 
 function makeCtx(raw: string): CommandContext {

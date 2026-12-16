@@ -16,7 +16,7 @@ import {
   unqueuedPromptReceipt,
 } from '../session-source.ts';
 import { ArgError, parseArgs, parseRest } from './args.ts';
-import { openNamedSession, resolveNamedSession } from './sessions.ts';
+import { openTargetSession } from './sessions.ts';
 import { unavailableCommandReply } from './availability.ts';
 
 /**
@@ -59,7 +59,7 @@ function stoppedTargetReceipt(
 }
 
 /** /stop — 中止当前生成并停止后台任务；`/stop <id>` 指定会话；`/stop all` 全体 */
-export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
+export function stopCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'stop',
     scope: 'all',
@@ -101,9 +101,7 @@ export function stopCommand({ manager, logger }: CommandDeps): SlashCommand {
       }
 
       // 目标是 /sessions 里任一会话，不限于当前指针；不把「没获取」当成「没有」
-      const target = await resolveNamedSession(manager, arg, logger);
-      if (!target.ok) return `⚠️ ${target.text}`;
-      const opened = await openNamedSession(manager, target.entry, '停止', logger);
+      const opened = await openTargetSession(manager, arg, '停止');
       if (!opened.ok) return opened.text;
       const { record } = opened;
       return stoppedTargetReceipt(manager, record, manager.stopSessionActivity(record.sessionId));
@@ -120,7 +118,6 @@ async function resolveQueuedTarget(
   manager: SessionManager,
   words: readonly string[],
   verb: string,
-  logger?: { warn(message: string): void },
 ): Promise<{ ok: true; record: SessionRecord; exactId?: string } | { ok: false; text: string }> {
   if (words.length === 0) {
     const record = manager.getSessionRecord();
@@ -129,9 +126,7 @@ async function resolveQueuedTarget(
     return { ok: false, text: '⚠️ 新会话没有排队消息' };
   }
   // 同 /stop：目标不限于已获取会话，没获取的读队列前先接回来
-  const target = await resolveNamedSession(manager, words[0]!, logger);
-  if (!target.ok) return { ok: false, text: `⚠️ ${target.text}` };
-  const opened = await openNamedSession(manager, target.entry, verb, logger);
+  const opened = await openTargetSession(manager, words[0]!, verb);
   if (!opened.ok) return { ok: false, text: opened.text };
   const exactId = words[1];
   return {
@@ -147,7 +142,7 @@ async function resolveQueuedTarget(
  * 只改落点，不中止当前生成、不写当前指针。消息 id 由排队回执带过来，
  * 手输时省略则取该会话最近一条排队消息。
  */
-export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
+export function steerCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'steer',
     scope: 'all',
@@ -176,7 +171,7 @@ export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashC
       const words = parsed.words;
       if (words.length > 2) return '⚠️ 参数过多 · 用法: /help steer';
 
-      const target = await resolveQueuedTarget(manager, words, '插话', logger);
+      const target = await resolveQueuedTarget(manager, words, '插话');
       if (!target.ok) return target.text;
       const { record, exactId } = target;
       let itemId: string;
@@ -231,7 +226,7 @@ export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashC
  * 只删这一条，不中止当前生成、不写当前指针。消息 id 由排队回执带过来；
  * 手输时省略则取消该会话最近一条排队消息。
  */
-export function unqueueCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
+export function unqueueCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'unqueue',
     scope: 'all',
@@ -260,7 +255,7 @@ export function unqueueCommand({ manager, logger, sendText }: CommandDeps): Slas
       const words = parsed.words;
       if (words.length > 2) return '⚠️ 参数过多 · 用法: /help unqueue';
 
-      const target = await resolveQueuedTarget(manager, words, '取消', logger);
+      const target = await resolveQueuedTarget(manager, words, '取消');
       if (!target.ok) return target.text;
       const { record, exactId } = target;
 

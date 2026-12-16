@@ -124,7 +124,7 @@ export interface PresetSwitchOutcome {
 export interface ModelSwitchOutcome {
   provider: string;
   model: string;
-  /** true = 当前和默认都已等于目标，未写选择 */
+  /** true = 当前值已是目标，未写当前会话选择 */
   unchanged?: boolean;
   /** unknown-model = 宿主的模型目录里没有这个路由；failed = 宿主写选择抛错 */
   reason?: 'unknown-model' | 'failed';
@@ -134,6 +134,8 @@ export interface ModelSwitchOutcome {
   defaultError?: string;
   /** 换模型后原思考强度不被支持，已丢弃 */
   effortReset?: boolean;
+  /** 切换后的模型视图（当前/默认），供命令直接渲染回执 */
+  view?: ModelSettingsView;
   message?: string;
 }
 
@@ -168,14 +170,16 @@ export interface EffortSwitchOutcome {
   reason?: 'unsupported' | 'unknown-effort' | 'failed' | 'default-unsupported';
   /** 切换后生效的档位 id（恢复默认时为模型解析出的默认值） */
   effort?: string;
-  /** true = 目标就是当前值，未改动会话 */
+  /** true = 当前值已是目标，未改动当前会话 */
   unchanged?: boolean;
   /** true = 这一轮写了部署默认值 */
   defaultChanged?: boolean;
   /** 显式 --default 时写默认值失败的原因（当前值不回滚） */
   defaultError?: string;
-  /** reason=unknown-effort 时的可选项 */
+  /** reason=unknown-effort 时或成功切换后的可选项 */
   options?: EffortOption[];
+  /** 切换后的强度视图（当前/默认），供命令直接渲染回执 */
+  view?: EffortSettingsView;
   message?: string;
 }
 
@@ -264,7 +268,7 @@ export interface PermissionSwitchOutcome {
   ok: boolean;
   reason?: 'unknown-preset' | 'failed' | 'not-defaultable';
   preset?: string;
-  /** true = 目标就是当前预设，未写会话 */
+  /** true = 当前预设已是目标，未写当前会话 */
   unchanged?: boolean;
   /** true = 会话级预设（auto）：只作用于一个会话，不改部署默认 */
   sessionOnly?: boolean;
@@ -272,6 +276,8 @@ export interface PermissionSwitchOutcome {
   defaultChanged?: boolean;
   /** 显式 --default 时写默认值失败的原因（当前值不回滚） */
   defaultError?: string;
+  /** 切换后的权限视图（当前/默认），供命令直接渲染回执 */
+  view?: PermissionSettingsView;
   message?: string;
 }
 
@@ -300,18 +306,61 @@ export interface SessionRecord {
    * 重发只能靠这段原文再开一轮。
    */
   lastPrompt?: string;
-  /**
-   * 待发送的建树回执（只发一次）。
-   *
-   * 建出树后交代会话落在哪个工作区、从哪拉出。
-   * 入站发完即清，后续消息不重复。
-   */
+}
+
+/** 解析后的会话目标（标题按需另补） */
+export interface SessionTargetRef {
+  sessionId: string;
+  title?: string;
+}
+
+/** 按输入解析会话目标的结果 */
+export type SessionTargetResolution =
+  | { ok: true; target: SessionTargetRef }
+  | { ok: false; error: string };
+
+/** 解析并接回会话（不切当前指针）的结果 */
+export type SessionTargetOpenOutcome =
+  | { ok: true; target: SessionTargetRef; record: SessionRecord }
+  | { ok: false; stage: 'resolve'; error: string }
+  | {
+      ok: false;
+      stage: 'open';
+      target: SessionTargetRef;
+      reason: 'not-found' | 'locked' | 'archived' | 'failed';
+      message?: string;
+    };
+
+/** 新建会话时才产生、由调用方随本次回执发一次的事实 */
+export interface SessionCreationFacts {
   worktreeReceipt?: WorktreeReceiptFacts;
-  /** `/new --team` 建成会话但团队模式没开成的原因（回执用，读后即删） */
   teamError?: string;
-  /** 待定设置落到新会话时失败的原因（回执用，读后即删） */
   settingWarning?: string;
 }
+
+/** 获取 / 恢复 / 创建当前会话的结果：记录本身不携带一次性回执 */
+export interface SessionOpenResult extends SessionCreationFacts {
+  record: SessionRecord;
+}
+
+/** `/new` 路径的完整回执事实 */
+export interface SessionPromptOutcome extends SessionCreationFacts {
+  sessionId: string;
+  promptError?: string;
+  /** 解析/确认后的工作区（无参数且不建树时省略） */
+  workspace?: ChangeWorkspaceOutcome;
+}
+
+/** `/new` 前台受理结果：解析目标、建树预检、清指针/写落点、旗标都在 manager 内完成 */
+export type BeginNewSessionOutcome =
+  | { ok: true; workspace?: ChangeWorkspaceOutcome }
+  | { ok: false; workspace: ChangeWorkspaceOutcome };
+
+/** `/new --background` 受理结果：失败给中性原因，成功同 prompt 结果 */
+export type BackgroundSessionOutcome =
+  | { ok: false; reason: 'no-workspace' }
+  | { ok: false; reason: 'workspace'; workspace: ChangeWorkspaceOutcome }
+  | (SessionPromptOutcome & { ok?: never });
 
 /** 会话所在的工作树（/status 用；只有会话日志里有建树记录的会话才有） */
 export interface WorktreeInfo {
@@ -419,8 +468,8 @@ export interface WorkspaceSession {
   /**
    * 是否建过工作树（宿主 worktree 投影非空）。
    *
-   * `undefined` = 还没查：列表只给要展示的那几条补这一位，冷会话要读一次日志；
-   * 渲染层只认 `true` 标图标，不把「没查」说成「没有」。
+   * `undefined` = 查不到（无投影 / 读取失败）；列表快照会一次补全，
+   * 渲染层只认 `true` 标图标，不把「查不到」说成「没有」。
    */
   worktree?: boolean;
   /** 所属工作区标题（归档页用来区分同名会话） */
@@ -554,6 +603,8 @@ export interface ArchiveSessionOutcome {
   remapped?: number;
   /** 归档前是否已经处于归档状态（幂等命中，未产生写入） */
   alreadyArchived?: boolean;
+  /** 取消归档前本来就没有归档（幂等命中，未产生写入） */
+  notArchived?: boolean;
 }
 
 /** 一个工作区的展示信息（`/new --dir <工作区>` 按标题 / 路径匹配用） */

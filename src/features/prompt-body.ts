@@ -22,6 +22,9 @@ export const QUOTE_END = '[Quoted message ends]';
 export const CURRENT_MARK = '[Current message]';
 export const REFERENCE_MARK = '[Reference attachments]';
 
+/** 引用正文的平台侧取用上限：store 命中且正文达到该长度时视为截断副本，渲染补省略号 */
+export const QUOTE_CONTENT_LIMIT = 2000;
+
 const ENVELOPE_MARKS = new Set([QUOTE_BEGIN, QUOTE_END, CURRENT_MARK, REFERENCE_MARK]);
 
 /** 引用正文 */

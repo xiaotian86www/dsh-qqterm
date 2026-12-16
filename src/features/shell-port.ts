@@ -18,15 +18,29 @@ export interface ShellRunResult {
   readonly argv: readonly string[];
   readonly exitCode: number | null;
   readonly timedOut: boolean;
-  /** 生效的超时毫秒数（执行面可能按自己的配置决定） */
-  readonly timeoutMs: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** 收集时超过上限被裁剪过；展示怎么截断、怎么措辞归命令层 */
+  readonly stdoutTruncated: boolean;
+  readonly stderrTruncated: boolean;
+}
+
+/** shell 层只回错误码与原始原因；面向用户的文案由命令层决定 */
+export type ShellRunErrorCode = 'shell-not-configured' | 'spawn-failed';
+
+export class ShellRunError extends Error {
+  readonly code: ShellRunErrorCode;
+
+  constructor(code: ShellRunErrorCode, message?: string, options?: { cause?: unknown }) {
+    super(message ?? code, options);
+    this.name = 'ShellRunError';
+    this.code = code;
+  }
 }
 
 export interface ShellPort {
   /** `/run` 的工作目录，`/ls`、`/get` 与路径模式 `/diff` 的相对路径基准 */
   root(): string;
-  /** 起一条本地 shell 命令；起不来按异常交给调用方 */
+  /** 起一条本地 shell 命令；起不来按 {@link ShellRunError} 抛给调用方 */
   run(request: ShellRunRequest): Promise<ShellRunResult>;
 }

@@ -52,7 +52,7 @@ function fakeHmr(result: { restartReason?: string } = {}): {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  notify = vi.fn(async () => {});
+  notify = vi.fn(() => {});
 });
 
 afterEach(() => {
@@ -61,16 +61,21 @@ afterEach(() => {
 });
 
 describe('createReloader', () => {
-  it('hmr 缺失时 available=false，run 不调度任何重载', async () => {
+  it('hmr 缺失时 available=false，run 立即记失败并送达通知', async () => {
     const path = statePath();
     const reloader = createReloader(fakeContext({}), logger, { statePath: path, notify });
     expect(reloader.available).toBe(false);
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(500);
 
-    expect(readReloadState(path)).toMatchObject({ notify: { targetId: 'u1' } });
-    expect(readReloadState(path)?.phase).toBeUndefined();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0]?.[0]).toContain('❌');
+    expect(readReloadState(path)).toMatchObject({
+      phase: 'failed',
+      error: '当前 profile 没有热重载能力',
+    });
+    expect(readReloadState(path)?.notify).toBeUndefined();
   });
 
   it('hmr 晚于 apply 注册时，available 随之变为 true 且能重载', async () => {
@@ -95,9 +100,9 @@ describe('createReloader', () => {
     const reloader = createReloader(fakeContext({ hmr }), logger, { statePath: path, notify });
     expect(reloader.available).toBe(true);
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     expect(readReloadState(path)).toMatchObject({
-      notify: { targetId: 'u1' },
+      notify: true,
     });
     expect(readReloadState(path)?.phase).toBeUndefined();
 
@@ -150,7 +155,7 @@ describe('createReloader', () => {
     };
     const reloader = createReloader(fakeContext({ hmr }), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     expect(hmr.reconcileProfile).toHaveBeenCalledTimes(1);
@@ -167,7 +172,7 @@ describe('createReloader', () => {
     };
     const reloader = createReloader(fakeContext({ hmr }), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     expect(hmr.reconcileProfile).toHaveBeenCalledTimes(1);
@@ -184,7 +189,7 @@ describe('createReloader', () => {
     };
     const reloader = createReloader(fakeContext({ hmr }), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     expect(readReloadState(path)).toMatchObject({ phase: 'failed', error: 'activation failed' });
@@ -201,7 +206,7 @@ describe('createReloader', () => {
     const ctx = fakeContext({ hmr: fakeHmr() }, fakeLoader(() => 7));
     const reloader = createReloader(ctx, logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     expect(notify).toHaveBeenCalledTimes(1);
@@ -227,7 +232,7 @@ describe('createReloader', () => {
     };
     const reloader = createReloader(fakeContext({ hmr }, loader), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     expect(notify.mock.calls[0]?.[0]).toBe('✅ 已应用变更: other-plugin');
@@ -246,11 +251,11 @@ describe('createReloader', () => {
     };
     const reloader = createReloader(fakeContext({ hmr }, fakeLoader(() => uid)), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     expect(notify).not.toHaveBeenCalled();
-    expect(readReloadState(path)?.notify).toEqual({ targetId: 'u1' });
+    expect(readReloadState(path)?.notify).toBe(true);
   });
 
   it('loader 一个条目都读不出时退回兜底文案，不谎报「没有变更」', async () => {
@@ -258,7 +263,7 @@ describe('createReloader', () => {
     const loader = { entries: () => [] as { options: { id: string }; fiber: { uid: number } }[] };
     const reloader = createReloader(fakeContext({ hmr: fakeHmr() }, loader), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     expect(notify.mock.calls[0]?.[0]).toBe('✅ 已应用变更');
@@ -271,7 +276,7 @@ describe('announce', () => {
     const path = statePath();
     const reloader = createReloader(fakeContext({ hmr: fakeHmr() }), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     await reloader.announce();
@@ -292,7 +297,7 @@ describe('announce', () => {
       { statePath: path, notify },
     );
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
     await reloader.announce();
 
@@ -309,7 +314,7 @@ describe('announce', () => {
     };
     const reloader = createReloader(fakeContext({ hmr }), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
     await reloader.announce();
 
@@ -327,6 +332,34 @@ describe('announce', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it('通知交给投递层抛错时保留 notify，下次补发', async () => {
+    const path = statePath();
+    const reloader = createReloader(fakeContext({ hmr: fakeHmr() }), logger, { statePath: path, notify });
+    writeReloadState(path, { startedAt: Date.now(), phase: 'done', notify: true });
+    notify.mockImplementationOnce(() => {
+      throw new Error('send down');
+    });
+
+    await reloader.announce();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(readReloadState(path)?.notify).toBe(true);
+    expect(logger.warn).toHaveBeenCalled();
+
+    await reloader.announce();
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(readReloadState(path)?.notify).toBeUndefined();
+  });
+
+  it('陈旧的待决记录直接丢弃通知，不再报失败', async () => {
+    const path = statePath();
+    const reloader = createReloader(fakeContext({ hmr: fakeHmr() }), logger, { statePath: path, notify });
+    writeReloadState(path, { startedAt: Date.now() - 20 * 60_000, notify: true });
+
+    await reloader.announce();
+    expect(notify).not.toHaveBeenCalled();
+    expect(readReloadState(path)?.notify).toBeUndefined();
+  });
+
   it('陈旧记录不再播报', async () => {
     const path = statePath();
     const reloader = createReloader(fakeContext({ hmr: fakeHmr() }), logger, { statePath: path, notify });
@@ -335,7 +368,7 @@ describe('announce', () => {
     writeReloadState(path, {
       startedAt: Date.now() - 20 * 60_000,
       phase: 'done',
-      notify: { targetId: 'u1' },
+      notify: true,
     });
     await reloader.announce();
 
@@ -348,7 +381,7 @@ describe('announce', () => {
     const hmr = { runExclusive: vi.fn(() => new Promise<never>(() => {})), reconcileProfile: vi.fn() };
     const reloader = createReloader(fakeContext({ hmr }), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' }); // 还没到调度时间
+    reloader.run(true); // 还没到调度时间
     await reloader.announce();
     await vi.advanceTimersByTimeAsync(6_000);
     await reloader.announce();
@@ -372,7 +405,7 @@ describe('announce', () => {
     };
     const reloader = createReloader(fakeContext({ hmr }), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     // 连上时结论还没落盘：announce 立即返回，转后台轮询
@@ -402,16 +435,16 @@ describe('announce', () => {
     };
     const reloader = createReloader(fakeContext({ hmr }, fakeLoader(() => uid)), logger, { statePath: path, notify });
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
-    expect(readReloadState(path)?.notify).toEqual({ targetId: 'u1' });
+    expect(readReloadState(path)?.notify).toBe(true);
 
     // 第二条 /plugins reload 到达：命令先补发上一轮，再开始新一轮
     await reloader.announce();
     expect(notify).toHaveBeenCalledTimes(1);
     expect(readReloadState(path)?.notify).toBeUndefined();
 
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
     await reloader.announce();
     expect(notify).toHaveBeenCalledTimes(2);
@@ -434,7 +467,7 @@ describe('announce', () => {
       }),
     };
     const reloader = createReloader(fakeContext({ hmr }, fakeLoader(() => uid)), logger, { statePath: path, notify });
-    reloader.run({ targetId: 'u1' });
+    reloader.run(true);
     await vi.advanceTimersByTimeAsync(300);
 
     // ready 补发与「下次命令前补发」同时到达

@@ -8,10 +8,10 @@
  * 路径按 profile 隔离（`~/.dsh-qqterm/plugin-ops/<sha1(profileDir)>.json`）：
  * web 与开发 profile 常同时开着，共用一份文件会互相覆盖通知与结果。
  */
-import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { PLUGIN_HOME } from '../../features/shared/dirs.ts';
 import { readJsonFile, writeJsonFile } from '../../features/shared/json-file.ts';
+import { profileScopedPath } from './shared.ts';
 import { formatRelativeTime } from '../../features/shared/utils.ts';
 import type { Logger } from '../../types.ts';
 
@@ -36,14 +36,12 @@ const STATE_DIR = resolve(PLUGIN_HOME, 'plugin-ops');
 
 /** 状态文件路径（profile 维度，避免多 profile 同时运行时互相覆盖） */
 export function pluginOpStatePath(profileDir?: string | null): string {
-  const digest = createHash('sha1').update(profileDir ?? '').digest('hex').slice(0, 8);
-  return resolve(STATE_DIR, `${digest}.json`);
+  return profileScopedPath(STATE_DIR, '', profileDir);
 }
 
 /** 检查结果路径：与操作状态同目录，多 profile 各自一份 */
 export function pluginUpdateCachePath(profileDir?: string | null): string {
-  const digest = createHash('sha1').update(profileDir ?? '').digest('hex').slice(0, 8);
-  return resolve(STATE_DIR, `updates-${digest}.json`);
+  return profileScopedPath(STATE_DIR, 'updates', profileDir);
 }
 
 /** 读检查结果：文件不存在或损坏当作「还没查过」，列表不显示版本箭头 */

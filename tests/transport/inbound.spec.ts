@@ -6,7 +6,7 @@
  * prompt 在排队」。会话内的先后由宿主 next-turn inbox 保证，这里只验证派发。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { handleInbound } from '../../src/features/inbound.ts';
+import { handleInbound, inboundBody } from '../../src/features/inbound.ts';
 import { createHostAdapter } from '../../src/host/adapter.ts';
 import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { InboundMessage } from '../../src/features/ports.ts';
@@ -29,7 +29,12 @@ async function deliver(
   quote?: InboundMessage['quote'],
   sessionId = 'session-a',
 ): Promise<void> {
-  await handleInbound({ ...messageOf(text, quote), sessionId }, manager, logger, sendText);
+  const body = inboundBody(messageOf(text, quote));
+  if (body === null) return;
+  const record = (manager as unknown as { findBySessionId: (id: string) => SessionRecord | undefined })
+    .findBySessionId(sessionId);
+  if (record === undefined) throw new Error(`missing record: ${sessionId}`);
+  await handleInbound(body, record, manager, logger, sendText);
 }
 
 /**
@@ -58,10 +63,6 @@ function makeRecord(sessionId: string, status: 'idle' | 'running' = 'running'): 
     sessionKey: 'qqterm:app:chat',
     sessionId,
     agent: agent as unknown as SessionRecord['agent'],
-    replyTarget: { scope: 'c2c', targetId: 'u1', msgId: 'm1' },
-    scope: 'c2c',
-    peerId: 'u1',
-    senderId: 'u1',
   };
   return { record, followup, whenIdle };
 }
@@ -85,6 +86,7 @@ function managerOf(
     canMutateQueue: vi.fn(() => canMutateQueue),
     sessionTitle: vi.fn(() => undefined),
     findBySessionId: vi.fn((id: string) => records.find(record => record.sessionId === id)),
+    tryAnswer: vi.fn(() => false),
   } as unknown as SessionManager;
 }
 

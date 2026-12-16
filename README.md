@@ -304,7 +304,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 
 ### 模型、preset 与思考强度
 
-- 新会话的模型按 `settings.yaml` → `agentDefaultModel` → `deepseek-official/deepseek-v4-flash` 解析。
+- 新会话的模型由宿主 `agentDefaultModel` 决定；宿主服务缺失或没有有效选择时回落 `deepseek-official/deepseek-v4-flash`。
 - 当前值与默认值分开：查看时两行都显示。不带 `--default` 只改当前；加 `--default` 才同时改部署默认值。
 - 有活跃会话时，当前值写进该会话，下一轮生效（不 fork、不重建）；没有会话时，当前值用于下一条消息要建的会话。
 - `/reasoning` 的档位按同一规则写入；`/reasoning default` 不指定档位、回到模型自己的默认（与 Web 的 Default 同义）。
@@ -422,8 +422,7 @@ src/
 │   ├── outbound-images.ts       # 绑定聊天目标的图片发送
 │   └── chunker.ts               # Markdown 感知切分
 ├── model/                       # 模型发现与思考强度（实现 ModelPort）
-│   ├── model-resolver.ts        # 解析顺序
-│   └── settings-reader.ts       # settings.yaml 只读
+│   └── model-resolver.ts        # 模型发现与思考强度解析
 ├── features/                    # 功能层：会话、入站、交互与端口契约（只依赖自身与 node）
 │   ├── ports.ts                 # 端口契约：OutboundPort / InboundPort 与共享类型
 │   ├── host-port.ts             # HostPort 契约

@@ -33,15 +33,6 @@ export function noticeFor(fault: ChannelFault): string | undefined {
   return NOTICES[fault];
 }
 
-const IMAGE_NOTICES: Readonly<Record<string, string>> = {
-  blocked: '❌ 图片未送达（被 QQ 拦截）。',
-  oversize: '❌ 图片未送达（超过平台上限）。',
-};
-
-export function imageNotice(reason: string): string | undefined {
-  return IMAGE_NOTICES[reason];
-}
-
 export interface PlatformPortOptions {
   /** 唯一绑定用户；群消息在接入层拦掉，这里只发 C2C */
   owner: string;

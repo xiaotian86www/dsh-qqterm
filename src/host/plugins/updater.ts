@@ -10,6 +10,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { errorText } from '../../features/shared/index.ts';
 import type { Logger } from '../../types.ts';
+import { outsideHmrTransaction } from '../lifecycle.ts';
 import type { PluginInstaller } from './index.ts';
 
 /** 启动后延迟：先让扫码 / 登录 / 会话恢复跑完，别和启动抢网络 */
@@ -29,10 +30,14 @@ export function startUpdateCheck(ctx: Context, installer: PluginInstaller, logge
       });
     };
 
-    const first = setTimeout(run, CHECK_DELAY_MS);
-    const every = setInterval(run, CHECK_INTERVAL_MS);
-    first.unref?.();
-    every.unref?.();
+    // 定时器不能继承 HMR 事务上下文，否则后续入站消息写配置会被判成嵌套事务
+    const { first, every } = outsideHmrTransaction(ctx, () => {
+      const timer = setTimeout(run, CHECK_DELAY_MS);
+      const interval = setInterval(run, CHECK_INTERVAL_MS);
+      timer.unref?.();
+      interval.unref?.();
+      return { first: timer, every: interval };
+    });
 
     return () => {
       clearTimeout(first);

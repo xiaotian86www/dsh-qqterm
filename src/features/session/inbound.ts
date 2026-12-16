@@ -1,7 +1,7 @@
 /**
  * 会话层入站 — 回答与普通消息进入功能层之前的最后一段。
  *
- * 会话归属与建会话都在这里：普通消息先落到一个会话，再把 sessionId 交给功能层；
+ * 会话归属与建会话都在这里：普通消息先落到一个会话，再把会话记录交给功能层；
  * 回答文本只按显式 target 或当前会话来配对，不猜着送给别的会话。按钮点击按请求
  * id 直接配对，不经过会话层。
  * 创建失败与建树/团队/设置的补告警也在这里发，功能层只处理已经建好的会话。
@@ -11,7 +11,8 @@ import { WorktreeError, worktreeErrorText, worktreeReceipt } from './index.ts';
 import { errorMessage } from '../shared/utils.ts';
 import type { Logger } from '../../types.ts';
 import type { InboundMessage, InboundPort, OutboundPort } from '../ports.ts';
-import { handleInbound, hasInboundContent } from '../inbound.ts';
+import { handleInbound, inboundBody } from '../inbound.ts';
+import type { SessionRecord } from './types.ts';
 import { createCommandRouter } from '../commands/dispatch.ts';
 import type { SlashCommand } from '../commands/types.ts';
 
@@ -33,15 +34,11 @@ export function createSessionInbound(deps: SessionInboundDeps): InboundPort {
   const buffered: InboundMessage[] = [];
 
   async function process(frame: InboundMessage): Promise<void> {
-    if (!hasInboundContent(frame)) return;
+    const body = inboundBody(frame);
+    if (body === null) return;
     const record = await createSession(manager, logger, sendText);
     if (record === undefined) return;
-    await handleInbound({
-      text: frame.text,
-      attachments: frame.attachments,
-      ...(frame.quote === undefined ? {} : { quote: frame.quote }),
-      sessionId: record.sessionId,
-    }, manager, logger, sendText);
+    await handleInbound(body, record, manager, logger, sendText);
   }
 
   return {
@@ -91,10 +88,10 @@ async function createSession(
   manager: SessionManager,
   logger: Logger,
   sendText: OutboundPort['text'],
-): Promise<{ sessionId: string } | undefined> {
-  let record;
+): Promise<SessionRecord | undefined> {
+  let opened: Awaited<ReturnType<SessionManager['getOrCreateResult']>>;
   try {
-    record = await manager.getOrCreate();
+    opened = await manager.getOrCreateResult();
   } catch (err) {
     logger.error(`ERROR creating session: ${errorMessage(err)}`);
     // 兜底回复：会话创建失败时告知用户，避免静默无响应
@@ -111,11 +108,9 @@ async function createSession(
   }
 
   // `/new --worktree` 的建树回执只发一次：说清会话落在哪、树从哪拉出
-  if (record.worktreeReceipt !== undefined) {
-    const receipt = record.worktreeReceipt;
-    delete record.worktreeReceipt;
+  if (opened.worktreeReceipt !== undefined) {
     try {
-      sendText(worktreeReceipt(receipt));
+      sendText(worktreeReceipt(opened.worktreeReceipt));
     } catch (sendErr) {
       logger.warn(`worktree notice failed: ${errorMessage(sendErr)}`);
     }
@@ -123,11 +118,9 @@ async function createSession(
 
   // `/new --team` 的团队模式要到建会话时才真正开启：没开成时在这里补一句——
   // 回执不再提团队模式，失败不能悄无声息地落空
-  if (record.teamError !== undefined) {
-    const teamError = record.teamError;
-    delete record.teamError;
+  if (opened.teamError !== undefined) {
     try {
-      sendText(`⚠️ 团队模式没开: ${teamError}`);
+      sendText(`⚠️ 团队模式没开: ${opened.teamError}`);
     } catch (sendErr) {
       logger.warn(`team notice failed: ${errorMessage(sendErr)}`);
     }
@@ -135,15 +128,13 @@ async function createSession(
 
   // 新会话的待定模型/强度/权限在创建后应用：某项失败时在这里补一句——
   // 会话本身已经建好，不能因为一项设置失败就吞掉整条消息
-  if (record.settingWarning !== undefined) {
-    const settingWarning = record.settingWarning;
-    delete record.settingWarning;
+  if (opened.settingWarning !== undefined) {
     try {
-      sendText(`⚠️ 设置没生效: ${settingWarning}`);
+      sendText(`⚠️ 设置没生效: ${opened.settingWarning}`);
     } catch (sendErr) {
       logger.warn(`setting notice failed: ${errorMessage(sendErr)}`);
     }
   }
 
-  return { sessionId: record.sessionId };
+  return opened.record;
 }

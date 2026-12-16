@@ -1,17 +1,18 @@
-// 交互门面：卡片的注册、配对、文本解析、超时与终态都在这里；功能层只拿按题的句柄。
+// 提问门面：卡片的注册、配对、文本解析、超时与终态都在投递层；功能层只拿按题的句柄。
 // 请求 id 由这里生成并塞进按钮 data，点击事件按 id 找回提问——不由每个通道各解析一遍。
-import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../features/shared/utils.ts';
 import type { AskAnswer, AskHandle, AskOption, AskRequest, AskResponse, DropReason } from '../features/ports.ts';
+import { dropText } from './delivery.ts';
 
 export type { AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/ports.ts';
 
 /** 卡片发送能力：投递层内部共用，公共 OutboundPort 里没有 keyboard。 */
 export type SendCard = (
   markdown: string,
-  keyboard: InlineKeyboard | undefined,
+  keyboard: unknown,
   ttlMs?: number,
+  onDiscard?: (reason: DropReason) => void,
 ) => Promise<DropReason | undefined>;
 
 export interface CreateAskOptions {
@@ -19,7 +20,7 @@ export interface CreateAskOptions {
   /** 回绝不支持文本的回答、告知回放失败；都是投递层的即时提示 */
   readonly sendText: (markdown: string) => void;
   readonly logger: Logger;
-  /** 点击者必须是绑定用户；identity 最终归平台适配器，这里再复核一次 */
+  /** 点击者必须是绑定用户；身份最终归平台适配器，这里再复核一次 */
   readonly isOwner: (clicker: string | undefined) => boolean;
 }
 
@@ -27,7 +28,7 @@ interface PendingAsk {
   readonly id: string;
   readonly sessionId?: string;
   readonly markdown: string;
-  readonly keyboard?: InlineKeyboard;
+  readonly keyboard?: unknown;
   readonly options: readonly AskOption[];
   readonly multiSelect: boolean;
   readonly allowCustom: boolean;
@@ -73,8 +74,12 @@ function parseButton(raw: string): { a?: unknown; i?: unknown } | undefined {
   }
 }
 
-type KeyboardRows = InlineKeyboard['content']['rows'];
-type KeyboardButton = KeyboardRows[number]['buttons'][number];
+interface KeyboardButton {
+  id: string;
+  render_data: { label: string; visited_label: string; style: number };
+  action: { type: number; permission: { type: number }; click_limit: number; data: string };
+}
+type KeyboardRows = Array<{ buttons: KeyboardButton[] }>;
 
 /** 请求 id 与选项下标只写进按钮 data：点击时只靠它配对 */
 function buttonOf(option: AskOption, index: number, id: string): KeyboardButton {
@@ -95,7 +100,7 @@ function buttonOf(option: AskOption, index: number, id: string): KeyboardButton 
 }
 
 /** 按钮按行等分宽度：两个 label 合计放得进一行才并排，否则各占一行。 */
-function buildKeyboard(options: readonly AskOption[], id: string): InlineKeyboard {
+function buildKeyboard(options: readonly AskOption[], id: string): { content: { rows: KeyboardRows } } {
   const rows: KeyboardRows = [];
   let buttons: KeyboardButton[] = [];
   let width = 0;
@@ -117,15 +122,6 @@ function buildKeyboard(options: readonly AskOption[], id: string): InlineKeyboar
 
 const NUMBER_LIST = /^[0-9０-９]+(?:[\s,，、;；/]+[0-9０-９]+)*$/;
 
-const REPLAY_FAILURE: Record<DropReason, string> = {
-  transient: '发送失败',
-  blocked: '被平台拦截',
-  oversize: '内容超过长度上限',
-  unavailable: '通道不可用',
-  expired: '卡片已过期',
-  overflow: '发送队列已满',
-};
-
 function parseText(pending: PendingAsk, text: string): AskAnswer | undefined {
   const content = text.trim();
   if (content === '') return undefined;
@@ -142,9 +138,10 @@ function parseText(pending: PendingAsk, text: string): AskAnswer | undefined {
         .split(/[\s,，、;；/]+/)
         .map((part) => Number(part.replace(/[０-９]/g, (char) => String(char.charCodeAt(0) - 0xff10))));
       if (!pending.multiSelect && numbers.length > 1) return undefined;
-      const values = numbers.map((number) => options[number - 1]?.value);
+      const ordered = [...new Set(numbers)].sort((a, b) => a - b);
+      const values = ordered.map((number) => options[number - 1]?.value);
       if (values.some((value) => value === undefined)) return undefined;
-      return { values: [...new Set(values as string[])] };
+      return { values: values as string[] };
     }
   }
 
@@ -177,23 +174,37 @@ export function createAsk(options: CreateAskOptions): AskDelivery {
     }
   };
 
+  const settledFromDrop = (pending: PendingAsk, reason: DropReason): void => {
+    settle(pending, reason === 'expired' ? { state: 'timeout' } : { state: 'not-asked' });
+  };
+
   const dispatch = async (pending: PendingAsk): Promise<void> => {
     let dropped: DropReason | undefined;
     try {
-      dropped = await sendCard(pending.markdown, pending.keyboard, pending.ttlMs);
+      dropped = await sendCard(
+        pending.markdown,
+        pending.keyboard,
+        pending.ttlMs,
+        (reason) => settledFromDrop(pending, reason),
+      );
     } catch (err) {
       logger.warn(`qqterm: ask send failed sessionId=${pending.sessionId ?? '-'}: ${errorMessage(err)}`);
       settle(pending, { state: 'not-asked' });
       return;
     }
-    if (dropped !== undefined) settle(pending, { state: 'not-asked' });
+    if (dropped !== undefined) settledFromDrop(pending, dropped);
   };
 
   const replay = (pending: PendingAsk): void => {
     void (async () => {
       let dropped: DropReason | undefined;
       try {
-        dropped = await sendCard(pending.markdown, pending.keyboard, pending.ttlMs);
+        dropped = await sendCard(
+          pending.markdown,
+          pending.keyboard,
+          pending.ttlMs,
+          (reason) => settledFromDrop(pending, reason),
+        );
       } catch (err) {
         logger.warn(`qqterm: ask replay failed sessionId=${pending.sessionId ?? '-'}: ${errorMessage(err)}`);
         sendText('❌ 回放失败：卡片没能发出');
@@ -201,7 +212,7 @@ export function createAsk(options: CreateAskOptions): AskDelivery {
       }
       if (dropped !== undefined) {
         logger.warn(`qqterm: ask replay dropped sessionId=${pending.sessionId ?? '-'} reason=${dropped}`);
-        sendText(`❌ 回放失败：${REPLAY_FAILURE[dropped]}`);
+        sendText(`❌ 回放失败：${dropText(dropped)}`);
       }
     })();
   };

@@ -5,8 +5,9 @@ import { ConfigSchema } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
 import type { ReplyStore } from '../../src/platform/reply-store.ts';
 
-const { tag } = vi.hoisted(() => ({
+const { tag, quoteRefCalls } = vi.hoisted(() => ({
   tag: (name: string) => Object.assign(async () => {}, { __tag: name }),
+  quoteRefCalls: [] as unknown[],
 }));
 
 vi.mock('@tencent-connect/qqbot-nodejs', () => ({
@@ -16,7 +17,10 @@ vi.mock('@tencent-connect/qqbot-nodejs', () => ({
   contentSanitizer: () => tag('contentSanitizer'),
   rateLimiter: () => tag('rateLimiter'),
   typingIndicator: () => tag('typingIndicator'),
-  quoteRef: () => tag('quoteRef'),
+  quoteRef: (options: unknown) => {
+    quoteRefCalls.push(options);
+    return tag('quoteRef');
+  },
   envelopeFormatter: () => tag('envelopeFormatter'),
 }));
 
@@ -25,6 +29,7 @@ vi.mock('../../src/platform/inbound-attachment.ts', () => ({
 }));
 
 import { setupMiddlewares } from '../../src/platform/middleware-setup.ts';
+import { QUOTE_CONTENT_LIMIT } from '../../src/features/prompt-body.ts';
 
 describe('setupMiddlewares', () => {
   it('命令解析、回答拦截与并发排队不留在网关中间件链，附件在消息入口前下载', () => {
@@ -52,5 +57,6 @@ describe('setupMiddlewares', () => {
       'typingIndicator',
       'envelopeFormatter',
     ]);
+    expect(quoteRefCalls.at(-1)).toMatchObject({ contentLimit: QUOTE_CONTENT_LIMIT });
   });
 });

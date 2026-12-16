@@ -22,9 +22,10 @@ export function createShellPort(config: QQTermConfig): ShellPort {
         argv: [shell.file, ...buildShellArgv(shell, request.command)],
         exitCode: result.exitCode,
         timedOut: result.timedOut,
-        timeoutMs: result.timeoutMs,
         stdout: result.stdout.text,
         stderr: result.stderr.text,
+        stdoutTruncated: result.stdout.truncated,
+        stderrTruncated: result.stderr.truncated,
       };
     },
   };

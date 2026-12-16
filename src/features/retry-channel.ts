@@ -14,6 +14,7 @@ import { errorMessage } from './shared/utils.ts';
 import type { AskHandle, OutboundPort } from './ports.ts';
 import { buildRetryOptions, formatRetryOffer, formatTurnFailure, type TurnFailureInfo } from './retry-renderer.ts';
 import type { SessionPresenter } from './session-source.ts';
+import type { RetryPromptOutcome } from './session/types.ts';
 
 // ── 依赖接口（结构化，便于单测） ──
 
@@ -21,9 +22,9 @@ import type { SessionPresenter } from './session-source.ts';
  * 把一条原文重新交给宿主（轮次失败后的「重发」）。
  *
  * 功能层只决定「要重发」；成消息、排队还是插话由会话层实现（装配处接到
- * `manager.submitPrompt`），重发与普通入站因此走同一条路。
+ * `manager.retryLastPrompt`），重发与普通入站因此走同一条路。
  */
-export type RetryResend = (sessionId: string, text: string) => Promise<unknown>;
+export type RetryResend = (sessionId: string, text: string) => Promise<RetryPromptOutcome>;
 
 export interface RetryChannelConfigLike {
   retryOffer: { enabled: boolean };
@@ -143,7 +144,14 @@ export class RetryChannel {
       return;
     }
     try {
-      await this.resendPrompt(sessionId, prompt);
+      const outcome = await this.resendPrompt(sessionId, prompt);
+      if (!outcome.ok) {
+        const message = outcome.message
+          ?? (outcome.reason === 'no-session' ? `会话不存在: ${sessionId}` : '找不到上一条消息');
+        this.logger.error(`qqterm: retry followup failed sessionId=${sessionId}: ${message}`);
+        this.send(sessionId, `⚠️ 重发失败: ${message}`);
+        return;
+      }
     } catch (err) {
       const message = errorMessage(err);
       this.logger.error(`qqterm: retry followup failed sessionId=${sessionId}: ${message}`);

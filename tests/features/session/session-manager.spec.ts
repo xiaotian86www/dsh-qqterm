@@ -714,7 +714,7 @@ describe('切换类操作 — 可重入', () => {
 
     const outcome = await manager.setModelOverride({ provider: 'p', model: 'm' });
 
-    expect(outcome).toEqual({ provider: 'p', model: 'm', unchanged: true });
+    expect(outcome).toMatchObject({ provider: 'p', model: 'm', unchanged: true });
     expect(registry.create).not.toHaveBeenCalled();
     expect(manager.getSessionRecord()?.sessionId).toBe(before);
   });
@@ -790,7 +790,7 @@ describe('切换类操作 — 可重入', () => {
 
     const pending = await manager.setModelOverride({ provider: 'p', model: 'other' });
 
-    expect(pending).toEqual({ provider: 'p', model: 'other' });
+    expect(pending).toMatchObject({ provider: 'p', model: 'other' });
     expect(saveSelection).not.toHaveBeenCalled();
     expect(manager.getEffectiveModel()).toEqual({ provider: 'p', model: 'other' });
     expect(registry.create).not.toHaveBeenCalled();
@@ -798,7 +798,7 @@ describe('切换类操作 — 可重入', () => {
 
     const outcome = await manager.setModelOverride({ provider: 'p', model: 'other' }, { writeDefault: true });
 
-    expect(outcome).toEqual({ provider: 'p', model: 'other', defaultChanged: true });
+    expect(outcome).toMatchObject({ provider: 'p', model: 'other', defaultChanged: true });
     expect(saveSelection).toHaveBeenCalledWith({ provider: 'p', model: 'other' });
   });
 
@@ -873,14 +873,14 @@ describe('切换类操作 — 可重入', () => {
 
     const pending = await manager.setPermissionPreset('workspace-write');
 
-    expect(pending).toEqual({ ok: true, preset: 'workspace-write' });
+    expect(pending).toMatchObject({ ok: true, preset: 'workspace-write' });
     expect(settings.update).not.toHaveBeenCalled();
     expect(manager.getPermissionPreset()).toBe('workspace-write');
     expect(registry.create).not.toHaveBeenCalled();
 
     const outcome = await manager.setPermissionPreset('workspace-write', { writeDefault: true });
 
-    expect(outcome).toEqual({ ok: true, preset: 'workspace-write', defaultChanged: true });
+    expect(outcome).toMatchObject({ ok: true, preset: 'workspace-write', defaultChanged: true });
     expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'workspace-write' });
   });
 
@@ -901,7 +901,7 @@ describe('切换类操作 — 可重入', () => {
 
     const outcome = await manager.setPermissionPreset('read-only');
 
-    expect(outcome).toEqual({ ok: true, preset: 'read-only', unchanged: true });
+    expect(outcome).toMatchObject({ ok: true, preset: 'read-only', unchanged: true });
     expect(settings.update).not.toHaveBeenCalled();
   });
 
@@ -1066,7 +1066,7 @@ describe('思考强度 — 宿主选择与重建', () => {
     const manager = createManagerWithCtx(registry, host.ctx);
     await manager.getOrCreate();
 
-    expect(await manager.selectEffort('high')).toEqual({
+    expect(await manager.selectEffort('high')).toMatchObject({
       ok: true,
       effort: 'high',
       unchanged: true,
@@ -1082,7 +1082,7 @@ describe('思考强度 — 宿主选择与重建', () => {
 
     const outcome = await manager.selectEffort('max');
 
-    expect(outcome).toEqual({ ok: true, effort: 'max' });
+    expect(outcome).toMatchObject({ ok: true, effort: 'max' });
     expect(host.selectModel).toHaveBeenCalledWith({
       sessionId: expect.any(String),
       provider: 'p',
@@ -1202,7 +1202,7 @@ describe('思考强度 — 宿主选择与重建', () => {
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
 
-    expect(await manager.selectEffort('max')).toEqual({ ok: true, effort: 'max' });
+    expect(await manager.selectEffort('max')).toMatchObject({ ok: true, effort: 'max' });
     expect(host.selectModel).not.toHaveBeenCalled();
     expect(host.state.saved).toEqual({ provider: 'p', model: 'm' });
     expect(registry.create).not.toHaveBeenCalled();
@@ -1244,7 +1244,7 @@ describe('思考强度 — 宿主选择与重建', () => {
     expect(agentSelections.get(record.sessionId)).toEqual({ provider: 'p', model: 'm2' });
 
     // low 不是 m2 的默认档位（high），会真正写一条会话选择
-    expect(await manager.selectEffort('low')).toEqual({ ok: true, effort: 'low' });
+    expect(await manager.selectEffort('low')).toMatchObject({ ok: true, effort: 'low' });
     expect(agentSelections.get(record.sessionId)).toEqual({ provider: 'p', model: 'm2', reasoningEffort: 'low' });
     // 不带 --default 不改部署默认值
     expect(host.state.saved).toEqual({ provider: 'p', model: 'm' });
@@ -1761,7 +1761,8 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     await manager.changeChatWorkspace(repo);
     manager.setPendingWorktree(true);
 
-    const record = await manager.getOrCreate();
+    const opened = await manager.getOrCreateResult();
+    const record = opened.record;
 
     expect(create).toHaveBeenCalledTimes(1);
     // 基点是 chatDir 的 HEAD 全 sha：detached 也安全，宿主在仓库根也能解析
@@ -1777,7 +1778,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect((await manager.chatWorkspaceInfo())?.path).toBe(repo);
     expect((await manager.chatWorkspaceInfo())?.branch).toBe('main');
     expect((await manager.currentWorkspaceInfo())?.path).toBe(tree.path);
-    expect(record.worktreeReceipt).toEqual({
+    expect(opened.worktreeReceipt).toEqual({
       baseCommit: tree.baseCommit,
       parent: 'main',
     });
@@ -1927,10 +1928,10 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     // 服务缺失时 /new 会把 --worktree 当未知参数；这里直接 arm，验证兜底不建、也不提部署差异
     manager.setPendingWorktree(true);
 
-    const record = await manager.getOrCreate();
+    const opened = await manager.getOrCreateResult();
 
     expect(manager.chatDirectory()).toBe(repo);
-    expect(record.worktreeReceipt).toBeUndefined();
+    expect(opened.worktreeReceipt).toBeUndefined();
     expect(manager.worktreeOf()).toBeUndefined();
   });
 
