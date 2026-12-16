@@ -305,6 +305,49 @@ describe('listWorkspaceGroups', () => {
     expect(entry).not.toHaveProperty('held');
   });
 
+  it('父会话带仍在生成的子会话数（含隔代，非 subagent 派生不算）', async () => {
+    const parent = 'session-parent';
+    const child = 'session-child';
+    const grandchild = 'session-grandchild';
+    const fork = 'session-fork';
+    const ctx = createCtx({
+      withQuery: true,
+      sessions: [
+        { id: parent, cwd: WORKSPACE(), createdAt: 4 },
+        { id: child, cwd: WORKSPACE(), parentSession: parent, origin: 'subagent', createdAt: 3 },
+        { id: grandchild, cwd: WORKSPACE(), parentSession: child, origin: 'subagent', createdAt: 2 },
+        { id: fork, cwd: WORKSPACE(), parentSession: parent, createdAt: 1 },
+      ],
+      workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [parent] }],
+    });
+    const { registry } = createRegistry();
+    await registry.resume({ resumeSessionId: child });
+    await registry.resume({ resumeSessionId: grandchild });
+    await registry.resume({ resumeSessionId: fork });
+    registry.get(child)!.status = 'idle';
+    registry.get(grandchild)!.status = 'running';
+    registry.get(fork)!.status = 'running';
+    const { manager } = createManager(ctx, registry);
+
+    const groups = await manager.listWorkspaceGroups();
+    const entryOfParent = (): unknown => groups
+      .flatMap((group) => group.sessions)
+      .find((session) => session.id === parent);
+
+    expect(entryOfParent()).toMatchObject({ running: false, runningChildren: 1 });
+
+    await manager.switchSession(parent);
+    expect(await manager.runningChildCount(parent)).toBe(1);
+
+    registry.get(child)!.status = 'running';
+    const again = await manager.listWorkspaceGroups();
+    const updated = again
+      .flatMap((group) => group.sessions)
+      .find((session) => session.id === parent);
+    expect(updated).toMatchObject({ runningChildren: 2 });
+    expect(await manager.runningChildCount()).toBe(2);
+  });
+
   it('组内按最近人类消息时间倒序，同时间按 id 升序（Web 侧栏的次序）', async () => {
     const ctx = createCtx({
       withQuery: true,

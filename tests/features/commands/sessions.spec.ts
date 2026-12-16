@@ -38,6 +38,7 @@ function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
     live: false,
     running: false,
     liveJobs: 0,
+    runningChildren: 0,
     isSeeded: false,
     archived: false,
     ...over,
@@ -318,6 +319,20 @@ describe('/sessions 列表', () => {
     expect(text).toContain('show="#bbbb2222 · 也在等 · ');
     expect(text).toContain('text="/status #bbbb2222" show="⏳ 状态"');
     expect(text).toContain('text="/stop #aaaa1111" show="停止"');
+    expect(text).not.toContain('⚡');
+  });
+
+  it('空闲但有子会话在生成时也在状态入口标 ⏳', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => groupsOf(
+        entry({ id: 'session-aaaa1111', title: '等子会话', runningChildren: 2 }),
+      )),
+    });
+
+    const text = await run(manager, '');
+
+    expect(text).toContain('show="#aaaa1111 · 等子会话 · ');
+    expect(text).toContain('text="/status #aaaa1111" show="⏳ 状态"');
     expect(text).not.toContain('⚡');
   });
 

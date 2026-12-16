@@ -461,6 +461,12 @@ export interface WorkspaceSession {
    * 结束，列表不拿会话日志重放猜。
    */
   liveJobs: number;
+  /**
+   * 仍在生成的子会话数（含隔代）；生成状态按宿主 agent 注册表现查。
+   *
+   * 子会话不在 QQ 的已获取集合里，父会话的等待状态由这一位说明。
+   */
+  runningChildren: number;
   /** 是否带继承前缀（宿主 seeded fork 产生的会话） */
   isSeeded: boolean;
   /** 是否在宿主的归档集里（归档 = 从列表/侧栏隐藏，日志仍在，可取消归档） */

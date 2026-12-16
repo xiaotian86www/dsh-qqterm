@@ -46,6 +46,7 @@ function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
     live: true,
     running: false,
     liveJobs: 0,
+    runningChildren: 0,
     isSeeded: false,
     archived: false,
     ...over,

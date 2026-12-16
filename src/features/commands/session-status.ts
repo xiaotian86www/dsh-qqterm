@@ -100,21 +100,26 @@ async function renderStatus(
   const running = displaySessionId !== undefined && manager.isRunningSession(displaySessionId);
   // 后台任务只属于已获取的会话；没有会话时不查，避免把替身 / 宿主残留读成状态
   const jobs = active ? manager.liveJobCount(sessionId) : 0;
-  const activity = sessionActivity(running, jobs);
+  const children = active ? await manager.runningChildCount(sessionId) : 0;
+  const activity = sessionActivity(running, jobs, children);
   if (record && displaySessionId) {
     const title = sessionTitleOf(record);
     lines.push(`**会话**: ${sessionTargetLabel(displaySessionId, title)}`);
 
-    // 状态：生成中（⚡）与等后台任务（⏳）互斥、生成优先；空闲是默认态。
-    // 后台任务数并进状态值，不另起一行，免得先读到「空闲」就以为什么都没跑；
-    // 等待时直接写「等待 N 个后台任务结束」，生成中才把任务数放括号里当补充。
+    // 状态：生成中（⚡）与等待（⏳）互斥、生成优先；空闲是默认态。
+    // 后台任务与子会话数并进状态值，不另起一行，免得先读到「空闲」就以为什么都没跑；
+    // 等待时直接写「等待 N 个后台任务 / 子会话结束」，生成中才把任务数放括号里当补充。
     const progress = activity === 'running'
       ? manager.getTurnProgress(sessionId)
       : undefined;
+    const waiting = [
+      ...(jobs > 0 ? [`${jobs} 个后台任务`] : []),
+      ...(children > 0 ? [`${children} 个子会话`] : []),
+    ];
     const state = activity === 'running'
       ? renderState(progress)
       : activity === 'waiting'
-        ? `${WAITING_MARK} 等待 ${jobs} 个后台任务结束`
+        ? `${WAITING_MARK} 等待 ${waiting.join('、')}结束`
         : '空闲';
     const jobsSuffix = activity === 'running' && jobs > 0
       ? `（后台任务 ${jobs} 个正在运行）`
