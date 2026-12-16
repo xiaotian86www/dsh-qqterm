@@ -30,7 +30,6 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { OutboundPort } from '../../features/ports.ts';
 import {
   changedEntries,
-  createSettledWatch,
   entryReplaced,
   entryUids,
   errorText,
@@ -49,6 +48,7 @@ import {
   type ReloadState,
 } from './state.ts';
 import { outsideTransactionOf } from '../lifecycle.ts';
+import { createDeferredNotice } from '../plugins/shared.ts';
 
 /** 本插件在组合里的 entry id（bundle patch 与用户配置都按它定位，是兼容契约） */
 const ENTRY_ID = 'qqterm';
@@ -76,10 +76,6 @@ export interface ReloaderOptions {
 
 /** 回复之后再重载：给被动回复留出送达时间 */
 const RELOAD_DELAY_MS = 200;
-/** 超过这个时长的记录不再播报（避免下次正常重启时冒出陈旧通知） */
-const STALE_MS = 600_000;
-/** 结论晚于 ready 落盘时的轮询间隔（与插件安装的轮询同一套节奏） */
-const POLL_MS = 2_000;
 
 /**
  * 在「不在 HMR 事务里」的上下文执行。
@@ -97,7 +93,12 @@ async function reloadOnce(hmr: HmrLike): Promise<{ restartReason?: string }> {
   try {
     return await outsideTransaction(hmr, () => hmr.runExclusive(async () => hmr.reconcileProfile()));
   } catch (err) {
-    if (err instanceof Error && err.message.includes('cannot be nested')) return await hmr.reconcileProfile();
+    // 宿主没有暴露 executing 的 exit 时无法显式退出事务，只能按嵌套错误文案退化；
+    // 能拿到 exit 时上面已退出上下文，不再吞掉同名的真实失败。
+    const canExit = typeof hmr.executing?.exit === 'function';
+    if (!canExit && err instanceof Error && err.message.includes('cannot be nested')) {
+      return await hmr.reconcileProfile();
+    }
     throw err;
   }
 }
@@ -112,46 +113,13 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
   const statePath = options?.statePath ?? reloadStatePath(resolveProfileDir(ctx));
   const notify = options.notify;
 
-  /**
-   * 结果投递串行化：新 fiber 的 ready 补发与「下次命令前补发」可能同时触发，
-   * 两条都会把上一轮的结果发一遍。后到的那条直接让位，先到的负责送达。
-   */
-  let delivering = false;
-
-  /** 发结果通知；成功才清 notify，失败留给下一个 ready 重试 */
-  const deliver = async (state: ReloadState): Promise<void> => {
-    if (delivering) return;
-    const notice = state.notify;
-    if (notice === undefined) return;
-    if (Date.now() - state.startedAt > STALE_MS) {
-      writeReloadState(statePath, { ...state, notify: undefined }, logger);
-      return;
-    }
-    const text = resultText(state);
-    if (text === undefined) return;
-    delivering = true;
-    try {
-      // 凭证与投递目标都由装配处处理，这里只把结论交出去
-      await notify(text);
-      // 只清这一轮的 notify：发送期间可能已有新一轮写下了自己的通知
-      const latest = readReloadState(statePath, logger);
-      if (latest !== undefined && latest.startedAt === state.startedAt) {
-        writeReloadState(statePath, { ...latest, notify: undefined }, logger);
-      }
-    } catch (err) {
-      logger.warn(`热重载结果通知失败: ${errorText(err)}`);
-    } finally {
-      delivering = false;
-    }
-  };
-
-  /** 结论晚于 ready 落盘：后台等它，最长等到陈旧线 */
-  const watch = createSettledWatch<ReloadState>({
-    pollMs: POLL_MS,
-    staleMs: STALE_MS,
+  const deferred = createDeferredNotice<ReloadState>({
     read: () => readReloadState(statePath, logger),
     write: (state) => writeReloadState(statePath, state, logger),
     expire: (state) => ({ ...state, phase: 'failed', error: '重载超时' }),
+    render: resultText,
+    notify,
+    warnLabel: '热重载结果通知失败',
     logger,
   });
 
@@ -165,12 +133,22 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
       const hmr = service<HmrLike>('hmr');
       const loader = service<LoaderLike>('loader');
       const before = entryUids(loader);
+      if (hmr === undefined) {
+        const failed: ReloadState = {
+          phase: 'failed',
+          startedAt,
+          ...(notice === undefined ? {} : { notify: notice }),
+          error: '当前 profile 没有热重载能力',
+        };
+        writeReloadState(statePath, failed, logger);
+        void deferred.deliver(failed);
+        return;
+      }
       // 先只记「往哪回」：结论要等 reconcile 跑完才知道，写在这里的就是待补发记录
       writeReloadState(statePath, {
         startedAt,
         ...(notice === undefined ? {} : { notify: notice }),
       }, logger);
-      if (hmr === undefined) return;
 
       // 脱离当前 fiber：命令处理器返回后这个 fiber 就会被 dispose
       const timer = setTimeout(() => {
@@ -187,7 +165,7 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
             };
             writeReloadState(statePath, done, logger);
             // 自己没被换掉就没有新的 ready，只能由当前实例补发
-            if (entryReplaced(before, after, ENTRY_ID) !== true) await deliver(done);
+            if (entryReplaced(before, after, ENTRY_ID) !== true) await deferred.deliver(done);
           })
           .catch((err: unknown): void => {
             const after = entryUids(loader);
@@ -201,7 +179,7 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
             };
             writeReloadState(statePath, failed, logger);
             logger.warn(`插件热重载失败: ${errorText(err)}`);
-            if (entryReplaced(before, after, ENTRY_ID) !== true) void deliver(failed);
+            if (entryReplaced(before, after, ENTRY_ID) !== true) void deferred.deliver(failed);
           });
       }, RELOAD_DELAY_MS);
       timer.unref?.();
@@ -212,14 +190,7 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
     },
 
     async announce(): Promise<void> {
-      const state = readReloadState(statePath, logger);
-      if (state === undefined || state.notify === undefined) return;
-      // 结论还没落盘：交给后台轮询，别在 ready / 命令路径上等
-      if (state.phase === undefined && Date.now() - state.startedAt <= STALE_MS) {
-        watch(state.startedAt, (settled) => deliver(settled));
-        return;
-      }
-      await deliver(state);
+      await deferred.announce();
     },
   };
 }

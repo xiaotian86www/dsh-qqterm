@@ -1,7 +1,6 @@
 /** 宿主附件图片 → 功能层图片内容；功能层与投递层都不再接触宿主附件服务。 */
 import { readFile } from 'node:fs/promises';
-import type { MessageContentBlock, SessionEventPreparer } from '../features/events.ts';
-import type { Logger } from '../types.ts';
+import type { MessageContentBlock, RawSessionEvent } from '../features/events.ts';
 import { errorMessage } from '../errors.ts';
 
 export interface AttachmentRef {
@@ -15,10 +14,16 @@ export interface AttachmentReaderLike {
 }
 
 /** 在事件进入功能层前把 image 块读成字节；读不到的块保持原样，由出站路由跳过。 */
+export type EventPreparer = (event: RawSessionEvent) => Promise<RawSessionEvent>;
+
+export interface ImagePreparerLogger {
+  debug?(msg: string): void;
+}
+
 export function createEventImagePreparer(
   attachments: AttachmentReaderLike | undefined,
-  logger: Logger,
-): SessionEventPreparer {
+  logger: ImagePreparerLogger = {},
+): EventPreparer {
   return async (event) => {
     if (event.type !== 'assistant/message') return event;
     const message = (event.data as { message?: { content?: unknown } }).message;
@@ -47,7 +52,7 @@ export function createEventImagePreparer(
         const image = await imageOf(attachment, attachments);
         return image === undefined ? rawBlock : { ...block, image };
       } catch (err) {
-        logger.debug(`qqterm: 图片附件读取失败 attachmentId=${attachment.attachmentId}: ${errorMessage(err)}`);
+        logger.debug?.(`qqterm: 图片附件读取失败 attachmentId=${attachment.attachmentId}: ${errorMessage(err)}`);
         return rawBlock;
       }
     }));
@@ -80,7 +85,7 @@ async function imageOf(
 }
 
 /** 装配处只把宿主上下文交给这一入口；附件服务的形状不离开适配层。 */
-export function createHostEventPreparer(ctx: unknown, logger: Logger): SessionEventPreparer {
+export function createHostEventPreparer(ctx: unknown, logger: ImagePreparerLogger = {}): EventPreparer {
   const attachments = (ctx as { attachments?: AttachmentReaderLike }).attachments;
   return createEventImagePreparer(attachments, logger);
 }

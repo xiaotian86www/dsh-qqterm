@@ -10,6 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { pullCommand } from '../../../src/features/commands/pull.ts';
+import { matchSessionTarget, targetIdCandidate } from '../../../src/features/session/session-id.ts';
 import type { PullSnapshot } from '../../../src/features/session/pull.ts';
 import type { OutboundFeature } from '../../../src/features/outbound.ts';
 
@@ -61,11 +62,51 @@ function makeManager(over: {
     currentSessionId: vi.fn(() => over.current),
     sessionTitle: vi.fn(() => over.title),
     listWorkspaceGroups: vi.fn(async () => over.groups ?? groups()),
+    resolveSessionTarget: vi.fn(async (raw: string, options: { acceptUnlisted?: 'live' | 'any' } = {}) => {
+      const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions)
+        .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
+      const matched = matchSessionTarget(entries, raw);
+      if (matched.ok) {
+        return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+      }
+      const candidate = targetIdCandidate(raw);
+      if (options.acceptUnlisted !== undefined && candidate !== undefined && (options.acceptUnlisted === 'any' || entries.some((session) => session.id === candidate))) {
+        return { ok: true as const, target: { sessionId: candidate } };
+      }
+      return { ok: false as const, error: matched.error };
+    }),
+    fillSessionTitles: vi.fn(async (entries: { id: string; title?: string }[]) => {
+      const sessions = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);
+      for (const item of entries) {
+        if (item.title !== undefined) continue;
+        const title = sessions.find((session) => session.id === item.id)?.title;
+        if (title !== undefined) item.title = title;
+      }
+    }),
     pullSnapshot: vi.fn(async () => over.snapshot),
     findBySessionId: vi.fn(() => over.record),
     switchSession: vi.fn(async () => over.open ?? { ok: true }),
-    approvalChannel: over.approval,
-    questionChannel: over.question,
+    ensureSessionAttached: vi.fn(async (sessionId: string) => {
+      const existing = manager.findBySessionId(sessionId);
+      if (existing !== undefined) return { ok: true as const, record: existing };
+      const switched = await manager.switchSession(sessionId, { openOnly: true });
+      if (!switched.ok) {
+        return { ok: false as const, reason: switched.reason ?? 'failed', ...(switched.message === undefined ? {} : { message: switched.message }) };
+      }
+      const attached = manager.findBySessionId(sessionId);
+      if (attached === undefined) return { ok: false as const, reason: 'failed' as const, message: '会话没接回来' };
+      return { ok: true as const, record: attached };
+    }),
+    replayApproval: vi.fn((sessionId: string) => {
+      if (over.approval?.hasPending() !== true) return false;
+      over.approval.replayPending(sessionId);
+      return true;
+    }),
+    replayQuestion: vi.fn((sessionId: string) => {
+      if (over.question?.hasPending() !== true) return false;
+      over.question.replayPending(sessionId);
+      return true;
+    }),
   };
   return manager as unknown as SessionManager & typeof manager;
 }

@@ -8,13 +8,13 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, optionValue, parseArgs } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
-import type { SessionConfirmAction } from '../session-confirm.ts';
 import {
   sessionOpenedHead,
   WorktreeError,
   worktreeErrorText,
   worktreeReceipt,
   type ChangeWorkspaceOutcome,
+  type SessionManager,
   type WorktreeReceiptFacts,
 } from '../session/index.ts';
 import { buildPromptBody } from '../prompt-body.ts';
@@ -27,32 +27,6 @@ import {
   sessionStopLink,
 } from '../session-source.ts';
 import { errorMessage } from '../shared/utils.ts';
-
-/**
- * 有会话时的二次确认。
- *
- * `/clear`、`/clear all` 会停掉会话，先在 QQ 里发一张确认卡，点「确认」才执行
- * run。门禁只在真有可能误伤时打开：没有当前会话（且没有已获取会话）就没什么
- * 可停的，直接执行。卡片发不出去时放弃本次动作——退回直接执行等于没有二次确认。
- * `/new` 只清当前指针、不停旧会话，不在这里拦。
- */
-async function confirmOrRun(
-  manager: CommandDeps['manager'],
-  action: SessionConfirmAction,
-  run: () => Promise<string>,
-): Promise<string | void> {
-  const channel = manager.sessionConfirmChannel;
-  const currentId = manager.currentSessionId();
-  const risky = currentId !== undefined || (action === 'reset-all' && manager.size > 0);
-  if (!channel || !risky) return run();
-
-  channel.offer({
-    action,
-    ...(currentId === undefined ? {} : { currentId }),
-    run,
-  });
-  return;
-}
 
 /** `--dir` 后面没跟工作区 */
 const DIR_MISSING = '⚠️ --dir 后要跟工作区 · 用法: /help new';
@@ -250,9 +224,6 @@ export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
         return '⚠️ 未知参数: --team · 用法: /help new';
       }
 
-      // /worktree、/team 的开关也作用于这条新会话；服务校验仍只看显式参数
-      const wantsWorktree = worktree || manager.pendingWorktreeEnabled();
-
       // 带引用的命令：先确认引用取得到，再动会话（取不到就什么都不改）
       const taken = takeQuote(cmdCtx);
       if (typeof taken === 'string') return taken;
@@ -262,41 +233,14 @@ export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
       if (background) {
         // 后台会话没有提示词也没有引用就没有要跑的东西（普通 /new 不给提示词是合法的）
         if (prompt === undefined && quote === undefined) return BACKGROUND_MISSING;
-        let directory: string;
-        let workspaceLabel: string | undefined;
-        if (arg === '') {
-          const info = await manager.chatWorkspaceInfo();
-          directory = info?.path ?? '';
-          // 建树回执要交代工作区，没有 --dir 时只能从当前工作区取
-          if (wantsWorktree) workspaceLabel = workspaceLabelOf(info, manager.workspaceRegistryAvailable());
-        } else {
-          const resolved = manager.resolveWorkspace(arg);
-          if (!resolved.ok) return describeChangeFailure(resolved);
-          directory = resolved.path;
-          workspaceLabel = workspaceLabelOf(resolved, manager.workspaceRegistryAvailable());
-        }
-        if (directory === '') return '⚠️ 拿不到当前工作区 · 用 `/new --dir` 指定一个目录';
-
-        // 与前台同一道预检：非 Git 目录在建树前就回绝，不留下一条半成品会话
-        if (wantsWorktree) {
-          const refused = manager.worktreeUnavailableText(directory);
-          if (refused !== undefined) return refused;
-        }
-
         const body = quote === undefined
           ? prompt!
           : buildPromptBody({ quote: quote.quote, text: prompt ?? '' });
 
-        let started: {
-          sessionId: string;
-          worktreeReceipt?: WorktreeReceiptFacts;
-          teamError?: string;
-          settingWarning?: string;
-          promptError?: string;
-        };
+        let started: Awaited<ReturnType<SessionManager['startBackgroundSession']>>;
         try {
           started = await manager.startBackgroundSession({
-            directory,
+            arg,
             worktree,
             team,
             prompt: body,
@@ -306,8 +250,15 @@ export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
           const message = errorMessage(err);
           return `❌ 没能开启会话: ${message}`;
         }
+        if (started.ok === false) {
+          if (started.reason === 'workspace') return describeChangeFailure(started.workspace);
+          return '⚠️ 拿不到当前工作区 · 用 `/new --dir` 指定一个目录';
+        }
+        const workspaceLabel = started.workspace?.ok
+          ? workspaceLabelOf(started.workspace, manager.workspaceRegistryAvailable())
+          : undefined;
         const head = started.worktreeReceipt === undefined
-          ? sessionOpenedHead(workspaceLabel, true)
+          ? sessionOpenedHead(arg !== '' ? workspaceLabel : undefined, true)
           : worktreeReceipt(started.worktreeReceipt, {
               ...(workspaceLabel === undefined ? {} : { workspace: workspaceLabel }),
               background: true,
@@ -321,33 +272,19 @@ export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
         return;
       }
 
-      // 先解析目标再动会话：路径写错不该把当前会话弄丢
-      let resolvedPath: string | undefined;
-      if (arg !== '') {
-        const resolved = manager.resolveWorkspace(arg);
-        if (!resolved.ok) return describeChangeFailure(resolved);
-        resolvedPath = resolved.path;
+      // 受理前台新会话：解析目标、建树预检、清指针/落点、旗标都在 manager 一次完成；
+      // 预检失败与解析失败都发生在动当前会话之前。
+      let begun: Awaited<ReturnType<SessionManager['beginNewSession']>>;
+      try {
+        begun = await manager.beginNewSession({ arg, worktree, team });
+      } catch (err) {
+        if (err instanceof WorktreeError) return worktreeErrorText(err);
+        throw err;
       }
-
-      // 要求建树却开不了（目录不是 Git 仓库）：在动当前会话之前回绝，意图不留到下一条消息
-      if (wantsWorktree) {
-        const target = resolvedPath ?? (await manager.chatWorkspaceInfo())?.path;
-        if (target !== undefined) {
-          const refused = manager.worktreeUnavailableText(target);
-          if (refused !== undefined) return refused;
-        }
-      }
-
-      // 先清指针：带提示词时紧接着建会话，不带时等下一条消息再建
-      await manager.remove();
-      let workspaceLabel: string | undefined;
-      if (arg !== '') {
-        const changed = await manager.changeChatWorkspace(arg);
-        if (!changed.ok) return describeChangeFailure(changed);
-        workspaceLabel = workspaceLabelOf(changed, manager.workspaceRegistryAvailable());
-      }
-      if (worktree) manager.setPendingWorktree(true);
-      if (team) manager.setPendingTeam(true);
+      if (!begun.ok) return describeChangeFailure(begun.workspace);
+      const workspaceLabel = begun.workspace?.ok
+        ? workspaceLabelOf(begun.workspace, manager.workspaceRegistryAvailable())
+        : undefined;
 
       // 带提示词或引用：立刻开会话，把内容作为第一条消息发出（--worktree 的树也在这条上建）
       if (prompt !== undefined || quote !== undefined) {
@@ -369,15 +306,8 @@ export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
           const message = errorMessage(err);
           return `❌ 没能开启会话: ${message}`;
         }
-        // 树会话的工作区是主仓库：没有 --dir 时从刚建好的会话取（header.cwd）
-        if (wantsWorktree && started.worktreeReceipt !== undefined && workspaceLabel === undefined) {
-          workspaceLabel = workspaceLabelOf(
-            await manager.chatWorkspaceInfo(),
-            manager.workspaceRegistryAvailable(),
-          );
-        }
         const head = started.worktreeReceipt === undefined
-          ? sessionOpenedHead(workspaceLabel)
+          ? sessionOpenedHead(arg !== '' ? workspaceLabel : undefined)
           : worktreeReceipt(started.worktreeReceipt, {
               ...(workspaceLabel === undefined ? {} : { workspace: workspaceLabel }),
             });
@@ -390,8 +320,8 @@ export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
         return;
       }
 
-      // 这里只报会话与落点：建没建树、从哪拉出由建树回执交代
-      return sessionOpenedHead(workspaceLabel);
+      // 这里只报会话与落点：建没建树、从哪拉出由建树回执交代；没指定工作区时不说工作区
+      return sessionOpenedHead(arg !== '' ? workspaceLabel : undefined);
     },
   };
 }
@@ -448,7 +378,7 @@ export function resetCommand({ manager }: CommandDeps): SlashCommand {
           return `⚠️ /${name} 不支持指定工作区\n换工作区用 /new --dir <工作区|路径>。`;
         }
 
-        return confirmOrRun(manager, 'reset-all', async () => {
+        return manager.confirmAction('reset-all', async () => {
           const stopped = await manager.resetAllSessions();
           return stopped === 0
             ? '✅ 已开启新会话'
@@ -456,7 +386,7 @@ export function resetCommand({ manager }: CommandDeps): SlashCommand {
         });
       }
 
-      return confirmOrRun(manager, 'reset', async () => {
+      return manager.confirmAction('reset', async () => {
         const stopped = await manager.resetCurrentSession();
         return stopped ? '✅ 已停止当前会话，并开启新会话' : '✅ 已开启新会话';
       });

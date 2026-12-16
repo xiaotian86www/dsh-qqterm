@@ -6,18 +6,18 @@ import type { HostPort } from './host-port.ts';
 import type { ModelPort } from './model-port.ts';
 import type { ShellPort } from './shell-port.ts';
 import type { InboundPort, OutboundPort } from './ports.ts';
-import type { SessionEventPreparer } from './events.ts';
 import type { Reloader, PluginInstaller } from './commands/plugin-admin.ts';
 import type { DshAgentRegistry } from './session/index.ts';
 import { SessionManager } from './session/index.ts';
-import { createSessionPresenter } from './session-source.ts';
+import type { SessionInteractions } from './session/session-manager.ts';
+import { createSessionPresenter, type SessionPresenter } from './session-source.ts';
 import { createOutboundRouter, sessionViewOf } from './outbound.ts';
 import { DeliverablesDeliverer } from './deliverables.ts';
 import { buildCommandList } from './commands/index.ts';
 import type { SlashCommand } from './commands/types.ts';
 import { createSessionInbound } from './session/inbound.ts';
-import { QuestionChannel, type QuestionChannelContext } from './question-channel.ts';
-import { ApprovalChannel, type ApprovalChannelContext } from './approval-channel.ts';
+import { QuestionChannel } from './question-channel.ts';
+import { ApprovalChannel } from './approval-channel.ts';
 import { RetryChannel } from './retry-channel.ts';
 import { SessionConfirmChannel } from './session-confirm.ts';
 import { commandLink } from './shared/inline.ts';
@@ -33,14 +33,11 @@ export interface FeatureRuntimeDeps {
   shell: ShellPort;
   reloader: Reloader;
   installer: PluginInstaller;
-  prepareEvent?: SessionEventPreparer;
 }
 
 export interface FeatureRuntime {
   readonly commands: readonly SlashCommand[];
   readonly inbound: InboundPort;
-  /** 注册宿主问答 / 审批事件回调；上下文由装配处原样传入。 */
-  install(ctx: unknown): void;
   /** 启动恢复：失败时主动发一条带重试入口的消息。 */
   restoreCurrentSession(): void;
   releaseAll(reason: string): void;
@@ -48,12 +45,60 @@ export interface FeatureRuntime {
 }
 
 export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
-  const { agents, host, model, config, logger, outbound: outboundPort, shell, reloader, installer, prepareEvent } = deps;
-  const manager = new SessionManager(host, model, agents, config, logger);
-  const present = createSessionPresenter(sessionViewOf(manager));
+  const { agents, host, model, config, logger, outbound: outboundPort, shell, reloader, installer } = deps;
+  let manager!: SessionManager;
+  let present!: SessionPresenter;
+  const channelPresent: SessionPresenter = (sessionId, markdown, withFooter) =>
+    present(sessionId, markdown, withFooter);
+  const questionChannel = new QuestionChannel(outboundPort, outboundPort, config, logger, channelPresent);
+  const approvalChannel = new ApprovalChannel(outboundPort, logger, channelPresent);
+  const retryChannel = new RetryChannel(
+    outboundPort,
+    outboundPort,
+    config,
+    logger,
+    (sessionId, text) => manager.retryLastPrompt(sessionId, text),
+    channelPresent,
+  );
+  const sessionConfirmChannel = new SessionConfirmChannel(outboundPort, outboundPort, logger);
+  const interactions: SessionInteractions = {
+    hasPendingQuestion: (sessionId) => questionChannel.hasPending(sessionId),
+    answerQuestion: (sessionId, text) => questionChannel.answer(sessionId, text),
+    replayApproval: (sessionId) => {
+      if (!approvalChannel.hasPending(sessionId)) return false;
+      approvalChannel.replayPending(sessionId);
+      return true;
+    },
+    replayQuestion: (sessionId) => {
+      if (!questionChannel.hasPending(sessionId)) return false;
+      questionChannel.replayPending(sessionId);
+      return true;
+    },
+    offerRetry: (sessionId, lastPrompt, failure, retries) =>
+      retryChannel.offer(sessionId, lastPrompt, failure, retries),
+    offerConfirmation: (action, run) => {
+      sessionConfirmChannel.offer({ action, run });
+    },
+    cancelPending: (sessionId) => {
+      questionChannel.cancelPending(sessionId);
+      approvalChannel.cancelPending(sessionId);
+      retryChannel.cancelPending(sessionId);
+      sessionConfirmChannel.cancelPending();
+    },
+    handoffPending: (sessionId) => {
+      questionChannel.handoffPending(sessionId);
+      void approvalChannel.handoffPending(sessionId);
+      retryChannel.cancelPending(sessionId);
+    },
+    cancelConfirmation: () => {
+      sessionConfirmChannel.cancelPending();
+    },
+  };
+  manager = new SessionManager(host, model, agents, config, logger, interactions);
+  present = createSessionPresenter(sessionViewOf(manager));
   const deliverables = new DeliverablesDeliverer(outboundPort, config, logger, present);
   const replay = createOutboundRouter(manager, outboundPort, config, logger, deliverables, present);
-  replay.install(host, prepareEvent);
+  replay.install(host);
   const sendText = outboundPort.text;
   const commands = buildCommandList({
     manager,
@@ -73,24 +118,22 @@ export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
     commands,
     maxQueue: config.maxQueue,
   });
-  const questionChannel = new QuestionChannel(manager, outboundPort, outboundPort, config, logger, present);
-  manager.questionChannel = questionChannel;
-  const approvalChannel = new ApprovalChannel(manager, outboundPort, logger, present);
-  manager.approvalChannel = approvalChannel;
-  manager.retryChannel = new RetryChannel(outboundPort, outboundPort, config, logger, (sessionId, text) => {
-    const record = manager.findBySessionId(sessionId);
-    if (record === undefined) return Promise.reject(new Error(`会话不存在: ${sessionId}`));
-    return manager.submitPrompt(record, text);
-  }, present);
-  manager.sessionConfirmChannel = new SessionConfirmChannel(manager, outboundPort, outboundPort, logger);
+  host.onRequests({
+    question: (request, next) => {
+      const sessionId = request.sessionId;
+      if (sessionId === undefined || manager.findBySessionId(sessionId) === undefined) return next();
+      return questionChannel.handleRequest(request, next);
+    },
+    approval: (request, next) => {
+      const sessionId = request.sessionId;
+      if (sessionId === undefined || manager.findBySessionId(sessionId) === undefined) return next();
+      return approvalChannel.handleRequest(request, next);
+    },
+  });
 
   return {
     commands,
     inbound,
-    install(ctx: unknown) {
-      questionChannel.install(ctx as QuestionChannelContext);
-      approvalChannel.install(ctx as ApprovalChannelContext);
-    },
     restoreCurrentSession() {
       void manager.restoreCurrentSession()
         .then(async (outcome) => {

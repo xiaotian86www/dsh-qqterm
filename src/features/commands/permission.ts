@@ -80,12 +80,12 @@ export function permissionCommand({ manager, sendText }: CommandDeps): SlashComm
         return '⚠️ 当前部署没有权限预设';
       }
 
-      const view = manager.getPermissionSettings();
       const labelOf = (id: string | undefined): string =>
         id ? presetLabel(id, entries.find((entry) => entry.id === id)) : '—';
 
       // 无参数：当前 + 默认两行，再接可点击切换的预设
       if (parsed.words.length === 0) {
+        const view = manager.getPermissionSettings();
         const lines: string[] = [
           '### 🛡️ 权限预设',
           '',
@@ -122,8 +122,10 @@ export function permissionCommand({ manager, sendText }: CommandDeps): SlashComm
         }
       }
 
+      // 切换后视图随结果带回：不再在命令里先读一遍当前/默认
+      const view = outcome.view ?? manager.getPermissionSettings();
       const label = labelOf(target);
-      const currentChanged = view.current !== target;
+      const currentChanged = outcome.unchanged !== true;
       const defaultChanged = outcome.defaultChanged === true;
       const lines: string[] = [];
 

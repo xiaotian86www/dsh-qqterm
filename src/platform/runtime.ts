@@ -4,13 +4,12 @@ import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@te
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import type { DropReason, InboundMessage, OutboundPort } from '../features/ports.ts';
+import type { InboundMessage } from '../features/ports.ts';
 import type { SlashCommand } from '../features/commands/types.ts';
 import { createMediaSender, type MediaSenderLike } from '../media/index.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from './reply-store.ts';
 import { createReplyAwareBot } from './reply-bot.ts';
 import { createPlatformPort, type QQBotSender } from './platform-port.ts';
-import { createAsk, type AskDelivery } from './ask.ts';
 import { OutboundImages, type ImageSenderLike } from './outbound-images.ts';
 import { setupMiddlewares } from './middleware-setup.ts';
 import { createGatewaySession } from './gateway-session.ts';
@@ -20,18 +19,13 @@ import { commandPanelCatalog } from './panel-catalog.ts';
 import { syncCommandMenu } from './command-menu.ts';
 import { buildUserAgent } from '../features/shared/utils.ts';
 
-export type PlatformCardSender = (
-  markdown: string,
-  keyboard: unknown,
-  ttlMs?: number,
-) => Promise<DropReason | undefined>;
-
 export interface PlatformRuntime {
   readonly chat: ReturnType<typeof createPlatformPort>;
   readonly defaultTextTtlMs: number;
   readonly sendFile: (path: string) => Promise<'sent' | 'missing'>;
-  readonly sendImage: (mediaType: string, bytes: Uint8Array) => Promise<void>;
-  bindAsk(sendCard: PlatformCardSender, sendText: (markdown: string) => void): OutboundPort['ask'];
+  readonly sendImage: (bytes: Uint8Array) => Promise<void>;
+  /** 按钮点击交给投递层配对；身份校验已在本层完成。 */
+  setButtonHandler(handler: (raw: string, clicker: string | undefined) => boolean): void;
   setInbound(handler: (message: InboundMessage) => Promise<void> | void): void;
   onConnected(handler: (event: 'ready' | 'resumed') => void): void;
   /** 永久断线时回调；重连中的断线由平台层自己记录。 */
@@ -72,7 +66,7 @@ export function createPlatformRuntime(config: QQTermConfig, logger: Logger): Pla
   const outboundImages = new OutboundImages(bot as unknown as ImageSenderLike, config.access.owner);
   setupMiddlewares({ bot, config, logger, replyStore });
 
-  let ask: AskDelivery | undefined;
+  let buttonHandler: ((raw: string, clicker: string | undefined) => boolean) | undefined;
   let inboundHandler: ((message: InboundMessage) => Promise<void> | void) | undefined;
   const connectedHandlers: Array<(event: 'ready' | 'resumed') => void> = [];
   let disconnectedHandler: ((detail: string) => void) | undefined;
@@ -89,7 +83,7 @@ export function createPlatformRuntime(config: QQTermConfig, logger: Logger): Pla
     if (!chat.isOwner(event.user_openid)) return;
     replyStore.recordEvent('c2c', event.user_openid, event.id);
     const raw = event.data?.resolved?.button_data;
-    const matched = raw !== undefined && (ask?.handleButton(raw, event.user_openid) ?? false);
+    const matched = raw !== undefined && (buttonHandler?.(raw, event.user_openid) ?? false);
     void bot.acknowledgeInteraction(event.id, matched ? 0 : 3).catch((err: unknown) => {
       logger.warn(`qqterm: interaction ack failed: ${errorMessage(err)}`);
     });
@@ -117,16 +111,9 @@ export function createPlatformRuntime(config: QQTermConfig, logger: Logger): Pla
     chat,
     defaultTextTtlMs: REPLY_WINDOW_MS,
     sendFile: async (path) => (await mediaSender.send(path)).outcome,
-    sendImage: (mediaType, bytes) => outboundImages.send(mediaType, bytes),
-    bindAsk(sendCard, sendText) {
-      const delivery = createAsk({
-        sendCard: (markdown, keyboard, ttlMs) => sendCard(markdown, keyboard, ttlMs),
-        sendText,
-        logger,
-        isOwner: (clicker) => chat.isOwner(clicker),
-      });
-      ask = delivery;
-      return (request) => delivery.ask(request);
+    sendImage: (bytes) => outboundImages.send(bytes),
+    setButtonHandler(handler) {
+      buttonHandler = handler;
     },
     setInbound(handler) {
       inboundHandler = handler;

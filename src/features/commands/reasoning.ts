@@ -56,10 +56,9 @@ export function reasoningCommand({ manager, sendText }: CommandDeps): SlashComma
         throw err;
       }
 
-      const view = await manager.getEffortSettings();
-
       // 无参数：当前/默认两行 + 可点击的档位
       if (parsed.words.length === 0) {
+        const view = await manager.getEffortSettings();
         if (!view.options || view.options.length === 0) {
           return UNSUPPORTED_REASON;
         }
@@ -96,11 +95,6 @@ export function reasoningCommand({ manager, sendText }: CommandDeps): SlashComma
 
       const arg = (parsed.words[0] as string).toLowerCase();
       const isDefault = arg === MODEL_DEFAULT;
-      const target = isDefault ? undefined : view.options?.find((option) => option.id === arg);
-      if (!isDefault && !target) {
-        return `⚠️ 不支持的档位: \`${arg}\``;
-      }
-
       const writeDefault = parsed.options.default === true;
       const outcome = await manager.selectEffort(isDefault ? undefined : arg, { writeDefault });
 
@@ -108,14 +102,18 @@ export function reasoningCommand({ manager, sendText }: CommandDeps): SlashComma
         if (outcome.reason === 'unsupported') return UNSUPPORTED_REASON;
         if (outcome.reason === 'unknown-effort') return `⚠️ 不支持的档位: \`${arg}\``;
         if (outcome.reason === 'default-unsupported') {
+          const target = outcome.options?.find((option) => option.id === arg);
           return `❌ 默认模型不支持思考强度: ${target ? optionLabel(target) : '模型默认'}`;
         }
         return `❌ 思考强度切换失败${outcome.message ? `: ${outcome.message}` : ''}`;
       }
 
-      const label = view.options?.find((option) => option.id === outcome.effort);
+      // 切换后视图随结果带回：不再在命令里先读一遍当前/默认
+      const view = outcome.view ?? await manager.getEffortSettings();
+      const options = outcome.options ?? view.options;
+      const label = options?.find((option) => option.id === outcome.effort);
       const display = isDefault ? '模型默认' : (label ? optionLabel(label) : outcome.effort ?? arg);
-      const currentChanged = isDefault ? !view.currentDefaulted : view.current?.id !== arg;
+      const currentChanged = outcome.unchanged !== true;
       const defaultChanged = outcome.defaultChanged === true;
       const lines: string[] = [];
 

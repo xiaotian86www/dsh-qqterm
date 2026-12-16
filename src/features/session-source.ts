@@ -102,17 +102,26 @@ export function unqueuedPromptReceipt(
 }
 
 export function sessionLinkRow(
-  sessionId: string,
-  archivable = false,
-  inspectable = false,
-  referenceable = false,
+  sessionId: string | undefined,
+  options: {
+    current?: boolean;
+    archivable?: boolean;
+    inspectable?: boolean;
+    referenceable?: boolean;
+  } = {},
 ): string {
+  // 当前会话不给「切换」与「归档」；没有会话时只剩「状态」入口。
+  if (sessionId === undefined) {
+    return options.inspectable ? commandLink('/status', '状态') : '';
+  }
+  const current = options.current ?? false;
   const links = [sessionReplyLink(sessionId)];
-  if (referenceable) links.push(sessionReferenceLink(sessionId));
-  if (inspectable) links.push(sessionStatusLink(sessionId));
+  if (options.referenceable) links.push(sessionReferenceLink(sessionId));
+  if (options.inspectable) links.push(sessionStatusLink(sessionId));
   links.push(sessionDiffLink(sessionId));
-  links.push(sessionResumeLink(sessionId), sessionStopLink(sessionId));
-  if (archivable) links.push(sessionArchiveLink(sessionId));
+  if (!current) links.push(sessionResumeLink(sessionId));
+  links.push(sessionStopLink(sessionId));
+  if (!current && options.archivable) links.push(sessionArchiveLink(sessionId));
   return links.join(' · ');
 }
 
@@ -184,7 +193,11 @@ export function decorateSessionMessage(
   if (body === '') return '';
   const head = `${sessionSourceHeader(sessionId, title)}\n\n${body}`;
   if (!withFooter) return head;
-  return `${head}\n\n${sessionLinkRow(sessionId, archivable, true, referenceable)}`;
+  return `${head}\n\n${sessionLinkRow(sessionId, {
+    archivable,
+    inspectable: true,
+    referenceable,
+  })}`;
 }
 
 export interface SessionView {

@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
-import { createAsk, type SendCard } from '../../src/platform/ask.ts';
+import { createAsk, type SendCard } from '../../src/transport/ask.ts';
 
 function askAt(
   ask: ReturnType<typeof createAsk>,
@@ -29,7 +29,7 @@ import { testLogger } from '../features/test-ask.ts';
 
 interface Sent {
   markdown: string;
-  keyboard?: InlineKeyboard;
+  keyboard?: unknown;
   ttlMs?: number;
 }
 
@@ -351,7 +351,7 @@ describe('replay / dispose', () => {
     handle.replay();
     await flush();
 
-    expect(sendText).toHaveBeenCalledWith('❌ 回放失败：内容超过长度上限');
+    expect(sendText).toHaveBeenCalledWith('❌ 回放失败：超过平台上限');
     expect(ask.handleButton(dataOf(sent), 'U1')).toBe(true);
     expect(await handle.response).toMatchObject({ state: 'answered' });
   });

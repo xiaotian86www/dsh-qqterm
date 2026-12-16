@@ -69,7 +69,7 @@ describe('createPluginInstaller', () => {
     } as unknown as PluginManagerLike;
     const { loader, uid } = fakeLoader();
     const sent: string[] = [];
-    const notify = vi.fn(async (text: string) => {
+    const notify = vi.fn((text: string) => {
       sent.push(text);
     });
     const installer = createPluginInstaller(fakeCtx(manager, loader), logger, {
@@ -83,7 +83,7 @@ describe('createPluginInstaller', () => {
   it('先落 running 状态，回执之后再执行，成功后立即回结果', async () => {
     const { installer, installBundle, uid, sent } = setup(change({ bundle: 'dsh-x', version: '1.2.0' }));
 
-    installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', notify: { targetId: 'u1' } });
+    installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', notify: true });
 
     // 还没到调度时间：只有 running 记录，不能先把结果发出去
     expect(readPluginOpState(statePath)?.phase).toBeUndefined();
@@ -101,14 +101,14 @@ describe('createPluginInstaller', () => {
   it('自己被 reconcile 换掉时不投递，结果留给新 fiber 的 ready', async () => {
     const { installer, uid, sent } = setup(change({ bundle: 'dsh-x', version: '1.2.0' }));
 
-    installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', notify: { targetId: 'u1' } });
+    installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', notify: true });
     uid.value = 2; // 执行期间 entry 被替换
     await vi.advanceTimersByTimeAsync(200);
 
     expect(sent).toHaveLength(0);
     const state = readPluginOpState(statePath);
     expect(state?.phase).toBe('done');
-    expect(state?.notify).toEqual({ targetId: 'u1' });
+    expect(state?.notify).toBe(true);
   });
 
   it('registry 没有更新的版本时说明已是最新，不调 updateBundle', async () => {
@@ -119,7 +119,7 @@ describe('createPluginInstaller', () => {
       versions: [],
     });
 
-    installer.run({ action: 'update', target: 'dsh-x', notify: { targetId: 'u1' } });
+    installer.run({ action: 'update', target: 'dsh-x', notify: true });
     await vi.advanceTimersByTimeAsync(200);
 
     expect(sent[0]).toBe('✅ 已是最新版本: dsh-x@1.0.0');
@@ -135,7 +135,7 @@ describe('createPluginInstaller', () => {
       result: change({ target: 'dsh-x' }),
     });
 
-    installer.run({ action: 'update', target: 'dsh-x', version: '1.1.0', notify: { targetId: 'u1' } });
+    installer.run({ action: 'update', target: 'dsh-x', version: '1.1.0', notify: true });
     await vi.advanceTimersByTimeAsync(200);
 
     expect(manager.updateBundle).toHaveBeenCalledWith('dsh-x', '1.1.0');
@@ -145,11 +145,11 @@ describe('createPluginInstaller', () => {
   it('approveBuilds 原样交给宿主，未批准时不带该参数', async () => {
     const { installer, installBundle, sent } = setup(change({}));
 
-    installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', notify: { targetId: 'u1' } });
+    installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', notify: true });
     await vi.advanceTimersByTimeAsync(200);
     expect(installBundle).toHaveBeenCalledWith('dsh-x', {});
 
-    installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', approvedBuilds: ['esbuild'], notify: { targetId: 'u1' } });
+    installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', approvedBuilds: ['esbuild'], notify: true });
     await vi.advanceTimersByTimeAsync(200);
     expect(installBundle).toHaveBeenLastCalledWith('dsh-x', { approvedBuilds: ['esbuild'] });
   });
@@ -164,7 +164,7 @@ describe('createPluginInstaller', () => {
       target: 'dsh-x',
       name: 'dsh-x',
       version: '1.2.0',
-      notify: { targetId: 'u1' },
+      notify: true,
     });
 
     await installer.announce();
@@ -175,6 +175,24 @@ describe('createPluginInstaller', () => {
     // 再补发一次不重复投递
     await installer.announce();
     expect(sent).toHaveLength(1);
+  });
+
+  it('后台轮询到期记失败并通知一次', async () => {
+    const { installer, sent } = setup(change({}));
+    writePluginOpState(statePath, {
+      startedAt: Date.now(),
+      action: 'install',
+      target: 'dsh-x',
+      notify: true,
+    });
+
+    await installer.announce();
+    await vi.advanceTimersByTimeAsync(602_000);
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('❌');
+    expect(readPluginOpState(statePath)?.code).toBe('timeout');
+    expect(readPluginOpState(statePath)?.notify).toBeUndefined();
   });
 
   it('pending：进行中才算占用，完成与超时的记录不挡下一次操作', () => {
@@ -193,12 +211,12 @@ describe('createPluginInstaller', () => {
   it('启用 / 停用直接调宿主 setBundleEnabled，文案按方向', async () => {
     const { installer, setBundleEnabled, sent } = setup(change({ application: 'applied' }));
 
-    installer.run({ action: 'enable', target: 'dsh-x', notify: { targetId: 'u1' } });
+    installer.run({ action: 'enable', target: 'dsh-x', notify: true });
     await vi.advanceTimersByTimeAsync(200);
     expect(setBundleEnabled).toHaveBeenCalledWith('dsh-x', true);
     expect(sent[0]).toBe('✅ 已启用 dsh-x');
 
-    installer.run({ action: 'disable', target: 'dsh-x', notify: { targetId: 'u1' } });
+    installer.run({ action: 'disable', target: 'dsh-x', notify: true });
     await vi.advanceTimersByTimeAsync(200);
     expect(setBundleEnabled).toHaveBeenLastCalledWith('dsh-x', false);
     expect(sent[1]).toBe('✅ 已停用 dsh-x');
@@ -206,12 +224,12 @@ describe('createPluginInstaller', () => {
 
   it('重启生效与 profile 覆盖都如实回执', async () => {
     const a = setup(change({ application: 'restart-required' }));
-    a.installer.run({ action: 'enable', target: 'dsh-x', notify: { targetId: 'u1' } });
+    a.installer.run({ action: 'enable', target: 'dsh-x', notify: true });
     await vi.advanceTimersByTimeAsync(200);
     expect(a.sent[0]).toBe('✅ 已启用 dsh-x\n⚠️ 重启 dsh 后生效');
 
     const b = setup(change({ application: 'overridden' }));
-    b.installer.run({ action: 'disable', target: 'dsh-x', notify: { targetId: 'u1' } });
+    b.installer.run({ action: 'disable', target: 'dsh-x', notify: true });
     await vi.advanceTimersByTimeAsync(200);
     expect(b.sent[0]).toBe('⚠️ 已停用 dsh-x，profile 里的配置会覆盖它');
   });
@@ -222,7 +240,7 @@ describe('createPluginInstaller', () => {
       error: { code: 'not-bundle', diagnostic: 'no dsh.bundle' },
     }));
 
-    installer.run({ action: 'enable', target: 'dsh-x', notify: { targetId: 'u1' } });
+    installer.run({ action: 'enable', target: 'dsh-x', notify: true });
     await vi.advanceTimersByTimeAsync(200);
 
     expect(sent[0]).toBe('❌ 启用失败: 这个包不是 dsh 插件');
@@ -234,7 +252,7 @@ describe('createPluginInstaller', () => {
     const { installer, sent } = setup(change({}), { updatesPath });
     writePluginUpdateCache(updatesPath, { checkedAt: 1, versions: { 'dsh-x': '2.0.0' } });
 
-    installer.run({ action: 'enable', target: 'dsh-x', notify: { targetId: 'u1' } });
+    installer.run({ action: 'enable', target: 'dsh-x', notify: true });
     await vi.advanceTimersByTimeAsync(200);
 
     expect(readPluginUpdateCache(updatesPath)?.versions).toEqual({ 'dsh-x': '2.0.0' });
@@ -246,7 +264,7 @@ describe('createPluginInstaller', () => {
       error: { code: 'not-bundle', diagnostic: 'no dsh.bundle' },
     }));
 
-    installer.run({ action: 'install', target: 'left-pad', spec: 'left-pad', notify: { targetId: 'u1' } });
+    installer.run({ action: 'install', target: 'left-pad', spec: 'left-pad', notify: true });
     await vi.advanceTimersByTimeAsync(200);
 
     expect(sent[0]).toBe('❌ 安装失败: 这个包不是 dsh 插件');
@@ -279,7 +297,7 @@ describe('checkUpdates', () => {
     const installer = createPluginInstaller(fakeCtx(manager, fakeLoader().loader), logger, {
       statePath: join(dir, 'state.json'),
       updatesPath: join(dir, 'updates.json'),
-      notify: vi.fn(async () => {}),
+      notify: vi.fn(() => {}),
     });
     return { installer, listVersions };
   }

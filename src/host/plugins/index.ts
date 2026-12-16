@@ -8,14 +8,9 @@
  *      下一次 ready 或下一条命令前的补发。
  *   3. 宿主的 HMR 事务是 AsyncLocalStorage：本 fiber 若是在上一轮事务里创建的，
  *      直接提交会被判成嵌套事务，必须先 `exit()`（见 `outsideHmrTransaction`）。
- *
- * 与 `/plugins reload` 的一处刻意不同：重载失败读不到结论就不等，这里会轮询最长
- * 10 分钟。因为 `updateBundle` 的 reconcile 在它返回**之前**就跑完了，新 fiber 的
- * ready 往往早于结果落盘；不轮询就只能等用户下次发命令，等于「更新完了没反应」。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import {
-  createSettledWatch,
   entryReplaced,
   entryUids,
   errorText,
@@ -39,6 +34,7 @@ import {
 } from './state.ts';
 import { pickLatestVersion, renderPluginResult } from '../../features/commands/plugin-format.ts';
 import type { PluginInstaller, PluginOpRequest } from '../../features/commands/plugin-admin.ts';
+import { createDeferredNotice, NOTICE_STALE_MS } from './shared.ts';
 export type { PluginInstaller, PluginOpRequest };
 export { startUpdateCheck } from './updater.ts';
 import type {
@@ -53,10 +49,6 @@ const ENTRY_ID = 'qqterm';
 
 /** 回执之后再开工：给被动回复留出送达时间 */
 const OP_DELAY_MS = 200;
-/** 超过这个时长的记录不再当作「进行中」（陈旧记录只播报一次失败） */
-const STALE_MS = 600_000;
-/** 结果轮询间隔（reconcile 通常在一秒内落盘） */
-const POLL_MS = 2_000;
 
 export interface PluginInstallerOptions {
   /** 状态文件路径（单测注入临时目录，避免读写真实的 ~/.dsh-qqterm） */
@@ -127,53 +119,30 @@ export function createPluginInstaller(
   options: PluginInstallerOptions,
 ): PluginInstaller {
   const services = ctx as unknown as { get?: (name: string) => unknown };
-  const manager = services.get?.('pluginManager') as PluginManagerLike | undefined;
-  // 提前抓 loader：本插件被换掉之后旧 ctx 就不可再访问，而 loader 属于宿主
-  const loader = services.get?.('loader') as LoaderLike | undefined;
+  // 软依赖使用点现查：组合包注册服务可能晚于插件创建
+  const managerOf = (): PluginManagerLike | undefined => services.get?.('pluginManager') as PluginManagerLike | undefined;
+  const loaderOf = (): LoaderLike | undefined => services.get?.('loader') as LoaderLike | undefined;
   const statePath = options?.statePath ?? pluginOpStatePath(resolveProfileDir(ctx));
   const notify = options.notify;
   const updatesPath = options?.updatesPath ?? pluginUpdateCachePath(resolveProfileDir(ctx));
-
-  /** 结果投递串行化：新 fiber 的 ready 与「下一条命令前补发」可能同时触发 */
-  let delivering = false;
-  /** 发结果通知；成功才清 notify，失败留给下一次 ready 重试 */
-  const deliver = async (state: PluginOpState): Promise<void> => {
-    if (delivering) return;
-    const notice = state.notify;
-    if (notice === undefined) return;
-    const text = renderPluginResult(state);
-    if (text === undefined) return;
-    delivering = true;
-    try {
-      // 凭证与投递目标都由装配处处理，这里只把结论交出去
-      await notify(text);
-      // 只清这一轮的 notify：发送期间可能已有新一轮写下了自己的通知
-      const latest = readPluginOpState(statePath, logger);
-      if (latest !== undefined && latest.startedAt === state.startedAt) {
-        writePluginOpState(statePath, { ...latest, notify: undefined }, logger);
-      }
-    } catch (err) {
-      logger.warn(`插件操作结果通知失败: ${errorText(err)}`);
-    } finally {
-      delivering = false;
-    }
-  };
 
   /**
    * 后台等结果：reconcile 在 install 返回前完成，新 fiber 的 ready 常早于落盘，
    * 所以看到「还在跑」不能直接放弃。只等自己这一轮（startedAt 变了就让位）。
    */
-  const watch = createSettledWatch<PluginOpState>({
-    pollMs: POLL_MS,
-    staleMs: STALE_MS,
+  const deferred = createDeferredNotice<PluginOpState>({
     read: () => readPluginOpState(statePath, logger),
     write: (state) => writePluginOpState(statePath, state, logger),
     expire: (state) => ({ ...state, phase: 'failed', code: 'timeout' }),
+    render: renderPluginResult,
+    notify,
+    warnLabel: '插件操作结果通知失败',
     logger,
   });
 
   /** 解析更新目标：没给版本时问 registry，选一个可升级的版本 */
   const resolveUpdate = async (request: PluginOpRequest): Promise<UpdateOutcome> => {
+    const manager = managerOf();
     if (manager === undefined) throw new PluginRefusal('operation-error', '当前 profile 没有插件管理能力');
     let version = request.version;
     if (version === undefined) {
@@ -200,7 +169,9 @@ export function createPluginInstaller(
     request: PluginOpRequest,
     startedAt: number,
     before: ReturnType<typeof entryUids> | undefined,
+    loader: LoaderLike | undefined,
   ): Promise<void> => {
+    const manager = managerOf();
     if (manager === undefined) {
       const failed: PluginOpState = {
         startedAt,
@@ -211,7 +182,7 @@ export function createPluginInstaller(
         error: '当前 profile 没有插件管理能力',
       };
       writePluginOpState(statePath, failed, logger);
-      await deliver(failed);
+      await deferred.deliver(failed);
       return;
     }
 
@@ -249,17 +220,19 @@ export function createPluginInstaller(
 
     const after = entryUids(loader);
     if (entryReplaced(before, after, ENTRY_ID) !== true) {
-      await deliver(state);
+      await deferred.deliver(state);
     }
   };
 
   return {
     async list(): Promise<BundleInfoLike[]> {
+      const manager = managerOf();
       if (manager === undefined) throw new Error('当前 profile 没有插件管理能力');
       return await manager.listBundles();
     },
 
     async find(name: string): Promise<BundleInfoLike | undefined> {
+      const manager = managerOf();
       if (manager === undefined) return undefined;
       const bundles = await manager.listBundles();
       return bundles.find((bundle) => bundle.name === name);
@@ -268,12 +241,14 @@ export function createPluginInstaller(
     pending(): PluginOpState | undefined {
       const state = readPluginOpState(statePath, logger);
       if (state === undefined || state.phase !== undefined) return undefined;
-      if (Date.now() - state.startedAt > STALE_MS) return undefined;
+      if (Date.now() - state.startedAt > NOTICE_STALE_MS) return undefined;
       return state;
     },
 
     run(request: PluginOpRequest): void {
       const startedAt = Date.now();
+      // 本插件可能被 reconcile 换掉，loader 在这一轮开始时抓一次并带到执行结束
+      const loader = loaderOf();
       const before = entryUids(loader);
       // 先只记「在装什么、往哪回」：结论要等宿主返回才知道，写在这里的是待补发记录
       writePluginOpState(statePath, {
@@ -285,7 +260,7 @@ export function createPluginInstaller(
 
       // 脱离当前 fiber：命令处理器返回后这个 fiber 可能被 reconcile 掉
       const timer = setTimeout(() => {
-        void execute(request, startedAt, before).catch((err: unknown): void => {
+        void execute(request, startedAt, before, loader).catch((err: unknown): void => {
           logger.warn(`插件操作执行失败: ${errorText(err)}`);
         });
       }, OP_DELAY_MS);
@@ -301,6 +276,7 @@ export function createPluginInstaller(
     },
 
     async checkUpdates(): Promise<PluginUpdateCheck> {
+      const manager = managerOf();
       if (manager === undefined) return { checked: 0, versions: {}, failed: [] };
       const bundles = await manager.listBundles();
       // 旧结果只用来兜单个包的查询失败，不能整体沿用：退装的包要消失
@@ -338,22 +314,7 @@ export function createPluginInstaller(
     },
 
     async announce(): Promise<void> {
-      const state = readPluginOpState(statePath, logger);
-      if (state === undefined || state.notify === undefined) return;
-
-      if (state.phase === undefined) {
-        if (Date.now() - state.startedAt > STALE_MS) {
-          const failed: PluginOpState = { ...state, phase: 'failed', code: 'timeout' };
-          writePluginOpState(statePath, failed, logger);
-          await deliver(failed);
-          return;
-        }
-        // 结论还没落盘：后台轮询，不阻塞命令处理
-        watch(state.startedAt, (settled) => deliver(settled));
-        return;
-      }
-
-      await deliver(state);
+      await deferred.announce();
     },
   };
 }

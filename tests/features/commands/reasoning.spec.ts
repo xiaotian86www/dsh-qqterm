@@ -207,7 +207,10 @@ describe('/reasoning（切换）', () => {
   });
 
   it('默认模型不支持该档位时只报原因', async () => {
-    const text = await run(makeManager({ outcome: { ok: false, reason: 'default-unsupported' } }), 'max');
+    const text = await run(
+      makeManager({ outcome: { ok: false, reason: 'default-unsupported', options: OPTIONS } }),
+      'max',
+    );
     expect(text).toBe('❌ 默认模型不支持思考强度: 最高 (max)');
   });
 

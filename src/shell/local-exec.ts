@@ -13,6 +13,8 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
+import { ShellRunError } from '../features/shell-port.ts';
+import { errorMessage } from '../features/shared/utils.ts';
 
 /** 每路输出最多收集多少字节：头尾各留一段，中间扣掉（几万字符在手机上翻不完） */
 const MAX_STREAM_BYTES = 64 * 1024;
@@ -20,8 +22,6 @@ const MAX_STREAM_BYTES = 64 * 1024;
 const HEAD_STREAM_BYTES = Math.floor(MAX_STREAM_BYTES / 3);
 /** 尾部预算 */
 const TAIL_STREAM_BYTES = MAX_STREAM_BYTES - HEAD_STREAM_BYTES;
-/** 中间被扣掉时补的标记：单独占一行，不和正文粘在一起 */
-const ELISION_LINE = '\n…\n';
 
 /** 一路输出 */
 export interface LocalExecStream {
@@ -33,7 +33,6 @@ export interface LocalExecStream {
 export interface LocalExecResult {
   readonly exitCode: number | null;
   readonly timedOut: boolean;
-  readonly timeoutMs: number;
   readonly stdout: LocalExecStream;
   readonly stderr: LocalExecStream;
 }
@@ -94,7 +93,7 @@ export function runLocalCommand(
   request: { readonly command: string; readonly cwd: string; readonly timeoutMs: number },
 ): Promise<LocalExecResult> {
   // 配置清空就是清空：不回落默认值，也不猜一个 shell 出来
-  if (shell.file === '') return Promise.reject(new Error('没有配置 shell'));
+  if (shell.file === '') return Promise.reject(new ShellRunError('shell-not-configured'));
 
   return new Promise<LocalExecResult>((resolveResult, rejectResult) => {
     const stdout = createStream();
@@ -124,7 +123,6 @@ export function runLocalCommand(
       resolveResult({
         exitCode,
         timedOut,
-        timeoutMs: request.timeoutMs,
         stdout: stdout.read(),
         stderr: stderr.read(),
       });
@@ -136,7 +134,7 @@ export function runLocalCommand(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      rejectResult(err);
+      rejectResult(new ShellRunError('spawn-failed', errorMessage(err), { cause: err }));
     });
     child.on('close', (code) => finish(code));
   });
@@ -165,10 +163,10 @@ function killTree(pid: number | undefined): void {
 }
 
 /**
- * 收集一路输出：头尾各留一段，中间超出预算就扣掉并补一行省略号。
+ * 收集一路输出：头尾各留一段，中间超出预算就扣掉并标 truncated。
  *
- * 拼出来的文本仍是真实输出的片段：头段与尾段之间用 `\n…\n` 明确标出，不把两段直接
- * 粘成一句读不懂的内容。切口可能落在多字节字符中间，解码前先退到完整字符。
+ * 这里只做有界收集并保留真实输出的头尾片段；省略号等展示措辞不归执行面，
+ * 由命令层按上限决定。切口可能落在多字节字符中间，解码前先退到完整字符。
  */
 function createStream(): { push(chunk: Buffer): void; read(): LocalExecStream } {
   const head: Buffer[] = [];
@@ -210,8 +208,9 @@ function createStream(): { push(chunk: Buffer): void; read(): LocalExecStream } 
         return { text: decodeOutput(Buffer.concat([...head, ...tail])), truncated: false };
       }
       const cut = trimCutEdges(Buffer.concat(head), Buffer.concat(tail));
+      // 只回收集到的事实（头尾片段与 truncated 标记），省略号怎么写由命令层决定
       return {
-        text: `${decodeOutput(cut.head)}${ELISION_LINE}${decodeOutput(cut.tail)}`,
+        text: `${decodeOutput(cut.head)}${decodeOutput(cut.tail)}`,
         truncated: true,
       };
     },

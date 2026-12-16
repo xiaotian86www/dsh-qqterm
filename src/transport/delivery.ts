@@ -17,6 +17,8 @@ interface RequestBase {
 export interface TextDeliveryRequest extends RequestBase {
   readonly markdown: string;
   readonly keyboard?: Keyboard;
+  /** 已入队的内容后来被队列丢弃时补一次终态通知（提问卡片靠它结算） */
+  readonly onDiscard?: (reason: DiscardReason) => void;
 }
 
 export interface FileDeliveryRequest extends RequestBase {
@@ -137,7 +139,10 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     const { run, failedAt } = framesRun(frames, label);
     const outcome = await outbox.deliver(label, run, {
       ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
-      onDiscard: onQueuedDiscard,
+      onDiscard: async (reason) => {
+        await onQueuedDiscard(reason);
+        request.onDiscard?.(reason);
+      },
     });
     if (outcome === 'sent' || outcome === 'queued') return dropped(outcome);
 
@@ -169,7 +174,8 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     // 文件在排队轮到时消失不是通道失败：投递层已经接手并结束
     if (missing) return undefined;
     if (outcome === 'sent' || outcome === 'queued') return dropped(outcome);
-    if (outcome !== 'unavailable') await notify(outcome);
+    // 立即过期与队列内丢弃已由 onDiscard 告知；这里只补直接失败
+    if (outcome !== 'unavailable' && outcome !== 'expired') await notify(outcome);
     return dropped(outcome);
   };
 

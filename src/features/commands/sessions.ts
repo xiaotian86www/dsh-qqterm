@@ -40,6 +40,7 @@ import { isAbsolute } from 'node:path';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs, quoteArg } from './args.ts';
 import type { CommandArgs } from './args.ts';
+import { matchSessionTarget, type SessionIdMatch } from '../session/session-id.ts';
 import { formatRelativeTime, shortSessionId } from '../shared/index.ts';
 import { cleanInline, clip, commandLink, commandLinkRaw } from '../shared/inline.ts';
 import {
@@ -54,7 +55,6 @@ import type {
   ArchiveSessionOutcome,
   SessionManager,
   SessionRecord,
-  SwitchSessionOutcome,
   WorkspaceGroup,
   WorkspaceSession,
 } from '../session/index.ts';
@@ -99,50 +99,10 @@ function usageFor(archivable: boolean): string {
   ].join('\n');
 }
 
-/** 目标解析结果（任意带 id 的清单） */
-export type SessionIdMatch<T> =
-  | { ok: true; entry: T }
-  | { ok: false; error: string };
+export { matchSessionTarget };
 
 /** 目标解析结果（会话清单版本） */
 export type SessionTargetResult = SessionIdMatch<WorkspaceSession>;
-
-/**
- * 把用户输入解析成清单里的一条目标。
- *
- * 句柄只有一种：id。完整 id、带 `session-` 前缀的 id、列表里那 8 位短 id 都认，
- * 前面可以带 `#`。短 id 可能是纯数字（uuid 前 8 位恰好都是数字的概率约 2%），
- * 所以数字串同样按 id 前缀处理，没有「第几个」的含义。
- *
- * 泛型版本让 `/stop <id>` 这类「在别的清单里找目标」的命令复用同一套匹配与报错，
- * 不在命令里另写一份前缀规则。
- */
-export function matchSessionTarget<T extends { id: string }>(
-  entries: readonly T[],
-  raw: string,
-): SessionIdMatch<T> {
-  const arg = raw.trim().replace(/^#/, '');
-  const printable = safeArg(raw.trim());
-  if (arg === '') return { ok: false, error: '缺少目标（会话短 id）' };
-
-  if (arg.length < 4) {
-    return {
-      ok: false,
-      error: /^\d+$/.test(arg)
-        ? `不能按序号选，用列表里的 8 位短 id（收到 ${printable}）`
-        : 'id 至少 4 位，列表里的 8 位短 id 直接可用',
-    };
-  }
-
-  // 完整 id、带 session- 前缀的 id、列表里展示的短 id 都认
-  const matches = entries.filter((entry) => entry.id === arg
-    || entry.id.startsWith(arg)
-    || shortId(entry.id).startsWith(arg));
-  if (matches.length === 0) return { ok: false, error: `没有匹配的会话: ${printable}` };
-  if (matches.length > 1) return { ok: false, error: `id 前缀匹配到 ${matches.length} 个会话，多写几位再试` };
-  const entry = matches[0];
-  return entry ? { ok: true, entry } : { ok: false, error: `没有匹配的会话: ${printable}` };
-}
 
 /** 会话清单版：规则与 `matchSessionTarget` 同一份 */
 export function resolveSessionTarget(
@@ -173,59 +133,25 @@ export interface NamedSession {
 }
 
 /**
- * 按短 id 解析用户指名的会话。
+ * 按短 id 打开用户指名的会话并接回现场；解析失败与接回失败渲染成同一种回执。
  *
- * 「没获取」不等于「不存在」：只在列表里的会话也参与匹配，读现场前由
- * openNamedSession 接回来。列举失败退回已获取集合，命令不能因此整个失效。
+ * 「没获取」不等于「不存在」：只在列表里的会话也参与匹配，打开前由 manager 接回来。
  */
-export async function resolveNamedSession(
+export async function openTargetSession(
   manager: SessionManager,
   raw: string,
-  logger?: { warn(message: string): void },
-): Promise<{ ok: true; entry: NamedSession } | { ok: false; text: string }> {
-  let entries: NamedSession[];
-  try {
-    entries = flattenGroups(await manager.listWorkspaceGroups());
-  } catch (err) {
-    const message = errorMessage(err);
-    logger?.warn(`列举会话失败: ${message}`);
-    entries = manager.listAcquiredSessions().map((record) => ({ id: record.sessionId }));
-  }
-  const target = matchSessionTarget(entries, raw);
-  return target.ok ? { ok: true, entry: target.entry } : { ok: false, text: target.error };
-}
-
-/**
- * 读会话现场前先接回来：没获取的接进已获取集合，不切当前指针；已归档的不接。
- */
-export async function openNamedSession(
-  manager: SessionManager,
-  entry: NamedSession,
   verb: string,
-  logger?: { warn(message: string): void },
 ): Promise<{ ok: true; record: SessionRecord } | { ok: false; text: string }> {
-  const label = sessionTargetLabel(entry.id, entry.title);
-  const existing = manager.getSessionRecord(entry.id);
-  if (existing !== undefined) return { ok: true, record: existing };
-
-  let opened: SwitchSessionOutcome;
-  try {
-    opened = await manager.switchSession(entry.id, { openOnly: true });
-  } catch (err) {
-    const message = errorMessage(err);
-    logger?.warn(`${verb}接回会话失败 sessionId=${entry.id}: ${message}`);
-    return { ok: false, text: `❌ ${verb}失败: ${label}\n${message}` };
-  }
-  if (!opened.ok) return { ok: false, text: openSessionFailure(opened, entry.id, label, verb) };
-
-  const record = manager.getSessionRecord(entry.id);
-  if (record === undefined) return { ok: false, text: `❌ ${verb}失败: ${label}\n会话没接回来` };
-  return { ok: true, record };
+  const opened = await manager.openSessionTarget(raw, { verb });
+  if (opened.ok) return { ok: true, record: opened.record };
+  if (opened.stage === 'resolve') return { ok: false, text: `⚠️ ${opened.error}` };
+  const label = sessionTargetLabel(opened.target.sessionId, opened.target.title);
+  return { ok: false, text: openSessionFailure(opened, opened.target.sessionId, label, verb) };
 }
 
 /** 接回失败时的话：只报哪件事没成与原因；已归档的给取消归档入口 */
 export function openSessionFailure(
-  outcome: SwitchSessionOutcome,
+  outcome: { reason?: string; message?: string },
   sessionId: string,
   label: string,
   verb: string,
@@ -296,34 +222,32 @@ export function parseTargetTokens(raw: string): string[] {
 
 /** 批量解析结果：命中项按输入顺序去重，失败项保留原因 */
 interface TargetBatch {
-  picks: WorkspaceSession[];
+  picks: NamedSession[];
   errors: string[];
 }
 
-/**
- * 逐个解析目标；某个 token 解析失败只记错误，不影响其它 token。
- *
- * 所有目标都按 `all`（全量，含别的项目与已归档）解析——列表上看到哪个短 id
- * 都能直接操作，不管它出现在哪个视图里。
- */
-function resolveTargets(
-  all: readonly WorkspaceSession[],
+/** 逐个解析目标；某个 token 解析失败只记错误，不影响其它 token。 */
+async function resolveTargets(
+  manager: SessionManager,
   tokens: readonly string[],
-): TargetBatch {
-  const picks: WorkspaceSession[] = [];
+): Promise<TargetBatch> {
+  const picks: NamedSession[] = [];
   const errors: string[] = [];
   const seen = new Set<string>();
 
   for (const token of tokens) {
-    const result = resolveSessionTarget(all, token);
+    const result = await manager.resolveSessionTarget(token);
     if (!result.ok) {
       errors.push(result.error);
       continue;
     }
     // 不同写法可能指向同一个会话，去重后再执行，避免重复归档/恢复
-    if (seen.has(result.entry.id)) continue;
-    seen.add(result.entry.id);
-    picks.push(result.entry);
+    if (seen.has(result.target.sessionId)) continue;
+    seen.add(result.target.sessionId);
+    picks.push({
+      id: result.target.sessionId,
+      ...(result.target.title === undefined ? {} : { title: result.target.title }),
+    });
   }
 
   return { picks, errors };
@@ -370,7 +294,7 @@ function displayId(id: string): string {
 }
 
 /** 标题压缩成单行短文本（换行会打散列表，引号会破坏命令标签属性） */
-function shortTitle(entry: WorkspaceSession): string {
+function shortTitle(entry: { title?: string }): string {
   const raw = cleanInline(entry.title ?? '');
   if (raw === '') return '未命名会话';
   return clip(raw, TITLE_MAX);
@@ -598,10 +522,17 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
        * 解析单个目标：查全量清单（含别的项目与已归档）。
        * 返回字符串表示已经是要直接回给用户的错误。
        */
-      const resolveOne = async (arg: string): Promise<SessionTargetResult | string> => {
-        const groups = await loadGroups();
-        if (typeof groups === 'string') return groups;
-        return resolveSessionTarget(flattenGroups(groups), arg);
+      const resolveOne = async (arg: string): Promise<SessionIdMatch<NamedSession> | string> => {
+        const resolved = await manager.resolveSessionTarget(arg);
+        return resolved.ok
+          ? {
+              ok: true,
+              entry: {
+                id: resolved.target.sessionId,
+                ...(resolved.target.title === undefined ? {} : { title: resolved.target.title }),
+              },
+            }
+          : { ok: false, error: resolved.error };
       };
 
       const render = async (): Promise<string> => {
@@ -615,14 +546,7 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
           case 'list': {
             const groups = await loadGroups();
             if (typeof groups === 'string') return groups;
-            // 先按活跃顺序排好工作区再切页：补标题与渲染必须落在同一批行上
             const ordered = orderGroupsByRecency(groups);
-            // 只为当前页的行读标题：列表不知道会翻到哪一页，不能一次全读
-            const rows = pageSlice(groupRows(ordered), page).shown;
-            const entries = rows.flatMap((row) => (row.entry === undefined ? [] : [row.entry]));
-            await manager.fillSessionTitles(entries);
-            // 工作树同样只为当页的行读：冷会话要扫一次日志，翻页后再补下一页
-            await manager.fillSessionWorktrees(entries);
             return renderGroups(ordered, page, archivable, manager.sessionReferencesAvailable());
           }
 
@@ -639,7 +563,6 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
             const groups = await loadGroups();
             if (typeof groups === 'string') return groups;
             const rows = archivedRows(groups);
-            await manager.fillSessionTitles(pageSlice(rows, page).shown.map((row) => row.entry));
             return renderArchived(rows, page);
           }
 
@@ -653,14 +576,12 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
             if (!target.ok) {
               return `⚠️ ${target.error} · ${commandLink('/sessions', '查看会话')}`;
             }
-            if (target.entry.current) return '✅ 已是当前会话';
-
-            // 回执要写会话名；列表按页补标题，这里只补命中的这一条
-            await manager.fillSessionTitles([target.entry]);
             const outcome = await manager.switchSession(target.entry.id);
             if (outcome.ok) {
               const unarchived = outcome.unarchived ? '（已取消归档）' : '';
-              return `✅ 已切换到会话「${shortTitle(target.entry)}」 · \`${displayId(target.entry.id)}\`${unarchived}`;
+              return outcome.reason === 'same'
+                ? `✅ 已是当前会话${unarchived}`
+                : `✅ 已切换到会话「${shortTitle(target.entry)}」 · \`${displayId(target.entry.id)}\`${unarchived}`;
             }
             switch (outcome.reason) {
               case 'not-found':
@@ -758,19 +679,20 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
             const targets = parseTargetsOrError(rawTargets);
             if ('message' in targets) return targets.message;
 
-            // 目标需要跨工作区全量清单（可能来自别的项目）
-            const groups = await loadGroups();
-            if (typeof groups === 'string') return groups;
-            const all = flattenGroups(groups);
-
-            const batch = resolveTargets(all, targets.tokens);
-            // 跳过项与结果行都写会话名，按命中目标补标题
-            await manager.fillSessionTitles(batch.picks);
-            const skipped = batch.picks
-              .filter((entry) => entry.archived)
-              .map((entry) => `「${shortTitle(entry)}」本来就在归档里，跳过`);
-            const picks = batch.picks.filter((entry) => !entry.archived);
-            if (picks.length === 0) {
+            const batch = await resolveTargets(manager, targets.tokens);
+            // 先记下有没有树：归档会释放记录，之后查不到
+            const worktreeIds = new Set(batch.picks.filter((entry) => manager.hasWorktree(entry.id)).map((entry) => entry.id));
+            const results: ArchiveResult[] = [];
+            const skipped: string[] = [];
+            for (const entry of batch.picks) {
+              const outcome = await manager.archiveSession(entry.id);
+              if (outcome.ok && outcome.alreadyArchived) {
+                skipped.push(`「${shortTitle(entry)}」本来就在归档里，跳过`);
+              } else {
+                results.push({ entry, outcome });
+              }
+            }
+            if (results.length === 0) {
               return formatNoPicks(
                 batch.errors,
                 skipped,
@@ -779,12 +701,7 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
               );
             }
 
-            // 先记下有没有树：归档会释放记录，之后查不到
-            const withWorktree = picks.some((entry) => manager.hasWorktree(entry.id));
-            const results: ArchiveResult[] = [];
-            for (const entry of picks) {
-              results.push({ entry, outcome: await manager.archiveSession(entry.id) });
-            }
+            const withWorktree = results.some((item) => worktreeIds.has(item.entry.id));
             const text = renderArchiveResults('archive', results, skipped, batch.errors);
             return withWorktree
               ? `${text}\n\n> 💡 工作树随归档清理：干净则删目录，分支保留。`
@@ -794,14 +711,6 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
           case 'unarchive':
           case 'u':
           case 'restore': {
-            const groups = await loadGroups();
-            if (typeof groups === 'string') return groups;
-            const all = flattenGroups(groups);
-            const archived = all.filter((entry) => entry.archived);
-            if (archived.length === 0) {
-              return `⚠️ 没有已归档的会话 · ${commandLink('/sessions', '全部会话')}`;
-            }
-
             if (rest.length === 0 && parsed.rest === undefined) {
               return `⚠️ 缺少目标 · ${commandLink('/sessions archived', '已归档')}`;
             }
@@ -811,25 +720,24 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
             const targets = parseTargetsOrError(rawTargets);
             if ('message' in targets) return targets.message;
 
-            const batch = resolveTargets(all, targets.tokens);
-            // 跳过项与结果行都写会话名，按命中目标补标题
-            await manager.fillSessionTitles(batch.picks);
-            const skipped = batch.picks
-              .filter((entry) => !entry.archived)
-              .map((entry) => `「${shortTitle(entry)}」没有归档，跳过`);
-            const picks = batch.picks.filter((entry) => entry.archived);
-            if (picks.length === 0) {
+            const batch = await resolveTargets(manager, targets.tokens);
+            const results: ArchiveResult[] = [];
+            const skipped: string[] = [];
+            for (const entry of batch.picks) {
+              const outcome = await manager.unarchiveSession(entry.id);
+              if (outcome.ok && outcome.notArchived) {
+                skipped.push(`「${shortTitle(entry)}」没有归档，跳过`);
+              } else {
+                results.push({ entry, outcome });
+              }
+            }
+            if (results.length === 0) {
               return formatNoPicks(
                 batch.errors,
                 skipped,
                 '没有可恢复的已归档会话',
                 commandLink('/sessions archived', '已归档'),
               );
-            }
-
-            const results: ArchiveResult[] = [];
-            for (const entry of picks) {
-              results.push({ entry, outcome: await manager.unarchiveSession(entry.id) });
             }
             return renderArchiveResults(
               'unarchive',
@@ -1143,7 +1051,7 @@ function renderArchived(
 
 /** 一条归档 / 取消归档的执行结果 */
 interface ArchiveResult {
-  entry: WorkspaceSession;
+  entry: NamedSession;
   outcome: ArchiveSessionOutcome;
 }
 
@@ -1217,7 +1125,7 @@ function renderArchiveResults(
 }
 
 /** 渲染单条归档结果 */
-function renderArchive(entry: WorkspaceSession, outcome: ArchiveSessionOutcome): string {
+function renderArchive(entry: NamedSession, outcome: ArchiveSessionOutcome): string {
   if (!outcome.ok) {
     return `⚠️ ${archiveFailureText(entry, outcome, 'archive')} · ${commandLink('/sessions', '查看会话')}`;
   }
@@ -1232,7 +1140,7 @@ function renderArchive(entry: WorkspaceSession, outcome: ArchiveSessionOutcome):
 
 /** 渲染单条取消归档结果 */
 function renderUnarchive(
-  entry: WorkspaceSession,
+  entry: NamedSession,
   outcome: ArchiveSessionOutcome,
   referenceable: boolean,
 ): string {
@@ -1258,7 +1166,7 @@ function renderUnarchive(
 
 /** 归档 / 取消归档失败的原因文案（不含 ⚠️ 前缀，单条与批量共用） */
 function archiveFailureText(
-  entry: WorkspaceSession,
+  entry: NamedSession,
   outcome: ArchiveSessionOutcome,
   verb: 'archive' | 'unarchive',
 ): string {
@@ -1268,6 +1176,8 @@ function archiveFailureText(
       return `${action}失败: 宿主找不到会话 \`${displayId(entry.id)}\`（可能已被删除）`;
     case 'busy':
       return `${action}失败: 该会话还有工作在运行`;
+    case 'unavailable':
+      return `${action}失败: 当前部署不支持${action}`;
     default:
       return `${action}失败: ${outcome.message ?? '未知错误'}`;
   }

@@ -90,6 +90,60 @@ export interface HostSessionEvent {
   data?: unknown;
 }
 
+/** 宿主转交给功能层的提问请求（只携带回答所需字段，不暴露宿主 agent/session） */
+export interface HostUserQuestionOption {
+  label: string;
+  description?: string;
+}
+
+export interface HostUserQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  options?: HostUserQuestionOption[];
+  multiSelect?: boolean;
+}
+
+export interface HostUserQuestionAnswer {
+  id: string;
+  selected: string[];
+  custom?: string;
+}
+
+export interface HostUserQuestionRequest {
+  questions: HostUserQuestion[];
+  sessionId?: string;
+  signal?: AbortSignal;
+}
+
+export interface HostUserQuestionResult {
+  answers: HostUserQuestionAnswer[];
+}
+
+/** 宿主转交给功能层的审批请求；命令原文与关联 id 已由适配层归一 */
+export interface HostApprovalRequest {
+  sessionId?: string;
+  toolName: string;
+  callId?: string;
+  command?: string;
+  reason?: string;
+  signal?: AbortSignal;
+}
+
+export type HostApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable';
+
+/** 功能层注册的提问 / 审批处理器：不接管时必须调用 next 交还宿主 waterfall 链 */
+export interface HostRequestHandlers {
+  question(
+    request: HostUserQuestionRequest,
+    next: () => Promise<HostUserQuestionResult>,
+  ): Promise<HostUserQuestionResult>;
+  approval(
+    request: HostApprovalRequest,
+    next: () => Promise<HostApprovalOutcome>,
+  ): Promise<HostApprovalOutcome>;
+}
+
 /** 宿主问答题投影里仍在等的一项 */
 export interface HostPendingQuestion {
   callId: string;
@@ -133,7 +187,7 @@ export interface HostPort {
   /**
    * 列出宿主持久化的全部会话；`updatedAt` / `blank` 取自
    * `sessionController.list()`（Web 侧栏同一份摘要）。
-   * 后端故障时抛错，由调用方决定如何降级展示。
+   * 后端故障不抛错：适配层记日志并返回空数组，调用方按「这次列不出会话」降级。
    *
    * 注意：宿主列表**不过滤归档、不按 Web 的可见性裁剪**（live / cwd / blank
    * 的取舍由调用方决定），调用方要自己按 {@link archivedSessionIds} 区分。
@@ -153,6 +207,12 @@ export interface HostPort {
    * 「这次查不到」，不据此改会话状态。
    */
   sessionWorktree(sessionId: string): Promise<boolean | undefined>;
+  /**
+   * 批量读会话有没有建过工作树。
+   *
+   * 只返回本次读到的会话；查不到的不放进结果，不伪造 `false`。失败不抛。
+   */
+  sessionWorktrees(ids: readonly string[]): Promise<ReadonlyMap<string, boolean>>;
   /**
    * 修改一个**仍然存活**的会话的标题（`sessionTitle.rename`）。
    *
@@ -192,11 +252,11 @@ export interface HostPort {
    */
   workspaceRegistry(): WorkspaceRegistryLike | undefined;
   /**
-   * 默认工作区目录：宿主的「默认项目」（首次使用时建在 Documents 下，
-   * 自动标题为 `default-workspace`）。
+   * 默认工作区目录：宿主的 `workingDirectory.defaultDirectory`（部署兜底目录，
+   * 未配置时是启动目录）。
    *
-   * 找不到默认工作区（未初始化/被改名）时回退到 `workingDirectory.defaultDirectory`
-   * （dsh 启动目录）；都没有时返回 undefined，由调用方兜底。
+   * 不看工作区注册表里的标题：默认项目未初始化或被改名时也始终给出可用目录；
+   * 都没有时返回 undefined，由调用方兜底。
    */
   defaultWorkspacePath(): string | undefined;
   /**
@@ -214,6 +274,12 @@ export interface HostPort {
    * 或读取失败按 0（`/status` 状态行不补后缀，其余字段照常）。
    */
   liveJobCount(sessionId: string): number;
+  /**
+   * 批量读多个会话名下仍在跑的后台任务数（一次取宿主任务表）。
+   *
+   * 结果覆盖传入的每个 id，查不到按 0；失败不抛。
+   */
+  liveJobCounts(ids: readonly string[]): ReadonlyMap<string, number>;
   /**
    * 请求停止该会话名下仍在跑的后台任务（`/stop`）。
    *
@@ -251,6 +317,13 @@ export interface HostPort {
       event: { type: string; data: Record<string, unknown> },
     ) => void,
   ): void;
+  /**
+   * 订阅宿主提问 / 审批请求。
+   *
+   * 适配层负责宿主 waterfall 订阅与请求归一化（命令原文、会话 id）；
+   * 功能层只接收中性请求，决定走 QQ 或调用 next 交还宿主。
+   */
+  onRequests(handlers: HostRequestHandlers): void;
   /** 构造一条宿主认的 user 消息（用户消息是标题/轮次的人机触发条件） */
   createUserMessage(text: string): { id: string };
   /** agent-presets 服务（可选）：部署里没有 preset 注册表时整条 /preset 关闭 */
@@ -263,7 +336,12 @@ export interface HostPort {
   commands(): CommandsRegistryLike;
   /** 会话 projection 注册表：模型选择、工作树、团队状态都从这里读 */
   sessionProjections(): SessionProjectionsLike;
-  /** 部署默认的模型选择 */
+  /**
+   * 部署默认模型选择的唯一读取与写入入口。
+   *
+   * 读取时宿主服务缺失或返回无效选择，由适配层回落
+   * `deepseek-official/deepseek-v4-flash`；写入仍只走宿主服务。
+   */
   agentDefaultModel(): AgentDefaultModelLike;
   /** llm 服务：provider / model 目录与思考强度元数据 */
   llm(): LlmServiceLike;
@@ -316,7 +394,7 @@ export type QueueRemoveOutcome =
   | { ok: true }
   | { ok: false; reason: 'not-found' | 'failed'; message?: string };
 
-/** 归档 / 取消归档的结果（宿主错误已归一成可展示的文案） */
+/** 归档 / 取消归档的结果（按 reason 区分原因；message 只带宿主失败原文，最终文案由功能层拼） */
 export type SessionArchiveOutcome =
   | { ok: true }
   | {
@@ -326,7 +404,7 @@ export type SessionArchiveOutcome =
     message?: string;
   };
 
-/** 修改会话标题的结果（宿主错误已归一成可展示的文案） */
+/** 修改会话标题的结果（按 reason 区分原因；message 为可选补充失败原因） */
 export type SessionRenameOutcome =
   | { ok: true; title: string }
   | {

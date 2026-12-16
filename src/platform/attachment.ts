@@ -21,6 +21,8 @@ const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 /** 下载结果 */
 export interface DownloadedFile {
+  /** 在原附件数组里的下标：适配器按它把下载结果配回对应附件 */
+  index: number;
   /** QQ 下发的原始文件名（仅作来源标注，扩展名不可信——可能与 localPath 不一致） */
   filename: string;
   /** 附件类型 */
@@ -184,9 +186,9 @@ export async function downloadMediaAttachments(
 ): Promise<DownloadedFile[]> {
   if (!media.enabled) return [];
 
-  const targets = (attachments ?? []).filter(a =>
-    classifyContentType(a.content_type) !== 'voice' && a.url,
-  );
+  const targets = (attachments ?? [])
+    .map((attachment, index) => ({ attachment, index }))
+    .filter(({ attachment }) => classifyContentType(attachment.content_type) !== 'voice' && attachment.url);
   if (targets.length === 0) return [];
 
   mkdirSync(MEDIA_ROOT, { recursive: true });
@@ -194,7 +196,7 @@ export async function downloadMediaAttachments(
   const maxBytes = media.maxMB * 1024 * 1024;
 
   const results: DownloadedFile[] = [];
-  for (const att of targets) {
+  for (const { attachment: att, index } of targets) {
     const contentType = classifyContentType(att.content_type) as 'image' | 'video' | 'file';
     const destPath = toPosixPath(join(MEDIA_ROOT, uniqueFilename(att.filename)));
 
@@ -216,7 +218,7 @@ export async function downloadMediaAttachments(
     writeFileSync(localPath, buf);
     logger.debug(`qqterm: attachment downloaded: ${att.filename} (${formatSize(buf.length)}) → ${localPath}`);
 
-    results.push({ filename: att.filename, contentType, localPath });
+    results.push({ index, filename: att.filename, contentType, localPath });
   }
 
   return results;
@@ -233,13 +235,12 @@ export async function downloadQuoteAttachments(
 ): Promise<DownloadedFile[]> {
   if (attachments.length === 0) return [];
 
-  const raw = attachments
-    .filter((a): a is Attachment & { url: string } => a.url !== undefined)
-    .map((a): RawAttachment => ({
-      content_type: a.kind,
-      filename: a.filename,
-      size: a.size ?? 0,
-      url: a.url,
-    }));
+  // 不先过滤缺 url 的附件：保留原数组下标，下载结果才能按 index 配回对应引用附件
+  const raw = attachments.map((a): RawAttachment => ({
+    content_type: a.kind,
+    filename: a.filename,
+    size: a.size ?? 0,
+    url: a.url ?? '',
+  }));
   return downloadMediaAttachments(raw, media, logger);
 }

@@ -10,6 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { toCommand } from '../../../src/features/commands/to.ts';
+import { matchSessionTarget, targetIdCandidate } from '../../../src/features/session/session-id.ts';
 import type { InboundQuoteState } from '../../../src/platform/inbound-state.ts';
 import type { Quote } from '../../../src/features/inbound.ts';
 
@@ -67,9 +68,29 @@ function makeManager(over: {
   awaiting?: boolean;
   referenceable?: boolean;
 } = {}) {
-  return {
+  const manager = {
     listWorkspaceGroups: vi.fn(async () => over.groups ?? groups()),
-    fillSessionTitles: vi.fn(async () => {}),
+    resolveSessionTarget: vi.fn(async (raw: string, options: { acceptUnlisted?: 'live' | 'any' } = {}) => {
+      const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions)
+        .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
+      const matched = matchSessionTarget(entries, raw);
+      if (matched.ok) {
+        return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+      }
+      const candidate = targetIdCandidate(raw);
+      if (options.acceptUnlisted === 'live' && candidate !== undefined && manager.hasLiveSession(candidate)) {
+        return { ok: true as const, target: { sessionId: candidate } };
+      }
+      return { ok: false as const, error: matched.error };
+    }),
+    fillSessionTitles: vi.fn(async (entries: { id: string; title?: string }[]) => {
+      const sessions = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);
+      for (const item of entries) {
+        if (item.title !== undefined) continue;
+        const title = sessions.find((session) => session.id === item.id)?.title;
+        if (title !== undefined) item.title = title;
+      }
+    }),
     hasLiveSession: vi.fn(() => over.live ?? true),
     findBySessionId: vi.fn(() => over.record),
     sessionTitle: vi.fn((id: string) => {
@@ -83,7 +104,8 @@ function makeManager(over: {
     canMutateQueue: vi.fn(() => over.canMutateQueue ?? true),
     isAwaitingAnswer: vi.fn(() => over.awaiting ?? false),
     sendTo: vi.fn(async () => over.sendTo ?? { ok: true, kind: 'sent', sessionId: TARGET }),
-  } as unknown as SessionManager;
+  };
+  return manager as unknown as SessionManager & typeof manager;
 }
 
 function makeCtx(raw: string, quote?: InboundQuoteState): CommandContext {

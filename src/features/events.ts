@@ -5,9 +5,6 @@ export interface RawSessionEvent {
   data: Record<string, unknown>;
 }
 
-/** 功能层收到事件前的宿主侧转换：只补内容，不改事件语义。 */
-export type SessionEventPreparer = (event: RawSessionEvent) => Promise<RawSessionEvent>;
-
 export interface TurnEndReason {
   kind?: string;
   error?: { message?: string; code?: string };

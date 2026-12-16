@@ -41,7 +41,7 @@ describe('readReloadState / writeReloadState', () => {
     const state = {
       phase: 'done' as const,
       startedAt: 1_700_000_000_000,
-      notify: { targetId: 'u1' },
+      notify: true,
       restartReason: 'package-moved',
     };
 
@@ -68,7 +68,7 @@ describe('readReloadState / writeReloadState', () => {
 
   it('notify 清空后不落进文件', () => {
     const path = join(tempDir(), 'state.json');
-    writeReloadState(path, { phase: 'done', startedAt: 1, notify: { targetId: 'u1' } });
+    writeReloadState(path, { phase: 'done', startedAt: 1, notify: true });
     writeReloadState(path, { phase: 'done', startedAt: 1, notify: undefined });
     expect(readReloadState(path)?.notify).toBeUndefined();
   });

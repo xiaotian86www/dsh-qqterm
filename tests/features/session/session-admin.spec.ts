@@ -13,6 +13,7 @@ import { withPlatform } from '../../fixtures/platform.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { Logger } from '../../../src/types.ts';
 import type { DshAgent, DshAgentHandle, DshAgentRegistry } from '../../../src/features/session/types.ts';
+import type { SessionInteractions } from '../../../src/features/session/session-manager.ts';
 
 const env = vi.hoisted(() => ({ home: '' }));
 
@@ -236,7 +237,7 @@ function createCtx(options: {
   } as unknown as Context;
 }
 
-function createManager(ctx: Context, registry = createRegistry().registry, logger = createLogger()) {
+function createManager(ctx: Context, registry = createRegistry().registry, logger = createLogger(), interactions?: SessionInteractions) {
   const config = ConfigSchema({
     appId: APP_ID,
     appSecret: 'secret',
@@ -246,9 +247,24 @@ function createManager(ctx: Context, registry = createRegistry().registry, logge
   const hostCtx = Object.create(ctx) as Context & { get(name: string): unknown };
   hostCtx.get = (name: string) => name === 'agents' ? registry : (ctx as unknown as { get(name: string): unknown }).get(name);
   const host = createHostAdapter(hostCtx, logger);
-  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as DshAgentRegistry, config, logger);
+  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as DshAgentRegistry, config, logger, interactions);
   managers.push(manager);
   return { manager, registry, logger };
+}
+
+function makeInteractions(over: Partial<SessionInteractions> = {}): SessionInteractions {
+  return {
+    hasPendingQuestion: vi.fn(() => false),
+    answerQuestion: vi.fn(() => false),
+    replayApproval: vi.fn(() => false),
+    replayQuestion: vi.fn(() => false),
+    offerRetry: vi.fn(() => false),
+    offerConfirmation: vi.fn(),
+    cancelPending: vi.fn(),
+    handoffPending: vi.fn(),
+    cancelConfirmation: vi.fn(),
+    ...over,
+  };
 }
 
 const managers: Array<InstanceType<typeof SessionManager>> = [];
@@ -422,7 +438,7 @@ describe('listWorkspaceGroups', () => {
   });
 });
 
-describe('fillSessionWorktrees', () => {
+describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
   it('已获取会话读进程内投影，冷会话问宿主（不 attach）', async () => {
     const liveId = 'session-live-tree';
     const coldId = 'session-cold-tree';
@@ -443,7 +459,6 @@ describe('fillSessionWorktrees', () => {
 
     const entries = (await manager.listWorkspaceGroups())
       .flatMap((group) => group.sessions);
-    await manager.fillSessionWorktrees(entries);
 
     expect(entries.find((entry) => entry.id === liveId)?.worktree).toBe(true);
     expect(entries.find((entry) => entry.id === coldId)?.worktree).toBe(true);
@@ -462,7 +477,6 @@ describe('fillSessionWorktrees', () => {
     const readableManager = createManager(readable).manager;
     const plainEntries = (await readableManager.listWorkspaceGroups())
       .flatMap((group) => group.sessions);
-    await readableManager.fillSessionWorktrees(plainEntries);
     expect(plainEntries[0]?.worktree).toBe(false);
 
     // 宿主没给 inspectSession：查不到就保持 undefined，渲染层按没有处理
@@ -474,7 +488,6 @@ describe('fillSessionWorktrees', () => {
     const unreadableManager = createManager(unreadable).manager;
     const unknownEntries = (await unreadableManager.listWorkspaceGroups())
       .flatMap((group) => group.sessions);
-    await unreadableManager.fillSessionWorktrees(unknownEntries);
     expect(unknownEntries[0]?.worktree).toBeUndefined();
   });
 });
@@ -1018,16 +1031,9 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
   it('/to 目标在等答案时走答案通道，不再 followup', async () => {
     const { agent, registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
-    const { manager } = createManager(ctx, registry);
     const answer = vi.fn(() => true);
-    const beginAnswerMode = vi.fn();
-    manager.questionChannel = {
-      hasPending: () => true,
-      answer,
-      beginAnswerMode,
-      handoffPending: vi.fn(),
-      cancelPending: vi.fn(),
-    } as unknown as NonNullable<typeof manager.questionChannel>;
+    const interactions = makeInteractions({ hasPendingQuestion: () => true, answerQuestion: answer });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
 
     const outcome = await manager.sendTo(TARGET, 'B');
 
@@ -1039,20 +1045,92 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
   it('/to 空文本 + 待答问题 → 进入回答模式', async () => {
     const { registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
-    const { manager } = createManager(ctx, registry);
-    const beginAnswerMode = vi.fn();
-    manager.questionChannel = {
-      hasPending: () => true,
-      answer: vi.fn(() => false),
-      beginAnswerMode,
-      handoffPending: vi.fn(),
-      cancelPending: vi.fn(),
-    } as unknown as NonNullable<typeof manager.questionChannel>;
+    const answer = vi.fn(() => true);
+    const interactions = makeInteractions({ hasPendingQuestion: () => true, answerQuestion: answer });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
 
     const outcome = await manager.sendTo(TARGET, '');
 
     expect(outcome).toEqual({ ok: true, kind: 'answer-mode', sessionId: TARGET });
-    expect(beginAnswerMode).toHaveBeenCalledWith(TARGET);
+    expect(manager.tryAnswer('2')).toBe(true);
+    expect(answer).toHaveBeenCalledWith(TARGET, '2');
+  });
+
+  it('tryAnswer 在待答项消失后不再消费回答', async () => {
+    const { registry } = liveRegistry();
+    const ctx = createCtx({ sessions: [] });
+    let pending = true;
+    const answer = vi.fn(() => true);
+    const interactions = makeInteractions({ hasPendingQuestion: () => pending, answerQuestion: answer });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
+
+    await manager.sendTo(TARGET, '');
+    pending = false;
+    expect(manager.tryAnswer('2')).toBe(false);
+    expect(answer).not.toHaveBeenCalledWith(TARGET, '2');
+  });
+
+  it('confirmAction：有当前会话时先发确认，确认时再执行闭包', async () => {
+    const { registry } = liveRegistry();
+    const ctx = createCtx({ sessions: [] });
+    const offerConfirmation = vi.fn();
+    const interactions = makeInteractions({ offerConfirmation });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
+    await manager.getOrCreate();
+    const run = vi.fn(async () => '✅ 已执行');
+
+    await expect(manager.confirmAction('reset', run)).resolves.toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+    expect(offerConfirmation).toHaveBeenCalledWith('reset', expect.any(Function));
+
+    const wrapped = offerConfirmation.mock.calls[0]![1] as () => Promise<string>;
+    await expect(wrapped()).resolves.toBe('✅ 已执行');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('confirmAction：没有当前会话且没有已获取会话时直接执行', async () => {
+    const { registry } = liveRegistry();
+    const ctx = createCtx({ sessions: [] });
+    const offerConfirmation = vi.fn();
+    const interactions = makeInteractions({ offerConfirmation });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
+    const run = vi.fn(async () => '✅ 已执行');
+
+    await expect(manager.confirmAction('reset', run)).resolves.toBe('✅ 已执行');
+    expect(offerConfirmation).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('confirmAction：没有当前会话但有已获取会话时 reset-all 仍需确认', async () => {
+    const { registry } = liveRegistry();
+    const ctx = createCtx({ sessions: [] });
+    const offerConfirmation = vi.fn();
+    const interactions = makeInteractions({ offerConfirmation });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
+    await manager.sendTo(TARGET, 'hi');
+    const run = vi.fn(async () => '✅ 已执行');
+
+    await expect(manager.confirmAction('reset-all', run)).resolves.toBeUndefined();
+    expect(offerConfirmation).toHaveBeenCalledWith('reset-all', expect.any(Function));
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('confirmAction：会话在点确认前被换掉时拒绝执行', async () => {
+    const { registry } = liveRegistry();
+    const ctx = createCtx({ sessions: [{ id: TARGET, cwd: WORKSPACE() }] });
+    const offerConfirmation = vi.fn();
+    const interactions = makeInteractions({ offerConfirmation });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
+    await manager.getOrCreate();
+    const run = vi.fn(async () => '✅ 已执行');
+
+    await manager.confirmAction('reset', run);
+    expect(offerConfirmation).toHaveBeenCalledWith('reset', expect.any(Function));
+    await manager.switchSession(TARGET);
+    const wrapped = offerConfirmation.mock.calls[0]![1] as () => Promise<string>;
+
+    await expect(wrapped()).resolves.toBe('⚠️ 当前会话已变化，重新发一次命令。');
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('/sessions resume 到已获取会话：只改指针，不再 resume/dispose', async () => {
@@ -1089,34 +1167,21 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect(manager.size).toBe(0);
   });
 
-  it('卸载时借来的会话交还提问/审批，不停掉它的轮次', async () => {
+  it('卸载时借来的会话交还挂起项，不停掉它的轮次', async () => {
     const { agent, registry, handles } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
-    const { manager } = createManager(ctx, registry);
+    const handoffPending = vi.fn();
+    const cancelPending = vi.fn();
+    const interactions = makeInteractions({ handoffPending, cancelPending });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
 
     await manager.getOrCreate();
     await manager.sendTo(TARGET, 'hi');
 
-    const questionHandoff = vi.fn();
-    const questionCancel = vi.fn();
-    manager.questionChannel = {
-      handoffPending: questionHandoff,
-      cancelPending: questionCancel,
-    } as unknown as NonNullable<typeof manager.questionChannel>;
-    const approvalHandoff = vi.fn(async () => {});
-    manager.approvalChannel = {
-      handoffPending: approvalHandoff,
-      cancelPending: vi.fn(),
-    } as unknown as NonNullable<typeof manager.approvalChannel>;
-    const retryCancel = vi.fn();
-    manager.retryChannel = { cancelPending: retryCancel } as unknown as NonNullable<typeof manager.retryChannel>;
-
     await manager.disposeAll();
 
-    expect(questionHandoff).toHaveBeenCalledWith(TARGET);
-    expect(questionCancel).not.toHaveBeenCalledWith(TARGET);
-    expect(approvalHandoff).toHaveBeenCalledWith(TARGET);
-    expect(retryCancel).toHaveBeenCalledWith(TARGET);
+    expect(handoffPending).toHaveBeenCalledWith(TARGET);
+    expect(cancelPending).not.toHaveBeenCalledWith(TARGET);
     expect(agent.cancel).not.toHaveBeenCalled();
     expect(handles[0]?.dispose).toHaveBeenCalled();
   });
@@ -1124,16 +1189,13 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
   it('releaseAll：摘掉全部引用并清指针，不 cancel 不 dispose', async () => {
     const { agent, registry, handles } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
-    const { manager } = createManager(ctx, registry);
+    const handoffPending = vi.fn();
+    const cancelPending = vi.fn();
+    const interactions = makeInteractions({ handoffPending, cancelPending });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
 
     await manager.getOrCreate();
     await manager.sendTo(TARGET, 'hi');
-
-    const questionHandoff = vi.fn();
-    manager.questionChannel = {
-      handoffPending: questionHandoff,
-      cancelPending: vi.fn(),
-    } as unknown as NonNullable<typeof manager.questionChannel>;
 
     manager.releaseAll('gateway');
 
@@ -1141,7 +1203,8 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect(manager.findBySessionId(TARGET)).toBeUndefined();
     expect(manager.getSessionRecord()).toBeUndefined();
     expect(persistedId()).toBeUndefined();
-    expect(questionHandoff).toHaveBeenCalledWith(TARGET);
+    expect(handoffPending).toHaveBeenCalledWith(TARGET);
+    expect(cancelPending).not.toHaveBeenCalled();
     expect(agent.cancel).not.toHaveBeenCalled();
     expect(handles[0]?.dispose).not.toHaveBeenCalled();
   });
@@ -1164,16 +1227,13 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
   it('stopAllActivity 中止所有 running 会话，清掉待答状态', async () => {
     const { agent, registry } = liveRegistry();
     const ctx = createCtx({ sessions: [{ id: 'session-current', cwd: WORKSPACE() }] });
-    const { manager } = createManager(ctx, registry);
+    const cancelPending = vi.fn();
+    const interactions = makeInteractions({ cancelPending });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
     const current = await manager.getOrCreate();
     await manager.sendTo(TARGET, 'hi');
     Object.assign(agent, { status: 'running' });
     Object.assign(current.agent, { status: 'running' });
-    const cancelPending = vi.fn();
-    manager.questionChannel = {
-      handoffPending: vi.fn(),
-      cancelPending,
-    } as unknown as NonNullable<typeof manager.questionChannel>;
 
     const outcome = manager.stopAllActivity();
 
@@ -1199,14 +1259,11 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
   it('resetCurrentSession 停掉当前 owned 会话并清空指针，其它已获取会话不动', async () => {
     const { registry } = liveRegistry();
     const ctx = createCtx({ sessions: [{ id: 'session-current', cwd: WORKSPACE() }] });
-    const { manager } = createManager(ctx, registry);
+    const cancelPending = vi.fn();
+    const interactions = makeInteractions({ cancelPending });
+    const { manager } = createManager(ctx, registry, createLogger(), interactions);
     const current = await manager.getOrCreate();
     await manager.sendTo(TARGET, 'hi');
-    const cancelPending = vi.fn();
-    manager.questionChannel = {
-      handoffPending: vi.fn(),
-      cancelPending,
-    } as unknown as NonNullable<typeof manager.questionChannel>;
 
     const stopped = await manager.resetCurrentSession();
 

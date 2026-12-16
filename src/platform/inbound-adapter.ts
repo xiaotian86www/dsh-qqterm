@@ -7,7 +7,7 @@
 import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import type { InboundMessage } from '../features/ports.ts';
 import type { Attachment, Quote } from '../features/inbound.ts';
-import { QUOTE_CONTENT_LIMIT, quoteAttachmentsOf, type InboundState } from './inbound-state.ts';
+import { downloadedFileAt, isQuoteTruncated, quoteAttachmentsOf, type InboundState } from './inbound-state.ts';
 import { classifyContentType } from './attachment.ts';
 /** 平台把没有正文的引用标成这个字符串 */
 const EMPTY_QUOTE_TEXT = '[empty message]';
@@ -17,10 +17,11 @@ function attachmentOf(
   filename: string,
   url: string | undefined,
   state: InboundState,
+  index: number,
   asrText?: string,
 ): Attachment {
   const kind = classifyContentType(content);
-  const local = state.downloadedFiles?.find(file => file.filename === filename && file.contentType === kind);
+  const local = downloadedFileAt(state.downloadedFiles, index);
   const voice =
     kind === 'voice'
       ? state.processedAttachments?.find(item => item.type === 'voice' && (filename === '' || item.filename === filename))
@@ -39,12 +40,13 @@ function attachmentOf(
 
 function attachmentsOf(ctx: MiddlewareContext): Attachment[] {
   const state = ctx.state as InboundState;
-  return (ctx.message.attachments ?? []).map(attachment =>
+  return (ctx.message.attachments ?? []).map((attachment, index) =>
     attachmentOf(
       attachment.content_type,
       attachment.filename ?? '',
       attachment.url,
       state,
+      index,
       attachment.asr_refer_text,
     ),
   );
@@ -58,19 +60,10 @@ function quoteOf(state: InboundState): Quote | undefined {
   const text = (quote.text ?? quote.entry?.content ?? '').trim();
   return {
     text: text === EMPTY_QUOTE_TEXT ? '' : text,
-    truncated: quote.source === 'store' && (quote.entry?.content?.length ?? 0) >= QUOTE_CONTENT_LIMIT,
-    attachments: withQuoteLocals(quoteAttachmentsOf(quote), state),
+    truncated: isQuoteTruncated(quote),
+    // 引用附件已经在链路上下载过：按原附件下标补本地路径，正文才能直接引用文件
+    attachments: quoteAttachmentsOf(quote, state.downloadedQuoteFiles),
   };
-}
-
-/** 引用附件已经在链路上下载过：补上本地路径，正文才能直接引用文件 */
-function withQuoteLocals(attachments: Attachment[], state: InboundState): Attachment[] {
-  return attachments.map((attachment) => {
-    const local = state.downloadedQuoteFiles?.find(
-      file => file.filename === attachment.filename && file.contentType === attachment.kind,
-    );
-    return local === undefined ? attachment : { ...attachment, localPath: local.localPath };
-  });
 }
 
 /** 普通消息（也会喂给回答截获） */

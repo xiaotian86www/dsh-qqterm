@@ -20,8 +20,6 @@ import type { CommandSpec } from './args.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { pickPullUnits } from '../session/pull.ts';
 import { sessionTargetLabel, UNNAMED_SESSION_TITLE } from '../session-source.ts';
-import { flattenGroups, resolveSessionTarget } from './sessions.ts';
-import type { SessionRecord, SwitchSessionOutcome, WorkspaceSession } from '../session/index.ts';
 
 const USAGE = [
   '### 📖 /pull 用法',
@@ -65,10 +63,9 @@ const EMPTY = '⚠️ 没有消息';
 const STALE_APPROVAL = '❌ 这条审批不在本进程，无法回放';
 const STALE_QUESTION = '❌ 这个问题不在本进程，无法回放';
 const NO_REPLAY = '❌ 回放失败：出站通道不可用';
-const REOPEN_FAILED = '❌ 回放失败：会话没接回来';
 
 /** 接回失败：冷会话只报原因，不新建、不替人取消归档 */
-function openFailure(outcome: SwitchSessionOutcome): string {
+function openFailure(outcome: { reason?: string; message?: string }): string {
   switch (outcome.reason) {
     case 'archived':
       return '❌ 会话已归档';
@@ -111,23 +108,13 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
         if (current === undefined) return NO_CURRENT;
         sessionId = current;
       } else {
-        let target: WorkspaceSession | undefined;
-        try {
-          const groups = await manager.listWorkspaceGroups();
-          const resolved = resolveSessionTarget(flattenGroups(groups), targetArg);
-          if (resolved.ok) target = resolved.entry;
-        } catch (err) {
-          logger?.warn(`/pull 列举会话失败: ${errorMessage(err)}`);
-        }
-        if (target === undefined) {
-          // 列表里没有时允许直接给完整 id：存在性交给下面的日志读取判定
-          const candidate = targetArg.replace(/^#/, '');
-          if (candidate.length < 4) return `${NOT_FOUND}: ${targetArg}`;
-          sessionId = candidate;
-        } else {
-          sessionId = target.id;
-          titleHint = target.title;
-        }
+        // 列表里没有时允许直接给 id 前缀：存在性交给下面的日志读取判定
+        const resolved = await manager.resolveSessionTarget(targetArg, { acceptUnlisted: 'any' });
+        if (!resolved.ok) return `${NOT_FOUND}: ${targetArg}`;
+        const target: { id: string; title?: string } = { id: resolved.target.sessionId };
+        await manager.fillSessionTitles([target]);
+        sessionId = target.id;
+        titleHint = target.title;
       }
 
       let snapshot;
@@ -147,36 +134,20 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
 
       // 冷会话先接回已获取集合：回放要一条拿到记录才能继续，也顺带
       // 让之后的输出继续回到 QQ。接不回来只报原因。
-      let record: SessionRecord | undefined = manager.findBySessionId(sessionId);
-      if (record === undefined) {
-        let opened: SwitchSessionOutcome;
-        try {
-          opened = await manager.switchSession(sessionId, { openOnly: true });
-        } catch (err) {
-          logger?.warn(`/pull 接回会话失败 sessionId=${sessionId}: ${errorMessage(err)}`);
-          return `❌ 回放失败：${errorMessage(err)}`;
-        }
-        if (!opened.ok) return openFailure(opened);
-        record = manager.findBySessionId(sessionId);
-        if (record === undefined) return REOPEN_FAILED;
-      }
+      const attached = await manager.ensureSessionAttached(sessionId, { verb: '回放' });
+      if (!attached.ok) return openFailure(attached);
+      const record = attached.record;
 
       try {
         // 按时间顺序逐条交给同一条出站链；await 保证上一条排进发送链后再放下一条
         for (const unit of units) {
           switch (unit.kind) {
             case 'approval': {
-              const channel = manager.approvalChannel;
-              if (channel === undefined) return STALE_APPROVAL;
-              if (!channel.hasPending(sessionId)) return STALE_APPROVAL;
-              channel.replayPending(sessionId);
+              if (!manager.replayApproval(sessionId)) return STALE_APPROVAL;
               break;
             }
             case 'question': {
-              const channel = manager.questionChannel;
-              if (channel === undefined) return STALE_QUESTION;
-              if (!channel.hasPending(sessionId)) return STALE_QUESTION;
-              channel.replayPending(sessionId);
+              if (!manager.replayQuestion(sessionId)) return STALE_QUESTION;
               break;
             }
             case 'message': {

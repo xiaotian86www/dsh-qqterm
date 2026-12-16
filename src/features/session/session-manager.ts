@@ -20,14 +20,13 @@
  * 支持 agent-presets 系统：通过 setup hook 在 create/resume 时
  * 挂载 preset（工具集、prompt sections 等），实现场景化配置。
  */
-import { mintSessionId } from './session-id.ts';
+import { matchSessionTarget, mintSessionId, targetIdCandidate } from './session-id.ts';
 import { PrefsStore } from './prefs-store.ts';
 import {
   mainRepositoryRoot,
   WORKTREE_NOT_REPO_REASON,
   WORKTREE_TIMEOUT_MS,
   WorktreeError,
-  worktreeErrorText,
   worktreeFailureText,
   worktreeSourceRoot,
   type WorktreeReceiptFacts,
@@ -49,10 +48,7 @@ import type { Logger } from '../../types.ts';
 import type { QQTermConfig } from '../../config.ts';
 import type { ModelPort, ModelRoute, ModelEntry, ReasoningInfo } from '../model-port.ts';
 import type { EffortOption } from '../shared/effort.ts';
-import type { QuestionChannel } from '../question-channel.ts';
-import type { ApprovalChannel } from '../approval-channel.ts';
-import type { RetryChannel } from '../retry-channel.ts';
-import type { SessionConfirmChannel } from '../session-confirm.ts';
+import type { SessionConfirmAction } from '../session-confirm.ts';
 import type {
   SessionEventLike,
   DshAgent,
@@ -77,6 +73,13 @@ import type {
   PermissionSettingsView,
   SettingWriteOptions,
   SessionRecord,
+  SessionCreationFacts,
+  SessionOpenResult,
+  SessionPromptOutcome,
+  BeginNewSessionOutcome,
+  BackgroundSessionOutcome,
+  SessionTargetResolution,
+  SessionTargetOpenOutcome,
   BusySession,
   SessionStatus,
   TokenUsageStats,
@@ -197,6 +200,26 @@ interface PendingSession {
   team: boolean;
 }
 
+/**
+ * 会话对交互通道的全部依赖：只按会话层要做的语义定义，不暴露通道对象。
+ */
+export interface SessionInteractions {
+  hasPendingQuestion(sessionId: string): boolean;
+  answerQuestion(sessionId: string, text: string): boolean;
+  replayApproval(sessionId: string): boolean;
+  replayQuestion(sessionId: string): boolean;
+  offerRetry(
+    sessionId: string,
+    lastPrompt: string | undefined,
+    failure: { readonly code: string; readonly message: string },
+    retries: number,
+  ): boolean;
+  offerConfirmation(action: SessionConfirmAction, run: () => Promise<string>): void;
+  cancelPending(sessionId: string): void;
+  handoffPending(sessionId: string): void;
+  cancelConfirmation(): void;
+}
+
 export class SessionManager {
   /** 已获取集合：sessionId → 记录（普通消息 / resume / /to 实际拿到 agent 的） */
   private readonly records = new Map<string, SessionRecord>();
@@ -209,7 +232,7 @@ export class SessionManager {
    * 同 key 并发进入会各自 resume/create，产出两个 agent，
    * 后写入 records 的覆盖前者且前者无人 dispose（泄漏）。
    */
-  private inflight = new Map<string, Promise<SessionRecord>>();
+  private inflight = new Map<string, Promise<SessionOpenResult>>();
   /**
    * 选择写入的串行化链：sessionId（或部署默认值键）→ 上一次写入的完成信号。
    *
@@ -240,16 +263,12 @@ export class SessionManager {
   private readonly agents: DshAgentRegistry;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
-  /** 由 bootstrap 注入的问答通道（ask_user_question → QQ），会话释放时清理其待答问题 */
-  public questionChannel?: QuestionChannel;
-  /** 由 bootstrap 注入的审批通道（approval/request → QQ），会话释放时清理其待批审批 */
-  public approvalChannel?: ApprovalChannel;
-  /** 由 bootstrap 注入的重发通道（失败卡片 → 「重发 / 放弃」），会话释放时清理其待确认卡片 */
-  public retryChannel?: RetryChannel;
-  /** 由 bootstrap 注入的会话确认通道（`/clear`、`/clear all` 的二次确认） */
-  public sessionConfirmChannel?: SessionConfirmChannel;
-  /** 最近一次读到的有效部署默认权限预设（部署默认被写坏时用它回正） */
-  private lastKnownDefaultPermission?: string;
+  /** 交互通道只经这个依赖暴露给会话层；会话不直接持有通道对象 */
+  private readonly interactions?: SessionInteractions;
+  /** `/to #id --` 空文本进入的「下一条消息作为回答」模式 */
+  private answerTarget?: string;
+
+
 
   constructor(
     host: HostPort,
@@ -257,7 +276,9 @@ export class SessionManager {
     agents: DshAgentRegistry,
     config: QQTermConfig,
     logger: Logger,
+    interactions?: SessionInteractions,
   ) {
+    this.interactions = interactions;
     this.agents = agents;
     this.config = config;
     this.logger = logger;
@@ -417,12 +438,14 @@ export class SessionManager {
 
   /** 权限预设当前/默认两行视图 */
   getPermissionSettings(): PermissionSettingsView {
-    const record = this.getSessionRecord();
+    const record = this.currentRecord();
+    const presets = this.getPermissionPresetsService();
+    const defaultPreset = this.getDefaultPermissionPreset(presets);
     return {
       hasSession: record !== undefined,
-      current: this.getPermissionPreset(),
+      current: this.currentPermissionPreset(presets, record) ?? defaultPreset,
       pendingAuto: record === undefined && this.pendingSession.permission === 'auto',
-      default: this.getDefaultPermissionPreset(),
+      default: defaultPreset,
     };
   }
 
@@ -478,15 +501,14 @@ export class SessionManager {
   }
 
   /**
-   * `/new --worktree` 的预检：目录不在任何 Git 仓库里时，返回建树失败的文案。
+   * 建树预检：目录不在任何 Git 仓库里时不算可建树。
    *
    * 判定与建会话同一处（`mainRepositoryRoot`），只是把拒绝提前到命令上：这样
    * `-w` 的意图不会被留下，下一条消息不必再撞一次。
    */
-  worktreeUnavailableText(directory: string): string | undefined {
-    if (!this.worktreesAvailable()) return undefined;
-    if (mainRepositoryRoot(directory) !== undefined) return undefined;
-    return worktreeErrorText(new WorktreeError('create', WORKTREE_NOT_REPO_REASON));
+  private worktreeAvailableAt(directory: string): boolean {
+    if (!this.worktreesAvailable()) return true;
+    return mainRepositoryRoot(directory) !== undefined;
   }
 
   /**
@@ -649,55 +671,77 @@ export class SessionManager {
     return this.serializeSelection(record?.sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<ModelSwitchOutcome> => {
       const current = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
       const fallback = this.modelResolver.resolveDefault();
-      const currentSame = current.provider === route.provider && current.model === route.model;
-      const defaultSame = fallback.provider === route.provider && fallback.model === route.model;
+      // 只写模型名时命令传空 provider，由当前路由继承；校验与写入都用解析后的目标
+      const target: ModelRoute = {
+        provider: route.provider === '' ? current.provider : route.provider,
+        model: route.model,
+      };
+      const currentSame = current.provider === target.provider && current.model === target.model;
+      const defaultSame = fallback.provider === target.provider && fallback.model === target.model;
+      const viewOf = (currentRoute: ModelRoute, defaultRoute: ModelRoute): ModelSettingsView => ({
+        hasSession: record !== undefined,
+        current: currentRoute,
+        default: defaultRoute,
+      });
 
       // 当前值与默认值各自判重：只改一个目标时，另一个即使已经相等也不写
       if (currentSame && (!writeDefault || defaultSame)) {
-        this.logger.debug(`model switch skipped (already current): key=${key} → ${route.provider}/${route.model}`);
-        return { ...route, unchanged: true, ...(writeDefault ? { defaultChanged: false } : {}) };
+        this.logger.debug(`model switch skipped (already current): key=${key} → ${target.provider}/${target.model}`);
+        return {
+          ...target,
+          unchanged: true,
+          ...(writeDefault ? { defaultChanged: false } : {}),
+          view: viewOf(current, fallback),
+        };
       }
 
       // 拼错的路由一律不落盘：只校验这次真正要写的目标
       let known: boolean;
       try {
-        known = await this.modelResolver.hasModel(route.provider, route.model);
+        known = await this.modelResolver.hasModel(target.provider, target.model);
       } catch (err) {
         const message = errorMessage(err);
         this.logger.warn(`model switch failed: key=${key} err=${message}`);
-        return { ...route, reason: 'failed', message };
+        return { ...target, reason: 'failed', message };
       }
       if (!known) {
-        this.logger.debug(`model switch refused (unknown model): key=${key} → ${route.provider}/${route.model}`);
-        return { ...route, reason: 'unknown-model' };
+        this.logger.debug(`model switch refused (unknown model): key=${key} → ${target.provider}/${target.model}`);
+        return { ...target, reason: 'unknown-model' };
       }
 
       let effortReset = false;
+      let currentAfter: ModelRoute = current;
 
       // 1. 当前值：有会话写进会话，没有会话记成待定
       if (!currentSame) {
         if (!record) {
-          this.pendingSession.model = { provider: route.provider, model: route.model };
+          this.pendingSession.model = { provider: target.provider, model: target.model };
+          currentAfter = { provider: target.provider, model: target.model };
           const pendingEffort = this.pendingSession.effort?.value;
-          if (pendingEffort !== undefined && await this.keepEffortFor(route, pendingEffort) === undefined) {
+          if (pendingEffort !== undefined && await this.keepEffortFor(target, pendingEffort) === undefined) {
             delete this.pendingSession.effort;
             effortReset = true;
           }
         } else {
           const currentEffort = this.hostSelection(record.agent)?.reasoningEffort;
-          const keepEffort = await this.keepEffortFor(route, currentEffort);
+          const keepEffort = await this.keepEffortFor(target, currentEffort);
           if (currentEffort !== undefined && keepEffort === undefined) effortReset = true;
           const selected: HostSelection = {
-            provider: route.provider,
-            model: route.model,
+            provider: target.provider,
+            model: target.model,
             ...(keepEffort !== undefined ? { reasoningEffort: keepEffort } : {}),
           };
           try {
             record.agent.model.select(selected);
+            currentAfter = {
+              provider: target.provider,
+              model: target.model,
+              ...(keepEffort !== undefined ? { reasoningEffort: keepEffort } : {}),
+            };
           } catch (err) {
             const message = errorMessage(err);
             this.logger.warn(`model switch failed: key=${key} err=${message}`);
-            return { ...route, reason: 'failed', message };
+            return { ...target, reason: 'failed', message };
           }
         }
       }
@@ -706,17 +750,17 @@ export class SessionManager {
       let defaultChanged = false;
       let defaultError: string | undefined;
       if (writeDefault && !defaultSame) {
-        const keepEffort = await this.keepEffortFor(route, this.defaultSelection()?.reasoningEffort);
+        const keepEffort = await this.keepEffortFor(target, this.defaultSelection()?.reasoningEffort);
         try {
           await this.agentDefaultModel.saveSelection({
-            provider: route.provider,
-            model: route.model,
+            provider: target.provider,
+            model: target.model,
             ...(keepEffort !== undefined ? { reasoningEffort: keepEffort } : {}),
           });
           // settings.yaml 的 agent-default-model 优先于宿主默认选择：写后重读，
           // 避免回执报了成功、实际默认模型却没变。
           const applied = this.modelResolver.resolveDefault();
-          if (applied.provider === route.provider && applied.model === route.model) {
+          if (applied.provider === target.provider && applied.model === target.model) {
             defaultChanged = true;
           } else {
             defaultError = `默认值仍是 ${applied.provider}/${applied.model}`;
@@ -730,12 +774,19 @@ export class SessionManager {
         }
       }
 
-      this.logger.info(`model switched: key=${key} → ${route.provider}/${route.model}`);
+      this.logger.info(`model switched: key=${key} → ${target.provider}/${target.model}`);
       return {
-        ...route,
+        ...target,
+        ...(currentSame ? { unchanged: true } : {}),
         ...(defaultChanged ? { defaultChanged: true } : {}),
         ...(defaultError !== undefined ? { defaultError } : {}),
         ...(effortReset ? { effortReset: true } : {}),
+        view: viewOf(
+          currentAfter,
+          writeDefault && defaultChanged
+            ? { provider: target.provider, model: target.model }
+            : fallback,
+        ),
       };
     });
   }
@@ -822,11 +873,12 @@ export class SessionManager {
       const reasoning = await this.modelResolver.reasoningInfo(currentRoute);
       if (!reasoning || reasoning.efforts.length === 0) return { ok: false, reason: 'unsupported' };
 
+      const effortOptions = reasoning.efforts;
       const target = effort === undefined
         ? undefined
-        : reasoning.efforts.find((option) => option.id === effort);
+        : effortOptions.find((option) => option.id === effort);
       if (effort !== undefined && target === undefined) {
-        return { ok: false, reason: 'unknown-effort', options: reasoning.efforts };
+        return { ok: false, reason: 'unknown-effort', options: effortOptions };
       }
 
       const currentSelected = this.selectedEffortFor(currentRoute, record);
@@ -844,18 +896,49 @@ export class SessionManager {
         || (target !== undefined && target.id === defaultSelected)
         || (target !== undefined && defaultSelected === undefined && target.id === defaultModelDefault?.id);
 
+      const viewOf = (
+        selected: string | undefined,
+        defaultSel: string | undefined,
+        defaultReason: ReasoningInfo | undefined,
+      ): EffortSettingsView => {
+        const chosen = selected === undefined
+          ? undefined
+          : effortOptions.find((option) => option.id === selected);
+        const current = chosen ?? modelDefault;
+        const defaultOptions = defaultReason?.efforts ?? [];
+        const defaultChosen = defaultSel === undefined
+          ? undefined
+          : defaultOptions.find((option) => option.id === defaultSel);
+        const defaultEffort = defaultReason && defaultOptions.length > 0
+          ? (defaultChosen ?? this.modelDefault(defaultReason))
+          : undefined;
+        return {
+          hasSession: record !== undefined,
+          options: effortOptions,
+          ...(current ? { current } : {}),
+          currentDefaulted: chosen === undefined,
+          ...(defaultEffort ? { default: defaultEffort } : {}),
+          defaultDefaulted: defaultChosen === undefined,
+        };
+      };
+
       if (sameAsCurrent && (!writeDefault || defaultSame)) {
         this.logger.debug(`reasoning effort skipped (already current): key=${key} → ${target?.id ?? 'model default'}`);
         const shown = target ?? (currentSelected !== undefined
-          ? reasoning.efforts.find((option) => option.id === currentSelected)
+          ? effortOptions.find((option) => option.id === currentSelected)
           : modelDefault);
-        return { ok: true, ...(shown ? { effort: shown.id } : {}), unchanged: true };
+        return {
+          ok: true,
+          ...(shown ? { effort: shown.id } : {}),
+          unchanged: true,
+          view: viewOf(currentSelected, defaultSelected, defaultReasoning),
+        };
       }
 
       // 默认值先校验：默认模型不支持该档位时整次失败，当前值也不动（原子）
       if (writeDefault && !defaultSame && effort !== undefined
         && !defaultReasoning?.efforts.some((option) => option.id === effort)) {
-        return { ok: false, reason: 'default-unsupported' };
+        return { ok: false, reason: 'default-unsupported', options: effortOptions };
       }
 
       // 1. 当前值：有会话写进会话，没有会话记成待定
@@ -909,8 +992,14 @@ export class SessionManager {
       return {
         ok: true,
         ...(display ? { effort: display.id } : {}),
+        ...(sameAsCurrent ? { unchanged: true } : {}),
         ...(defaultChanged ? { defaultChanged: true } : {}),
         ...(defaultError !== undefined ? { defaultError } : {}),
+        view: viewOf(
+          sameAsCurrent ? currentSelected : effort,
+          writeDefault && defaultChanged ? effort : defaultSelected,
+          defaultReasoning,
+        ),
       };
     });
   }
@@ -1140,38 +1229,62 @@ export class SessionManager {
    */
   getPermissionPreset(sessionId?: string): string | undefined {
     const presets = this.getPermissionPresetsService();
-
     const record = sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
+    return this.currentPermissionPreset(presets, record) ?? this.getDefaultPermissionPreset(presets);
+  }
+
+  /** 会话自己或待定的权限预设；取不到时返回 undefined，由调用方回落到部署默认 */
+  private currentPermissionPreset(
+    presets: PermissionPresetsLike,
+    record: SessionRecord | undefined,
+  ): string | undefined {
     if (record) {
       try {
         return presets.current(record.sessionId);
       } catch (err) {
         this.logger.debug(`permission state unavailable: key=${record.sessionKey} ${errorText(err)}`);
       }
-    } else {
-      // 没有会话：先看待定值（`/permission auto` 等），再看部署默认
-      const pending = this.pendingSession.permission;
-      if (pending !== undefined && this.permissionNames(presets).includes(pending)) return pending;
+      return undefined;
     }
-
-    return this.getDefaultPermissionPreset();
+    // 没有会话：先看待定值（`/permission auto` 等），再看部署默认
+    const pending = this.pendingSession.permission;
+    if (pending !== undefined && this.permissionNames(presets).includes(pending)) return pending;
+    return undefined;
   }
 
-  /** 部署默认权限预设；读坏时回正到最近一次有效值 */
-  private getDefaultPermissionPreset(): string | undefined {
-    const presets = this.getPermissionPresetsService();
+  /**
+   * 部署默认权限预设：现读宿主事实，读坏时按配置里可作默认的预设回退。
+   *
+   * 读视图只做无副作用回退；回正写回放在新建会话这类写路径（见
+   * {@link repairUnreadableDefaultPermission}）。
+   */
+  private getDefaultPermissionPreset(
+    presets: PermissionPresetsLike = this.getPermissionPresetsService(),
+  ): string | undefined {
     try {
-      const preset = presets.defaultPreset;
-      this.lastKnownDefaultPermission = preset;
-      return preset;
+      return presets.defaultPreset;
     } catch (err) {
-      // 部署默认被写成了 auto 这类不能当默认的预设时，宿主 defaultSettings 抛错，
-      // 不但这一行读不出来，之后新建会话也会失败。回正到最近一次读到的有效值。
-      const fallback = this.lastKnownDefaultPermission ?? this.deploymentDefaultNames(presets)[0];
-      if (!fallback) return undefined;
+      this.logger.debug(`default permission preset unreadable: ${errorText(err)}`);
+      return this.deploymentDefaultNames(presets)[0];
+    }
+  }
+
+  /** 建新会话前确认部署默认可读；读坏时回正配置，避免拖住新会话 */
+  private repairUnreadableDefaultPermission(): void {
+    let presets: PermissionPresetsLike;
+    try {
+      presets = this.getPermissionPresetsService();
+    } catch (err) {
+      this.logger.debug(`permission presets unavailable: ${errorText(err)}`);
+      return;
+    }
+    try {
+      void presets.defaultPreset;
+    } catch (err) {
+      const fallback = this.deploymentDefaultNames(presets)[0];
+      if (!fallback) return;
       this.logger.warn(`default permission preset unreadable, restoring ${fallback}: ${errorText(err)}`);
       this.restoreDefaultPermission(fallback);
-      return fallback;
     }
   }
 
@@ -1211,15 +1324,25 @@ export class SessionManager {
   ): Promise<PermissionSwitchOutcome> {
     const key = this.sessionKey();
     const presets = this.getPermissionPresetsService();
-    if (!presets.names.includes(preset)) return { ok: false, reason: 'unknown-preset' };
+    const names = this.permissionNames(presets);
+    if (!names.includes(preset)) return { ok: false, reason: 'unknown-preset' };
 
     const writeDefault = options.writeDefault === true;
     const record = this.currentRecord(key);
-    const current = this.getPermissionPreset();
-    const fallback = this.getDefaultPermissionPreset();
+    const defaultPreset = this.getDefaultPermissionPreset(presets);
+    const current = this.currentPermissionPreset(presets, record) ?? defaultPreset;
     const currentSame = current === preset;
-    const defaultSame = fallback === preset;
+    const defaultSame = defaultPreset === preset;
     const defaultable = this.isDeploymentDefault(presets, preset);
+    const viewOf = (
+      currentAfter: string | undefined,
+      defaultAfter: string | undefined,
+    ): PermissionSettingsView => ({
+      hasSession: record !== undefined,
+      current: currentAfter,
+      pendingAuto: record === undefined && this.pendingSession.permission === 'auto',
+      default: defaultAfter,
+    });
 
     // auto 是会话级预设，任何情况下都不能写成部署默认；先拒绝，当前值也不动
     if (writeDefault && !defaultable) {
@@ -1236,6 +1359,7 @@ export class SessionManager {
         unchanged: true,
         ...(preset === 'auto' ? { sessionOnly: true } : {}),
         ...(writeDefault ? { defaultChanged: false } : {}),
+        view: viewOf(current, defaultPreset),
       };
     }
 
@@ -1261,7 +1385,6 @@ export class SessionManager {
     if (writeDefault && !defaultSame) {
       try {
         await this.getSettingsService().update(PERMISSION_SETTINGS_NS, { defaultPreset: preset });
-        this.lastKnownDefaultPermission = preset;
         defaultChanged = true;
       } catch (err) {
         defaultError = errorText(err);
@@ -1273,9 +1396,11 @@ export class SessionManager {
     return {
       ok: true,
       preset,
+      ...(currentSame ? { unchanged: true } : {}),
       ...(defaultChanged ? { defaultChanged: true } : {}),
       ...(defaultError !== undefined ? { defaultError } : {}),
       ...(preset === 'auto' ? { sessionOnly: true } : {}),
+      view: viewOf(currentSame ? current : preset, writeDefault && defaultChanged ? preset : defaultPreset),
     };
   }
 
@@ -1766,19 +1891,24 @@ export class SessionManager {
 
   /** 获取或恢复或创建当前会话（get → resume → create）；同 key 并发合并为一次 */
   async getOrCreate(): Promise<SessionRecord> {
+    return (await this.getOrCreateResult()).record;
+  }
+
+  /** 同 getOrCreate，但把创建时的一次性事实随结果返回，不挂到记录上 */
+  async getOrCreateResult(): Promise<SessionOpenResult> {
     const key = this.sessionKey();
     const existing = this.currentRecord(key);
 
     if (existing) {
       this.touch(existing);
-      return existing;
+      return { record: existing };
     }
 
     // singleflight：同 key 并发复用同一次 resume/create，后到者只更新回复目标
     const pending = this.inflight.get(key);
     if (pending) {
       const shared = await pending;
-      this.touch(shared);
+      this.touch(shared.record);
       return shared;
     }
 
@@ -1835,7 +1965,7 @@ export class SessionManager {
   /** getOrCreate 的实际打开流程（已通过 singleflight 保证同 key 串行） */
   private async openSession(
     key: string,
-  ): Promise<SessionRecord> {
+  ): Promise<SessionOpenResult> {
     // prefs 命中 = 已知存量会话；miss = 全新会话（含刚按过 `/new`），铸一个新 id 后创建
     const mapped = this.prefs.getSessionId(key);
     const sessionId = mapped ?? mintSessionId();
@@ -1851,7 +1981,7 @@ export class SessionManager {
       this.touch(known);
       this.setCurrent(key, sessionId);
       this.setChatDir(this.headerCwd(known.agent) ?? directory);
-      return known;
+      return { record: known };
     }
 
     let agent: DshAgent;
@@ -1930,14 +2060,18 @@ export class SessionManager {
       ...(agentPreset ? { agentPreset } : {}),
     };
 
-    if (worktree !== undefined) {
-      record.worktreeReceipt = {
-        baseCommit: worktree.tree.baseCommit,
-        ...(worktree.parent === undefined ? {} : { parent: worktree.parent }),
-      };
-    }
-    if (teamError !== undefined) record.teamError = teamError;
-    if (settingWarning !== undefined) record.settingWarning = settingWarning;
+    const facts: SessionCreationFacts = {
+      ...(worktree === undefined
+        ? {}
+        : {
+            worktreeReceipt: {
+              baseCommit: worktree.tree.baseCommit,
+              ...(worktree.parent === undefined ? {} : { parent: worktree.parent }),
+            },
+          }),
+      ...(teamError === undefined ? {} : { teamError }),
+      ...(settingWarning === undefined ? {} : { settingWarning }),
+    };
 
     this.records.set(sessionId, record);
     this.setCurrent(key, sessionId);
@@ -1954,7 +2088,7 @@ export class SessionManager {
     const attachCwd = this.headerCwd(agent) ?? directory;
     if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
-    return record;
+    return { ...facts, record };
   }
 
   /**
@@ -2003,6 +2137,7 @@ export class SessionManager {
     const plan = base === undefined
       ? undefined
       : { base, head: await this.headForWorktree(directory) };
+    this.repairUnreadableDefaultPermission();
     const created = await this.agents.create({
       sessionId,
       // 树的池与 .git/worktrees 登记都落在基点下，所以 header.cwd 必须是基点
@@ -2224,6 +2359,110 @@ export class SessionManager {
   }
 
   /**
+   * 按用户输入解析会话目标（/to /pull /diff /status /stop 共用）。
+   *
+   * 候选集与 `/sessions` 列表同一口径：只认列表里看得见的会话；列表读不到时
+   * 退回已获取集合。`acceptUnlisted` 只给 `/to`（live 会话）与 `/pull`（任意
+   * 已写出的 id 前缀）用，其它命令不得据此把不存在的会话当成目标。
+   */
+  async resolveSessionTarget(
+    raw: string,
+    options: { acceptUnlisted?: 'live' | 'any' } = {},
+  ): Promise<SessionTargetResolution> {
+    let entries: { id: string; title?: string }[];
+    try {
+      const groups = await this.listWorkspaceGroups();
+      entries = groups.flatMap((group) => group.sessions).map((session) => ({
+        id: session.id,
+        ...(session.title === undefined ? {} : { title: session.title }),
+      }));
+    } catch (err) {
+      this.logger.warn(`session list unavailable while resolving target: ${errorMessage(err)}`);
+      entries = this.listAcquiredSessions().map((record) => {
+        const title = sessionTitleOf(record);
+        return { id: record.sessionId, ...(title === undefined ? {} : { title }) };
+      });
+    }
+
+    const matched = matchSessionTarget(entries, raw);
+    if (matched.ok) {
+      return {
+        ok: true,
+        target: {
+          sessionId: matched.entry.id,
+          ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }),
+        },
+      };
+    }
+
+    const candidate = targetIdCandidate(raw);
+    if (candidate !== undefined) {
+      const accepted = options.acceptUnlisted === 'any'
+        || (options.acceptUnlisted === 'live' && this.hasLiveSession(candidate));
+      if (accepted) return { ok: true, target: { sessionId: candidate } };
+    }
+    return { ok: false, error: matched.error };
+  }
+
+  /** 把目标会话接回已获取集合（不切当前会话）；接不回来如实给出原因 */
+  async ensureSessionAttached(
+    sessionId: string,
+    options: { verb?: string } = {},
+  ): Promise<
+    | { ok: true; record: SessionRecord }
+    | { ok: false; reason: 'not-found' | 'locked' | 'archived' | 'failed'; message?: string }
+  > {
+    const existing = this.findBySessionId(sessionId);
+    if (existing !== undefined) return { ok: true, record: existing };
+
+    let opened: SwitchSessionOutcome;
+    try {
+      opened = await this.switchSession(sessionId, { openOnly: true });
+    } catch (err) {
+      const message = errorMessage(err);
+      this.logger.warn(`session open failed: verb=${options.verb ?? 'open'} id=${sessionId} err=${message}`);
+      return { ok: false, reason: 'failed', message };
+    }
+    if (!opened.ok) {
+      if (opened.reason === 'not-found' || opened.reason === 'locked' || opened.reason === 'archived') {
+        return { ok: false, reason: opened.reason };
+      }
+      const message = opened.reason === 'failed' ? opened.message : undefined;
+      return message === undefined
+        ? { ok: false, reason: 'failed' }
+        : { ok: false, reason: 'failed', message };
+    }
+
+    const record = this.findBySessionId(sessionId);
+    if (record === undefined) {
+      this.logger.warn(`session open returned no record: verb=${options.verb ?? 'open'} id=${sessionId}`);
+      return { ok: false, reason: 'failed', message: '会话没接回来' };
+    }
+    return { ok: true, record };
+  }
+
+  /** 解析并接回会话：解析失败与打开失败分开交给调用方渲染 */
+  async openSessionTarget(
+    raw: string,
+    options: { acceptUnlisted?: 'live' | 'any'; verb?: string } = {},
+  ): Promise<SessionTargetOpenOutcome> {
+    const resolved = await this.resolveSessionTarget(raw, options.acceptUnlisted === undefined ? {} : { acceptUnlisted: options.acceptUnlisted });
+    if (!resolved.ok) return { ok: false, stage: 'resolve', error: resolved.error };
+
+    const attached = await this.ensureSessionAttached(
+      resolved.target.sessionId,
+      options.verb === undefined ? {} : { verb: options.verb },
+    );
+    if (!attached.ok) {
+      const message = attached.reason === 'failed' && attached.message !== undefined
+        ? { message: attached.message }
+        : {};
+      return { ok: false, stage: 'open', target: resolved.target, reason: attached.reason, ...message };
+    }
+    return { ok: true, target: resolved.target, record: attached.record };
+  }
+
+  /**
    * `/pull` 的事实快照：会话日志 + 还在等的问题。
    *
    * 全部现读宿主（`sessionQuery.readSession` / 问答题投影），插件不留缓存：
@@ -2372,7 +2611,76 @@ export class SessionManager {
 
   /** 目标会话是否在等一条回答（`/to` 据此拒绝带引用的整条消息：答案不接受引用） */
   isAwaitingAnswer(sessionId: string): boolean {
-    return this.questionChannel?.hasPending(sessionId) ?? false;
+    return this.hasPendingQuestion(sessionId);
+  }
+
+  /** 入站文本作答：显式 answer target > 当前会话的待答问题，由会话层唯一解析目标 */
+  tryAnswer(text: string): boolean {
+    const explicit = this.answerTarget;
+    if (explicit !== undefined) {
+      if (!this.hasPendingQuestion(explicit)) {
+        this.answerTarget = undefined;
+      } else if (text === '') {
+        return false;
+      } else {
+        return this.answerQuestion(explicit, text);
+      }
+    }
+    const currentId = this.getSessionRecord()?.sessionId;
+    if (currentId !== undefined && text !== '') {
+      return this.answerQuestion(currentId, text);
+    }
+    return false;
+  }
+
+  /** 回放指定会话挂起的审批；没有挂起项时返回 false */
+  public replayApproval(sessionId: string): boolean {
+    return this.interactions?.replayApproval(sessionId) ?? false;
+  }
+
+  /** 回放指定会话挂起的提问；没有挂起项时返回 false */
+  public replayQuestion(sessionId: string): boolean {
+    return this.interactions?.replayQuestion(sessionId) ?? false;
+  }
+
+  /** 把可重试失败交给失败卡片通道；未启用或没有原文时返回 false */
+  public offerRetry(
+    record: SessionRecord,
+    failure: { readonly code: string; readonly message: string },
+    retries: number,
+  ): boolean {
+    return this.interactions?.offerRetry(record.sessionId, record.lastPrompt, failure, retries) ?? false;
+  }
+
+  /**
+   * 执行需要二次确认的命令动作。
+   *
+   * 无会话可误伤时直接执行；有会话时先发确认卡，卡片发不出去或点确认前会话变了
+   * 都不执行动作。
+   */
+  public async confirmAction(
+    action: SessionConfirmAction,
+    run: () => Promise<string>,
+  ): Promise<string | void> {
+    const currentId = this.currentSessionId();
+    const risky = currentId !== undefined || (action === 'reset-all' && this.size > 0);
+    const interactions = this.interactions;
+    if (interactions === undefined || !risky) return run();
+    interactions.offerConfirmation(action, async () => {
+      if (currentId !== undefined && this.currentSessionId() !== currentId) {
+        return '⚠️ 当前会话已变化，重新发一次命令。';
+      }
+      return run();
+    });
+    return;
+  }
+
+  private hasPendingQuestion(sessionId: string): boolean {
+    return this.interactions?.hasPendingQuestion(sessionId) ?? false;
+  }
+
+  private answerQuestion(sessionId: string, text: string): boolean {
+    return this.interactions?.answerQuestion(sessionId, text) ?? false;
   }
 
   /**
@@ -2417,13 +2725,13 @@ export class SessionManager {
       if (!record) return { ok: false, reason: 'failed', sessionId };
     }
 
-    const questions = this.questionChannel;
-    if (questions?.hasPending(sessionId)) {
+    if (this.hasPendingQuestion(sessionId)) {
       if (body === '') {
-        questions.beginAnswerMode(sessionId);
+        this.answerTarget = sessionId;
+        this.logger.info(`qqterm: answer mode armed sessionId=${sessionId}`);
         return { ok: true, kind: 'answer-mode', sessionId };
       }
-      if (questions.answer(sessionId, body)) return { ok: true, kind: 'answered', sessionId };
+      if (this.answerQuestion(sessionId, body)) return { ok: true, kind: 'answered', sessionId };
       return { ok: false, reason: 'failed', sessionId, message: '答案解析失败' };
     }
 
@@ -2443,15 +2751,16 @@ export class SessionManager {
   }
 
   /**
-   * 重发当前会话最近一条用户消息（`/retry` 与失败卡片的「重发」共用）。
+   * 重发当前会话或指定会话最近一条用户消息（`/retry` 与失败卡片的「重发」共用）。
    *
    * 宿主没有「重跑已结束一轮」的 API：只能靠记住的原文再开一轮，历史里因此会
    * 多出一条相同的用户消息——这是换取「不重打原文就能再试一次」的既定代价。
+   * 卡片传入失败时留档的原文；不传时取会话当前的 lastPrompt。
    */
-  public async retryLastPrompt(): Promise<RetryPromptOutcome> {
-    const record = this.getSessionRecord();
+  public async retryLastPrompt(sessionId?: string, promptOverride?: string): Promise<RetryPromptOutcome> {
+    const record = sessionId === undefined ? this.getSessionRecord() : this.findBySessionId(sessionId);
     if (!record) return { ok: false, reason: 'no-session' };
-    const prompt = record.lastPrompt;
+    const prompt = promptOverride ?? record.lastPrompt;
     if (prompt === undefined || prompt.trim() === '') return { ok: false, reason: 'no-prompt' };
     let submitted: PromptSubmission;
     try {
@@ -2469,19 +2778,12 @@ export class SessionManager {
    * `/new <提示词>`：开新会话并把提示词作为第一条消息发出去。
    *
    * 走普通入站消息同一条路：原文留在 `lastPrompt`（轮次失败后的「重发」要用），
-   * `followup` 写进宿主的 next-turn inbox。建树回执不在这里发——命令要把它
-   * 并进同一条回执，所以取走并从记录上摘掉，免得下一条普通消息再发一次。
+   * `followup` 写进宿主的 next-turn inbox。建树回执等创建事实不在这里发，也不挂到
+   * 记录上：随结果交给命令并入同一条回执，下一条普通消息不会重复发。
    */
-  async promptNewSession(
-    prompt: string,
-  ): Promise<{
-    sessionId: string;
-    worktreeReceipt?: WorktreeReceiptFacts;
-    teamError?: string;
-    settingWarning?: string;
-    promptError?: string;
-  }> {
-    const record = await this.getOrCreate();
+  async promptNewSession(prompt: string): Promise<SessionPromptOutcome> {
+    const opened = await this.getOrCreateResult();
+    const record = opened.record;
     // 会话已经建好：提示词发不出去只说这一句，不能让回执报「没能开启会话」
     let promptError: string | undefined;
     try {
@@ -2490,20 +2792,12 @@ export class SessionManager {
       promptError = errorText(err);
       this.logger.warn(`prompt with /new failed: sessionId=${record.sessionId} err=${promptError}`);
     }
-    const receipt = record.worktreeReceipt;
-    if (receipt !== undefined) delete record.worktreeReceipt;
     this.logger.info(`prompt sent with /new: sessionId=${record.sessionId}`);
-    const teamError = record.teamError;
-    if (teamError !== undefined) delete record.teamError;
-    // 提示词已经由这条命令发出去，入站消息那条「设置没生效」不会再触发：
-    // 在这里取走，随回执发出，免得残留到下一条普通消息上
-    const settingWarning = record.settingWarning;
-    if (settingWarning !== undefined) delete record.settingWarning;
     return {
       sessionId: record.sessionId,
-      ...(receipt === undefined ? {} : { worktreeReceipt: receipt }),
-      ...(teamError === undefined ? {} : { teamError }),
-      ...(settingWarning === undefined ? {} : { settingWarning }),
+      ...(opened.worktreeReceipt === undefined ? {} : { worktreeReceipt: opened.worktreeReceipt }),
+      ...(opened.teamError === undefined ? {} : { teamError: opened.teamError }),
+      ...(opened.settingWarning === undefined ? {} : { settingWarning: opened.settingWarning }),
       ...(promptError === undefined ? {} : { promptError }),
     };
   }
@@ -2517,28 +2811,81 @@ export class SessionManager {
    * 这个聊天的当前值；`/worktree`、`/team` 的开关只作用于这条新会话，建好后
    * 自己复位。回执交给命令。
    */
+  /**
+   * `/new` 受理：解析工作区、建树预检、清指针/写落点，并落显式旗标。
+   *
+   * 解析与预检都在动指针之前完成：目标写错或建不了树时不丢当前会话；建树预检
+   * 失败按建树失败抛给调用方（与真正建树同一种错误）。成功后才清指针。
+   */
+  async beginNewSession(input: {
+    arg: string;
+    worktree: boolean;
+    team: boolean;
+  }): Promise<BeginNewSessionOutcome> {
+    const key = this.sessionKey();
+    const wantsWorktree = input.worktree || this.pendingSession.worktree;
+    let workspace: ChangeWorkspaceOutcome | undefined;
+    let directory: string | undefined;
+    if (input.arg !== '') {
+      const resolved = this.resolveWorkspace(input.arg);
+      if (!resolved.ok) return { ok: false, workspace: resolved };
+      workspace = resolved;
+      directory = resolved.path;
+    } else if (wantsWorktree) {
+      const info = await this.chatWorkspaceInfo();
+      if (info !== undefined) {
+        directory = info.path;
+        workspace = { ok: true, title: info.title, path: info.path, isNew: false };
+      }
+    }
+    if (wantsWorktree && directory !== undefined && !this.worktreeAvailableAt(directory)) {
+      throw new WorktreeError('create', WORKTREE_NOT_REPO_REASON);
+    }
+
+    this.clearCurrent(key);
+    if (workspace !== undefined && workspace.ok && input.arg !== '') {
+      this.setChatDir(workspace.path);
+      this.logger.info(`chat workspace changed: dir=${workspace.path}`);
+    }
+    if (input.worktree) this.pendingSession.worktree = true;
+    if (input.team) this.pendingSession.team = true;
+    this.logger.info(`new session: key=${key} (current cleared; previously acquired sessions stay live)`);
+    return { ok: true, ...(workspace === undefined ? {} : { workspace }) };
+  }
+
   async startBackgroundSession(input: {
-    directory: string;
+    arg: string;
     worktree: boolean;
     team: boolean;
     prompt: string;
-  }): Promise<{
-    sessionId: string;
-    worktreeReceipt?: WorktreeReceiptFacts;
-    teamError?: string;
-    settingWarning?: string;
-    promptError?: string;
-  }> {
+  }): Promise<BackgroundSessionOutcome> {
     const key = this.sessionKey();
-    const sessionId = mintSessionId();
     // 后台也是新会话：开关与无会话时设的当前值都用上
     const worktree = input.worktree || this.pendingSession.worktree;
     const team = input.team || this.pendingSession.team;
+    let workspace: ChangeWorkspaceOutcome | undefined;
+    let directory: string;
+    if (input.arg !== '') {
+      const resolved = this.resolveWorkspace(input.arg);
+      if (!resolved.ok) return { ok: false, reason: 'workspace', workspace: resolved };
+      workspace = resolved;
+      directory = resolved.path;
+    } else {
+      const info = await this.chatWorkspaceInfo();
+      directory = info?.path ?? '';
+      if (directory === '') return { ok: false, reason: 'no-workspace' };
+      if (worktree && info !== undefined) {
+        workspace = { ok: true, title: info.title, path: info.path, isNew: false };
+      }
+    }
+    if (worktree && !this.worktreeAvailableAt(directory)) {
+      throw new WorktreeError('create', WORKTREE_NOT_REPO_REASON);
+    }
+    const sessionId = mintSessionId();
     // preset 在组合时先用上
     const persistedPreset = await this.resolvePersistedPreset(sessionId);
     const presetId = this.pendingSession.preset ?? persistedPreset;
     const composed = await this.composePreset(presetId);
-    const directory = input.directory;
     mkdirSync(directory, { recursive: true });
     const created = await this.spawnSession(
       key,
@@ -2591,6 +2938,7 @@ export class SessionManager {
       : undefined;
     return {
       sessionId,
+      ...(workspace === undefined ? {} : { workspace }),
       ...(receipt === undefined ? {} : { worktreeReceipt: receipt }),
       ...(teamError === undefined ? {} : { teamError }),
       ...(settingWarning === undefined ? {} : { settingWarning }),
@@ -2821,19 +3169,27 @@ export class SessionManager {
       .filter((session) => !session.blank || session.id === currentId)
       .sort((a, b) => (b.updatedAt - a.updatedAt) || (a.id < b.id ? -1 : 1));
 
-    /** 分组条目：标题由调用方按需补（fillSessionTitles，只读要展示的行） */
+    // 一次快照把展示要用的标题 / 工作树 / 后台任务数补齐，命令直接渲染，不再逐会话惰性补全
+    const ids = sessions.map((session) => session.id);
+    const titles = await this.loadSessionTitles(ids);
+    const worktrees = await this.loadSessionWorktrees(ids);
+    const liveJobs = await this.loadLiveJobCounts(ids.filter((id) => this.records.has(id)));
     const asEntry = (session: HostSessionInfo, workspace: string): WorkspaceSession => {
       const record = this.records.get(session.id);
+      const title = titles.get(session.id);
+      const worktree = worktrees.get(session.id);
       return {
         id: session.id,
+        ...(title === undefined ? {} : { title }),
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
         current: session.id === currentId,
         live: session.live,
         running: record?.agent.status === 'running',
-        liveJobs: record === undefined ? 0 : this.host.liveJobCount(session.id),
+        liveJobs: liveJobs.get(session.id) ?? 0,
         isSeeded: session.isSeeded,
         archived: archived.has(session.id),
+        ...(worktree === undefined ? {} : { worktree }),
         workspace,
       };
     };
@@ -2910,41 +3266,67 @@ export class SessionManager {
     return withPinsFirst(groups);
   }
 
-  /**
-   * 给列表条目补标题（读日志是列表的耗时大头，只补调用方要展示的那几条）。
-   *
-   * 分组列表分页在命令，这里不知道哪一页会展示，所以不在 listWorkspaceGroups
-   * 里盲读；命令按当前页切片后调这里。读不到就保持 undefined，渲染层回退成
-   * 「未命名会话」。已带标题的条目跳过，重复调用不会重复读。
-   */
-  async fillSessionTitles(entries: readonly WorkspaceSession[]): Promise<void> {
+  /** 给列表条目补标题（供 /diff、/pull、/to 等按目标读取标题用） */
+  async fillSessionTitles(entries: readonly { id: string; title?: string }[]): Promise<void> {
     const missing = entries.filter((entry) => entry.title === undefined);
     if (missing.length === 0) return;
-    const titles = await this.host.sessionTitles(missing.map((entry) => entry.id));
+    const titles = await this.loadSessionTitles(missing.map((entry) => entry.id));
     for (const entry of missing) {
       const title = titles.get(entry.id);
       if (title !== undefined) entry.title = title;
     }
   }
 
+  /** 批量读会话标题（宿主的批量入口；缺失或失败按查不到处理） */
+  private async loadSessionTitles(ids: readonly string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    try {
+      return await this.host.sessionTitles(ids);
+    } catch (err) {
+      this.logger.warn(`session titles batch failed: ${errorMessage(err)}`);
+      return new Map();
+    }
+  }
+
   /**
-   * 给列表条目补「有没有工作树」（只补要展示的行，理由同 fillSessionTitles）。
-   *
-   * 已获取的会话直接读进程内投影；冷会话没有 record，问适配层（读一次日志里的
-   * worktree 投影）。查不到就保持 undefined，渲染层不标。
+   * 批量读「有没有工作树」：已获取会话读进程内投影，冷会话交给宿主批量入口。
+   * 宿主尚未提供批量入口时退回逐会话读取保持行为；查不到就不标。
    */
-  async fillSessionWorktrees(entries: readonly WorkspaceSession[]): Promise<void> {
-    const pending = entries.filter((entry) => entry.worktree === undefined);
-    if (pending.length === 0) return;
-    await Promise.all(pending.map(async (entry) => {
-      const record = this.records.get(entry.id);
+  private async loadSessionWorktrees(ids: readonly string[]): Promise<Map<string, boolean>> {
+    const result = new Map<string, boolean>();
+    const pending: string[] = [];
+    for (const id of ids) {
+      const record = this.records.get(id);
       if (record !== undefined) {
-        entry.worktree = this.worktreeCreations(record.agent).length > 0;
-        return;
+        result.set(id, this.worktreeCreations(record.agent).length > 0);
+      } else {
+        pending.push(id);
       }
-      const created = await this.host.sessionWorktree(entry.id);
-      if (created !== undefined) entry.worktree = created;
-    }));
+    }
+    if (pending.length === 0) return result;
+    try {
+      const found = await this.host.sessionWorktrees(pending);
+      for (const [id, value] of found) result.set(id, value);
+    } catch (err) {
+      this.logger.warn(`session worktrees batch failed: ${errorMessage(err)}`);
+    }
+    return result;
+  }
+
+  /**
+   * 批量读会话名下的后台任务数。宿主提供批量入口时只问一次；未提供时退回
+   * 逐会话安全调用，保持旧宿主可用。
+   */
+  private loadLiveJobCounts(ids: readonly string[]): Map<string, number> {
+    const counts = new Map<string, number>();
+    if (ids.length === 0) return counts;
+    try {
+      const found = this.host.liveJobCounts(ids);
+      for (const id of ids) counts.set(id, found.get(id) ?? 0);
+    } catch (err) {
+      this.logger.warn(`live job counts batch failed: ${errorMessage(err)}`);
+    }
+    return counts;
   }
 
   /**
@@ -3025,7 +3407,9 @@ export class SessionManager {
         return {
           ok: false,
           reason: 'failed',
-          message: `该会话已归档，取消归档失败: ${restored.message ?? restored.reason ?? '未知原因'}`,
+          message: restored.reason === 'unavailable'
+            ? '该会话已归档，取消归档失败: 当前部署不支持取消归档'
+            : `该会话已归档，取消归档失败: ${restored.message ?? restored.reason ?? '未知原因'}`,
         };
       }
     }
@@ -3154,6 +3538,8 @@ export class SessionManager {
    * @param sessionId 待归档的会话 id
    */
   async archiveSession(sessionId: string): Promise<ArchiveSessionOutcome> {
+    if (this.host.archivedSessionIds().has(sessionId)) return { ok: true, alreadyArchived: true };
+
     // 归档成功的回执要告诉用户「当前聊天已切到新会话」。归档后宿主会派发
     // `workspace/session-archived`，监听器可能先把指针清掉——按归档前的状态判断。
     const key = this.sessionKey();
@@ -3162,8 +3548,6 @@ export class SessionManager {
     // 1) 释放本进程内指向它的 agent（正在生成的先 cancel；借来的只能 cancel）
     const record = this.records.get(sessionId);
     if (record) await this.dropRecord(record, { cancel: true, dispose: true });
-
-    const alreadyArchived = this.host.archivedSessionIds().has(sessionId);
 
     // 2) 写宿主的归档集
     const outcome = await this.host.archiveSession(sessionId);
@@ -3181,11 +3565,10 @@ export class SessionManager {
       this.clearCurrent(key);
     }
 
-    this.logger.info(`session archived: id=${sessionId} remapped=${remapped} already=${alreadyArchived}`);
+    this.logger.info(`session archived: id=${sessionId} remapped=${remapped}`);
     return {
       ok: true,
       ...(remapped > 0 ? { remapped } : {}),
-      ...(alreadyArchived ? { alreadyArchived: true } : {}),
     };
   }
 
@@ -3197,9 +3580,17 @@ export class SessionManager {
    * @param sessionId 待取消归档的会话 id
    */
   async unarchiveSession(sessionId: string): Promise<ArchiveSessionOutcome> {
+    const wasArchived = this.host.archivedSessionIds().has(sessionId);
     const outcome = await this.host.unarchiveSession(sessionId);
-    if (outcome.ok) this.logger.info(`session unarchived: id=${sessionId}`);
-    else this.logger.warn(`session unarchive failed: id=${sessionId} reason=${outcome.reason ?? 'unknown'} ${outcome.message ?? ''}`);
+    if (!outcome.ok) {
+      this.logger.warn(`session unarchive failed: id=${sessionId} reason=${outcome.reason ?? 'unknown'} ${outcome.message ?? ''}`);
+      return outcome;
+    }
+    if (!wasArchived) {
+      this.logger.info(`session unarchive skipped: id=${sessionId} not-archived`);
+      return { ...outcome, notArchived: true };
+    }
+    this.logger.info(`session unarchived: id=${sessionId}`);
     return outcome;
   }
 
@@ -3223,11 +3614,9 @@ export class SessionManager {
 
   /** 释放会话时统一清理其待答问题/待批审批/待确认重发，避免 pending 悬挂泄漏 */
   private cancelPendingFor(sessionId: string): void {
-    this.questionChannel?.cancelPending(sessionId);
-    this.approvalChannel?.cancelPending(sessionId);
-    this.retryChannel?.cancelPending(sessionId);
+    if (this.answerTarget === sessionId) this.answerTarget = undefined;
     // 确认卡按聊天只留一张，会话一变就作废，免得点下去停掉别的会话
-    this.sessionConfirmChannel?.cancelPending();
+    this.interactions?.cancelPending(sessionId);
   }
 
   /**
@@ -3236,9 +3625,8 @@ export class SessionManager {
    * 重发卡片没有宿主等价物，只能清掉定时器；它不阻塞任何东西。
    */
   private handoffPendingFor(sessionId: string): void {
-    this.questionChannel?.handoffPending(sessionId);
-    void this.approvalChannel?.handoffPending(sessionId);
-    this.retryChannel?.cancelPending(sessionId);
+    if (this.answerTarget === sessionId) this.answerTarget = undefined;
+    this.interactions?.handoffPending(sessionId);
   }
 
   /**
@@ -3254,7 +3642,7 @@ export class SessionManager {
     this.records.clear();
     const keys = [...this.currentByKey.keys()];
     for (const key of keys) this.clearCurrent(key);
-    this.sessionConfirmChannel?.cancelPending();
+    this.interactions?.cancelConfirmation();
     for (const record of records) this.handoffPendingFor(record.sessionId);
     this.logger.warn(`qqterm: channel released (reason=${reason}, sessions=${records.length})`);
   }
@@ -3298,7 +3686,7 @@ export class SessionManager {
     const records = [...this.records.values()];
     this.records.clear();
     this.currentByKey.clear();
-    this.sessionConfirmChannel?.cancelPending();
+    this.interactions?.cancelConfirmation();
 
     const owned: SessionRecord[] = [];
     for (const record of records) {

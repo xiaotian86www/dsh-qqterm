@@ -7,6 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resolve } from 'node:path';
 import { buildShellArgv, execRoot, runLocalCommand, shellSpecOf } from '../../src/shell/local-exec.ts';
+import { ShellRunError } from '../../src/features/shell-port.ts';
 import { ConfigSchema } from '../../src/config.ts';
 
 /** 只关心 exec 段，其余走默认 */
@@ -164,21 +165,16 @@ describe('runLocalCommand（真起进程）', () => {
     expect(result.exitCode === null || result.exitCode !== 0).toBe(true);
   });
 
-  it('超过上限只扣中间：头尾各留一段，尾部更多，省略号单独占一行', async () => {
+  it('超过上限只保留头尾并标注 truncated，展示文案不在 shell 层', async () => {
     const result = await runLocalCommand(nodeShell, {
       command: "process.stdout.write('x'.repeat(100_000))",
       cwd: process.cwd(),
       timeoutMs: 20_000,
     });
     expect(result.stdout.truncated).toBe(true);
-
-    const parts = result.stdout.text.split('\n…\n');
-    expect(parts).toHaveLength(2);
-    const [head, tail] = parts;
-    expect(head).toMatch(/^x+$/);
-    expect(tail).toMatch(/^x+$/);
-    expect(tail?.length).toBeGreaterThan(head?.length ?? 0);
-    expect(result.stdout.text.length).toBeLessThanOrEqual(64 * 1024 + '\n…\n'.length);
+    expect(result.stdout.text).toMatch(/^x+$/);
+    expect(result.stdout.text).not.toContain('\n…\n');
+    expect(result.stdout.text.length).toBeLessThanOrEqual(64 * 1024);
   });
 
   it('切口落在多字节字符中间时不留替换字符', async () => {
@@ -188,28 +184,23 @@ describe('runLocalCommand（真起进程）', () => {
       timeoutMs: 20_000,
     });
     expect(result.stdout.truncated).toBe(true);
-    expect(result.stdout.text).toContain('\n…\n');
     expect(result.stdout.text).not.toContain('\uFFFD');
-
-    const parts = result.stdout.text.split('\n…\n');
-    expect(parts).toHaveLength(2);
-    expect(parts[0]).toMatch(/^中+$/);
-    expect(parts[1]).toMatch(/^中+$/);
+    expect(result.stdout.text).toMatch(/^中+$/);
   });
 
-  it('shell 没配置时直接报错，不猜一个默认 shell 出来', async () => {
+  it('shell 没配置时抛错误码，不猜一个默认 shell 出来', async () => {
     await expect(
       runLocalCommand({ file: '', args: [], verbatim: false }, { command: 'echo hi', cwd: process.cwd(), timeoutMs: 5_000 }),
-    ).rejects.toThrow('没有配置 shell');
+    ).rejects.toMatchObject({ code: 'shell-not-configured' });
   });
 
-  it('shell 起不来时抛错，交给调用方兜', async () => {
-    await expect(
-      runLocalCommand(
-        { file: 'qqterm-no-such-shell-xyz', args: [], verbatim: false },
-        { command: 'echo hi', cwd: process.cwd(), timeoutMs: 5_000 },
-      ),
-    ).rejects.toBeTruthy();
+  it('shell 起不来时抛 spawn-failed 错误码，交给调用方兜', async () => {
+    const failure = await runLocalCommand(
+      { file: 'qqterm-no-such-shell-xyz', args: [], verbatim: false },
+      { command: 'echo hi', cwd: process.cwd(), timeoutMs: 5_000 },
+    ).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(ShellRunError);
+    expect((failure as ShellRunError).code).toBe('spawn-failed');
   });
 
   it.runIf(isWindows)('cmd 按 verbatim 收一整段命令：管道、引号与退出码都对', async () => {

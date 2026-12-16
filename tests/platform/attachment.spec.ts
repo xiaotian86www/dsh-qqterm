@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import * as dns from 'node:dns';
 import { MEDIA_ROOT } from '../../src/media/media-cleaner.ts';
-import { downloadMediaAttachments, imageExtension, correctImageExt } from '../../src/platform/attachment.ts';
+import { downloadMediaAttachments, downloadQuoteAttachments, imageExtension, correctImageExt } from '../../src/platform/attachment.ts';
 import type { Logger } from '../../src/types.ts';
 
 vi.mock('../../src/media/media-cleaner.ts', async () => {
@@ -58,11 +58,43 @@ describe('downloadMediaAttachments', () => {
     expect(results).toHaveLength(1);
     const result = results[0]!;
     expect(extname(result.localPath)).toBe(ext);
+    expect(result.index).toBe(0);
     expect(result.filename).toBe(filename);
     expect(result.contentType).toBe(contentType === 'file' ? 'file' : 'image');
     expect(readFileSync(result.localPath)).toEqual(bytes);
     expect(readdirSync(MEDIA_ROOT)).toEqual([basename(result.localPath)]);
     expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining(`→ ${result.localPath}`));
+  });
+});
+
+describe('附件下标配对', () => {
+  it('同名同类型附件各自保留原下标与本地路径', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(new Uint8Array(png))));
+    const attachment = { filename: 'same.png', content_type: 'image/png', size: png.length, url: 'https://example.com/image' };
+
+    const results = await downloadMediaAttachments(
+      [attachment, { ...attachment, url: 'https://example.com/image2' }],
+      { enabled: true, maxMB: 1, ttlHours: 24 },
+      logger,
+    );
+
+    expect(results.map(result => result.index)).toEqual([0, 1]);
+    expect(new Set(results.map(result => result.localPath)).size).toBe(2);
+  });
+
+  it('引用附件缺 url 不改变后续附件的下标', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Uint8Array(png))));
+
+    const results = await downloadQuoteAttachments(
+      [
+        { kind: 'image', filename: 'same.png' },
+        { kind: 'image', filename: 'same.png', url: 'https://example.com/q.png', size: png.length },
+      ],
+      { enabled: true, maxMB: 1, ttlHours: 24 },
+      logger,
+    );
+
+    expect(results.map(result => result.index)).toEqual([1]);
   });
 });
 

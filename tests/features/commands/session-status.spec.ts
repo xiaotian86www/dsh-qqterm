@@ -10,6 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, SessionTurnProgress } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { sessionStatusCommand } from '../../../src/features/commands/session-status.ts';
+import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -88,6 +89,7 @@ function makeManager(options: StubOptions = {}) {
       };
     }),
     getSessionRecord: vi.fn(() => record),
+    getEffectiveModel: vi.fn(() => ({ provider: 'deepseek', model: 'deepseek-v4' })),
     listAcquiredSessions: vi.fn(() => (active ? [record] : [])),
     isCurrentSession: vi.fn(() => active),
     getContextUsage: vi.fn(() => options.context ?? {}),
@@ -124,6 +126,29 @@ function makeManager(options: StubOptions = {}) {
           running: acquired.agent?.status === 'running',
         })),
     }]),
+    resolveSessionTarget: vi.fn(async (raw: string) => {
+      const entries = (await manager.listWorkspaceGroups())
+        .flatMap((group) => group.sessions)
+        .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
+      const matched = matchSessionTarget(entries, raw);
+      if (!matched.ok) return { ok: false as const, error: matched.error };
+      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+    }),
+    openSessionTarget: vi.fn(async (raw: string) => {
+      const resolved = await manager.resolveSessionTarget(raw);
+      if (!resolved.ok) return { ok: false as const, stage: 'resolve' as const, error: resolved.error };
+      const { target } = resolved;
+      let found = manager.getSessionRecord(target.sessionId);
+      if (found === undefined) {
+        const switched = await manager.switchSession(target.sessionId, { openOnly: true });
+        if (!switched.ok) {
+          return { ok: false as const, stage: 'open' as const, target, reason: switched.reason ?? 'failed', ...(switched.message === undefined ? {} : { message: switched.message }) };
+        }
+        found = manager.getSessionRecord(target.sessionId);
+      }
+      if (found === undefined) return { ok: false as const, stage: 'open' as const, target, reason: 'failed' as const, message: '会话没接回来' };
+      return { ok: true as const, target, record: found };
+    }),
     switchSession: vi.fn(async () => ({ ok: true })),
   } as unknown as SessionManager;
   lookupRecord = (id?: string) => (manager.getSessionRecord as unknown as (id?: string) => { agent?: { status?: string; session?: { snapshotEvents?: () => unknown[] } } } | undefined)(id);

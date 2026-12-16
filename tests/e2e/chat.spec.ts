@@ -20,13 +20,6 @@ vi.mock('../../src/features/shared/dirs.ts', () => ({
   resolveAgentCwd: (cwd: string | undefined) => cwd || `${env.home}/workspace`,
 }));
 
-// 真实 ~/.dsh/settings.yaml 不在测试范围内：默认模型走宿主服务（fixture 提供）
-vi.mock('../../src/model/settings-reader.ts', () => ({
-  SettingsReader: class {
-    readDefaultRoute(): undefined { return undefined; }
-  },
-}));
-
 const { SessionManager } = await import('../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../src/host/adapter.ts');
 const { ModelResolver } = await import('../../src/model/model-resolver.ts');

@@ -17,20 +17,13 @@ import type { CommandArgs, CommandSpec } from './args.ts';
 import { shortSessionId } from '../shared/index.ts';
 import {
   queuedPromptReceipt,
-  sessionDiffLink,
   sessionLinkRow,
-  sessionReferenceLink,
-  sessionReplyLink,
-  sessionStopLink,
   sessionTargetLabel,
   steeredPromptReceipt,
 } from '../session-source.ts';
 import { RECEIPT_TTL_MS } from '../shared/receipt.ts';
-import { flattenGroups, resolveSessionTarget } from './sessions.ts';
 import { buildPromptBody } from '../prompt-body.ts';
 import { takeQuote } from './quote.ts';
-import type { WorkspaceSession } from '../session/index.ts';
-import { errorMessage } from '../shared/utils.ts';
 
 const USAGE = [
   '### 📖 /to 用法',
@@ -86,7 +79,7 @@ function parseToArgs(raw: string): ToParse {
   return { ok: true, target, text: extra[0] ?? '' };
 }
 
-export function toCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
+export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'to',
     scope: 'c2c',
@@ -106,33 +99,14 @@ export function toCommand({ manager, logger, sendText }: CommandDeps): SlashComm
       if (typeof taken === 'string') return taken;
       const quote = taken;
 
-      let target: WorkspaceSession | undefined;
-      try {
-        const groups = await manager.listWorkspaceGroups();
-        const resolved = resolveSessionTarget(flattenGroups(groups), targetArg);
-        if (resolved.ok) target = resolved.entry;
-      } catch (err) {
-        logger?.warn(`/to 列举会话失败: ${errorMessage(err)}`);
-      }
-
-      // 列表里没有（例如 live 但没有 cwd）时，允许直接用完整 id
-      let sessionId: string;
-      let title: string | undefined;
-      if (target) {
-        // 列表不再预读标题，命中后只补这一条
-        await manager.fillSessionTitles([target]);
-        sessionId = target.id;
-        title = target.title;
-      } else {
-        const candidate = targetArg.replace(/^#/, '');
-        if (candidate.length < 4 || !manager.hasLiveSession(candidate)) {
-          return `⚠️ 没有匹配的会话: ${targetArg}\n用 /sessions 里的 8 位短 id。`;
-        }
-        sessionId = candidate;
-      }
-
+      // live 但没有 cwd 的会话不在列表里，也允许直接用完整 id
+      const resolved = await manager.resolveSessionTarget(targetArg, { acceptUnlisted: 'live' });
+      if (!resolved.ok) return `⚠️ ${resolved.error}\n用 /sessions 里的 8 位短 id。`;
+      const target: { id: string; title?: string } = { id: resolved.target.sessionId };
+      await manager.fillSessionTitles([target]);
+      const sessionId = target.id;
       // 名字：列表里有就用列表的标题，否则从已获取会话的日志里捞一次
-      if (title === undefined) title = manager.sessionTitle(sessionId);
+      const title = target.title ?? manager.sessionTitle(sessionId);
       const label = sessionTargetLabel(sessionId, title);
 
       // 目标在等回答时，这条文本是答案不是新 prompt：答案不接受引用，整条拒绝
@@ -174,17 +148,14 @@ export function toCommand({ manager, logger, sendText }: CommandDeps): SlashComm
             break;
         }
         // 消息已经交给目标会话：下一步无非是再发一条、切过去看，或停下来。
-        // 目标是当前会话时只省掉「切换」（resume 会回「已是当前会话」），回复照给。
         // 命令返回字符串按纯文本发送、标签不渲染，所以带链接的回执必须走 markdown。
-        const referenceable = manager.sessionReferencesAvailable();
-        const links = manager.isCurrentSession(sessionId)
-          ? [
-            sessionReplyLink(sessionId),
-            ...(referenceable ? [sessionReferenceLink(sessionId)] : []),
-            sessionDiffLink(sessionId),
-            sessionStopLink(sessionId),
-          ].join(' · ')
-          : sessionLinkRow(sessionId, false, true, referenceable);
+        const current = manager.isCurrentSession(sessionId);
+        const links = sessionLinkRow(sessionId, {
+          current,
+          // 当前会话的回执已经说明消息交给谁了，不再重复给「状态」入口。
+          inspectable: !current,
+          referenceable: manager.sessionReferencesAvailable(),
+        });
         sendText(`${receipt}\n\n${links}`);
         return;
       }

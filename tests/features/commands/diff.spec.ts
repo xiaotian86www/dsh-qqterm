@@ -14,6 +14,7 @@ import type { ShellPort, ShellRunRequest, ShellRunResult } from '../../../src/fe
 import type { GitResult, GitRunner } from '../../../src/features/commands/git-status.ts';
 import type { SessionManager, WorkspaceSession } from '../../../src/features/session/index.ts';
 import { diffCommand } from '../../../src/features/commands/diff.ts';
+import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 import { createShellPort } from '../../../src/shell/local-shell.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -27,28 +28,42 @@ function config(): QQTermConfig {
 }
 
 function noSessionManager(): SessionManager {
-  return {
+  const manager = {
     currentSessionId: vi.fn(() => undefined),
     listWorkspaceGroups: vi.fn(async () => []),
+    resolveSessionTarget: vi.fn(async (raw: string) => {
+      const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);
+      const matched = matchSessionTarget(entries, raw);
+      if (!matched.ok) return { ok: false as const, error: matched.error };
+      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+    }),
     listAcquiredSessions: vi.fn(() => []),
     fillSessionTitles: vi.fn(async () => undefined),
     sessionTitle: vi.fn(() => undefined),
     directoryForSession: vi.fn(async () => undefined),
-  } as unknown as SessionManager;
+  };
+  return manager as unknown as SessionManager;
 }
 
 function sessionRepoManager(id: string, dir: string): SessionManager {
   const entry = { id, title: '修登录' } as WorkspaceSession;
-  return {
+  const manager = {
     currentSessionId: vi.fn(() => id),
     listWorkspaceGroups: vi.fn(async () => [{
       id: 'ws', title: 'ws', path: dir, missing: false, sessions: [entry],
     }]),
+    resolveSessionTarget: vi.fn(async (raw: string) => {
+      const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);
+      const matched = matchSessionTarget(entries, raw);
+      if (!matched.ok) return { ok: false as const, error: matched.error };
+      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+    }),
     listAcquiredSessions: vi.fn(() => []),
     fillSessionTitles: vi.fn(async () => undefined),
     sessionTitle: vi.fn(() => '修登录'),
     directoryForSession: vi.fn(async () => dir),
-  } as unknown as SessionManager;
+  };
+  return manager as unknown as SessionManager;
 }
 
 function ctx(raw: string): CommandContext {
@@ -125,9 +140,10 @@ function shellFromGit(git: GitRunner): ShellPort {
         argv: ['git', ...args],
         exitCode: result.code,
         timedOut: result.timedOut,
-        timeoutMs: request.timeoutMs,
         stdout: result.stdout,
         stderr: result.stderr,
+        stdoutTruncated: false,
+        stderrTruncated: false,
       };
     },
   };

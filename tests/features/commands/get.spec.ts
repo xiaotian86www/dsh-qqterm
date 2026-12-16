@@ -13,7 +13,6 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { Logger } from '../../../src/types.ts';
 import { getCommand } from '../../../src/features/commands/get.ts';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
-import type { SendResult } from '../../../src/transport/send.ts';
 import { createShellPort } from '../../../src/shell/local-shell.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };

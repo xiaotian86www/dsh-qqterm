@@ -92,7 +92,7 @@ export function createCommandRouter(
         return true;
       }
 
-      if (manager.questionChannel?.tryAnswer(message.text.trim()) ?? false) return true;
+      if (manager.tryAnswer(message.text.trim())) return true;
 
       const candidate = parseCommandCandidate(message.text);
       if (candidate !== undefined) {

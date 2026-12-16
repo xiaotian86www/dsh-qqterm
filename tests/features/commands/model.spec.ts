@@ -73,14 +73,19 @@ function makeManager(
     setModelOverride: vi.fn(async (
       route: ModelRoute,
       writeOptions?: { writeDefault?: boolean },
-    ) => ({
-      ...route,
-      ...(options.unchanged ? { unchanged: true } : {}),
-      ...(options.unknownModel ? { reason: 'unknown-model' as const } : {}),
-      ...(writeOptions?.writeDefault && options.defaultChanged ? { defaultChanged: true } : {}),
-      ...(options.effortReset ? { effortReset: true } : {}),
-      ...(options.defaultError !== undefined ? { defaultError: options.defaultError } : {}),
-    })),
+    ) => {
+      // 空 provider 表示由 manager 继承当前路由
+      const resolved = { provider: route.provider === '' ? current.provider : route.provider, model: route.model };
+      const currentSame = resolved.provider === current.provider && resolved.model === current.model;
+      return {
+        ...resolved,
+        ...(currentSame || options.unchanged ? { unchanged: true } : {}),
+        ...(options.unknownModel ? { reason: 'unknown-model' as const } : {}),
+        ...(writeOptions?.writeDefault && options.defaultChanged ? { defaultChanged: true } : {}),
+        ...(options.effortReset ? { effortReset: true } : {}),
+        ...(options.defaultError !== undefined ? { defaultError: options.defaultError } : {}),
+      };
+    }),
   } as unknown as SessionManager;
 }
 
@@ -278,11 +283,11 @@ describe('/model（切换）', () => {
     expect(text).toBe('✅ 已是当前模型: openrouter/deepseek-v4-flash');
   });
 
-  it('只写模型名时继承当前 provider', async () => {
+  it('只写模型名时交给 manager 继承当前 provider', async () => {
     const manager = makeManager({ current: { provider: 'openrouter', model: 'deepseek-v4-flash' } });
     await run(manager, 'deepseek-v4-pro');
     expect(manager.setModelOverride).toHaveBeenCalledWith(
-      { provider: 'openrouter', model: 'deepseek-v4-pro' },
+      { provider: '', model: 'deepseek-v4-pro' },
       { writeDefault: false },
     );
   });

@@ -12,7 +12,6 @@ import type { Logger } from '../../../src/types.ts';
 import type { CommandDeps } from '../../../src/features/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../../src/features/commands/session.ts';
 import { sessionDiffLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../../src/features/session-source.ts';
-import type { SessionConfirmRequest } from '../../../src/features/session-confirm.ts';
 import type { Quote } from '../../../src/features/inbound.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -30,26 +29,31 @@ const foregroundLinks = (sessionId: string): string =>
   `${sessionReplyLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)}`;
 const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionDiffLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
 
+const WORKSPACE = { ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false };
+
 function makeManager() {
-  return {
-    remove: vi.fn(async () => {}),
+  const manager = {
+    beginNewSession: vi.fn(async (input: { arg: string; worktree: boolean; team: boolean }) => ({
+      ok: true as const,
+      ...(input.arg === '' && !input.worktree && !manager.pendingWorktreeEnabled()
+        ? {}
+        : { workspace: WORKSPACE }),
+    })),
     promptNewSession: vi.fn(async () => ({ sessionId: 's1' })),
-    startBackgroundSession: vi.fn(async () => ({ sessionId: 'session-abcdef123' })),
-    chatWorkspaceInfo: vi.fn(async () => ({ title: 'repo', path: 'D:\\repo', missing: false })),
+    startBackgroundSession: vi.fn(async (input: { arg: string; worktree: boolean; team: boolean; prompt: string }) => ({
+      sessionId: 'session-abcdef123',
+      ...(input.arg === '' && !input.worktree ? {} : { workspace: WORKSPACE }),
+    })),
     workspaceRegistryAvailable: vi.fn(() => true),
     worktreesAvailable: vi.fn(() => true),
     teamsAvailable: vi.fn(() => true),
-    setPendingWorktree: vi.fn(),
-    setPendingTeam: vi.fn(),
     pendingWorktreeEnabled: vi.fn(() => false),
     pendingTeamEnabled: vi.fn(() => false),
-    worktreeUnavailableText: vi.fn(() => undefined as string | undefined),
-    resolveWorkspace: vi.fn(() => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false })),
-    changeChatWorkspace: vi.fn(async () => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false })),
     // 默认没有当前会话：既有用例不该被确认门禁挡住
     currentSessionId: vi.fn(() => undefined as string | undefined),
     size: 0,
   };
+  return manager;
 }
 
 type ManagerStub = ReturnType<typeof makeManager>;
@@ -94,6 +98,7 @@ function makeResetManager(stopped = true, allStopped = 0) {
   return {
     resetCurrentSession: vi.fn(async () => stopped),
     resetAllSessions: vi.fn(async () => allStopped),
+    confirmAction: vi.fn(async (_action: string, run: () => Promise<string>) => run()),
     currentSessionId: vi.fn(() => undefined as string | undefined),
     size: 0,
   };
@@ -169,15 +174,14 @@ describe('/new（不带参数）', () => {
   it('留在当前工作区：只开新会话，不碰工作区', async () => {
     const manager = makeManager();
     expect(await run(manager)).toBe('✅ 已开启新会话');
-    expect(manager.remove).toHaveBeenCalledWith();
-    expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
-    expect(manager.resolveWorkspace).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', worktree: false, team: false });
+    expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 
   it('不带参数时不受白名单限制', async () => {
     const manager = makeManager();
     expect(await run(manager, '', 'stranger')).toBe('✅ 已开启新会话');
-    expect(manager.remove).toHaveBeenCalled();
+    expect(manager.beginNewSession).toHaveBeenCalled();
   });
 
   it('--worktree：交出意图，回执与普通 /new 一样', async () => {
@@ -186,15 +190,13 @@ describe('/new（不带参数）', () => {
 
     expect(text).toBe('✅ 已开启新会话');
     expect(text.split('\n')).toHaveLength(1);
-    expect(manager.remove).toHaveBeenCalledWith();
-    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
-    expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', worktree: true, team: false });
   });
 
   it('-w 是 --worktree 的别名', async () => {
     const manager = makeManager();
     expect(await run(manager, '-w')).toBe('✅ 已开启新会话');
-    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', worktree: true, team: false });
   });
 
   it('没有 worktrees 服务：按未知参数处理，不动会话', async () => {
@@ -203,8 +205,7 @@ describe('/new（不带参数）', () => {
     const text = await run(manager, '--worktree');
 
     expect(text).toBe('⚠️ 未知参数: --worktree · 用法: /help new');
-    expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).not.toHaveBeenCalled();
   });
 
 });
@@ -302,61 +303,56 @@ describe('/new --dir', () => {
     const manager = makeManager();
     const text = await run(manager, '--dir repo');
 
-    expect(manager.remove).toHaveBeenCalledWith();
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('repo');
-    // 顺序：先 remove 再改目录（改目录只在会话没落盘时生效）
-    const removeAt = manager.remove.mock.invocationCallOrder[0] ?? 0;
-    const changeAt = manager.changeChatWorkspace.mock.invocationCallOrder[0] ?? 0;
-    expect(removeAt).toBeLessThan(changeAt);
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: 'repo', worktree: false, team: false });
+    expect(manager.promptNewSession).not.toHaveBeenCalled();
     expect(text).toBe('✅ 已在工作区 repo 开启新会话');
   });
 
   it('目标解析失败时不动当前会话', async () => {
     const manager = {
-      remove: vi.fn(async () => {}),
-      pendingWorktreeEnabled: vi.fn(() => false),
-      workspaceRegistryAvailable: vi.fn(() => true),
-      resolveWorkspace: vi.fn(() => ({ ok: false as const, reason: 'missing' as const, path: 'D:\\nope' })),
-      changeChatWorkspace: vi.fn(async () => ({ ok: true as const, title: 'x', path: 'x', isNew: false })),
+      ...makeManager(),
+      beginNewSession: vi.fn(async () => ({
+        ok: false as const,
+        workspace: { ok: false as const, reason: 'missing' as const, path: 'D:\\nope' },
+      })),
     };
 
     const text = await run(manager, '--dir D:\\nope');
 
-    expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
+    expect(manager.promptNewSession).not.toHaveBeenCalled();
     expect(text).toContain('路径不存在或不是目录: `D:\\nope`');
   });
 
   it('没有 registry 的部署不能按名字新建，提示用绝对路径', async () => {
     const manager = {
-      remove: vi.fn(async () => {}),
-      pendingWorktreeEnabled: vi.fn(() => false),
+      ...makeManager(),
       workspaceRegistryAvailable: vi.fn(() => false),
-      resolveWorkspace: vi.fn(() => ({ ok: false as const, reason: 'unavailable' as const, arg: 'repo' })),
-      changeChatWorkspace: vi.fn(async () => ({ ok: true as const, title: 'x', path: 'x', isNew: false })),
+      beginNewSession: vi.fn(async () => ({
+        ok: false as const,
+        workspace: { ok: false as const, reason: 'unavailable' as const, arg: 'repo' },
+      })),
     };
 
     const text = await run(manager, '--dir repo');
 
     expect(text).toContain('只支持绝对路径');
     expect(text).toContain('/new --dir D:\\项目\\目录');
-    expect(manager.remove).not.toHaveBeenCalled();
+    expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 
-  it('换目录在 remove 之后仍失败时如实报告（不回「已开启」）', async () => {
+  it('受理失败时不回「已开启」也不发提示词', async () => {
     const manager = {
-      remove: vi.fn(async () => {}),
-      pendingWorktreeEnabled: vi.fn(() => false),
-      workspaceRegistryAvailable: vi.fn(() => true),
-      resolveWorkspace: vi.fn(() => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false })),
-      changeChatWorkspace: vi.fn(async () => ({ ok: false as const, reason: 'missing' as const, path: 'D:\\repo' })),
-      currentSessionId: vi.fn(() => undefined as string | undefined),
-      size: 0,
+      ...makeManager(),
+      beginNewSession: vi.fn(async () => ({
+        ok: false as const,
+        workspace: { ok: false as const, reason: 'missing' as const, path: 'D:\\repo' },
+      })),
     };
 
     const text = await run(manager, '--dir repo');
     expect(text).toContain('路径不存在或不是目录');
     expect(text).not.toContain('已开启新会话');
+    expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 
   it('没有 registry 时用法页只列路径写法', () => {
@@ -375,13 +371,12 @@ describe('/new --dir', () => {
 
   it('没有 registry 时回执只显示路径，不重复末段目录名', async () => {
     const manager = {
-      remove: vi.fn(async () => {}),
-      pendingWorktreeEnabled: vi.fn(() => false),
+      ...makeManager(),
       workspaceRegistryAvailable: vi.fn(() => false),
-      resolveWorkspace: vi.fn(() => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: true })),
-      changeChatWorkspace: vi.fn(async () => ({ ok: true as const, title: 'repo', path: 'D:\\repo', isNew: true })),
-      currentSessionId: vi.fn(() => undefined as string | undefined),
-      size: 0,
+      beginNewSession: vi.fn(async () => ({
+        ok: true as const,
+        workspace: { ok: true as const, title: 'repo', path: 'D:\\repo', isNew: true },
+      })),
     };
 
     const text = await run(manager, '--dir D:\\repo');
@@ -394,9 +389,11 @@ describe('/new --dir', () => {
 
     const text = await run(manager, '-w --dir "D:\\My Repo"');
 
-    expect(manager.resolveWorkspace).toHaveBeenCalledWith('D:\\My Repo');
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('D:\\My Repo');
-    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
+    expect(manager.beginNewSession).toHaveBeenCalledWith({
+      arg: 'D:\\My Repo',
+      worktree: true,
+      team: false,
+    });
     expect(text).toBe('✅ 已在工作区 repo 开启新会话');
   });
 
@@ -420,16 +417,14 @@ describe('/new --team', () => {
     const text = await run(manager, '--team');
 
     expect(text).toBe('✅ 已开启新会话');
-    expect(manager.setPendingTeam).toHaveBeenCalledTimes(1);
-    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
-    expect(manager.remove).toHaveBeenCalledWith();
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', worktree: false, team: true });
   });
 
   it('-t 是 --team 的别名', async () => {
     const manager = makeManager();
 
     expect(await run(manager, '-t')).toBe('✅ 已开启新会话');
-    expect(manager.setPendingTeam).toHaveBeenCalledTimes(1);
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', worktree: false, team: true });
   });
 
   it('带提示词：回执只说会话已开启', async () => {
@@ -456,8 +451,7 @@ describe('/new --team', () => {
     const text = await run(manager, '--team');
 
     expect(text).toBe('⚠️ 未知参数: --team · 用法: /help new');
-    expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.setPendingTeam).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).not.toHaveBeenCalled();
   });
 
   it('用法页只在有 agentTeams 服务时列 --team', () => {
@@ -479,16 +473,16 @@ describe('/new <提示词>', () => {
 
     expect(await run(manager, '修复登录页闪退')).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
     expect(manager.promptNewSession).toHaveBeenCalledWith('修复登录页闪退');
-    const removeAt = manager.remove.mock.invocationCallOrder[0] ?? 0;
+    const beginAt = manager.beginNewSession.mock.invocationCallOrder[0] ?? 0;
     const promptAt = manager.promptNewSession.mock.invocationCallOrder[0] ?? 0;
-    expect(removeAt).toBeLessThan(promptAt);
+    expect(beginAt).toBeLessThan(promptAt);
   });
 
   it('--worktree 写在提示词后面也生效', async () => {
     const manager = makeManager();
 
     expect(await run(manager, '看下这个参数 -w')).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
-    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', worktree: true, team: false });
     expect(manager.promptNewSession).toHaveBeenCalledWith('看下这个参数');
   });
 
@@ -497,7 +491,7 @@ describe('/new <提示词>', () => {
 
     const text = await run(manager, '--dir repo 修一下');
 
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('repo');
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: 'repo', worktree: false, team: false });
     expect(manager.promptNewSession).toHaveBeenCalledWith('修一下');
     expect(text).toBe(`✅ 已在工作区 repo 开启新会话\n\n${foregroundLinks('s1')}`);
   });
@@ -510,34 +504,35 @@ describe('/new <提示词>', () => {
 
     const text = await run(manager, '--worktree 查一下为什么启动慢');
 
-    expect(manager.setPendingWorktree).toHaveBeenCalledTimes(1);
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', worktree: true, team: false });
     expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${foregroundLinks('s2')}`);
   });
 
   it('--worktree 在非 Git 目录：动会话之前回绝，不留下意图', async () => {
     const manager = {
       ...makeManager(),
-      worktreeUnavailableText: vi.fn(() => '❌ 没能建工作树: 目录不是 Git 仓库'),
+      beginNewSession: vi.fn(async () => {
+        throw new WorktreeError('create', '目录不是 Git 仓库');
+      }),
     };
 
     const text = await run(manager, '--worktree 查一下');
 
-    expect(text).toBe('❌ 没能建工作树: 目录不是 Git 仓库');
-    expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
+    expect(text).toContain('目录不是 Git 仓库');
     expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 
   it('--background --worktree 在非 Git 目录：不启动后台会话', async () => {
     const manager = {
       ...makeManager(),
-      worktreeUnavailableText: vi.fn(() => '❌ 没能建工作树: 目录不是 Git 仓库'),
+      startBackgroundSession: vi.fn(async () => {
+        throw new WorktreeError('create', '目录不是 Git 仓库');
+      }),
     };
 
     const text = await run(manager, '-b -w 修一下');
 
-    expect(text).toBe('❌ 没能建工作树: 目录不是 Git 仓库');
-    expect(manager.startBackgroundSession).not.toHaveBeenCalled();
+    expect(text).toContain('目录不是 Git 仓库');
   });
 
   it('--dir 与 --worktree 同给：工作区融进同一句，不再单说路径', async () => {
@@ -596,7 +591,7 @@ describe('/new <提示词>', () => {
     const manager = makeManager();
 
     expect(await run(manager, '--prompt 修一下')).toBe('⚠️ 未知参数: --prompt · 用法: /help new');
-    expect(manager.remove).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).not.toHaveBeenCalled();
     expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 
@@ -628,7 +623,7 @@ describe('/new --dir 参数', () => {
 
     const text = await run(manager, '-d repo');
 
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('repo');
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: 'repo', worktree: false, team: false });
     expect(manager.promptNewSession).not.toHaveBeenCalled();
     expect(text).toBe('✅ 已在工作区 repo 开启新会话');
   });
@@ -637,8 +632,7 @@ describe('/new --dir 参数', () => {
     const manager = makeManager();
 
     expect(await run(manager, '--dir')).toBe('⚠️ --dir 后要跟工作区 · 用法: /help new');
-    expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).not.toHaveBeenCalled();
   });
 
   it('用法页列出 --dir 写法', () => {
@@ -649,17 +643,9 @@ describe('/new --dir 参数', () => {
 });
 
 describe('有会话时的二次确认', () => {
-  function makeChannel(offered = true) {
-    const list: SessionConfirmRequest[] = [];
-    return {
-      list,
-      offer: vi.fn(async (req: SessionConfirmRequest) => {
-        list.push(req);
-        return offered;
-      }),
-      handleInteraction: vi.fn(() => true),
-      cancelPending: vi.fn(),
-    };
+  function makeConfirmAction(impl?: (run: () => Promise<string>) => Promise<string | undefined>) {
+    return vi.fn((_action: 'reset' | 'reset-all', run: () => Promise<string>) =>
+      impl === undefined ? run() : impl(run));
   }
 
   async function runNew(manager: Record<string, unknown>, raw = ''): Promise<unknown> {
@@ -672,78 +658,79 @@ describe('有会话时的二次确认', () => {
     return command.handler(makeCtx(raw, 'user1', 'clear'));
   }
 
-  it('/new 有当前会话时直接开新会话，不发卡片', async () => {
-    const channel = makeChannel();
-    const manager = { ...makeManager(), currentSessionId: vi.fn(() => 'sess-1'), sessionConfirmChannel: channel };
+  it('/new 有当前会话时直接开新会话，不调用确认动作', async () => {
+    const manager = { ...makeManager(), currentSessionId: vi.fn(() => 'sess-1'), confirmAction: makeConfirmAction() };
 
     expect(await runNew(manager)).toBe('✅ 已开启新会话');
-    expect(manager.remove).toHaveBeenCalledWith();
-    expect(channel.offer).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).toHaveBeenCalled();
+    expect(manager.confirmAction).not.toHaveBeenCalled();
   });
 
-  it('/new --dir <路径> 直接换工作区，不发卡片', async () => {
-    const channel = makeChannel();
-    const manager = { ...makeManager(), currentSessionId: vi.fn(() => 'sess-1'), sessionConfirmChannel: channel };
+  it('/new --dir <路径> 直接换工作区，不调用确认动作', async () => {
+    const manager = { ...makeManager(), currentSessionId: vi.fn(() => 'sess-1'), confirmAction: makeConfirmAction() };
 
     expect(await runNew(manager, '--dir D:\\repo')).toBe('✅ 已在工作区 repo 开启新会话');
-    expect(manager.remove).toHaveBeenCalledWith();
-    expect(manager.changeChatWorkspace).toHaveBeenCalledWith('D:\\repo');
-    expect(channel.offer).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: 'D:\\repo', worktree: false, team: false });
+    expect(manager.confirmAction).not.toHaveBeenCalled();
   });
 
-  it('/clear 有当前会话时先发卡片，不直接停会话', async () => {
-    const channel = makeChannel();
-    const manager = { ...makeResetManager(true), currentSessionId: vi.fn(() => 'sess-1'), sessionConfirmChannel: channel };
+  it('/clear 把重置闭包交给确认动作，不直接停会话', async () => {
+    const confirmAction = makeConfirmAction(() => Promise.resolve(undefined));
+    const manager = { ...makeResetManager(true), currentSessionId: vi.fn(() => 'sess-1'), confirmAction };
 
     expect(await runResetCmd(manager)).toBeUndefined();
     expect(manager.resetCurrentSession).not.toHaveBeenCalled();
-    expect(channel.list[0]!.action).toBe('reset');
+    expect(confirmAction).toHaveBeenCalledWith('reset', expect.any(Function));
 
-    await expect(channel.list[0]!.run()).resolves.toBe('✅ 已停止当前会话，并开启新会话');
+    await expect(confirmAction.mock.calls[0]![1]()).resolves.toBe('✅ 已停止当前会话，并开启新会话');
     expect(manager.resetCurrentSession).toHaveBeenCalledWith();
   });
 
-  it('/clear all 没有当前会话但有已获取会话时也要确认', async () => {
-    const channel = makeChannel();
-    const manager = { ...makeResetManager(true, 2), size: 2, sessionConfirmChannel: channel };
+  it('/clear all 把全部重置闭包交给确认动作', async () => {
+    const confirmAction = makeConfirmAction(() => Promise.resolve(undefined));
+    const manager = { ...makeResetManager(true, 0), size: 2, confirmAction };
 
     expect(await runResetCmd(manager, 'all')).toBeUndefined();
     expect(manager.resetAllSessions).not.toHaveBeenCalled();
-    expect(channel.list[0]!.action).toBe('reset-all');
-    expect(channel.list[0]!.currentId).toBeUndefined();
-  });
+    expect(confirmAction).toHaveBeenCalledWith('reset-all', expect.any(Function));
 
-  it('/clear all 一个会话都没有时直接执行', async () => {
-    const channel = makeChannel();
-    const manager = { ...makeResetManager(true, 0), size: 0, sessionConfirmChannel: channel };
-
-    expect(await runResetCmd(manager, 'all')).toBe('✅ 已开启新会话');
-    expect(channel.offer).not.toHaveBeenCalled();
+    await expect(confirmAction.mock.calls[0]![1]()).resolves.toBe('✅ 已开启新会话');
     expect(manager.resetAllSessions).toHaveBeenCalledWith();
   });
 
-  it('卡片发不出去时放弃动作，不退回直接执行', async () => {
-    const channel = makeChannel(false);
-    const manager = { ...makeResetManager(true), currentSessionId: vi.fn(() => 'sess-1'), sessionConfirmChannel: channel };
+  it('/clear all 一个会话都没有时也交给确认动作', async () => {
+    const confirmAction = makeConfirmAction();
+    const manager = { ...makeResetManager(true, 0), size: 0, confirmAction };
+
+    expect(await runResetCmd(manager, 'all')).toBe('✅ 已开启新会话');
+    expect(confirmAction).toHaveBeenCalledWith('reset-all', expect.any(Function));
+    expect(manager.resetAllSessions).toHaveBeenCalledWith();
+  });
+
+  it('确认动作没执行闭包时动作不执行', async () => {
+    const confirmAction = makeConfirmAction(() => Promise.resolve(undefined));
+    const manager = { ...makeResetManager(true), currentSessionId: vi.fn(() => 'sess-1'), confirmAction };
 
     expect(await runResetCmd(manager)).toBeUndefined();
     expect(manager.resetCurrentSession).not.toHaveBeenCalled();
   });
 
   it('/new --dir <路径> 解析失败时不动会话', async () => {
-    const channel = makeChannel();
     const manager = {
       ...makeManager(),
       currentSessionId: vi.fn(() => 'sess-1'),
-      resolveWorkspace: vi.fn(() => ({ ok: false as const, reason: 'missing' as const, path: 'D:\\nope' })),
-      sessionConfirmChannel: channel,
+      beginNewSession: vi.fn(async () => ({
+        ok: false as const,
+        workspace: { ok: false as const, reason: 'missing' as const, path: 'D:\\nope' },
+      })),
+      confirmAction: makeConfirmAction(),
     };
 
     const text = await runNew(manager, '--dir D:\\nope');
 
     expect(String(text)).toContain('路径不存在或不是目录');
-    expect(channel.offer).not.toHaveBeenCalled();
-    expect(manager.remove).not.toHaveBeenCalled();
+    expect(manager.confirmAction).not.toHaveBeenCalled();
+    expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 });
 
@@ -767,15 +754,13 @@ describe('/new --background', () => {
     const text = await run(manager, '-b 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith({
-      directory: 'D:\\repo',
+      arg: '',
       worktree: false,
       team: false,
       prompt: '修一下',
     });
     // 当前会话与它的工作区都不动
-    expect(manager.remove).not.toHaveBeenCalled();
-    expect(manager.changeChatWorkspace).not.toHaveBeenCalled();
-    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).not.toHaveBeenCalled();
     expect(manager.promptNewSession).not.toHaveBeenCalled();
     expect(text.split('\n')[0]).toBe('✅ 已在后台开启会话');
     expect(text).toBe('✅ 已在后台开启会话\n\n' + BACKGROUND_LINKS);
@@ -789,7 +774,6 @@ describe('/new --background', () => {
     const text = await run(manager, '-bt 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ team: true }));
-    expect(manager.setPendingTeam).not.toHaveBeenCalled();
     expect(text).toBe('✅ 已在后台开启会话\n\n' + BACKGROUND_LINKS);
   });
 
@@ -798,7 +782,7 @@ describe('/new --background', () => {
 
     const text = await run(manager, '-b --dir repo 修一下');
 
-    expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ directory: 'D:\\repo', prompt: '修一下' }));
+    expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ arg: 'repo', prompt: '修一下' }));
     expect(text).toBe('✅ 已在工作区 repo 开启后台会话\n\n' + BACKGROUND_LINKS);
   });
 
@@ -807,6 +791,7 @@ describe('/new --background', () => {
       ...makeManager(),
       startBackgroundSession: vi.fn(async () => ({
         sessionId: 'session-abcdef123',
+        workspace: WORKSPACE,
         worktreeReceipt: { baseCommit: '6b1f02c0ffee', parent: 'main' },
       })),
     };
@@ -824,6 +809,7 @@ describe('/new --background', () => {
       ...makeManager(),
       startBackgroundSession: vi.fn(async () => ({
         sessionId: 'session-abcdef123',
+        workspace: WORKSPACE,
         worktreeReceipt: { baseCommit: '6b1f02c0ffee', parent: 'main' },
       })),
     };
@@ -866,14 +852,16 @@ describe('/new --background', () => {
 
     expect(await run(manager, '-b')).toBe('⚠️ --background 需要提示词 · 用法: /help new');
     expect(manager.startBackgroundSession).not.toHaveBeenCalled();
-    expect(manager.remove).not.toHaveBeenCalled();
   });
 
   it('拿不到当前工作区时提示用 --dir', async () => {
-    const manager = { ...makeManager(), chatWorkspaceInfo: vi.fn(async () => undefined) };
+    const manager = {
+      ...makeManager(),
+      startBackgroundSession: vi.fn(async () => ({ ok: false as const, reason: 'no-workspace' as const })),
+    };
 
     expect(await run(manager, '-b 修一下')).toBe('⚠️ 拿不到当前工作区 · 用 `/new --dir` 指定一个目录');
-    expect(manager.startBackgroundSession).not.toHaveBeenCalled();
+    expect(manager.startBackgroundSession).toHaveBeenCalled();
   });
 
   it('工作树建不出来时用同一份失败文案', async () => {
@@ -919,9 +907,8 @@ describe('/new 带引用', () => {
     expect(manager.promptNewSession).toHaveBeenCalledWith(
       '[Quoted message begins]\n被引用的原文\n[Quoted message ends]',
     );
-    // 旧会话照样只清指针，不 cancel
-    expect(manager.remove).toHaveBeenCalledTimes(1);
-    expect(manager.remove.mock.invocationCallOrder[0])
+    expect(manager.beginNewSession).toHaveBeenCalledTimes(1);
+    expect(manager.beginNewSession.mock.invocationCallOrder[0])
       .toBeLessThan(manager.promptNewSession.mock.invocationCallOrder[0]);
     expect(text).toBe(`✅ 已开启新会话\n\n${foregroundLinks('s1')}`);
   });
@@ -932,7 +919,7 @@ describe('/new 带引用', () => {
     const text = await run(manager, '修一下', 'user1', NO_QUOTE);
 
     expect(text).toBe('❌ 引用内容取不到，没有执行');
-    expect(manager.remove).not.toHaveBeenCalled();
+    expect(manager.beginNewSession).not.toHaveBeenCalled();
     expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 

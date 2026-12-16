@@ -8,10 +8,10 @@
  * 路径按 profile 隔离（`~/.dsh-qqterm/reload/<sha1(profileDir)>.json`）：web 与
  * 开发 profile 经常同时开着，共用一份文件会互相覆盖 notify 与结果。
  */
-import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { PLUGIN_HOME } from '../../features/shared/dirs.ts';
 import { readJsonFile, writeJsonFile } from '../../features/shared/json-file.ts';
+import { profileScopedPath } from '../plugins/shared.ts';
 import { errorText, formatRelativeTime } from '../../features/shared/utils.ts';
 import type { Logger } from '../../types.ts';
 import type { ReloadNotice } from '../../features/commands/plugin-admin.ts';
@@ -39,8 +39,7 @@ const STATE_DIR = resolve(PLUGIN_HOME, 'reload');
 
 /** 状态文件路径（profile 维度，避免多 profile 同时运行时互相覆盖） */
 export function reloadStatePath(profileDir?: string | null): string {
-  const digest = createHash('sha1').update(profileDir ?? '').digest('hex').slice(0, 8);
-  return resolve(STATE_DIR, `${digest}.json`);
+  return profileScopedPath(STATE_DIR, '', profileDir);
 }
 
 /** 读状态：文件不存在或损坏一律当「没有记录」，不让排障信息挡住重载主流程 */
