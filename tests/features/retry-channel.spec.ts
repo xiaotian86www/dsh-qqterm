@@ -12,7 +12,7 @@ import type { Logger } from '../../src/types.ts';
 import type { Outbound } from '../../src/transport/send.ts';
 
 type ChannelSender = Pick<Outbound, 'text' | 'card'>;
-import type { AskDelivery } from '../../src/transport/ask.ts';
+import type { AskDelivery } from '../../src/platform/ask.ts';
 import { createTestAsk } from './test-ask.ts';
 
 function createLogger(): Logger {

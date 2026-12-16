@@ -3,7 +3,7 @@
  *
  * 安装 / 更新只负责「读参数、回执、把活交出去」：真正的安装从当前 fiber 里踢出去做，
  * 因为它会 reconcile profile，可能连这个命令的 fiber 一起换掉。结果由 installer 落盘后
- * 补发，见 src/plugins/index.ts。
+ * 补发，见 src/host/plugins/index.ts。
  */
 import type { SlashCommand, CommandDeps } from './types.ts';
 import type { OutboundPort } from '../ports.ts';

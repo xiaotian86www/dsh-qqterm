@@ -1,9 +1,8 @@
 // 投递层：切分、排队、重试、失败告知与终态都在这里；不解析平台码（分类在 platform-port），不知道会话语义。
 // 内容类失败（超长/风控）不重试、不补发，说一次事实就到此为止；告知不重新入队，避免同一条链等自己。
-import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
-import { renderPrompt, renderText, type Frame } from './content.ts';
-import { classifyDeliveryError, noticeFor, type ChannelFault, type PlatformPort } from './platform-port.ts';
+import { renderPrompt, renderText, type Frame, type Keyboard } from './content.ts';
+import type { ChannelFault, PlatformPort } from './platform-port.ts';
 import type { DeliveryOutcome, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
 import { errorMessage } from '../features/shared/utils.ts';
@@ -17,7 +16,7 @@ interface RequestBase {
 
 export interface TextDeliveryRequest extends RequestBase {
   readonly markdown: string;
-  readonly keyboard?: InlineKeyboard;
+  readonly keyboard?: Keyboard;
 }
 
 export interface FileDeliveryRequest extends RequestBase {
@@ -73,7 +72,7 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     try {
       return await run();
     } catch (err) {
-      if (classifyDeliveryError(err) !== 'transient') throw err;
+      if (chat.classify(err) !== 'transient') throw err;
       logger?.warn(`qqterm: ${label} failed, retrying once: ${errorMessage(err)}`);
       return await run();
     }
@@ -105,7 +104,7 @@ export function createDelivery(options: DeliveryOptions): Delivery {
   };
 
   const tellFault = async (fault: ChannelFault): Promise<void> => {
-    const notice = noticeFor(fault);
+    const notice = chat.noticeFor(fault);
     if (notice !== undefined) await tell(notice);
   };
 

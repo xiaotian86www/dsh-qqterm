@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
-import { createAsk } from '../../src/transport/ask.ts';
+import { createAsk } from '../../src/platform/ask.ts';
 import type { Outbound } from '../../src/transport/send.ts';
-import type { AskDelivery } from '../../src/transport/ask.ts';
+import type { AskDelivery } from '../../src/platform/ask.ts';
 import type { Logger } from '../../src/types.ts';
 
 /** 测试用 logger：全部吞掉，需要断言时自行传入 */

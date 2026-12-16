@@ -10,7 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { toCommand } from '../../../src/features/commands/to.ts';
-import type { InboundQuoteState } from '../../../src/transport/inbound-state.ts';
+import type { InboundQuoteState } from '../../../src/platform/inbound-state.ts';
 import type { Quote } from '../../../src/features/inbound.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));

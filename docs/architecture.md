@@ -25,7 +25,7 @@
 
 ## 3. 端口与抽象
 
-功能层是核心，包含会话归属、入站路由、命令、共享工具与全部端口契约（`src/features/`）。宿主、模型、投递与装配层都依赖功能层，功能层不反向依赖任何兄弟层，也不 import 宿主 SDK、cordis 或第三方包——只允许自身相对引用与 `node:*` 内置模块。
+功能层是核心，包含会话归属、入站路由、命令、共享工具与全部端口契约（`src/features/`）。宿主、模型、投递、平台与装配层都依赖功能层，功能层不反向依赖任何兄弟层，也不 import 宿主 SDK、cordis 或第三方包——只允许自身相对引用与 `node:*` 内置模块。
 
 这条边界由 `scripts/check-layering.mjs` 按 §6 的方向矩阵守着：它扫描 `src/**` 的跨层相对引用与功能层的裸模块导入，不在矩阵里的方向会被 CI 拦下。
 
@@ -136,7 +136,7 @@ export interface AskHandle {
 ```
 宿主适配层 ──实现 HostPort──► 功能层（命令 / 出站路由 / 呈现 / 会话 / 共享）
 模型层     ──实现 ModelPort─► 功能层
-投递层     ──实现 OutboundPort► 功能层 ──► 平台端口 ──► QQ
+平台层（QQ）──实现 PlatformPort► 投递层 ──► 功能层 ──► QQ
 网关适配器 ──调用 InboundPort──► 功能层
 ```
 
@@ -146,6 +146,7 @@ export interface AskHandle {
 - 会话归属、回答配对、命令解析与建会话都在功能层（`src/features/session/` 与 `src/features/commands/`）；网关适配器订阅入站事件，所有入站消息统一交给 `InboundPort.message`，按钮点击交给投递层按请求 id 配对，连接状态交给装配处。
 - 入站附件（当前消息与引用附件）在网关中间件链中、进入功能层之前下载落盘，适配器只把已有本地路径写进 `InboundMessage`，功能层不下载附件。
 - 命令全部归功能层（`src/features/commands/`），依赖只经功能层端口注入；命令表由功能层的 `buildCommandList` 生成，同时供入站解析、帮助、指令面板与菜单初始化使用。通道自己的扩展命令 `/diff`、`/get`、`/ls`、`/run` 也在这层：工作目录与起进程经功能层的 `ShellPort` 注入，由 shell 层实现；文件发送经 `OutboundPort`。
+- 平台层实现 `PlatformPort`（`src/platform/platform-port.ts`）：只发帧、绑定目标、翻译平台异常与告知，并把 QQ 的按钮键盘、附件下载、被动回复凭证、SDK 中间件链编排与入站中间件收在一层；投递层通过端口取得错误分类与告知，不 import QQ SDK。
 - 宿主适配层与模型层只实现功能层端口；宿主 SDK 类型、事件与错误只在适配层出现。
 
 每层不知道什么：
@@ -153,7 +154,8 @@ export interface AskHandle {
 | 层 | 不知道 |
 |---|---|
 | 功能层 | 队列、分片、帧、宿主 SDK 对象与错误类、模型服务实现 |
-| 投递层 | 会话语义、生成、宿主、命令 |
+| 投递层 | 会话语义、生成、宿主、命令、平台 SDK 实现 |
+| 平台层 | 队列、分片、重试、会话语义、宿主 |
 | ModelPort | QQ、队列、宿主服务对象 |
 | 平台端口 | markdown 结构、重试、队列、署名、内容语义 |
 | HostPort | QQ、卡片、分片、队列 |
@@ -172,16 +174,15 @@ export interface AskHandle {
 
 ## 6. 分层门禁
 
-`scripts/check-layering.mjs` 按方向矩阵扫描 `src/**` 的跨层相对引用：同层与根级 `src/types.ts` / `src/config.ts` 对所有层开放；功能层额外只允许 `node:*` 裸模块导入。装配根 `src/index.ts` 不参与检查。
+`scripts/check-layering.mjs` 按方向矩阵扫描 `src/**` 的跨层相对引用：同层与根级 `src/types.ts` / `src/config.ts` 对所有层开放；功能层额外只允许 `node:*` 裸模块导入，投递层额外禁止 `@tencent-connect/*`。装配根 `src/index.ts` 不参与检查。
 
 | 层 | 可依赖 |
 |---|---|
 | features | —（只允许自身相对引用与 `node:*` 内置模块） |
 | shell | features |
-| host、media、model、reload、setup、client | features |
-| middleware | features、transport |
-| plugins | features |
-| transport | features、media |
-| gateway | features、host、media、middleware、model、plugins、reload、shell、transport |
+| host、media、model、setup、client | features |
+| platform | features、transport、media |
+| transport | features |
+| gateway | features、host、media、model、platform、shell、transport |
 
-新增目录必须先在 `LAYERS` 登记；未登记的层只能引用自己与共享，否则门禁报错。功能层不依赖任何兄弟层，其它层可以依赖它——方向只有从外向内。
+新增目录必须先在 `LAYERS` 登记；未登记的层只能引用自己与共享，否则门禁报错。功能层不依赖任何兄弟层，其它层可以依赖它——方向只有从外向内。`gateway` 只做装配：跨层 import 只能指向该层公开入口 `src/<layer>/index.ts`，不能直接取层内模块。

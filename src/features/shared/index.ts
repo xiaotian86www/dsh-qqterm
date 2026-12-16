@@ -11,7 +11,6 @@ export {
   buildUserAgent,
   pluginVersion,
   shortSessionId,
-  outsideHmrTransaction,
   optionalService,
   isOwner,
 } from './utils.ts';
