@@ -1,15 +1,14 @@
 // 发送端口实现：出站唯一对外的门；发给谁在装配处绑定，调用点看不到。
 // 正文与文件之外的载荷形状（卡片、ack、面板）各归各的生命周期，不再走这里。
 import { basename } from 'node:path';
-import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
+import type { Keyboard } from './content.ts';
 import type { PlatformPort } from './platform-port.ts';
 import { createDelivery } from './delivery.ts';
 import type { Outbox } from './outbox.ts';
 import { errorMessage } from '../features/shared/utils.ts';
 import type { DropReason } from '../features/ports.ts';
 
-export type { QQBotSender } from './platform-port.ts';
 export type { DropReason } from '../features/ports.ts';
 
 export interface Outbound {
@@ -23,7 +22,7 @@ export interface Outbound {
   /** 卡片：投递层内部使用，形状不出现在 OutboundPort 契约里；整帧不切分。 */
   card(
     markdown: string,
-    keyboard: InlineKeyboard | undefined,
+    keyboard: Keyboard | undefined,
     ttlMs?: number,
   ): Promise<DropReason | undefined>;
   /** 通道恢复后补发积压；生命周期由装配处持有，功能层不调。 */
@@ -52,7 +51,7 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
 
   const deliverText = (
     markdown: string,
-    keyboard: InlineKeyboard | undefined,
+    keyboard: Keyboard | undefined,
     ttlMs: number | undefined,
   ): Promise<DropReason | undefined> => delivery.text({
     markdown,

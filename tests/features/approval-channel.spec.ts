@@ -10,7 +10,7 @@ import { buildApprovalText } from '../../src/features/approval-renderer.ts';
 import type { Logger } from '../../src/types.ts';
 import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { Outbound } from '../../src/transport/send.ts';
-import type { AskDelivery } from '../../src/transport/ask.ts';
+import type { AskDelivery } from '../../src/platform/ask.ts';
 import { createTestAsk, testLogger } from './test-ask.ts';
 
 function createLogger(): Logger {

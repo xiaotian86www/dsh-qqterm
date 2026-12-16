@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import { createOutbound, type Outbound } from '../../src/transport/send.ts';
-import { createPlatformPort, type QQBotSender } from '../../src/transport/platform-port.ts';
+import { createPlatformPort, classifyDeliveryError, type QQBotSender } from '../../src/platform/platform-port.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
 
@@ -42,7 +42,7 @@ function view(current = true): { isCurrent: (id: string) => boolean; titleOf: ()
 
 function makeOutbound(script: Array<Error | undefined> = [], current = true, limit = 20) {
   const { bot, calls } = makeBot(script);
-  const outbox = new Outbox({ logger });
+  const outbox = new Outbox({ logger, classify: classifyDeliveryError });
   const sendFile = vi.fn(async (_path: string): Promise<'sent' | 'missing'> => 'sent');
   const sender = createOutbound({
     chat: createPlatformPort(bot, { owner: 'u1', limit }),

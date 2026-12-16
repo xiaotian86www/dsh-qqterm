@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { TEXT_CHUNK_LIMIT } from '../../src/transport/platform-port.ts';
+import { TEXT_CHUNK_LIMIT } from '../../src/platform/platform-port.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,10 +31,10 @@ const { SessionManager } = await import('../../src/features/session/session-mana
 const { createHostAdapter } = await import('../../src/host/adapter.ts');
 const { ModelResolver } = await import('../../src/model/model-resolver.ts');
 const { createSessionInbound } = await import('../../src/features/session/inbound.ts');
-const { toInboundMessage } = await import('../../src/gateway/inbound-adapter.ts');
+const { toInboundMessage } = await import('../../src/platform/inbound-adapter.ts');
 const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
-const { createPlatformPort } = await import('../../src/transport/platform-port.ts');
+const { createPlatformPort, classifyDeliveryError } = await import('../../src/platform/platform-port.ts');
 const { Outbox } = await import('../../src/transport/outbox.ts');
 const { sessionDiffLink, createSessionPresenter } = await import('../../src/features/session-source.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
@@ -60,7 +60,7 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const sender = createOutbound({
     chat: createPlatformPort(bot, { owner: host.config.access.owner }),
     logger: host.logger,
-    outbox: new Outbox({ logger: host.logger }),
+    outbox: new Outbox({ logger: host.logger, classify: classifyDeliveryError }),
     sendFile: async () => 'sent',
     sendImage: async () => {},
   });

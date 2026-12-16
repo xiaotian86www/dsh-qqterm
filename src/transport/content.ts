@@ -1,10 +1,12 @@
 // 内容层：按通道容量成形，纯函数不改写不重试；卡片不切分（切开会把按钮与正文拆开）。
-import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import { fitInlineTags, splitForLimit } from './chunker.ts';
+
+/** 平台按钮载荷：投递层原样透传，不解释其结构。 */
+export type Keyboard = unknown;
 
 export interface Frame {
   readonly markdown: string;
-  readonly keyboard?: InlineKeyboard;
+  readonly keyboard?: Keyboard;
 }
 
 export function renderText(text: string, capacity: number): Frame[] {
@@ -12,7 +14,7 @@ export function renderText(text: string, capacity: number): Frame[] {
   return splitForLimit(fitInlineTags(text, capacity), capacity).map((markdown) => ({ markdown }));
 }
 
-export function renderPrompt(text: string, capacity: number, keyboard: InlineKeyboard): Frame[] {
+export function renderPrompt(text: string, capacity: number, keyboard: Keyboard): Frame[] {
   if (text === '') return [];
   return [{ markdown: fitInlineTags(text, capacity), keyboard }];
 }

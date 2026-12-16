@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { Outbox, classifyDeliveryError } from '../../src/transport/outbox.ts';
+import { Outbox } from '../../src/transport/outbox.ts';
+import { classifyDeliveryError } from '../../src/platform/platform-port.ts';
 import type { Logger } from '../../src/types.ts';
 
 function createLogger(): Logger {
@@ -42,7 +43,7 @@ describe('classifyDeliveryError', () => {
 describe('Outbox', () => {
   it('暂不可用时不在队列里重试，直接入队等信号', async () => {
     const logger = createLogger();
-    const outbox = new Outbox({ logger });
+    const outbox = new Outbox({ logger, classify: classifyDeliveryError });
     const run = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(undefined);
 
     await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('queued');
@@ -56,7 +57,7 @@ describe('Outbox', () => {
 
   it('恢复后仍暂不可用就留在队首，不丢消息', async () => {
     const logger = createLogger();
-    const outbox = new Outbox({ logger });
+    const outbox = new Outbox({ logger, classify: classifyDeliveryError });
     const run = vi.fn().mockRejectedValue(new Error('timeout'));
 
     await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('queued');
@@ -67,7 +68,7 @@ describe('Outbox', () => {
 
   it('补发时才被判死的消息交给 onDiscard 告知用户', async () => {
     const logger = createLogger();
-    const outbox = new Outbox({ logger });
+    const outbox = new Outbox({ logger, classify: classifyDeliveryError });
     const onDrop = vi.fn();
     const run = vi.fn()
       .mockRejectedValueOnce(new Error('timeout'))
@@ -85,7 +86,7 @@ describe('Outbox', () => {
     const logger = createLogger();
     const order: string[] = [];
     let down = true;
-    const outbox = new Outbox({ logger });
+    const outbox = new Outbox({ logger, classify: classifyDeliveryError });
     const send = (label: string) => async (): Promise<void> => {
       if (down) throw new Error('timeout');
       order.push(label);
@@ -105,7 +106,7 @@ describe('Outbox', () => {
 
   it('flush 遇到仍不可用就停在队首，不丢消息', async () => {
     const logger = createLogger();
-    const outbox = new Outbox({ logger });
+    const outbox = new Outbox({ logger, classify: classifyDeliveryError });
     await outbox.deliver('sendMarkdown', async () => { throw new Error('timeout'); });
     await outbox.deliver('sendMarkdown', async () => { throw new Error('timeout'); });
 
@@ -116,7 +117,7 @@ describe('Outbox', () => {
   it('鉴权失败清空队列并通知渠道失效', async () => {
     const logger = createLogger();
     const broken = vi.fn();
-    const outbox = new Outbox({ logger, onChannelBroken: broken });
+    const outbox = new Outbox({ logger, classify: classifyDeliveryError, onChannelBroken: broken });
     const authError = Object.assign(new Error('unauthorized'), { status: 401 });
     const flip = vi.fn<() => Promise<void>>()
       .mockRejectedValueOnce(new Error('timeout'))
@@ -132,7 +133,7 @@ describe('Outbox', () => {
 
   it('内容类失败不入队，原样交给调用方降级', async () => {
     const logger = createLogger();
-    const outbox = new Outbox({ logger });
+    const outbox = new Outbox({ logger, classify: classifyDeliveryError });
     const run = vi.fn(async () => { throw new Error('message too long'); });
 
     await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('oversize');
@@ -141,7 +142,7 @@ describe('Outbox', () => {
   });
 
   it('入队前就过期的消息不发、不排队，回调 onDiscard(expired)', async () => {
-    const outbox = new Outbox({ logger: createLogger() });
+    const outbox = new Outbox({ logger: createLogger(), classify: classifyDeliveryError });
     const run = vi.fn(async () => {});
     const onDiscard = vi.fn();
 
@@ -156,7 +157,7 @@ describe('Outbox', () => {
     try {
       vi.setSystemTime(1_000);
       const order: string[] = [];
-      const outbox = new Outbox({ logger: createLogger() });
+      const outbox = new Outbox({ logger: createLogger(), classify: classifyDeliveryError });
       const onDiscard = vi.fn();
       let down = true;
 
@@ -184,7 +185,7 @@ describe('Outbox', () => {
   });
 
   it('同一会话的发送串行：前一条没结束，后一条不发', async () => {
-    const outbox = new Outbox({ logger: createLogger() });
+    const outbox = new Outbox({ logger: createLogger(), classify: classifyDeliveryError });
     const order: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });

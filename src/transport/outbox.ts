@@ -2,10 +2,10 @@
 // 补发遇到仍 transient 就停在这条上；内容类或过期单条丢弃、不挡后面的。队列在内存里，不落盘。
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../features/shared/utils.ts';
-import { classifyDeliveryError, type ChannelFault } from './platform-port.ts';
+import type { ChannelFault } from './platform-port.ts';
 import type { DropReason } from '../features/ports.ts';
 
-export { classifyDeliveryError, type ChannelFault } from './platform-port.ts';
+export type { ChannelFault } from './platform-port.ts';
 
 const MAX_PENDING = 200;
 
@@ -35,7 +35,7 @@ interface QueuedSend {
 
 export interface OutboxOptions {
   logger: Logger;
-  classify?: (err: unknown) => ChannelFault;
+  classify: (err: unknown) => ChannelFault;
   onChannelBroken?: (reason: string) => void;
 }
 
@@ -57,7 +57,7 @@ export class Outbox {
 
   public constructor(options: OutboxOptions) {
     this.logger = options.logger;
-    this.classify = options.classify ?? classifyDeliveryError;
+    this.classify = options.classify;
     this.onChannelBroken = options.onChannelBroken;
   }
 

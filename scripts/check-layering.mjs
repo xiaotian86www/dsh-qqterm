@@ -19,16 +19,14 @@ const srcDir = join(root, 'src');
 const LAYERS = {
   client: ['features'],
   features: [],
-  gateway: ['features', 'host', 'media', 'middleware', 'model', 'plugins', 'reload', 'shell', 'transport'],
+  gateway: ['features', 'host', 'media', 'model', 'platform', 'shell', 'transport'],
   host: ['features'],
   media: ['features'],
-  middleware: ['features', 'transport'],
   model: ['features'],
-  plugins: ['features'],
-  reload: ['features'],
+  platform: ['features', 'transport', 'media'],
   setup: ['features'],
   shell: ['features'],
-  transport: ['features', 'media'],
+  transport: ['features'],
 };
 
 const PATTERNS = [
@@ -74,14 +72,37 @@ for (const file of files) {
     for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
       const spec = match[1];
       if (spec.startsWith('.')) {
-        const targetLayer = layerOf(resolve(dirname(file), spec));
+        const resolved = resolve(dirname(file), spec);
+        const targetLayer = layerOf(resolved);
         if (targetLayer === null || targetLayer === source) continue;
+        if (source === 'gateway') {
+          const relTarget = relative(root, resolved).split(sep).join('/');
+          if (relTarget !== `src/${targetLayer}/index.ts`) {
+            violations.push({
+              file: relative(root, file).split(sep).join('/'),
+              line: lineAt(text, match.index),
+              spec,
+              why: `gateway 只能依赖层的公开入口 src/${targetLayer}/index.ts`,
+            });
+            continue;
+          }
+        }
         if (allowed.includes(targetLayer)) continue;
         violations.push({
           file: relative(root, file).split(sep).join('/'),
           line: lineAt(text, match.index),
           spec,
           why: `${source} 不得依赖 ${targetLayer}`,
+        });
+        continue;
+      }
+      // 平台 SDK 只归平台层与装配处；投递层不认识 QQ SDK。
+      if (source === 'transport' && spec.startsWith('@tencent-connect/')) {
+        violations.push({
+          file: relative(root, file).split(sep).join('/'),
+          line: lineAt(text, match.index),
+          spec,
+          why: 'transport 不得依赖平台 SDK，平台实现归 platform',
         });
         continue;
       }

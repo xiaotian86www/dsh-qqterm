@@ -4,10 +4,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
-import type { PluginInstaller } from '../../../src/plugins/index.ts';
-import type { PluginOpState, PluginUpdateCheck } from '../../../src/plugins/state.ts';
-import type { BundleInfoLike } from '../../../src/plugins/types.ts';
-import type { Reloader } from '../../../src/reload/index.ts';
+import type { PluginInstaller } from '../../../src/host/plugins/index.ts';
+import type { PluginOpState, PluginUpdateCheck } from '../../../src/host/plugins/state.ts';
+import type { BundleInfoLike } from '../../../src/host/plugins/types.ts';
+import type { Reloader } from '../../../src/host/reload/index.ts';
 import type { BusySession, SessionManager } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { pluginsCommand } from '../../../src/features/commands/plugins.ts';

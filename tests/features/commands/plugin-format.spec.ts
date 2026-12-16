@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { pickLatestVersion, renderPluginCheck, renderPluginList, renderPluginResult } from '../../../src/features/commands/plugin-format.ts';
-import type { BundleInfoLike, PluginVersionLike } from '../../../src/plugins/types.ts';
+import type { BundleInfoLike, PluginVersionLike } from '../../../src/host/plugins/types.ts';
 
 function bundle(over: Partial<BundleInfoLike> & { name: string }): BundleInfoLike {
   return {

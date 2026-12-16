@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createOutboundRouter, sessionViewOf } from '../../src/features/outbound.ts';
 import { sessionTitleOf } from '../../src/features/session-source.ts';
-import type { QQBotSender } from '../../src/transport/platform-port.ts';
-import { createPlatformPort } from '../../src/transport/platform-port.ts';
+import type { QQBotSender } from '../../src/platform/platform-port.ts';
+import { createPlatformPort, classifyDeliveryError } from '../../src/platform/platform-port.ts';
 import { createOutbound } from '../../src/transport/send.ts';
 import { createSessionPresenter } from '../../src/features/session-source.ts';
 import { Outbox } from '../../src/transport/outbox.ts';
@@ -80,6 +80,7 @@ function setup(opts?: {
   const config = opts?.config ?? createConfig();
   const outbox = new Outbox({
     logger,
+    classify: classifyDeliveryError,
     ...(opts?.onChannelBroken === undefined ? {} : { onChannelBroken: opts.onChannelBroken }),
   });
   const sendFile = vi.fn(async (_path: string): Promise<'sent' | 'missing'> => 'sent');
@@ -358,7 +359,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     const sender = createOutbound({
       chat: createPlatformPort(bot, { owner: config.access.owner }),
       logger,
-      outbox: new Outbox({ logger }),
+      outbox: new Outbox({ logger, classify: classifyDeliveryError }),
       sendFile: async () => 'sent',
       sendImage: async () => {},
     });

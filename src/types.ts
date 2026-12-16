@@ -8,7 +8,7 @@ export type ChatScope = 'c2c';
 /**
  * QQ 回复目标 — 只有「发给谁」。
  *
- * 被动回复凭证（msg_id / event_id）由 transport/reply-store 统一管理，
+ * 被动回复凭证（msg_id / event_id）由 platform/reply-store 统一管理，
  * 上层不持有、不传递；需要发消息时直接把这个目标交给 bot 方法即可。
  */
 export interface ReplyTarget {
