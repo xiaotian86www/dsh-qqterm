@@ -4,96 +4,40 @@
 import type { EffortOption } from '../shared/effort.ts';
 import type { ModelRoute } from '../model-port.ts';
 import type { WorktreeReceiptFacts } from './worktree.ts';
+import type {
+  AgentHandle,
+  AgentOptions,
+  AgentRequestHeader,
+  AgentSetup,
+  AgentToken,
+  SessionEvent,
+} from '../host-port.ts';
 
 export type { EffortOption } from '../shared/effort.ts';
 export type {
-  AgentPresetsLike,
-  PermissionPresetsLike,
-  SettingsDescriptorLike,
-  SettingsLike,
+  AgentCancelCause,
+  AgentCreateOptions,
+  AgentDisposedEvent,
+  AgentInbox,
+  AgentInboxItem,
+  AgentResumeOptions,
+  AgentSetup,
+  AgentStatus,
+  HostCommandExecution,
+  HostCommandResult,
+  HostModelSelectionState,
+  HostSelection,
+  HostWorktreeCreation,
+  PermissionPresetInfo,
+  SessionEventData,
+  SessionEventMessage,
+  SessionMessageBlock,
+  SessionUsage,
 } from '../host-port.ts';
-
-/** create / resume 传给宿主的 agentOptions（宿主 AgentOptions 的子集） */
-export interface AgentOptionsLike {
-  provider?: string;
-  model?: string;
-  /** 思考强度档位（宿主直接放进请求配置，缺省用 provider 默认值） */
-  reasoningEffort?: string;
-}
-
-/** AgentSetup hook 类型 */
-export type AgentSetup = (agentCtx: unknown) => Promise<void> | void;
-
-/**
- * dsh 事件上的 usage（真实形状）
- *
- * 取自 session.v4 日志的 assistant/message 事件：
- *   data.usage = { inputTokens, outputTokens, totalTokens, cacheReadTokens }
- * totalTokens 是上下文总量，不等于 input + output，展示时不要拿它当合计。
- */
-export interface SessionUsageLike {
-  inputTokens?: number;
-  outputTokens?: number;
-  cacheReadTokens?: number;
-  cacheWriteTokens?: number;
-  totalTokens?: number;
-}
-
-/** dsh SessionEvent 简化类型（用于统计 token 用量 / 导出） */
-export interface SessionEventLike {
-  type: string;
-  seq?: number;
-  /** Unix epoch 毫秒（进度展示用；可能缺省） */
-  time?: number;
-  /** 事件载荷（usage / message 等真实字段都在这里） */
-  data?: {
-    usage?: SessionUsageLike;
-    message?: {
-      content?: Array<{ type: string; text?: string }>;
-      [key: string]: unknown;
-    };
-    [key: string]: unknown;
-  };
-  message?: {
-    content?: Array<{ type: string; text?: string }>;
-    [key: string]: unknown;
-  };
-  [key: string]: unknown;
-}
-
-/** dsh Agent 简化接口 */
-export interface DshAgent {
-  readonly id: string;
-  readonly ctx: unknown;
-  /** 当前生命周期状态（用于判断是否正在生成） */
-  readonly status: 'idle' | 'running';
-  /** 底层 session（snapshotEvents 用于统计/导出；requestHeader 读实际路由） */
-  readonly session: {
-    readonly id: string;
-    snapshotEvents(): readonly SessionEventLike[];
-    /** 最近一次请求头：读会话实际的 provider/model/思考强度 */
-    requestHeader?(): RequestHeaderLike | undefined;
-  };
-  cancel(cause: { kind: string }): void;
-  followup(message: unknown): void;
-  /** 插话：把消息交给最近一步消费（不中止当前轮） */
-  steer(message: unknown): void;
-  /** 宿主 inbox：排队项与下一步项，插话前用它判消息是否还在队列 */
-  readonly inbox: {
-    readonly nextTurn: readonly { id: string }[];
-    readonly nextStep: readonly { id: string }[];
-  };
-  whenIdle(): Promise<void>;
-  /**
-   * 选择模型 / 思考强度（宿主 dsh-agent 的 `agent.model`）
-   *
-   * `select()` 往会话里 append 一条 `model/selection`，下一步生效；Web 端切模型
-   * 落的也是这条事件。校验与部署默认值由调用方自己负责。
-   */
-  model: {
-    select(selection: { provider: string; model: string; reasoningEffort?: string }): void;
-  };
-}
+export type { AgentHandle, AgentOptions, AgentRequestHeader, AgentToken, SessionEvent };
+export type SessionEventLike = SessionEvent;
+export type AgentOptionsLike = AgentOptions;
+export type RequestHeaderLike = AgentRequestHeader;
 
 /** 宿主斜杠命令的执行结果：只给 kind + 文本，原样带回，不做映射 */
 export type HostCommandRun =
@@ -137,21 +81,6 @@ export interface ModelSwitchOutcome {
   message?: string;
 }
 
-/** 宿主请求头的精简视图（读会话实际用的选择） */
-export interface RequestHeaderLike {
-  config?: {
-    provider?: string;
-    model?: string;
-    reasoningEffort?: string;
-    [key: string]: unknown;
-  };
-  /** 哪些控制项是 adapter 默认值（不是用户选择） */
-  adapterDefaults?: {
-    reasoningEffort?: boolean;
-    [key: string]: unknown;
-  };
-}
-
 /** 思考强度视图（/reasoning、/model、/status 共用；来源是宿主的 modelSelection 状态） */
 export interface EffortView {
   /** 模型支持的档位；undefined = 当前模型不支持思考强度（或宿主没给元数据） */
@@ -177,32 +106,6 @@ export interface EffortSwitchOutcome {
   /** reason=unknown-effort 时的可选项 */
   options?: EffortOption[];
   message?: string;
-}
-
-export interface DshAgentHandle {
-  agent: DshAgent;
-  dispose(): Promise<void>;
-}
-
-export interface DshAgentRegistry {
-  /** 获取进程内已存活的 agent */
-  get(sessionId: string): DshAgent | undefined;
-  /** 从持久化存储恢复 session */
-  resume(options: {
-    resumeSessionId: string;
-    agentOptions?: AgentOptionsLike;
-    setup?: AgentSetup;
-  }): Promise<DshAgentHandle>;
-  /** 创建全新 session */
-  create(options: {
-    sessionId: string;
-    meta?: { cwd?: string; isSeeded?: boolean; parentSession?: string; agentPreset?: string };
-    seed?: readonly unknown[];
-    /** 继承前缀长度（seeded fork 用，对齐宿官方 commands.fork） */
-    inheritedEventCount?: number;
-    agentOptions?: AgentOptionsLike;
-    setup?: AgentSetup;
-  }): Promise<DshAgentHandle>;
 }
 
 /** 可用 preset 条目（/preset 命令展示用） */
@@ -284,14 +187,15 @@ export interface PresetComposition {
 /**
  * 单个已获取会话记录。
  *
- * `handle` 只在 create/resume 时存在：`agents.get()` 借来的 live agent 没有
- * dispose capability，只能 cancel，插件卸载时丢引用即可。
+ * `agentToken` 是宿主 live agent 的不透明身份 token，会话操作都按它调用端口；
+ * `handle` 只在 create/resume 时存在：借来的 live token 没有 dispose capability，
+ * 只能 cancel，插件卸载时丢引用即可。
  */
 export interface SessionRecord {
   sessionKey: string;
   sessionId: string;
-  agent: DshAgent;
-  handle?: DshAgentHandle;
+  agentToken: AgentToken;
+  handle?: AgentHandle;
   agentPreset?: string;
   /**
    * 最近一条用户消息的原文（agent 实际看到的 body）。

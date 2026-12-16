@@ -2,13 +2,12 @@
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import type { HostPort } from './host-port.ts';
+import type { AgentPort, HostPort } from './host-port.ts';
 import type { ModelPort } from './model-port.ts';
 import type { ShellPort } from './shell-port.ts';
 import type { InboundPort, OutboundPort } from './ports.ts';
 import type { SessionEventPreparer } from './events.ts';
 import type { Reloader, PluginInstaller } from './commands/plugin-admin.ts';
-import type { DshAgentRegistry } from './session/index.ts';
 import { SessionManager } from './session/index.ts';
 import { createSessionPresenter } from './session-source.ts';
 import { createOutboundRouter, sessionViewOf } from './outbound.ts';
@@ -16,16 +15,15 @@ import { DeliverablesDeliverer } from './deliverables.ts';
 import { buildCommandList } from './commands/index.ts';
 import type { SlashCommand } from './commands/types.ts';
 import { createSessionInbound } from './session/inbound.ts';
-import { QuestionChannel, type QuestionChannelContext } from './question-channel.ts';
-import { ApprovalChannel, type ApprovalChannelContext } from './approval-channel.ts';
+import { QuestionChannel } from './question-channel.ts';
+import { ApprovalChannel } from './approval-channel.ts';
 import { RetryChannel } from './retry-channel.ts';
 import { SessionConfirmChannel } from './session-confirm.ts';
 import { commandLink } from './shared/inline.ts';
 import { shortSessionId } from './shared/utils.ts';
 
 export interface FeatureRuntimeDeps {
-  agents: DshAgentRegistry;
-  host: HostPort;
+  host: HostPort & AgentPort;
   model: ModelPort;
   config: QQTermConfig;
   logger: Logger;
@@ -39,8 +37,8 @@ export interface FeatureRuntimeDeps {
 export interface FeatureRuntime {
   readonly commands: readonly SlashCommand[];
   readonly inbound: InboundPort;
-  /** 注册宿主问答 / 审批事件回调；上下文由装配处原样传入。 */
-  install(ctx: unknown): void;
+  /** 把问答 / 审批通道挂到宿主端口上，由适配层把宿主 waterfall 换算后转进来。 */
+  install(): void;
   /** 启动恢复：失败时主动发一条带重试入口的消息。 */
   restoreCurrentSession(): void;
   releaseAll(reason: string): void;
@@ -48,8 +46,8 @@ export interface FeatureRuntime {
 }
 
 export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
-  const { agents, host, model, config, logger, outbound: outboundPort, shell, reloader, installer, prepareEvent } = deps;
-  const manager = new SessionManager(host, model, agents, config, logger);
+  const { host, model, config, logger, outbound: outboundPort, shell, reloader, installer, prepareEvent } = deps;
+  const manager = new SessionManager(host, model, config, logger);
   const present = createSessionPresenter(sessionViewOf(manager));
   const deliverables = new DeliverablesDeliverer(outboundPort, config, logger, present);
   const replay = createOutboundRouter(manager, outboundPort, config, logger, deliverables, present);
@@ -87,9 +85,9 @@ export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
   return {
     commands,
     inbound,
-    install(ctx: unknown) {
-      questionChannel.install(ctx as QuestionChannelContext);
-      approvalChannel.install(ctx as ApprovalChannelContext);
+    install() {
+      questionChannel.install(host);
+      approvalChannel.install(host);
     },
     restoreCurrentSession() {
       void manager.restoreCurrentSession()

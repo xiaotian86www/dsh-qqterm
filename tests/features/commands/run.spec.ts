@@ -164,9 +164,9 @@ describe('/run 执行', () => {
     expect(text).toContain('boom');
   });
 
-  it('超时：按执行面给的超时时间标注已中止', async () => {
+  it('超时：按请求的超时时间标注已中止', async () => {
     spawn.mockResolvedValue(resultOf({ timedOut: true, exitCode: null, timeoutMs: 5_000 }));
-    const { text } = await run('"sleep 100"');
+    const { text } = await run('"sleep 100" --timeout 5');
 
     expect(text.startsWith('❌ 执行超时 · 已中止 · 5.0s')).toBe(true);
   });

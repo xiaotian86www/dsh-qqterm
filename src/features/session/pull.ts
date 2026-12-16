@@ -14,7 +14,7 @@ import type { MessageContentBlock, PresentedFileRef } from '../events.ts';
 
 /** 日志事件的最小子集（宿主 SessionEvent） */
 export interface PullEventLike {
-  seq: number;
+  seq?: number;
   type: string;
   data?: unknown;
 }

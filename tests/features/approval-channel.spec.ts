@@ -1,10 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-type EventOptions = { global?: boolean; prepend?: boolean };
 import {
   ApprovalChannel,
   type ApprovalOutcome,
   type ApprovalRequest,
-  type ApprovalChannelContext,
 } from '../../src/features/approval-channel.ts';
 import { buildApprovalText } from '../../src/features/approval-renderer.ts';
 import type { Logger } from '../../src/types.ts';
@@ -45,22 +43,40 @@ function qqManager() {
   };
 }
 
+type TestApprovalRequest = Omit<ApprovalRequest, 'next'>;
+
+function commandOf(events: readonly unknown[] | undefined, callId: string | undefined): string | undefined {
+  if (callId === undefined) return undefined;
+  for (let i = (events?.length ?? 0) - 1; i >= 0; i -= 1) {
+    const event = events![i] as { type?: string; data?: { callId?: unknown; arguments?: unknown } };
+    if (event.type !== 'tool/call' || String(event.data?.callId) !== callId) continue;
+    const raw = event.data?.arguments;
+    if (typeof raw !== 'string') return undefined;
+    try {
+      const parsed = JSON.parse(raw) as { command?: unknown };
+      if (typeof parsed.command === 'string') return parsed.command;
+    } catch { /* fall through */ }
+    return raw;
+  }
+  return undefined;
+}
+
 function makeRequest(opts?: {
   id?: string;
   toolName?: string;
   callId?: string;
   reason?: string;
-  events?: ReturnType<NonNullable<ApprovalRequest['agent']['session']>['snapshotEvents']>;
+  events?: readonly unknown[];
   signal?: AbortSignal;
   /** 模拟拿不到 live session 的审批上下文（跨进程/投影后的 Agent）。 */
   noSession?: boolean;
-}): ApprovalRequest {
+}): TestApprovalRequest {
+  const command = opts?.noSession === true ? undefined : commandOf(opts?.events, opts?.callId);
   return {
-    agent: opts?.noSession === true
-      ? { id: opts?.id ?? 'sess-qq' }
-      : { id: opts?.id ?? 'sess-qq', session: { snapshotEvents: () => opts?.events ?? [] } },
+    sessionId: opts?.id ?? 'sess-qq',
     toolName: opts?.toolName ?? 'bash',
     ...(opts?.callId !== undefined ? { callId: opts.callId } : {}),
+    ...(command === undefined ? {} : { command }),
     ...(opts?.reason !== undefined ? { reason: opts.reason } : {}),
     ...(opts?.signal !== undefined ? { signal: opts.signal } : {}),
   };
@@ -79,33 +95,23 @@ function buttonDataOf(sent: SentMessage[], d: 'allow' | 'deny'): string {
   return extractButtonData(sent[sent.length - 1]!, d);
 }
 
-/** 注册 approval/request 监听并捕获 handler，供测试手动触发 */
+/** 挂到宿主端口并模拟适配层：不认领时委托 next */
 function installAndCapture(ch: ApprovalChannel): {
-  handler: (req: unknown, next: unknown) => unknown;
-  options?: EventOptions;
+  handler: (req: TestApprovalRequest, next: () => Promise<ApprovalOutcome>) => unknown;
 } {
-  const captured: {
-    handler?: (req: unknown, next: unknown) => unknown;
-    options?: EventOptions;
-  } = {};
-  const ctx: ApprovalChannelContext = {
-    on: vi.fn((event: string, handler: (req: unknown, next: unknown) => unknown, options?: EventOptions) => {
-      if (event === 'approval/request') {
-        captured.handler = handler;
-        captured.options = options;
-      }
-      return () => true;
-    }),
+  let neutral: ((request: ApprovalRequest) => Promise<ApprovalOutcome | undefined> | undefined) | undefined;
+  ch.install({ onApprovalRequest: (handler) => { neutral = handler; } });
+  const handler = (req: TestApprovalRequest, next: () => Promise<ApprovalOutcome>): unknown => {
+    const result = neutral!({ ...req, next });
+    return result === undefined ? next() : result;
   };
-  ch.install(ctx);
-  return { handler: captured.handler!, ...(captured.options !== undefined ? { options: captured.options } : {}) };
+  return { handler };
 }
 
 interface Harness {
   ch: ApprovalChannel;
   ask: AskDelivery;
-  handler: (req: unknown, next: unknown) => unknown;
-  options?: EventOptions;
+  handler: (req: TestApprovalRequest, next: () => Promise<ApprovalOutcome>) => unknown;
 }
 
 function setup(opts?: {
@@ -191,10 +197,9 @@ describe('ApprovalChannel.install', () => {
     await expect(p).resolves.toBe('cancelled');
   });
 
-  it('registers a global waterfall listener without probing the approval service', () => {
-    const { handler, options } = setup({ manager: { findBySessionId: () => undefined } });
+  it('通道只挂到宿主端口，不直接订阅宿主事件', () => {
+    const { handler } = setup({ manager: { findBySessionId: () => undefined } });
     expect(handler).toBeTypeOf('function');
-    expect(options).toEqual({ global: true, prepend: true });
   });
 
   it('旧卡片（请求 id 不匹配）点击不 settle，仅当前请求的 id 生效', async () => {

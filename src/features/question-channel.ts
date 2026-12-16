@@ -11,50 +11,26 @@
  */
 import type { Logger } from '../types.ts';
 import type { AskHandle, OutboundPort } from './ports.ts';
+import type {
+  HostPort,
+  HostQuestion,
+  HostQuestionAnswer,
+  HostQuestionOption,
+  HostQuestionRequest,
+  HostQuestionResult,
+} from './host-port.ts';
 import { formatQuestion, questionOptions } from './question-renderer.ts';
 import type { SessionPresenter } from './session-source.ts';
 import type { SessionManager } from './session/session-manager.ts';
 import type { SessionRecord } from './session/types.ts';
 
-// ── 最小契约（对齐 dsh-user-questions，避免硬依赖） ──
+// ── 端口类型的别名（保持渲染层与测试的既有引用名） ──
 
-export interface UserQuestionOption {
-  label: string;
-  description?: string;
-}
-
-export interface UserQuestion {
-  id: string;
-  header?: string;
-  question: string;
-  options?: UserQuestionOption[];
-  multiSelect?: boolean;
-}
-
-export interface UserQuestionAnswer {
-  id: string;
-  selected: string[];
-  custom?: string;
-}
-
-export interface UserQuestionRequest {
-  questions: UserQuestion[];
-  agent?: { id?: string };
-  signal?: AbortSignal;
-}
-
-export interface UserQuestionResult {
-  answers: UserQuestionAnswer[];
-}
-
-/** 依赖接口：`user-questions/request` waterfall 的注册上下文（对齐 cordis EventOptions） */
-export interface QuestionChannelContext {
-  on(
-    event: string,
-    handler: (...args: unknown[]) => unknown,
-    options?: { global?: boolean; prepend?: boolean },
-  ): () => boolean;
-}
+export type UserQuestionOption = HostQuestionOption;
+export type UserQuestion = HostQuestion;
+export type UserQuestionAnswer = HostQuestionAnswer;
+export type UserQuestionRequest = HostQuestionRequest;
+export type UserQuestionResult = HostQuestionResult;
 
 // ── 依赖接口（结构化，便于单测） ──
 
@@ -130,18 +106,15 @@ export class QuestionChannel {
    * `global` 必需——该事件按 agent 作用域派发，根作用域监听器不带 global 会被
    * 过滤掉；`prepend` 让 QQ 先于 Web 端 answerer 取得请求。
    */
-  public install(ctx: QuestionChannelContext): void {
+  public install(host: Pick<HostPort, 'onQuestionRequest'>): void {
     const self = this;
-    ctx.on('user-questions/request', (req: unknown, next: unknown) => {
-      const request = req as UserQuestionRequest;
-      const nextFn = next as () => Promise<UserQuestionResult>;
-      const sessionId = request.agent?.id;
-      const record = sessionId ? self.manager.findBySessionId(sessionId) : undefined;
-      if (!record) return nextFn();
+    host.onQuestionRequest((request) => {
+      const record = self.manager.findBySessionId(request.sessionId);
+      if (!record) return undefined;
 
       // 投递失败不退回宿主：问题留在待答队列里，通道恢复或下一条入站消息时重发
-      return self.askViaQQ(record, request, nextFn);
-    }, { global: true, prepend: true });
+      return self.askViaQQ(record, request);
+    });
     this.logger.info('qqterm: QQ question channel installed (user-questions/request)');
   }
 
@@ -206,7 +179,7 @@ export class QuestionChannel {
   public answer(sessionId: string, text: string): boolean {
     const entry = this.pending.get(sessionId);
     if (!entry || !text) return false;
-    return entry.handle?.submit(text) ?? false;
+    return entry.handle?.submit(text) === 'consumed';
   }
 
   /**
@@ -225,7 +198,7 @@ export class QuestionChannel {
       } else if (!text) {
         return false;
       } else {
-        return entry.handle?.submit(text) ?? false;
+        return entry.handle?.submit(text) === 'consumed';
       }
     }
 
@@ -233,7 +206,7 @@ export class QuestionChannel {
     const currentId = record?.sessionId;
     if (currentId) {
       const entry = this.pending.get(currentId);
-      if (entry && text) return entry.handle?.submit(text) ?? false;
+      if (entry && text) return entry.handle?.submit(text) === 'consumed';
     }
     return false;
   }
@@ -246,8 +219,7 @@ export class QuestionChannel {
   /** 走 QQ 通道：先登记待答，再投递首题 */
   private askViaQQ(
     record: SessionRecord,
-    request: UserQuestionRequest,
-    nextFn?: () => Promise<UserQuestionResult>,
+    request: HostQuestionRequest,
   ): Promise<UserQuestionResult> {
     const sessionId = record.sessionId;
     // 会话回收/取消可能在发送前发生：signal 已 abort 则直接失败，避免悬挂
@@ -274,7 +246,7 @@ export class QuestionChannel {
         reject,
         index: 0,
         collected: [],
-        handoff: nextFn,
+        handoff: request.next,
       };
       if (request.signal) {
         const onAbort = (): void => {
@@ -306,7 +278,6 @@ export class QuestionChannel {
     // 有效期与提问超时同源：超时之后这张卡已经答不了，送到也没有意义
     const ttlMs = this.config.askTimeoutMs > 0 ? this.config.askTimeoutMs : undefined;
     const handle = this.ask.ask({
-      sessionId,
       markdown: this.present(sessionId, formatQuestion(question, withButtons, sessionId), false),
       options,
       multiSelect: question.multiSelect === true,

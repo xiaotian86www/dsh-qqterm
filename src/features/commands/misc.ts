@@ -181,10 +181,10 @@ export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashC
       const { record, exactId } = target;
       let itemId: string;
 
-      const { agent } = record;
       const short = `#${shortSessionId(record.sessionId)}`;
-      const queued = agent.inbox.nextTurn;
-      const stepping = agent.inbox.nextStep;
+      const inbox = manager.inboxOf(record.sessionId);
+      const queued = inbox.nextTurn;
+      const stepping = inbox.nextStep;
 
       if (exactId !== undefined) {
         // 已经插过的不重复提交：队列项已被移到 next-step
@@ -192,13 +192,13 @@ export function steerCommand({ manager, logger, sendText }: CommandDeps): SlashC
         if (!queued.some((item) => item.id === exactId)) {
           return '⚠️ 这条消息已不在队列';
         }
-        if (agent.status !== 'running') {
+        if (!manager.isRunningSession(record.sessionId)) {
           return '⚠️ 本轮已结束 · 排队消息会继续发送';
         }
         itemId = exactId;
       } else {
         if (queued.length === 0) return `⚠️ 没有排队消息 · ${short}`;
-        if (agent.status !== 'running') {
+        if (!manager.isRunningSession(record.sessionId)) {
           return '⚠️ 本轮已结束 · 排队消息会继续发送';
         }
         itemId = queued[queued.length - 1]!.id;
@@ -264,10 +264,10 @@ export function unqueueCommand({ manager, logger, sendText }: CommandDeps): Slas
       if (!target.ok) return target.text;
       const { record, exactId } = target;
 
-      const { agent } = record;
       const short = `#${shortSessionId(record.sessionId)}`;
-      const queued = agent.inbox.nextTurn;
-      const stepping = agent.inbox.nextStep;
+      const inbox = manager.inboxOf(record.sessionId);
+      const queued = inbox.nextTurn;
+      const stepping = inbox.nextStep;
       let itemId: string;
 
       if (exactId !== undefined) {

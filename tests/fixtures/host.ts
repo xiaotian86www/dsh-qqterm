@@ -173,6 +173,7 @@ export function createHostFixture(options: HostFixtureOptions): HostFixture {
 
   // 宿主服务（inject 清单里插件会读到的部分）：形状对齐真实宿主契约，多给字段无害。
   const services: Record<string, unknown> = {
+    agents,
     llm: {
       listProviders: () => [{ id: 'deepseek-official', name: 'DeepSeek' }],
       listModels: async () => [],

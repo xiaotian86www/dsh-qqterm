@@ -17,8 +17,8 @@ export class OutboundImages {
     this.target = { scope: 'c2c', targetId: peer };
   }
 
-  public async send(_mediaType: string, bytes: Uint8Array): Promise<void> {
-    // QQ 按字节识别图片；MIME 只保留在端口上，不参与上传。
+  public async send(bytes: Uint8Array): Promise<void> {
+    // QQ 按字节识别图片，格式不进调用参数。
     await this.bot.sendImage(this.target, { buffer: Buffer.from(bytes) });
   }
 }

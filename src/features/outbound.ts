@@ -127,7 +127,7 @@ class OutboundRouter {
   }
 
   private onMessage(record: SessionRecord, event: MessageEvent): void {
-    const cwd = this.manager.directoryForAgent(record.agent);
+    const cwd = this.manager.directoryForRecord(record);
     const segments = segmentMessageContent(event.content)
       .flatMap((segment) => (segment.kind === 'text' ? splitMarkdownImages(segment.text, cwd) : [segment]))
       .map((segment) => {
@@ -174,7 +174,7 @@ class OutboundRouter {
 
   private queueImages(images: ReadonlyArray<{ mediaType: string; bytes: Uint8Array }>): void {
     for (const image of images) {
-      this.sender.image(image.mediaType, image.bytes);
+      this.sender.image(image.bytes);
     }
   }
 
@@ -274,7 +274,7 @@ class OutboundRouter {
 
 
   private compose(record: SessionRecord, text: string): string {
-    return rewriteLocalFileLinks(text, this.manager.directoryForAgent(record.agent));
+    return rewriteLocalFileLinks(text, this.manager.directoryForRecord(record));
   }
 
   private replyBody(record: SessionRecord, text: string, withFooter: boolean): string {

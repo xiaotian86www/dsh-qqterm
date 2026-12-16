@@ -90,7 +90,6 @@ export class RetryChannel {
     const entry: PendingRetry = { sessionId, lastPrompt: prompt };
     this.pending.set(sessionId, entry);
     const handle = this.ask.ask({
-      sessionId,
       markdown: this.present(sessionId, formatRetryOffer(failure, retries), false),
       options: buildRetryOptions(),
       multiSelect: false,

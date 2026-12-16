@@ -3,9 +3,9 @@
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../features/shared/utils.ts';
-import type { AskAnswer, AskHandle, AskOption, AskRequest, AskResponse, DropReason } from '../features/ports.ts';
+import type { AskAnswer, AskHandle, AskOption, AskRequest, AskResponse, AskSubmitResult, DropReason } from '../features/ports.ts';
 
-export type { AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/ports.ts';
+export type { AskAnswer, AskOption, AskResponse, AskResponse as AskResult, AskSubmitResult } from '../features/ports.ts';
 
 /** 卡片发送能力：投递层内部共用，公共 OutboundPort 里没有 keyboard。 */
 export type SendCard = (
@@ -25,7 +25,6 @@ export interface CreateAskOptions {
 
 interface PendingAsk {
   readonly id: string;
-  readonly sessionId?: string;
   readonly markdown: string;
   readonly keyboard?: InlineKeyboard;
   readonly options: readonly AskOption[];
@@ -182,7 +181,7 @@ export function createAsk(options: CreateAskOptions): AskDelivery {
     try {
       dropped = await sendCard(pending.markdown, pending.keyboard, pending.ttlMs);
     } catch (err) {
-      logger.warn(`qqterm: ask send failed sessionId=${pending.sessionId ?? '-'}: ${errorMessage(err)}`);
+      logger.warn(`qqterm: ask send failed: ${errorMessage(err)}`);
       settle(pending, { state: 'not-asked' });
       return;
     }
@@ -195,19 +194,19 @@ export function createAsk(options: CreateAskOptions): AskDelivery {
       try {
         dropped = await sendCard(pending.markdown, pending.keyboard, pending.ttlMs);
       } catch (err) {
-        logger.warn(`qqterm: ask replay failed sessionId=${pending.sessionId ?? '-'}: ${errorMessage(err)}`);
+        logger.warn(`qqterm: ask replay failed: ${errorMessage(err)}`);
         sendText('❌ 回放失败：卡片没能发出');
         return;
       }
       if (dropped !== undefined) {
-        logger.warn(`qqterm: ask replay dropped sessionId=${pending.sessionId ?? '-'} reason=${dropped}`);
+        logger.warn(`qqterm: ask replay dropped reason=${dropped}`);
         sendText(`❌ 回放失败：${REPLAY_FAILURE[dropped]}`);
       }
     })();
   };
 
   return {
-    ask: ({ sessionId, markdown, options, multiSelect = false, allowCustom, ttlMs }) => {
+    ask: ({ markdown, options, multiSelect = false, allowCustom, ttlMs }) => {
       const list = options ?? [];
       seq += 1;
       const id = `a${Date.now().toString(36)}${seq.toString(36)}`;
@@ -217,7 +216,6 @@ export function createAsk(options: CreateAskOptions): AskDelivery {
       });
       const pending: PendingAsk = {
         id,
-        ...(sessionId === undefined ? {} : { sessionId }),
         markdown,
         ...(list.length === 0 || multiSelect ? {} : { keyboard: buildKeyboard(list, id) }),
         options: list,
@@ -235,18 +233,18 @@ export function createAsk(options: CreateAskOptions): AskDelivery {
 
       return {
         response: answer,
-        submit: (text) => {
-          if (byId.get(id) !== pending) return false;
+        submit: (text): AskSubmitResult => {
+          if (byId.get(id) !== pending) return 'closed';
           const content = text.trim();
-          if (content === '') return false;
+          if (content === '') return 'empty';
           const parsed = parseText(pending, content);
           if (parsed === undefined) {
             // 只可能是这道题不允许自由文本且文本认不出：回绝这条输入，题目继续等。
             sendText('❌ 这个问题不支持文本回答');
-            return true;
+            return 'consumed';
           }
           settle(pending, { state: 'answered', answer: parsed });
-          return true;
+          return 'consumed';
         },
         abandon: () => {
           settle(pending, { state: 'cancelled' });

@@ -56,7 +56,7 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const host = createHostFixture({ home: env.home });
   const bot = fakeQQBot();
   const hostPort = createHostAdapter(host.ctx, host.logger);
-  const manager = new SessionManager(hostPort, new ModelResolver(hostPort, host.logger), host.agents, host.config, host.logger);
+  const manager = new SessionManager(hostPort, new ModelResolver(hostPort, host.logger), host.config, host.logger);
   const sender = createOutbound({
     chat: createPlatformPort(bot, { owner: host.config.access.owner }),
     logger: host.logger,
@@ -121,7 +121,7 @@ describe('QQ 消息全链路', () => {
     // 原文留档（轮次失败后的「重发」靠它）
     expect(record!.lastPrompt).toBe('你好');
 
-    const agent = record!.agent as Agent;
+    const agent = record!.agentToken as unknown as Agent;
     expect(agent.followups).toHaveLength(1);
     const message = agent.followups[0] as {
       content: Array<{ type: string; text?: string }>;
@@ -143,7 +143,7 @@ describe('QQ 消息全链路', () => {
   it('长回复按上限分片，内容不丢', async () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '讲个长故事');
-    const agent = manager.getSessionRecord()!.agent as Agent;
+    const agent = manager.getSessionRecord()!.agentToken as unknown as Agent;
 
     const limit = TEXT_CHUNK_LIMIT;
     const text = `${'A'.repeat(limit)}\n${'B'.repeat(1000)}`;
@@ -189,7 +189,7 @@ describe('QQ 消息全链路', () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '你好');
     const record = manager.getSessionRecord()!;
-    const agent = record.agent as Agent;
+    const agent = record.agentToken as unknown as Agent;
 
     bot.failNext(1);
     host.sessionEvent(agent, assistant('第一条重试后送达'));
@@ -213,7 +213,7 @@ describe('QQ 消息全链路', () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '你好');
     const record = manager.getSessionRecord()!;
-    const agent = record.agent as Agent;
+    const agent = record.agentToken as unknown as Agent;
 
     bot.failNext(10);
     host.sessionEvent(agent, assistant('这条会挂起'));

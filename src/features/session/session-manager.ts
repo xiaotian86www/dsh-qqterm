@@ -33,13 +33,19 @@ import {
   type WorktreeReceiptFacts,
 } from './worktree.ts';
 import type {
-  AgentDefaultModelLike,
-  CommandsRegistryLike,
+  AgentHandle,
+  AgentInbox,
+  AgentOptions,
+  AgentPort,
+  AgentRequestHeader,
+  AgentToken,
   CreatedWorktreeLike,
+  HostModelSelectionState,
   HostPort,
   HostSelection,
   HostSessionInfo,
-  SessionProjectionsLike,
+  HostWorktreeCreation,
+  SessionEvent,
 } from '../host-port.ts';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
@@ -54,21 +60,12 @@ import type { ApprovalChannel } from '../approval-channel.ts';
 import type { RetryChannel } from '../retry-channel.ts';
 import type { SessionConfirmChannel } from '../session-confirm.ts';
 import type {
-  SessionEventLike,
-  DshAgent,
-  DshAgentHandle,
-  DshAgentRegistry,
-  AgentPresetsLike,
   PresetComposition,
   PresetEntry,
   PresetSwitchOutcome,
   ModelSwitchOutcome,
   EffortView,
   EffortSwitchOutcome,
-  AgentOptionsLike,
-  SettingsLike,
-  RequestHeaderLike,
-  PermissionPresetsLike,
   PermissionPresetEntry,
   PermissionSwitchOutcome,
   ModelSettingsView,
@@ -107,16 +104,6 @@ import { errorMessage } from '../shared/utils.ts';
 /** 没有活跃会话时，部署默认选择用的串行化键 */
 const DEFAULT_SELECTION_KEY = '@default';
 
-/** agent preset 默认值所在的配置条目（与设置页写的是同一个 namespace） */
-const PRESET_SETTINGS_NS = 'agent-preset-registry';
-
-/** 权限预设默认值所在的配置条目（与设置页写的是同一个 namespace） */
-const PERMISSION_SETTINGS_NS = 'permission';
-
-/** 会话页「生成中发送」设置的命名空间与字段（宿主 ui-conversation） */
-const BUSY_ENTER_SETTINGS_NS = 'ui-conversation';
-const BUSY_ENTER_FIELD = 'busyEnter';
-
 /** 复刻宿主 latestCompletedPrefixBoundary：最后一个 turn/end 起到下一 turn 开始前的边界 */
 export function latestCompletedPrefixBoundary(events: readonly unknown[]): number | undefined {
   const list = events as Array<{ type?: string; seq?: number; surfaceOp?: string }>;
@@ -139,27 +126,10 @@ export function latestCompletedPrefixBoundary(events: readonly unknown[]): numbe
   return boundary;
 }
 
-/** 宿主 modelSelection projection 的状态（键 'modelSelection'） */
 /** 本次新建出来的工作树：树本身 + 拉出它的父分支（detached HEAD 时没有） */
 interface SpawnedWorktree {
   tree: CreatedWorktreeLike;
   parent?: string;
-}
-
-interface SelectionState {
-  lastUsed?: HostSelection | null;
-  pending?: HostSelection | null;
-}
-
-/** 会话创建过的一棵检出（宿主 worktree 投影的一项） */
-interface WorktreeCreationLike {
-  worktree: CreatedWorktreeLike;
-  owned: boolean;
-}
-
-/** 宿主 worktree projection 的状态（键 'worktree'） */
-interface WorktreeProjectionLike {
-  created?: readonly WorktreeCreationLike[];
 }
 
 /** projection / 请求头产物统一成 HostSelection */
@@ -236,8 +206,7 @@ export class SessionManager {
   private pendingSession: PendingSession = { worktree: false, team: false };
   private readonly modelResolver: ModelPort;
   private readonly prefs: PrefsStore;
-  private readonly host: HostPort;
-  private readonly agents: DshAgentRegistry;
+  private readonly host: HostPort & AgentPort;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
   /** 由 bootstrap 注入的问答通道（ask_user_question → QQ），会话释放时清理其待答问题 */
@@ -252,13 +221,11 @@ export class SessionManager {
   private lastKnownDefaultPermission?: string;
 
   constructor(
-    host: HostPort,
+    host: HostPort & AgentPort,
     modelResolver: ModelPort,
-    agents: DshAgentRegistry,
     config: QQTermConfig,
     logger: Logger,
   ) {
-    this.agents = agents;
     this.config = config;
     this.logger = logger;
     this.host = host;
@@ -268,7 +235,6 @@ export class SessionManager {
       { onError: (msg) => this.logger.warn(`qqterm: ${msg}`) },
     );
     this.chatDir = this.host.defaultWorkspacePath() ?? resolveAgentCwd(undefined);
-    this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
     // 启动时优先用上次记下的工作目录；目录已不存在才退回默认值。
     // 读回时归一到主仓库根（工作树路径也按同一规则处理）
     const savedDir = this.prefs.getDirectory(this.sessionKey());
@@ -289,15 +255,13 @@ export class SessionManager {
    * 事件按 agent 作用域派发，根作用域监听器必须带 `global` 才能收到。
    */
   private registerAgentDisposed(): void {
-    this.host.onAgentDisposed((payload) => {
-      const agent = (payload as { agent?: DshAgent } | null)?.agent;
-      if (!agent) return;
-      const record = this.records.get(agent.id);
-      if (!record || record.agent !== agent) return;
-      this.records.delete(agent.id);
-      this.selectionChains.delete(agent.id);
-      this.cancelPendingFor(agent.id);
-      this.logger.info(`acquired session disposed externally: sessionId=${agent.id}`);
+    this.host.onDisposed((event) => {
+      const record = this.records.get(event.sessionId);
+      if (!record || record.agentToken !== event.token) return;
+      this.records.delete(event.sessionId);
+      this.selectionChains.delete(event.sessionId);
+      this.cancelPendingFor(event.sessionId);
+      this.logger.info(`acquired session disposed externally: sessionId=${event.sessionId}`);
     });
   }
 
@@ -318,25 +282,6 @@ export class SessionManager {
   }
 
   /**
-   * agentPresets 服务（可选，不在 inject 里）
-   *
-   * 部署里可能没有 agent-preset-registry（base / headless / 自组 profile）。
-   * 由适配层走 `ctx.get` 软读：不在 inject 里时属性访问会直接抛
-   * `cannot get property "agentPresets" without inject`，可选链兜不住。
-   * 取不到时 /preset 整条不注册，新建 / 恢复的会话不挂 preset，走宿主默认组合。
-   */
-  private getPresetsService(): AgentPresetsLike | undefined {
-    return this.host.agentPresets();
-  }
-
-  /**
-   * settings 服务（已加入 inject）：写核心默认 preset 的唯一入口
-   */
-  private getSettingsService(): SettingsLike {
-    return this.host.settings();
-  }
-
-  /**
    * 部署默认 preset（新建会话用它）
    *
    * 由核心 agent-preset-registry 的配置持有（`selectedDefault ?? default`），
@@ -344,7 +289,7 @@ export class SessionManager {
    */
   private defaultPresetId(): string | undefined {
     try {
-      return this.getPresetsService()?.defaultId;
+      return this.host.defaultAgentPresetId();
     } catch (err) {
       this.logger.debug(`default preset unavailable: ${errorText(err)}`);
       return undefined;
@@ -374,7 +319,7 @@ export class SessionManager {
 
   /** 某个会话实际生效的路由（宿主选择 → 默认链） */
   private routeOf(record: SessionRecord): ModelRoute {
-    const selection = this.hostSelection(record.agent);
+    const selection = this.hostSelection(record.sessionId, record.agentToken);
     if (selection) {
       return {
         provider: selection.provider,
@@ -450,7 +395,7 @@ export class SessionManager {
 
   /** 当前路由的显式档位：无会话时先看待定，再看部署默认选择 */
   private selectedEffortFor(route: ModelRoute, record?: SessionRecord): string | undefined {
-    if (record) return this.selectedEffortOf(this.hostSelection(record.agent), route);
+    if (record) return this.selectedEffortOf(this.hostSelection(record.sessionId, record.agentToken), route);
     if (this.pendingSession.effort !== undefined) return this.pendingSession.effort.value;
     if (this.pendingSession.model !== undefined) return undefined;
     return this.selectedEffortOf(this.defaultSelection(), route);
@@ -462,7 +407,7 @@ export class SessionManager {
   presetsAvailable(): boolean {
     // 与 canMutateQueue 同一来源：每次现查，不在构造期固化缺失。
     try {
-      return this.getPresetsService() !== undefined;
+      return this.host.defaultAgentPresetId() !== undefined;
     } catch (err) {
       this.logger.debug(`presetsAvailable 探测失败: ${errorMessage(err)}`);
       return false;
@@ -474,7 +419,7 @@ export class SessionManager {
    * 未知参数处理，不解释部署差异）
    */
   worktreesAvailable(): boolean {
-    return this.host.worktrees() !== undefined;
+    return this.host.worktreesAvailable();
   }
 
   /**
@@ -494,7 +439,7 @@ export class SessionManager {
    * 未知参数处理，不解释部署差异）
    */
   teamsAvailable(): boolean {
-    return this.host.agentTeams() !== undefined;
+    return this.host.teamsAvailable();
   }
 
   /**
@@ -527,13 +472,17 @@ export class SessionManager {
    * 不影响其余设置，也不丢会话。前台建会话后 `setCurrent` 会清掉这些待定值；
    * `/new --background` 不接指针，值留着给下一条消息（仍是这个聊天的当前值）。
    */
-  private async applyPendingSettings(agent: DshAgent, key: string): Promise<string | undefined> {
+  private async applyPendingSettings(
+    sessionId: string,
+    token: AgentToken,
+    key: string,
+  ): Promise<string | undefined> {
     const warnings: string[] = [];
     const pendingModel = this.pendingSession.model;
     const pendingEffort = this.pendingSession.effort;
 
     if (pendingModel !== undefined || pendingEffort !== undefined) {
-      const fallback = this.hostSelection(agent);
+      const fallback = this.hostSelection(sessionId, token);
       const base = pendingModel ?? (fallback
         ? {
             provider: fallback.provider,
@@ -556,7 +505,7 @@ export class SessionManager {
 
       if (hasModel && (pendingModel !== undefined || effort !== undefined)) {
         try {
-          agent.model.select({
+          this.host.selectModel(token, {
             provider: base.provider,
             model: base.model,
             ...(effort !== undefined ? { reasoningEffort: effort } : {}),
@@ -570,12 +519,11 @@ export class SessionManager {
 
     const permission = this.pendingSession.permission;
     if (permission !== undefined) {
-      const presets = this.getPermissionPresetsService();
-      if (!presets.names.includes(permission)) {
+      if (!this.permissionNames().includes(permission)) {
         warnings.push(`权限预设 ${permission} 不可用`);
       } else {
         try {
-          presets.set(agent.id, permission);
+          this.host.setSessionPermissionPreset(sessionId, permission);
           this.logger.info(`pending permission applied: key=${key} preset=${permission}`);
         } catch (err) {
           warnings.push(`权限预设 ${permission} 没写成: ${errorText(err)}`);
@@ -592,11 +540,10 @@ export class SessionManager {
    * 必须赶在首条消息之前：宿主工具的 when 在步骤准备时求值，晚一步第一轮就看不到
    * 团队工具。失败不回滚会话——会话已经存在，原因带回回执，`/status` 如实显示「关」。
    */
-  private async enableTeam(agent: DshAgent, key: string): Promise<string | undefined> {
-    const teams = this.host.agentTeams();
-    if (teams === undefined) return '团队服务不可用';
+  private async enableTeam(sessionId: string, key: string): Promise<string | undefined> {
+    if (!this.host.teamsAvailable()) return '团队服务不可用';
     try {
-      await teams.setEnabled(agent.id, true);
+      await this.host.setSessionTeamEnabled(sessionId, true);
       this.logger.info(`team mode enabled: key=${key}`);
       return undefined;
     } catch (err) {
@@ -610,10 +557,8 @@ export class SessionManager {
    * 列出所有可用 preset（/preset 命令用）
    */
   async listPresets(): Promise<PresetEntry[]> {
-    const presets = this.getPresetsService();
-    if (!presets) return [];
     try {
-      const list = await presets.list();
+      const list = await this.host.listAgentPresets();
       const defaultId = this.defaultPresetId();
       return list.map((p) => ({
         id: p.id,
@@ -684,7 +629,7 @@ export class SessionManager {
             effortReset = true;
           }
         } else {
-          const currentEffort = this.hostSelection(record.agent)?.reasoningEffort;
+          const currentEffort = this.hostSelection(record.sessionId, record.agentToken)?.reasoningEffort;
           const keepEffort = await this.keepEffortFor(route, currentEffort);
           if (currentEffort !== undefined && keepEffort === undefined) effortReset = true;
           const selected: HostSelection = {
@@ -693,7 +638,7 @@ export class SessionManager {
             ...(keepEffort !== undefined ? { reasoningEffort: keepEffort } : {}),
           };
           try {
-            record.agent.model.select(selected);
+            this.host.selectModel(record.agentToken, selected);
           } catch (err) {
             const message = errorMessage(err);
             this.logger.warn(`model switch failed: key=${key} err=${message}`);
@@ -708,7 +653,7 @@ export class SessionManager {
       if (writeDefault && !defaultSame) {
         const keepEffort = await this.keepEffortFor(route, this.defaultSelection()?.reasoningEffort);
         try {
-          await this.agentDefaultModel.saveSelection({
+          await this.host.saveDefaultModelSelection({
             provider: route.provider,
             model: route.model,
             ...(keepEffort !== undefined ? { reasoningEffort: keepEffort } : {}),
@@ -864,7 +809,7 @@ export class SessionManager {
           this.pendingSession.effort = { value: effort };
         } else {
           try {
-            record.agent.model.select({
+            this.host.selectModel(record.agentToken, {
               provider: currentRoute.provider,
               model: currentRoute.model,
               ...(effort !== undefined ? { reasoningEffort: effort } : {}),
@@ -882,7 +827,7 @@ export class SessionManager {
       let defaultError: string | undefined;
       if (writeDefault && !defaultSame) {
         try {
-          await this.agentDefaultModel.saveSelection({
+          await this.host.saveDefaultModelSelection({
             provider: defaultRoute.provider,
             model: defaultRoute.model,
             ...(effort !== undefined ? { reasoningEffort: effort } : {}),
@@ -919,12 +864,12 @@ export class SessionManager {
    * 会话当前选择：projection 待生效的选择 → 最近请求头（排除 adapter 默认）
    * → 部署默认选择。都没有时返回 undefined。
    */
-  private hostSelection(agent?: DshAgent): HostSelection | undefined {
-    if (agent) {
-      const state = this.selectionState(agent);
+  private hostSelection(sessionId?: string, token?: AgentToken): HostSelection | undefined {
+    if (sessionId !== undefined && token !== undefined) {
+      const state = this.selectionState(sessionId);
       if (state?.pending) return toHostSelection(state.pending);
 
-      const header = this.requestHeader(agent);
+      const header = this.requestHeader(token);
       if (header?.config?.provider && header.config.model) {
         const effort = header.adapterDefaults?.reasoningEffort === true
           ? undefined
@@ -942,9 +887,9 @@ export class SessionManager {
   }
 
   /** 宿主的 modelSelection projection（未注册时返回 undefined） */
-  private selectionState(agent: DshAgent): SelectionState | undefined {
+  private selectionState(sessionId: string): HostModelSelectionState | undefined {
     try {
-      const state = this.sessionProjections.stateOf(agent.id, 'modelSelection') as SelectionState | undefined;
+      const state = this.host.modelSelectionState(sessionId);
       return state ?? undefined;
     } catch (err) {
       this.logger.debug(
@@ -955,17 +900,17 @@ export class SessionManager {
   }
 
   /** 宿主最近一次请求头 */
-  private requestHeader(agent: DshAgent): RequestHeaderLike | undefined {
+  private requestHeader(token: AgentToken): AgentRequestHeader | undefined {
     try {
-      return agent.session.requestHeader?.();
+      return this.host.requestHeader(token);
     } catch {
       return undefined;
     }
   }
 
-  /** 部署默认选择（agentDefaultModel.currentSelection） */
+  /** 部署默认选择（宿主默认模型选择） */
   private defaultSelection(): HostSelection | undefined {
-    const selection = this.agentDefaultModel.currentSelection();
+    const selection = this.host.defaultModelSelection();
     return selection?.provider && selection.model ? toHostSelection(selection) : undefined;
   }
 
@@ -992,7 +937,7 @@ export class SessionManager {
    * 记录过 `model/selection`，宿主优先用会话自己的选择；getter 只在「这个会话
    * 还没选过模型」时生效，新会话因此始终跟随核心默认值。
    */
-  private agentOptionsFor(): AgentOptionsLike {
+  private agentOptionsFor(): AgentOptions {
     const fallback = (): ModelRoute => this.modelResolver.resolveDefault();
     const current = (): HostSelection | undefined => this.defaultSelection();
     return {
@@ -1022,13 +967,12 @@ export class SessionManager {
     const key = this.sessionKey();
 
     // 部署里没有注册表（base / headless / 自组 profile）：没有可切换的 preset
-    const presets = this.getPresetsService();
-    if (!presets) return { ok: false, reason: 'unavailable' };
+    if (this.defaultPresetId() === undefined) return { ok: false, reason: 'unavailable' };
 
     // 1. 校验 preset 存在 + 可加载（broken 拒绝）
     let resolved: { id: string; broken?: string };
     try {
-      resolved = await presets.resolve(presetId);
+      resolved = await this.host.resolveAgentPreset(presetId);
     } catch (err) {
       return { ok: false, reason: 'unknown-preset', message: errorText(err) };
     }
@@ -1066,7 +1010,7 @@ export class SessionManager {
     let defaultError: string | undefined;
     if (writeDefault && !defaultSame) {
       try {
-        await this.getSettingsService().update(PRESET_SETTINGS_NS, { selectedDefault: targetId });
+        await this.host.saveDefaultAgentPreset(targetId);
         defaultChanged = true;
       } catch (err) {
         defaultError = errorText(err);
@@ -1090,24 +1034,19 @@ export class SessionManager {
    *
    * 它是「沙箱模式 + 审批策略」这一对旋钮的唯一写入口。
    */
-  private getPermissionPresetsService(): PermissionPresetsLike {
-    return this.host.permissionPresets();
-  }
-
   /**
-   * 可切换的权限预设：宿主的 names（配置表顺序 + 在线的 auto）。
+   * 可切换的权限预设：宿主目录（配置表顺序 + 在线的 auto）。
    *
    * 不按有没有会话裁剪：auto 虽然写不进部署默认，但没有会话时可以记成「下一个会话
    * 用它」的意图，所以列表面在任何时候都是完整的，菜单与列表不会各说一套。
    */
   listPermissionPresets(): PermissionPresetEntry[] {
-    const presets = this.getPermissionPresetsService();
     try {
-      const names = this.permissionNames(presets);
-      return names.map((name) => {
-        const option = presets.optionOf?.(name);
-        return { id: name, name: option?.name, description: option?.description };
-      });
+      return this.host.listPermissionPresets().map((option) => ({
+        id: option.value,
+        ...(option.name === undefined ? {} : { name: option.name }),
+        ...(option.description === undefined ? {} : { description: option.description }),
+      }));
     } catch (err) {
       // 目录读不出来不该让 /permission 抛到命令（宿主投影缺失等）
       this.logger.warn(`list permission presets failed: ${errorText(err)}`);
@@ -1116,19 +1055,20 @@ export class SessionManager {
   }
 
   /** 宿主的全量预设名（配置表顺序 + 在线的 auto） */
-  private permissionNames(presets: PermissionPresetsLike): readonly string[] {
-    return Array.isArray(presets.names) ? presets.names : [];
+  private permissionNames(): readonly string[] {
+    return this.host.listPermissionPresets().map((option) => option.value);
   }
 
-  /** 能当部署默认的预设名：宿主 defaultOptions；投影缺失时退回配置键（去掉会话级的 auto） */
-  private deploymentDefaultNames(presets: PermissionPresetsLike): readonly string[] {
+  /** 能当部署默认的预设名（列表条目的 defaultable 标记） */
+  private deploymentDefaultNames(): readonly string[] {
     try {
-      const options = presets.catalog?.().defaultOptions;
-      if (options) return options.map((option) => option.value);
+      return this.host.listPermissionPresets()
+        .filter((option) => option.defaultable)
+        .map((option) => option.value);
     } catch (err) {
       this.logger.debug(`permission catalog unavailable: ${errorText(err)}`);
+      return [];
     }
-    return this.permissionNames(presets).filter((name) => name !== 'auto' && name !== 'custom');
   }
 
   /**
@@ -1139,19 +1079,17 @@ export class SessionManager {
    * 默认值比什么都不显示更接近「当前」。
    */
   getPermissionPreset(sessionId?: string): string | undefined {
-    const presets = this.getPermissionPresetsService();
-
     const record = sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
     if (record) {
       try {
-        return presets.current(record.sessionId);
+        return this.host.sessionPermissionPreset(record.sessionId);
       } catch (err) {
         this.logger.debug(`permission state unavailable: key=${record.sessionKey} ${errorText(err)}`);
       }
     } else {
       // 没有会话：先看待定值（`/permission auto` 等），再看部署默认
       const pending = this.pendingSession.permission;
-      if (pending !== undefined && this.permissionNames(presets).includes(pending)) return pending;
+      if (pending !== undefined && this.permissionNames().includes(pending)) return pending;
     }
 
     return this.getDefaultPermissionPreset();
@@ -1159,15 +1097,14 @@ export class SessionManager {
 
   /** 部署默认权限预设；读坏时回正到最近一次有效值 */
   private getDefaultPermissionPreset(): string | undefined {
-    const presets = this.getPermissionPresetsService();
     try {
-      const preset = presets.defaultPreset;
+      const preset = this.host.defaultPermissionPreset();
       this.lastKnownDefaultPermission = preset;
       return preset;
     } catch (err) {
       // 部署默认被写成了 auto 这类不能当默认的预设时，宿主 defaultSettings 抛错，
       // 不但这一行读不出来，之后新建会话也会失败。回正到最近一次读到的有效值。
-      const fallback = this.lastKnownDefaultPermission ?? this.deploymentDefaultNames(presets)[0];
+      const fallback = this.lastKnownDefaultPermission ?? this.deploymentDefaultNames()[0];
       if (!fallback) return undefined;
       this.logger.warn(`default permission preset unreadable, restoring ${fallback}: ${errorText(err)}`);
       this.restoreDefaultPermission(fallback);
@@ -1176,18 +1113,16 @@ export class SessionManager {
   }
 
   /** 这个预设能不能当部署默认（会话级 auto 与派生的 custom 不行） */
-  private isDeploymentDefault(presets: PermissionPresetsLike, preset: string): boolean {
-    return this.deploymentDefaultNames(presets).includes(preset);
+  private isDeploymentDefault(preset: string): boolean {
+    return this.deploymentDefaultNames().includes(preset);
   }
 
   /** 写回部署默认预设（自愈，失败只记日志，不影响展示） */
   private restoreDefaultPermission(preset: string): void {
     try {
-      void this.getSettingsService()
-        .update(PERMISSION_SETTINGS_NS, { defaultPreset: preset })
-        .catch((err: unknown) => {
-          this.logger.warn(`default permission restore failed: preset=${preset} ${errorText(err)}`);
-        });
+      void this.host.saveDefaultPermissionPreset(preset).catch((err: unknown) => {
+        this.logger.warn(`default permission restore failed: preset=${preset} ${errorText(err)}`);
+      });
     } catch (err) {
       this.logger.warn(`default permission restore failed: preset=${preset} ${errorText(err)}`);
     }
@@ -1210,8 +1145,7 @@ export class SessionManager {
     options: SettingWriteOptions = {},
   ): Promise<PermissionSwitchOutcome> {
     const key = this.sessionKey();
-    const presets = this.getPermissionPresetsService();
-    if (!presets.names.includes(preset)) return { ok: false, reason: 'unknown-preset' };
+    if (!this.permissionNames().includes(preset)) return { ok: false, reason: 'unknown-preset' };
 
     const writeDefault = options.writeDefault === true;
     const record = this.currentRecord(key);
@@ -1219,7 +1153,7 @@ export class SessionManager {
     const fallback = this.getDefaultPermissionPreset();
     const currentSame = current === preset;
     const defaultSame = fallback === preset;
-    const defaultable = this.isDeploymentDefault(presets, preset);
+    const defaultable = this.isDeploymentDefault(preset);
 
     // auto 是会话级预设，任何情况下都不能写成部署默认；先拒绝，当前值也不动
     if (writeDefault && !defaultable) {
@@ -1245,7 +1179,7 @@ export class SessionManager {
         this.pendingSession.permission = preset;
       } else {
         try {
-          presets.set(record.sessionId, preset);
+          this.host.setSessionPermissionPreset(record.sessionId, preset);
         } catch (err) {
           // auto 的准入检查失败（集成下线）也会走到这里：如实报错，不静默降级
           const message = errorText(err);
@@ -1260,7 +1194,7 @@ export class SessionManager {
     let defaultError: string | undefined;
     if (writeDefault && !defaultSame) {
       try {
-        await this.getSettingsService().update(PERMISSION_SETTINGS_NS, { defaultPreset: preset });
+        await this.host.saveDefaultPermissionPreset(preset);
         this.lastKnownDefaultPermission = preset;
         defaultChanged = true;
       } catch (err) {
@@ -1309,7 +1243,8 @@ export class SessionManager {
 
   /** 会话是否正在生成：非当前会话的署名据此决定给不给「停止」入口 */
   isRunningSession(sessionId: string): boolean {
-    return this.findBySessionId(sessionId)?.agent.status === 'running';
+    const record = this.findBySessionId(sessionId);
+    return record !== undefined && this.host.status(record.agentToken) === 'running';
   }
 
   /**
@@ -1319,11 +1254,16 @@ export class SessionManager {
    */
   sessionTitle(sessionId: string): string | undefined {
     const record = this.findBySessionId(sessionId);
-    return record === undefined ? undefined : sessionTitleOf(record);
+    if (record === undefined) return undefined;
+    try {
+      return sessionTitleOf(record, this.host.sessionEvents(sessionId));
+    } catch {
+      return undefined;
+    }
   }
 
   /** 把指定会话的工具结果交给宿主投影成展示视图；会话不存在时返回 undefined */
-  presentToolResult(sessionId: string, name: string, rawArgs: string, data: unknown): unknown {
+  presentToolResult(sessionId: string, name: string, rawArgs: string, data: unknown): ReturnType<HostPort['presentToolResult']> {
     const record = this.findBySessionId(sessionId);
     if (record === undefined) return undefined;
     return this.host.presentToolResult(record.sessionId, name, rawArgs, data);
@@ -1333,7 +1273,7 @@ export class SessionManager {
   hasCurrentSession(): boolean {
     const sessionId = this.currentSessionId();
     if (sessionId === undefined) return false;
-    return this.currentRecord() !== undefined || this.agents.get(sessionId) !== undefined;
+    return this.currentRecord() !== undefined || this.host.liveToken(sessionId) !== undefined;
   }
 
   /**
@@ -1346,8 +1286,7 @@ export class SessionManager {
     const record = this.findAttachedRecord(sessionId);
     if (record) return this.renameRecord(record, title);
 
-    const live = this.agents.get(sessionId);
-    if (live === undefined) return { ok: false, reason: 'no-session' };
+    if (this.host.liveToken(sessionId) === undefined) return { ok: false, reason: 'no-session' };
     return this.renameLive(sessionId, title);
   }
 
@@ -1419,7 +1358,7 @@ export class SessionManager {
   busySessions(): BusySession[] {
     const busy: BusySession[] = [];
     for (const record of this.records.values()) {
-      const running = record.agent.status === 'running';
+      const running = this.host.status(record.agentToken) === 'running';
       const liveJobs = this.host.liveJobCount(record.sessionId);
       if (running || liveJobs > 0) busy.push({ sessionId: record.sessionId, running, liveJobs });
     }
@@ -1435,8 +1374,8 @@ export class SessionManager {
   stopSessionActivity(sessionId: string): StopActivityOutcome {
     const record = this.findBySessionId(sessionId);
     if (record === undefined) return { cancelled: false, jobs: 0 };
-    const cancelled = record.agent.status === 'running';
-    if (cancelled) record.agent.cancel({ kind: 'user' });
+    const cancelled = this.host.status(record.agentToken) === 'running';
+    if (cancelled) this.host.cancel(record.agentToken, { kind: 'user' });
     return { cancelled, jobs: this.host.killLiveJobs(sessionId) };
   }
 
@@ -1450,8 +1389,8 @@ export class SessionManager {
     const cancelled: string[] = [];
     let jobs = 0;
     for (const record of [...this.records.values()]) {
-      if (record.agent.status === 'running') {
-        record.agent.cancel({ kind: 'user' });
+      if (this.host.status(record.agentToken) === 'running') {
+        this.host.cancel(record.agentToken, { kind: 'user' });
         this.cancelPendingFor(record.sessionId);
         cancelled.push(record.sessionId);
       }
@@ -1496,7 +1435,7 @@ export class SessionManager {
     const stats: TokenUsageStats = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     if (!record) return stats;
 
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId);
     if (!events) return stats;
 
     for (const event of events) {
@@ -1526,7 +1465,7 @@ export class SessionManager {
     const usage: SessionContextUsage = {};
     if (!record) return usage;
 
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId);
     if (!events || events.length === 0) return usage;
 
     for (let i = events.length - 1; i >= 0; i--) {
@@ -1563,7 +1502,7 @@ export class SessionManager {
     const record = this.getSessionRecord(sessionId);
     if (!record) return undefined;
 
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId);
     if (!events || events.length === 0) return undefined;
 
     // 末尾往回找本轮起点；先遇到 turn/end 说明本轮已结束
@@ -1667,7 +1606,7 @@ export class SessionManager {
     const record = this.getSessionRecord();
     if (!record) return '';
 
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId);
     if (!events || events.length === 0) return '';
 
     const lines: string[] = [`# QQ 会话导出\n`, `> session: ${record.sessionId}\n`];
@@ -1687,7 +1626,7 @@ export class SessionManager {
 
   private countMessages(record: SessionRecord | undefined): number {
     if (!record) return 0;
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = this.host.sessionEvents(record.sessionId);
     if (!events) return 0;
 
     let count = 0;
@@ -1721,21 +1660,6 @@ export class SessionManager {
     return result;
   }
 
-  /** 宿主命令登记簿（inject 保证存在） */
-  private get commands(): CommandsRegistryLike {
-    return this.host.commands();
-  }
-
-  /** 宿主会话 projection 注册表（inject 保证存在） */
-  private get sessionProjections(): SessionProjectionsLike {
-    return this.host.sessionProjections();
-  }
-
-  /** 宿主部署默认模型选择（inject 保证存在） */
-  private get agentDefaultModel(): AgentDefaultModelLike {
-    return this.host.agentDefaultModel();
-  }
-
   /** 把当前会话 id 落盘，后续（重启、切换、并发调用）一律以 prefs 为准 */
   private persistSessionId(sessionKey: string, sessionId: string): void {
     if (this.prefs.getSessionId(sessionKey) !== sessionId) {
@@ -1744,16 +1668,15 @@ export class SessionManager {
   }
 
   private async composePreset(presetId?: string): Promise<PresetComposition> {
-    const presets = this.getPresetsService();
-    if (!presets) return {};
+    if (this.defaultPresetId() === undefined) return {};
 
     try {
-      const resolved = await presets.resolve(presetId);
+      const resolved = await this.host.resolveAgentPreset(presetId);
       const resolvedId = resolved.id;
       return {
         agentPreset: resolvedId,
         setup: async (agentCtx: unknown) => {
-          await presets.mount(agentCtx, resolvedId);
+          await this.host.mountAgentPreset(agentCtx, resolvedId);
         },
       };
     } catch (err) {
@@ -1850,20 +1773,20 @@ export class SessionManager {
     if (known) {
       this.touch(known);
       this.setCurrent(key, sessionId);
-      this.setChatDir(this.headerCwd(known.agent) ?? directory);
+      this.setChatDir(this.headerCwd(known.agentToken) ?? directory);
       return known;
     }
 
-    let agent: DshAgent;
-    let handle: DshAgentHandle | undefined;
+    let agentToken: AgentToken;
+    let handle: AgentHandle | undefined;
     let agentPreset: string | undefined;
     let worktree: SpawnedWorktree | undefined;
     let teamError: string | undefined;
     let settingWarning: string | undefined;
 
-    const live = this.agents.get(sessionId);
-    if (live) {
-      agent = live;
+    const liveToken = this.host.liveToken(sessionId);
+    if (liveToken !== undefined) {
+      agentToken = liveToken;
       agentPreset = await this.resolvePersistedPreset(sessionId);
       directory = this.host.sessionDirectory(sessionId) ?? directory;
       this.logger.info(`reusing live agent: key=${key}`);
@@ -1879,22 +1802,22 @@ export class SessionManager {
       try {
         // 与核心一致：agentOptions 是响应式 getter，会话里记录过的选择优先
         const resumeOptions = this.agentOptionsFor();
-        const resumed = await this.agents.resume({
+        const resumed = await this.host.resume({
           resumeSessionId: sessionId,
           agentOptions: resumeOptions,
           ...(composed.setup ? { setup: composed.setup } : {}),
         });
-        agent = resumed.agent;
+        agentToken = resumed.token;
         handle = resumed;
         directory = this.host.sessionDirectory(sessionId) ?? directory;
         try {
-          directory = await this.restoreWorktree(agent, directory);
+          directory = await this.restoreWorktree(sessionId, directory);
         } catch (err) {
           // 目录回不来就别把这个 agent 留在宿主里跑：先还句柄再上抛
           await handle.dispose().catch(() => {});
           throw err;
         }
-        const resumedRoute = this.hostSelection(agent) ?? this.modelResolver.resolveDefault();
+        const resumedRoute = this.hostSelection(sessionId, agentToken) ?? this.modelResolver.resolveDefault();
         this.logger.info(`resumed session: key=${key} preset=${agentPreset ?? 'none'} route=${resumedRoute.provider}/${resumedRoute.model}`);
       } catch (err) {
         // 目录重建失败不是「会话不存在」：换个会话也不能把树找回来，直接上抛
@@ -1909,15 +1832,15 @@ export class SessionManager {
           composed.setup,
           this.pendingSession.worktree,
         );
-        agent = created.agent;
+        agentToken = created.agentToken;
         handle = created.handle;
         directory = created.directory;
         worktree = created.worktree;
         // 团队模式要赶在首条消息之前落进会话日志；失败只带回原因，不回滚会话
-        if (this.pendingSession.team) teamError = await this.enableTeam(agent, key);
+        if (this.pendingSession.team) teamError = await this.enableTeam(sessionId, key);
         // 无会话时设的模型 / 思考强度 / 权限也赶在首条消息之前落到这个会话上；
         // 成功建会话后 setCurrent 会清掉待定值，失败则保留
-        settingWarning = await this.applyPendingSettings(agent, key);
+        settingWarning = await this.applyPendingSettings(sessionId, agentToken, key);
         this.logger.info(`created new session: key=${key} sessionId=${sessionId} preset=${agentPreset ?? 'none'} cwd=${directory}`);
       }
     }
@@ -1925,7 +1848,7 @@ export class SessionManager {
     const record: SessionRecord = {
       sessionKey: key,
       sessionId,
-      agent,
+      agentToken,
       ...(handle ? { handle } : {}),
       ...(agentPreset ? { agentPreset } : {}),
     };
@@ -1943,7 +1866,7 @@ export class SessionManager {
     this.setCurrent(key, sessionId);
 
     // 工作区跟着会话走：落点取会话的工作区（header.cwd），不是它的运行目录（树路径）
-    const workspace = this.headerCwd(agent) ?? directory;
+    const workspace = this.headerCwd(agentToken) ?? directory;
     if (workspace) this.setChatDir(workspace);
 
     // 挂载到对应工作区（侧边栏可见性）；fail-soft、异步执行，不阻塞消息处理。
@@ -1951,8 +1874,8 @@ export class SessionManager {
     // 所以这里补挂一次（幂等，升级后老会话也会补上）。
     // 必须传 header.cwd（建会话时的目录）：attachSession 校验它等于工作区路径，
     // 传工作树路径会凭空长出一个以树名命名的工作区。
-    const attachCwd = this.headerCwd(agent) ?? directory;
-    if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
+    const attachCwd = this.headerCwd(agentToken) ?? directory;
+    if (attachCwd) this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
     return record;
   }
@@ -1966,7 +1889,7 @@ export class SessionManager {
    */
   private worktreeBase(directory: string, wanted: boolean): string | undefined {
     if (!wanted) return undefined;
-    if (this.host.worktrees() === undefined) return undefined;
+    if (!this.host.worktreesAvailable()) return undefined;
     return mainRepositoryRoot(directory);
   }
 
@@ -1988,14 +1911,14 @@ export class SessionManager {
     setup: PresetComposition['setup'],
     wanted: boolean,
   ): Promise<{
-    agent: DshAgent;
-    handle: DshAgentHandle;
+    agentToken: AgentToken;
+    handle: AgentHandle;
     directory: string;
     worktree?: SpawnedWorktree;
   }> {
     const base = this.worktreeBase(directory, wanted);
     // 要求开树却不在任何 Git 仓库里：树建不出来，会话也不建——结果与建树失败一致
-    if (wanted && base === undefined && this.host.worktrees() !== undefined) {
+    if (wanted && base === undefined && this.host.worktreesAvailable()) {
       throw new WorktreeError('create', WORKTREE_NOT_REPO_REASON);
     }
     // 基点按 chatDir 的 HEAD 算：宿主默认取 repository root 的 HEAD，在树里再开会话
@@ -2003,7 +1926,7 @@ export class SessionManager {
     const plan = base === undefined
       ? undefined
       : { base, head: await this.headForWorktree(directory) };
-    const created = await this.agents.create({
+    const created = await this.host.create({
       sessionId,
       // 树的池与 .git/worktrees 登记都落在基点下，所以 header.cwd 必须是基点
       meta: {
@@ -2014,20 +1937,19 @@ export class SessionManager {
       ...(setup ? { setup } : {}),
     });
 
-    const worktrees = this.host.worktrees();
-    if (plan === undefined || worktrees === undefined) {
-      return { agent: created.agent, handle: created, directory };
+    if (plan === undefined || !this.host.worktreesAvailable()) {
+      return { agentToken: created.token, handle: created, directory };
     }
 
     try {
-      const tree = await worktrees.create(
-        created.agent.id,
+      const tree = await this.host.createWorktree(
+        sessionId,
         { from: plan.head.commit },
         AbortSignal.timeout(WORKTREE_TIMEOUT_MS),
       );
       this.logger.info(`created worktree: key=${key} branch=${tree.branch} path=${tree.path}`);
       return {
-        agent: created.agent,
+        agentToken: created.token,
         handle: created,
         directory: tree.path,
         worktree: {
@@ -2037,7 +1959,7 @@ export class SessionManager {
       };
     } catch (err) {
       this.logger.warn(`worktree creation failed: key=${key} ${errorMessage(err)}`);
-      created.agent.cancel({ kind: 'user' });
+      this.host.cancel(created.token, { kind: 'user' });
       await created.dispose().catch(() => {});
       throw new WorktreeError('create', worktreeFailureText(err), err, plan.head.branch);
     }
@@ -2061,15 +1983,14 @@ export class SessionManager {
    * 宿主 restore 只重建检出、不切调用方目录，所以成功后才轮到插件把目录改回树
    * 路径。目录还在、会话不在树里（非仓库 / headless）时原样返回。
    */
-  private async restoreWorktree(agent: DshAgent, directory: string): Promise<string> {
-    const worktrees = this.host.worktrees();
-    if (worktrees === undefined) return directory;
-    const creation = this.worktreeCreations(agent).find((entry) => entry.owned)?.worktree;
+  private async restoreWorktree(sessionId: string, directory: string): Promise<string> {
+    if (!this.host.worktreesAvailable()) return directory;
+    const creation = this.worktreeCreations(sessionId).find((entry) => entry.owned)?.worktree;
     if (creation === undefined || existsSync(creation.path)) return directory;
     if (!samePath(directory, creation.path)) return directory;
     try {
-      const restored = await worktrees.restore(
-        agent.id,
+      const restored = await this.host.restoreWorktree(
+        sessionId,
         creation,
         AbortSignal.timeout(WORKTREE_TIMEOUT_MS),
       );
@@ -2086,9 +2007,8 @@ export class SessionManager {
    *
    * 运行期 cd 只改 workingDirectory，不该把工作区挂载点或建树基点带走。
    */
-  private headerCwd(agent: DshAgent): string | undefined {
-    const header = (agent.session as { header?: { cwd?: unknown } } | undefined)?.header;
-    return typeof header?.cwd === 'string' && header.cwd !== '' ? header.cwd : undefined;
+  private headerCwd(token: AgentToken): string | undefined {
+    return this.host.headerCwd(token);
   }
 
   /**
@@ -2096,10 +2016,9 @@ export class SessionManager {
    *
    * 模型自己调 `create_worktree` 建的树也写同一条记录，所以这里不等于「插件建的」。
    */
-  private worktreeCreations(agent: DshAgent): readonly WorktreeCreationLike[] {
+  private worktreeCreations(sessionId: string): readonly HostWorktreeCreation[] {
     try {
-      const state = this.sessionProjections.stateOf(agent.id, 'worktree') as WorktreeProjectionLike | undefined;
-      return Array.isArray(state?.created) ? state.created : [];
+      return this.host.worktreeCreations(sessionId);
     } catch (err) {
       this.logger.debug(`worktree projection unavailable: ${errorMessage(err)}`);
       return [];
@@ -2110,7 +2029,7 @@ export class SessionManager {
   worktreeOf(sessionId?: string): WorktreeInfo | undefined {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
-    const creations = this.worktreeCreations(record.agent);
+    const creations = this.worktreeCreations(record.sessionId);
     if (creations.length === 0) return undefined;
     const current = this.host.sessionDirectory(record.sessionId);
     const match = current === undefined
@@ -2132,11 +2051,7 @@ export class SessionManager {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
     try {
-      const state = this.sessionProjections.stateOf(record.sessionId, 'agentTeam') as
-        | { enabled?: boolean }
-        | undefined;
-      if (state === undefined) return undefined;
-      return state.enabled === true;
+      return this.host.sessionTeamEnabled(record.sessionId);
     } catch (err) {
       this.logger.debug(`team projection unavailable: ${errorMessage(err)}`);
       return undefined;
@@ -2146,7 +2061,7 @@ export class SessionManager {
   /** 已获取会话有没有工作树（归档回执用）；冷会话查不到，按没有处理 */
   hasWorktree(sessionId: string): boolean {
     const record = this.records.get(sessionId);
-    return record !== undefined && this.worktreeCreations(record.agent).length > 0;
+    return record !== undefined && this.worktreeCreations(record.sessionId).length > 0;
   }
 
   /**
@@ -2188,8 +2103,8 @@ export class SessionManager {
   findBySessionId(sessionId: string): SessionRecord | undefined {
     const record = this.records.get(sessionId);
     if (!record) return undefined;
-    const live = this.agents.get(sessionId);
-    if (live !== undefined && live !== record.agent) {
+    const live = this.host.liveToken(sessionId);
+    if (live !== undefined && live !== record.agentToken) {
       this.records.delete(sessionId);
       this.cancelPendingFor(sessionId);
       this.logger.info(`acquired session replaced externally, dropped: sessionId=${sessionId}`);
@@ -2207,20 +2122,22 @@ export class SessionManager {
   private findAttachedRecord(sessionId: string): SessionRecord | undefined {
     const record = this.findBySessionId(sessionId);
     if (record === undefined || record.handle !== undefined) return record;
-    if (this.agents.get(sessionId) !== undefined) return record;
+    if (this.host.liveToken(sessionId) !== undefined) return record;
     this.records.delete(sessionId);
     this.cancelPendingFor(sessionId);
     return undefined;
   }
 
-  findByAgent(agent: DshAgent): SessionRecord | undefined {
-    const record = this.records.get(agent.id);
-    return record?.agent === agent ? record : undefined;
-  }
-
   /** 某个 sessionId 是否还有 live agent（`/to` 的目标校验用） */
   hasLiveSession(sessionId: string): boolean {
-    return this.agents.get(sessionId) !== undefined;
+    return this.host.liveToken(sessionId) !== undefined;
+  }
+
+  /** 某会话的宿主 inbox（排队项与下一步项）；没有已获取记录时为空 */
+  inboxOf(sessionId: string): AgentInbox {
+    const record = this.findBySessionId(sessionId);
+    if (record === undefined) return { nextTurn: [], nextStep: [] };
+    return this.host.inbox(record.agentToken);
   }
 
   /**
@@ -2306,47 +2223,32 @@ export class SessionManager {
    */
   public async submitPrompt(record: SessionRecord, text: string): Promise<PromptSubmission> {
     // 手打的 `@session:#短id` 由宿主层换成它认的 mention；翻不动就按原文发
-    const refs = this.host.sessionReferences();
-    const body = refs === undefined ? text.trim() : await refs.translate(record.sessionId, text.trim());
+    const body = await this.host.translateSessionReferences(record.sessionId, text.trim());
     // 原文留档：轮次失败后「重发」要用（宿主没有重跑已结束一轮的 API）
     record.lastPrompt = body;
-    const message = this.host.createUserMessage(body);
-    const running = record.agent.status === 'running';
-    const steering = running && this.busyEnterBehavior() === 'steer';
-    if (steering) record.agent.steer(message);
-    else record.agent.followup(message);
+    const running = this.host.status(record.agentToken) === 'running';
+    const steering = running && this.host.busySubmitMode() === 'steer';
+    const messageId = steering
+      ? this.host.steer(record.agentToken, body)
+      : this.host.followup(record.agentToken, body);
     const placement: PromptPlacement = !running ? 'started' : steering ? 'steered' : 'queued';
-    return { messageId: message.id, placement };
-  }
-
-  /** 宿主 `ui-conversation.busyEnter`：只有显式 steer 才插话，其余（含读不到）排队 */
-  private busyEnterBehavior(): 'queue' | 'steer' {
-    try {
-      const descriptor = this.getSettingsService()
-        .describe()
-        .find((entry) => entry.ns === BUSY_ENTER_SETTINGS_NS);
-      return descriptor?.value?.[BUSY_ENTER_FIELD] === 'steer' ? 'steer' : 'queue';
-    } catch (err) {
-      this.logger.debug(`busyEnter unavailable: ${errorText(err)}`);
-      return 'queue';
-    }
+    return { messageId, placement };
   }
 
   /** 部署是否有排队消息改写入口（sessionController.updateQueue） */
   public canMutateQueue(): boolean {
-    return this.host.queueMutation() !== undefined;
+    return this.host.queueMutationAvailable();
   }
 
   /** 部署是否有跨会话引用：三处「引用」入口都先问它 */
   public sessionReferencesAvailable(): boolean {
-    return this.host.sessionReferences() !== undefined;
+    return this.host.sessionReferencesAvailable();
   }
 
   /** 把一条仍在排队的消息改成插话；不 cancel、不改当前指针 */
   public async steerQueued(sessionId: string, itemId: string): Promise<SteerQueuedOutcome> {
-    const mutation = this.host.queueMutation();
-    if (mutation === undefined) return { ok: false, reason: 'failed' };
-    const outcome = await mutation.steer(sessionId, itemId);
+    if (!this.host.queueMutationAvailable()) return { ok: false, reason: 'failed' };
+    const outcome = await this.host.steerQueuedPrompt(sessionId, itemId);
     return outcome.ok
       ? { ok: true }
       : {
@@ -2358,9 +2260,8 @@ export class SessionManager {
 
   /** 删除一条仍在排队的消息；不 cancel、不改当前指针、不动别的队列项 */
   public async removeQueued(sessionId: string, itemId: string): Promise<RemoveQueuedOutcome> {
-    const mutation = this.host.queueMutation();
-    if (mutation === undefined) return { ok: false, reason: 'failed' };
-    const outcome = await mutation.remove(sessionId, itemId);
+    if (!this.host.queueMutationAvailable()) return { ok: false, reason: 'failed' };
+    const outcome = await this.host.removeQueuedPrompt(sessionId, itemId);
     return outcome.ok
       ? { ok: true }
       : {
@@ -2553,23 +2454,23 @@ export class SessionManager {
     this.pendingSession.team = false;
 
     // 失败不取消会话，由回执说明
-    const teamError = team ? await this.enableTeam(created.agent, key) : undefined;
+    const teamError = team ? await this.enableTeam(sessionId, key) : undefined;
     // 模型 / 强度 / 权限和前台一样在建会话后落地；pending 不消费——它们仍是
     // 这个聊天的当前值，接上会话（setCurrent）才清。失败在回执里说一句。
-    const settingWarning = await this.applyPendingSettings(created.agent, key);
+    const settingWarning = await this.applyPendingSettings(sessionId, created.agentToken, key);
 
     const record: SessionRecord = {
       sessionKey: key,
       sessionId,
-      agent: created.agent,
+      agentToken: created.agentToken,
       handle: created.handle,
       ...(composed.agentPreset ? { agentPreset: composed.agentPreset } : {}),
     };
     this.records.set(sessionId, record);
 
     // 挂到工作区以便侧栏可见；指针与聊天工作区都不动，切过去才成为当前会话
-    const attachCwd = this.headerCwd(created.agent) ?? directory;
-    if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
+    const attachCwd = this.headerCwd(created.agentToken) ?? directory;
+    if (attachCwd) this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
     // 会话已经建好：提示词发不出去只说这一句，回执照给短 id
     let promptError: string | undefined;
@@ -2633,9 +2534,8 @@ export class SessionManager {
   }
 
   /** 某个 agent 所属会话当前的工作目录（交付物投递、`/get` 相对路径的基准） */
-  directoryForAgent(agent: DshAgent): string | undefined {
-    const record = this.findByAgent(agent);
-    if (!record) return undefined;
+  /** 已获取会话记录当前的工作目录（交付物投递、`/get` 相对路径的基准） */
+  directoryForRecord(record: SessionRecord): string | undefined {
     return this.host.sessionDirectory(record.sessionId);
   }
 
@@ -2668,7 +2568,7 @@ export class SessionManager {
     // 下一条消息之前，基准已经是新工作区
     const record = this.currentRecord();
     const live = record === undefined ? undefined : this.host.sessionDirectory(record.sessionId);
-    const workspace = record === undefined ? undefined : this.headerCwd(record.agent);
+    const workspace = record === undefined ? undefined : this.headerCwd(record.agentToken);
     const directory = live !== undefined && (workspace === undefined || !samePath(live, workspace))
       ? live
       : this.chatDirectory();
@@ -2692,7 +2592,7 @@ export class SessionManager {
     const directory =
       record === undefined
         ? this.chatDirectory()
-        : this.workspaceDirOf(this.headerCwd(record.agent) ?? this.chatDirectory());
+        : this.workspaceDirOf(this.headerCwd(record.agentToken) ?? this.chatDirectory());
     const info = this.workspaceInfoOf(directory);
     // 目录已不存在时不再白跑一次 git：headOf 只会失败
     const branch = info.missing ? undefined : (await this.host.headOf(info.path))?.branch;
@@ -2714,7 +2614,7 @@ export class SessionManager {
    * 子命令处理，也不能按名字新建会话。
    */
   workspaceRegistryAvailable(): boolean {
-    return this.host.workspaceRegistry() !== undefined;
+    return this.host.workspaceRegistryAvailable();
   }
 
   /** 宿主工作区清单（`/new --dir <工作区>` 匹配用） */
@@ -2830,7 +2730,7 @@ export class SessionManager {
         updatedAt: session.updatedAt,
         current: session.id === currentId,
         live: session.live,
-        running: record?.agent.status === 'running',
+        running: record !== undefined && this.host.status(record.agentToken) === 'running',
         liveJobs: record === undefined ? 0 : this.host.liveJobCount(session.id),
         isSeeded: session.isSeeded,
         archived: archived.has(session.id),
@@ -2939,7 +2839,7 @@ export class SessionManager {
     await Promise.all(pending.map(async (entry) => {
       const record = this.records.get(entry.id);
       if (record !== undefined) {
-        entry.worktree = this.worktreeCreations(record.agent).length > 0;
+        entry.worktree = this.worktreeCreations(record.sessionId).length > 0;
         return;
       }
       const created = await this.host.sessionWorktree(entry.id);
@@ -3038,7 +2938,7 @@ export class SessionManager {
       this.touch(existing);
       if (!openOnly) {
         this.setCurrent(key, sessionId);
-        this.setChatDir(this.headerCwd(existing.agent) ?? this.host.sessionDirectory(sessionId) ?? this.chatDir);
+        this.setChatDir(this.headerCwd(existing.agentToken) ?? this.host.sessionDirectory(sessionId) ?? this.chatDir);
       }
       this.logger.info(`session switched (already acquired): key=${key} sessionId=${sessionId}`);
       return wasCurrent
@@ -3046,13 +2946,13 @@ export class SessionManager {
         : (unarchived ? { ok: true, unarchived: true } : { ok: true });
     }
 
-    let agent: DshAgent;
-    let handle: DshAgentHandle | undefined;
+    let agentToken: AgentToken;
+    let handle: AgentHandle | undefined;
     let agentPreset: string | undefined;
 
-    const live = this.agents.get(sessionId);
-    if (live) {
-      agent = live;
+    const liveToken = this.host.liveToken(sessionId);
+    if (liveToken !== undefined) {
+      agentToken = liveToken;
       agentPreset = await this.resolvePersistedPreset(sessionId);
     } else {
       // 存在性求证：live agent 已经在上面接住了，走到这里只能从盘上恢复。
@@ -3065,16 +2965,16 @@ export class SessionManager {
       try {
         // 与核心一致：agentOptions 读部署默认值，会话自己的选择由宿主回放优先
         const resumeOptions = this.agentOptionsFor();
-        const resumed = await this.agents.resume({
+        const resumed = await this.host.resume({
           resumeSessionId: sessionId,
           agentOptions: resumeOptions,
           ...(composed.setup ? { setup: composed.setup } : {}),
         });
-        agent = resumed.agent;
+        agentToken = resumed.token;
         handle = resumed;
         try {
           // 树被归档清理删掉时在切换阶段就重建，别把会话接回一个不存在的目录
-          await this.restoreWorktree(agent, this.host.sessionDirectory(sessionId) ?? this.chatDirectory());
+          await this.restoreWorktree(sessionId, this.host.sessionDirectory(sessionId) ?? this.chatDirectory());
         } catch (err) {
           await handle.dispose().catch(() => {});
           return { ok: false, reason: 'failed', message: errorText(err) };
@@ -3094,18 +2994,18 @@ export class SessionManager {
     const record: SessionRecord = {
       sessionKey: key,
       sessionId,
-      agent,
+      agentToken,
       ...(handle ? { handle } : {}),
       ...(agentPreset ? { agentPreset } : {}),
     };
     this.records.set(sessionId, record);
     if (!openOnly) {
       this.setCurrent(key, sessionId);
-      this.setChatDir(this.headerCwd(agent) ?? directory);
+      this.setChatDir(this.headerCwd(agentToken) ?? directory);
     }
     // 挂工作区用 header.cwd（工作树会话即主仓库根），传运行期目录（树路径）会凭空长出一个以树名命名的工作区
-    const attachCwd = this.headerCwd(agent) ?? directory;
-    if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
+    const attachCwd = this.headerCwd(agentToken) ?? directory;
+    if (attachCwd) this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
     this.logger.info(`session switched: key=${key} sessionId=${sessionId} acquired=${handle ? 'owned' : 'borrowed'}`);
     return wasCurrent
@@ -3214,7 +3114,7 @@ export class SessionManager {
     options: { cancel?: boolean; dispose?: boolean } = {},
   ): Promise<void> {
     if (this.records.get(record.sessionId) === record) this.records.delete(record.sessionId);
-    if (options.cancel) record.agent.cancel({ kind: 'user' });
+    if (options.cancel) this.host.cancel(record.agentToken, { kind: 'user' });
     this.cancelPendingFor(record.sessionId);
     if (options.dispose && record.handle) {
       await record.handle.dispose().catch(() => {});
@@ -3274,12 +3174,11 @@ export class SessionManager {
   ): Promise<HostCommandRun> {
     const record = this.findBySessionId(sessionId);
     if (record === undefined) return { kind: 'unsupported' };
-    const commands = this.commands;
-    if (commands.find(record.sessionId, name) === undefined) return { kind: 'unsupported' };
+    if (!this.host.hasHostCommand(record.sessionId, name)) return { kind: 'unsupported' };
     const line = args.length === 0 ? `/${name}` : `/${name} ${args.join(' ')}`;
 
     try {
-      const executed = await commands.execute(record.sessionId, line, [], new AbortController().signal);
+      const executed = await this.host.executeHostCommand(record.sessionId, line, [], new AbortController().signal);
       if (executed === undefined) return { kind: 'unsupported' };
       const { kind, text } = executed.result;
       return text === undefined ? { kind } : { kind, text };
@@ -3305,7 +3204,7 @@ export class SessionManager {
       if (record.handle) {
         // 自己创建的会话：卸载即结束，给挂起的提问 / 审批一个确定终态
         this.cancelPendingFor(record.sessionId);
-        record.agent.cancel({ kind: 'user' });
+        this.host.cancel(record.agentToken, { kind: 'user' });
         owned.push(record);
       } else {
         // 借来的会话：宿主还要继续用，只摘引用，阻塞式请求交回宿主
@@ -3390,7 +3289,7 @@ function matchWorkspace(
 
 /** 从消息对象中提取纯文本（用于导出/统计） */
 function extractMessageText(
-  message: SessionEventLike['message'],
+  message: SessionEvent['message'],
 ): string {
   const blocks = message?.content;
   if (!blocks || !Array.isArray(blocks)) return '';

@@ -36,13 +36,18 @@ export type AskResponse =
   | { readonly state: 'cancelled' };
 
 /**
+ * submit 的文本输入结果：consumed 表示文本归本题处理（含不支持文本时的回绝），
+ * empty 表示空文本，closed 表示本题已结束；后两者文本继续走普通消息。
+ */
+export type AskSubmitResult = 'consumed' | 'empty' | 'closed';
+
+/**
  * 一次提问的句柄。response 是唯一终态；按钮点击由投递层自行配对并结算同一个
- * response。submit 是文本输入入口：返回 true 表示这条文本归本题管（含不支持
- * 文本时的回绝），false 表示空文本或本题已经结束，文本继续走普通消息。
+ * response。submit 是文本输入入口，按结果决定文本是否被本题消费。
  */
 export interface AskHandle {
   readonly response: Promise<AskResponse>;
-  submit(text: string): boolean;
+  submit(text: string): AskSubmitResult;
   /** 按题放弃：以 cancelled 结算并摘掉按钮与定时器 */
   abandon(): void;
   /** 重发本题的卡片；失败由投递层告知，不返回结果 */
@@ -51,8 +56,6 @@ export interface AskHandle {
 
 /** 一次提问的输入。allowCustom 必须显式声明，不按有没有选项猜。 */
 export interface AskRequest {
-  /** 配对关联键；缺省表示无会话归属 */
-  readonly sessionId?: string;
   readonly markdown: string;
   readonly options?: readonly AskOption[];
   readonly multiSelect?: boolean;
@@ -78,10 +81,10 @@ export interface OutboundPort {
    */
   file(path: string): void;
   /**
-   * 图片；mediaType 是图片 MIME，bytes 是内容。
+   * 图片；bytes 是内容，平台按字节识别格式。
    * 投递层只按字节发送，不据此改写内容。
    */
-  image(mediaType: string, bytes: Uint8Array): void;
+  image(bytes: Uint8Array): void;
   /**
    * 向用户要一次作答。sessionId 只是配对关联键；按钮、编号、文本解析与超时
    * 都由投递层决定。文本作答与按钮点击都汇入同一个 response。
@@ -105,5 +108,5 @@ export interface InboundMessage {
  */
 export interface InboundPort {
   /** 入站消息：落到某个会话，或由命令/回答消费 */
-  message(message: InboundMessage): Promise<void> | void;
+  message(message: InboundMessage): Promise<void>;
 }

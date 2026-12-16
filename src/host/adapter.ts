@@ -1,7 +1,9 @@
 /**
  * 宿主 API 适配层 — 收口宿主服务的读取与降级。
  *
- * 调用方只依赖本模块的稳定签名，不直接假设宿主形态。
+ * 调用方只依赖本模块的稳定签名，不直接假设宿主形态。功能层需要的一切语义
+ * （会话、agent 操作、模型/预设/权限目录、事件、投影）都在这里翻译；宿主
+ * 服务对象、投影键与 SDK 形状不出这一层。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
@@ -10,40 +12,128 @@ import { optionalService, errorMessage, shortSessionId } from '../features/share
 import { applySessionMentions, collectSessionRefIds } from '../features/shared/session-reference.ts';
 import type {
   AdapterLogger,
-  AgentDefaultModelLike,
-  AgentPresetsLike,
-  CommandsRegistryLike,
+  AgentCancelCause,
+  AgentCreateOptions,
+  AgentDisposedEvent,
+  AgentHandle,
+  AgentInbox,
+  AgentInboxItem,
+  AgentPort,
+  AgentRequestHeader,
+  AgentResumeOptions,
+  AgentToken,
+  CreatedWorktreeLike,
+  HostApprovalOutcome,
+  HostApprovalRequest,
+  HostCommandExecution,
+  HostModelEntry,
+  HostModelProvider,
+  HostModelSelectionState,
   HostPendingQuestion,
   HostPort,
+  HostQuestion,
+  HostQuestionRequest,
+  HostQuestionResult,
+  HostReasoningInfo,
+  HostSelection,
   HostSessionEvent,
   HostSessionInfo,
-  LlmServiceLike,
-  CreatedWorktreeLike,
-  PermissionPresetsLike,
-  QueueMutationLike,
+  HostToolResultView,
+  HostWorktreeCreation,
+  HostWorkspaceInfo,
+  PermissionPresetInfo,
+  QueueRemoveOutcome,
+  QueueSteerOutcome,
   SessionArchiveOutcome,
+  SessionEvent,
+  SessionEventData,
   SessionHeaderLike,
-  SessionMentionCandidate,
-  SessionProjectionsLike,
-  SessionReferenceResolverLike,
-  SessionReferencesLike,
   SessionRenameOutcome,
-  SettingsLike,
-  TeamServiceLike,
-  WorkspaceInfo,
-  WorkspaceRegistryLike,
-  WorktreeServiceLike,
 } from '../features/host-port.ts';
 export type * from '../features/host-port.ts';
 
-/** agents 服务最小契约：只按会话 id 取进程内 agent，宿主服务要用 agent/session 对象 */
-interface AgentLookupLike {
-  get(sessionId: string): unknown;
+/** 宿主原始 question/approval 请求里用得到的字段 */
+interface RawQuestionRequestLike {
+  questions?: unknown;
+  agent?: { id?: unknown };
+  signal?: AbortSignal;
+}
+interface RawApprovalRequestLike {
+  agent?: { id?: unknown; session?: { snapshotEvents?(): readonly unknown[] } };
+  toolName?: unknown;
+  callId?: unknown;
+  reason?: unknown;
+  signal?: AbortSignal;
 }
 
-/** 现查跨会话引用服务；服务在但形状不对按缺失处理 */
-function sessionReferenceResolverOf(ctx: Context): SessionReferenceResolverLike | undefined {
-  const resolver = optionalService<SessionReferenceResolverLike>(ctx, 'sessionReferenceResolver');
+const APPROVAL_COMMAND_CLIP = 500;
+
+/** 从会话日志按 callId 找回被 gate 的命令；没有 live session 时只是拿不到命令原文 */
+function approvalCommandOf(req: RawApprovalRequestLike): string | undefined {
+  if (typeof req.callId !== 'string') return undefined;
+  const events = req.agent?.session?.snapshotEvents?.();
+  if (!Array.isArray(events)) return undefined;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i] as { type?: unknown; data?: { callId?: unknown; arguments?: unknown } } | undefined;
+    if (!event || event.type !== 'tool/call') continue;
+    const data = event.data;
+    if (String(data?.callId) !== req.callId) continue;
+    const raw = data?.arguments;
+    if (typeof raw !== 'string') return undefined;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed !== null && typeof parsed === 'object' && 'command' in parsed) {
+        const command = (parsed as { command?: unknown }).command;
+        if (typeof command === 'string') return command;
+      }
+    } catch {
+      // 非 JSON，回退到原始字符串
+    }
+    return raw.length <= APPROVAL_COMMAND_CLIP ? raw : `${raw.slice(0, APPROVAL_COMMAND_CLIP)}…`;
+  }
+  return undefined;
+}
+
+/** agents 服务最小契约：按会话 id 取 live agent，create/resume 返回带 agent 与 dispose 的句柄 */
+interface RawAgentsRegistryLike {
+  get(sessionId: string): unknown;
+  create(options: AgentCreateOptions): Promise<RawAgentHandleLike>;
+  resume(options: AgentResumeOptions): Promise<RawAgentHandleLike>;
+}
+
+interface RawAgentHandleLike {
+  agent?: unknown;
+  dispose?(): Promise<void> | void;
+}
+
+/** 宿主 live agent 的最小形状（只在此层解析，功能层只拿 token） */
+interface RawAgentLike {
+  readonly id?: unknown;
+  readonly status?: unknown;
+  cancel?(cause: AgentCancelCause): void;
+  steer?(message: unknown): unknown;
+  followup?(message: unknown): unknown;
+  model?: { select?(selection: HostSelection): void };
+  inbox?: unknown;
+  session?: {
+    readonly header?: { readonly cwd?: unknown };
+    requestHeader?(): unknown;
+    snapshotEvents?(): readonly SessionEvent[];
+  };
+}
+
+/** 会话引用服务的最小契约 */
+interface RawSessionReferenceResolverLike {
+  remoteExportCandidates(
+    agent: unknown,
+    query: string,
+    signal: AbortSignal,
+  ): Promise<readonly { sessionId: string; mention: string }[]>;
+}
+
+/** 现读跨会话引用服务；服务在但形状不对按缺失处理 */
+function sessionReferenceResolverOf(ctx: Context): RawSessionReferenceResolverLike | undefined {
+  const resolver = optionalService<RawSessionReferenceResolverLike>(ctx, 'sessionReferenceResolver');
   return resolver !== undefined && typeof resolver.remoteExportCandidates === 'function'
     ? resolver
     : undefined;
@@ -51,7 +141,7 @@ function sessionReferenceResolverOf(ctx: Context): SessionReferenceResolverLike 
 
 /** 候选表按这次要引用的 id 收窄；短 id 与完整 id 都进表 */
 function mentionMapFor(
-  candidates: readonly SessionMentionCandidate[],
+  candidates: readonly { sessionId: string; mention: string }[],
   refIds: readonly string[],
 ): Map<string, string> {
   const wanted = new Set(refIds);
@@ -65,9 +155,6 @@ function mentionMapFor(
   }
   return map;
 }
-
-
-
 
 /** 宿主 worktrees / agentTeams 的最小契约：它们收的是 agent 对象 */
 interface RawWorktreeServiceLike {
@@ -88,24 +175,80 @@ interface RawTeamServiceLike {
   setEnabled(agent: unknown, enabled: boolean, signal?: AbortSignal): Promise<void>;
 }
 
-interface RawPermissionPresetsLike extends Omit<PermissionPresetsLike, 'current' | 'set'> {
-  current(session: unknown): string;
-  set(session: unknown, name: string): void;
+/** 权限预设服务最小契约 */
+interface RawPermissionPresetsLike {
+  readonly names?: readonly string[];
+  readonly defaultPreset?: string;
+  current?(session: unknown): string;
+  set?(session: unknown, name: string): void;
+  optionOf?(name: string): { value?: string; name?: string; description?: string } | undefined;
+  catalog?(): {
+    options?: readonly { value?: string; name?: string; description?: string }[];
+    defaultOptions?: readonly { value?: string; name?: string; description?: string }[];
+    defaultPreset?: string;
+  } | undefined;
+}
+
+/** agent-presets 服务最小契约 */
+interface RawAgentPresetsLike {
+  readonly defaultId?: string;
+  resolve?(id?: string): Promise<{ id: string; broken?: string }>;
+  mount?(agentCtx: unknown, id?: string): Promise<unknown>;
+  list?(): Promise<Array<{ id: string; name?: string; description?: string; broken?: string; isDefault?: boolean }>>;
+}
+
+interface RawSessionProjectionsLike {
+  snapshot(session: unknown, keys?: readonly string[]): { values?: Record<string, unknown> } | undefined;
+  stateOf(session: unknown, key: string): unknown;
 }
 
 interface RawCommandsRegistryLike {
-  find(agent: unknown, name: string): ReturnType<CommandsRegistryLike['find']>;
+  find(agent: unknown, name: string): unknown;
   execute(
     agent: unknown,
     line: string,
     attachments: readonly unknown[],
     signal: AbortSignal,
-  ): ReturnType<CommandsRegistryLike['execute']>;
+  ): Promise<{ result: { kind: 'success' | 'error'; text?: string } } | undefined>;
 }
 
-interface RawSessionProjectionsLike {
-  snapshot(session: unknown, keys?: readonly string[]): ReturnType<SessionProjectionsLike['snapshot']>;
-  stateOf(session: unknown, key: string): unknown;
+interface RawAgentDefaultModelLike {
+  currentSelection(): { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | undefined;
+  saveSelection(selection: HostSelection): Promise<void>;
+}
+
+interface RawLlmServiceLike {
+  listProviders(): readonly { id?: unknown; name?: unknown }[];
+  listModels(providerId: string): Promise<readonly { id?: unknown; name?: unknown }[]>;
+  resolveModelInfo?(
+    providerId: string,
+    model: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    reasoning?: {
+      efforts?: readonly { id?: unknown; name?: unknown; description?: unknown }[];
+      defaultEffort?: unknown;
+    };
+  } | undefined>;
+}
+
+interface RawSettingsLike {
+  update(ns: string, patch: Record<string, unknown>, expectedRevision?: number): Promise<void>;
+}
+
+interface RawWorkspaceRegistryLike {
+  list(): readonly {
+    id?: unknown;
+    path?: unknown;
+    title?: unknown;
+    sessionIds?: unknown;
+  }[];
+  readonly archivedSessionIds?: readonly string[];
+  readonly pinnedSessionIds?: readonly string[];
+  create(path: string): Promise<{ path?: unknown; title?: unknown; attachSession(id: string): Promise<void> }>;
+  attachSession(sessionId: string, path: string): Promise<void>;
+  archiveSession(sessionId: string, options?: { stopActivity?: boolean }): Promise<void>;
+  unarchiveSession(sessionId: string): Promise<void>;
 }
 
 /** 工具注册表最小契约：只取结构化展示能力 */
@@ -115,12 +258,7 @@ interface ToolPresentationRegistry {
   } | undefined;
 }
 
-/**
- * jobs 服务最小契约（对齐 dsh-jobs JobRegistry.list）。
- *
- * `list(caller)` 会连同未归属的任务一起返回，所以归属要在这里再判一次；
- * `kill(id, caller)` 同步返回是否真正受理。只读视图，不读输出、不 attach 控制器。
- */
+/** jobs 服务最小契约 */
 interface JobsRegistryLike {
   list(caller?: string): ReadonlyArray<{
     readonly id: string;
@@ -154,15 +292,8 @@ interface SubprocessHandleLike {
   waitForExit(): Promise<unknown>;
 }
 
-/** 读 HEAD 的超时：本机 git 毫秒级返回，挂住说明目录不可用 */
 const HEAD_TIMEOUT_MS = 5_000;
 
-/**
- * 在 `cwd` 里跑一条只读 git 命令，返回裁剪后的 stdout。
- *
- * 不套沙箱包装：策略约束的是写，rev-parse / symbolic-ref 只读。失败、非零退出
- * 或输出为空都返回 undefined，由调用方降级。
- */
 async function gitStdout(
   subprocess: SubprocessLike,
   git: string,
@@ -189,60 +320,25 @@ async function gitStdout(
   }
 }
 
-/**
- * 宿主「默认工作区」的自动标题（= 首次使用时创建的目录名，见
- * dsh-api-workspace-controller 的 DEFAULT_WORKSPACE_DIRECTORY）。
- * 用户改过名就匹配不到，此时退回启动目录。
- */
 const DEFAULT_WORKSPACE_TITLE = 'default-workspace';
 
-/**
- * 持久化服务的最小只读契约。
- *
- * 只用 `stat`：它不读事件日志、不取写所有权，且**会话不存在时返回 `undefined`
- * 而非抛错**，正好是存在性判定需要的语义。不用 `open`（会争写所有权）、不用
- * `list`（全量扫描）。
- */
 interface SessionPersistenceLike {
   stat(id: string): Promise<{ header?: SessionHeaderLike } | undefined>;
 }
 
-/** ctx.sessionQuery 的最小契约（列表、批量标题、完整日志、一次性只读） */
 interface SessionQueryLike {
   listSessions(signal?: AbortSignal): Promise<readonly unknown[]>;
   readTitleSnapshots(ids: readonly string[]): Promise<readonly unknown[]>;
-  /** 完整日志：克隆 + 回放校验，不使会话变 live */
   readSession?(sessionId: string): Promise<{ events?: readonly unknown[] } | undefined>;
-  /** 准备会话（冷会话也不 attach）后同步取一次值；getter 不得 retain Session */
   inspectSession?<T>(sessionId: string, read: (session: unknown) => T): Promise<T>;
 }
 
-/** 插件必须跟着改状态的宿主事件 */
-/** ctx.sessionTitle 的最小写契约（只要 rename；读标题走 sessionQuery） */
 interface SessionTitleLike {
   rename(session: unknown, title: string): { title?: unknown } | undefined;
 }
 
-/**
- * ctx.sessionController 的最小读契约（只用到 list）。
- *
- * 可选：只有 web 组合包挂载该服务，不在 qqterm 的 inject 里。`list()` 返回
- * Web 侧栏同一份会话摘要：`updatedAt = max(createdAt, lastPromptAt)`，其中
- * `lastPromptAt` 是投影 `sessionListMetadata` 记录的最近一条人类消息时间。
- *
- * 保留软读而不是删掉：base 里没有等价数据（会话 header 只有 createdAt，该投影
- * 由 controller 自己注册），自己逐会话读事件日志取 `user/message` 的 `time`
- * 在 `/sessions` 上等于每次命令扫全量日志。缺服务时只丢排序与 blank，
- * 列表本身照常返回。
- */
 interface SessionControllerLike {
   list?(request: object, signal?: AbortSignal): Promise<{ items?: readonly unknown[] } | undefined>;
-  /**
-   * 改一条仍在队列里的消息（宿主 SessionController.updateQueue）。
-   *
-   * 支持把 next-turn 的消息改成插话，或直接删掉；已消费或回合已结束时宿主抛
-   * session/queue-item-not-found（插话另抛 session/steer-unavailable）。
-   */
   updateQueue?(request: {
     sessionId: string;
     itemId: string;
@@ -250,20 +346,11 @@ interface SessionControllerLike {
   }): Promise<{ accepted?: boolean } | undefined>;
 }
 
-/**
- * ctx.workingDirectory 的最小只读契约（dsh-base 的 working-directory）。
- *
- * `defaultDirectory` 是 dsh 启动目录；`get(session)` 取会话当前 cwd，覆盖运行期
- * `cd`。服务已写进 `inject`，属性访问不再需要软读。
- */
 interface WorkingDirectoryLike {
   defaultDirectory?: unknown;
   get?: (target: unknown) => unknown;
 }
 
-/**
- * 把 `sessionQuery.listSessions()` 的 `{ header, live }` 记录转成 {@link HostSessionInfo}。
- */
 function hostSessionFrom(record: unknown): HostSessionInfo | undefined {
   const raw = record as { header?: unknown; live?: unknown } | null | undefined;
   const header = raw?.header as Record<string, unknown> | null | undefined;
@@ -272,7 +359,7 @@ function hostSessionFrom(record: unknown): HostSessionInfo | undefined {
   const id = header['id'];
   if (typeof id !== 'string' || id === '') return undefined;
 
-  const info: HostSessionInfo = {
+  return {
     id,
     createdAt: typeof header['createdAt'] === 'number' ? header['createdAt'] : 0,
     updatedAt: typeof header['createdAt'] === 'number' ? header['createdAt'] : 0,
@@ -283,11 +370,10 @@ function hostSessionFrom(record: unknown): HostSessionInfo | undefined {
     ...(typeof header['parentSession'] === 'string' ? { parentSession: header['parentSession'] } : {}),
     ...(header['origin'] === 'subagent' ? { origin: 'subagent' as const } : {}),
   };
-  return info;
 }
 
-/** 从批量标题结果里取出 (id, title)；失败/缺标题的条目忽略 */
-function collectTitles(results: readonly unknown[], sink: Map<string, string>): void {  for (const result of results) {
+function collectTitles(results: readonly unknown[], sink: Map<string, string>): void {
+  for (const result of results) {
     const item = result as {
       sessionId?: unknown;
       status?: unknown;
@@ -300,12 +386,6 @@ function collectTitles(results: readonly unknown[], sink: Map<string, string>): 
   }
 }
 
-/**
- * 读宿主会话摘要里的活跃时间与 blank 标记（Web 侧栏用的是同一份摘要）。
- *
- * sessionController 缺失（非 web 组合包）或读取失败时返回空表：
- * 列表回退成按创建时间排，blank 一律按 false 处理。
- */
 async function sessionListMeta(
   controller: SessionControllerLike | undefined,
   logger?: AdapterLogger,
@@ -327,78 +407,96 @@ async function sessionListMeta(
   return { recency, blank };
 }
 
-/**
- * 读可选的 sessionController（只有 web 组合包提供）。
- *
- * 走 `ctx.get` 而不是属性读取：不在 inject 里时 Cordis 代理在属性访问处直接抛
- * `cannot get property "sessionController" without inject`。拿不到就只用
- * sessionQuery / sessionPersistence 的会话摘要（丢排序与 blank）。
- */
 function optionalSessionController(ctx: Context): SessionControllerLike | undefined {
   return optionalService<SessionControllerLike>(ctx, 'sessionController');
 }
 
-/**
- * 读可选的 workspaceRegistry（只有 web 组合包提供）。
- *
- * 同样走 `ctx.get`；拿不到时列表仍按会话目录分组，只是没有工作区名、置顶与归档。
- */
-function optionalWorkspaceRegistry(ctx: Context): WorkspaceRegistryLike | undefined {
-  return optionalService<WorkspaceRegistryLike>(ctx, 'workspaceRegistry');
+function optionalWorkspaceRegistry(ctx: Context): RawWorkspaceRegistryLike | undefined {
+  return optionalService<RawWorkspaceRegistryLike>(ctx, 'workspaceRegistry');
 }
 
-export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPort {
+/** 把宿主 inbox 的未知形状规整成 {nextTurn,nextStep} 的 id 列表 */
+function normalizeInbox(raw: unknown): AgentInbox {
+  let source = raw;
+  if (typeof source === 'function') {
+    try {
+      source = (source as () => unknown)();
+    } catch {
+      source = undefined;
+    }
+  }
+  const item = (value: unknown): AgentInboxItem[] => {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((entry): AgentInboxItem[] => {
+      if (typeof entry === 'string' && entry !== '') return [{ id: entry }];
+      const id = entry !== null && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined;
+      return typeof id === 'string' && id !== '' ? [{ id }] : [];
+    });
+  };
+  const object = source as { nextTurn?: unknown; nextStep?: unknown } | null | undefined;
+  return {
+    nextTurn: item(object?.nextTurn),
+    nextStep: item(object?.nextStep),
+  };
+}
+
+const AGENT_PRESET_SETTINGS_NS = 'agent-preset-registry';
+const PERMISSION_SETTINGS_NS = 'permission';
+
+export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPort & AgentPort {
   const host = ctx as unknown as {
     sessionPersistence: SessionPersistenceLike;
     sessionQuery: SessionQueryLike;
     sessionTitle: SessionTitleLike;
-    workingDirectory: WorkingDirectoryLike;
+    workingDirectory?: WorkingDirectoryLike;
   };
   const persistence = host.sessionPersistence;
   const query = host.sessionQuery;
   const titleService = host.sessionTitle;
-  /**
-   * 每次现读，不在构造期定死：组合包注册服务与插件 apply 是并发的。
-   *
-   * 构造这一刻服务可能还没提供，存成常量就会把「此刻没有」固化成「整台部署
-   * 永远没有」，归档入口再不出现；软依赖一律在使用点现查。
-   */
-  const registryNow = (): WorkspaceRegistryLike | undefined => optionalWorkspaceRegistry(ctx);
-  /** 按会话 id 取活 agent；拿不到就不假装有会话 */
-  const liveAgent = (sessionId: string): unknown => {
+
+  const registryNow = (): RawWorkspaceRegistryLike | undefined => optionalWorkspaceRegistry(ctx);
+
+  const rawAgents = (): RawAgentsRegistryLike | undefined => {
     try {
-      return optionalService<AgentLookupLike>(ctx, 'agents')?.get(sessionId);
+      return optionalService<RawAgentsRegistryLike>(ctx, 'agents');
     } catch {
       return undefined;
     }
   };
-  const liveSession = (sessionId: string): unknown => (liveAgent(sessionId) as { session?: unknown } | undefined)?.session;
 
-  // 现读而不是建表时定死：forge 组合包可能在插件 apply 之后才注册 worktrees
-  const capabilities = (): string[] => [
-    'sessionEvents(sessionId)',
-    'sessionPersistence.stat',
-    ...(optionalService<JobsRegistryLike>(ctx, 'jobs') === undefined ? [] : ['jobs']),
-    ...(registryNow() === undefined ? [] : ['workspaceRegistry']),
-    ...(optionalService<WorktreeServiceLike>(ctx, 'worktrees') === undefined ? [] : ['worktrees']),
-    ...(optionalService<TeamServiceLike>(ctx, 'agentTeams') === undefined ? [] : ['agentTeams']),
-    ...(typeof optionalSessionController(ctx)?.updateQueue === 'function' ? ['sessionController.updateQueue'] : []),
-    'sessionQuery',
-    'sessionTitle.rename',
-  ];
+  const liveAgent = (sessionId: string): RawAgentLike | undefined => {
+    try {
+      const agent = rawAgents()?.get(sessionId);
+      return agent !== undefined && agent !== null && typeof agent === 'object' ? agent as RawAgentLike : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const liveSession = (sessionId: string): unknown => liveAgent(sessionId)?.session;
+  const agentOf = (token: AgentToken): RawAgentLike | undefined => (
+    token !== null && typeof token === 'object' ? token as RawAgentLike : undefined
+  );
 
-  /**
-   * 调宿主 updateQueue 并归一错误码。
-   *
-   * 插话与删除共用同一条调用路径；这里只回传宿主错误码，由各动作决定
-   * 映射成哪种 reason（删除没有 steer-unavailable 这一档）。
-   */
+  const makeUserMessage = (text: string): { id: string } => createUserMessage({
+    content: [{ type: 'text' as const, text }],
+    source: { kind: 'user' },
+  });
+
+  const wrapHandle = (raw: RawAgentHandleLike): AgentHandle => {
+    const agent = raw?.agent ?? raw;
+    return {
+      token: agent as AgentToken,
+      dispose: async () => {
+        if (typeof raw?.dispose === 'function') await raw.dispose();
+      },
+    };
+  };
+
   const updateQueueAction = async (
     sessionId: string,
     itemId: string,
     action: { kind: 'steer' } | { kind: 'remove' },
   ): Promise<{ ok: true } | { ok: false; code?: string; message?: string }> => {
-    // 现读而非用构造期快照：服务可能在 apply 之后才挂载
     const current = optionalSessionController(ctx);
     if (typeof current?.updateQueue !== 'function') return { ok: false };
     try {
@@ -415,8 +513,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     }
   };
 
-  /** registry.list() 收窄成纯数据快照；异常降级为空列表 */
-  const workspaceList = (): WorkspaceInfo[] => {
+  const workspaceList = (): HostWorkspaceInfo[] => {
     const registry = registryNow();
     if (registry === undefined) return [];
     try {
@@ -426,7 +523,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
         const title = typeof workspace.title === 'string' && workspace.title !== ''
           ? workspace.title
           : basename(workspace.path);
-        return [{ id: workspace.id, title, path: workspace.path, sessionIds: [...sessionIds] }];
+        return [{ id: workspace.id, title, path: workspace.path, sessionIds: [...sessionIds] as string[] }];
       });
     } catch (err) {
       logger?.warn?.(`host adapter: workspaceRegistry.list 失败: ${errorMessage(err)}`);
@@ -434,26 +531,166 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     }
   };
 
+  let questionHandler: ((request: HostQuestionRequest) => Promise<HostQuestionResult | undefined> | undefined) | undefined;
+  let approvalHandler: ((request: HostApprovalRequest) => Promise<HostApprovalOutcome | undefined> | undefined) | undefined;
+  const eventCtx = ctx as unknown as {
+    on?(event: string, handler: (...args: unknown[]) => unknown, options?: { global?: boolean; prepend?: boolean }): void;
+  };
+  let questionSubscribed = false;
+  let approvalSubscribed = false;
+  const subscribeQuestion = (): void => {
+    if (questionSubscribed || typeof eventCtx.on !== 'function') return;
+    questionSubscribed = true;
+    eventCtx.on('user-questions/request', (raw, next) => {
+      const request = raw as RawQuestionRequestLike;
+      const sessionId = request?.agent?.id;
+      const nextFn = next as () => Promise<unknown>;
+      if (questionHandler === undefined || typeof sessionId !== 'string' || sessionId === '') return nextFn();
+      const result = questionHandler({
+        sessionId,
+        questions: (Array.isArray(request.questions) ? request.questions : []) as HostQuestion[],
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
+        next: next as () => Promise<HostQuestionResult>,
+      });
+      return result === undefined ? nextFn() : result;
+    }, { global: true, prepend: true });
+  };
+  const subscribeApproval = (): void => {
+    if (approvalSubscribed || typeof eventCtx.on !== 'function') return;
+    approvalSubscribed = true;
+    eventCtx.on('approval/request', (raw, next) => {
+      const request = raw as RawApprovalRequestLike;
+      const sessionId = request?.agent?.id;
+      const nextFn = next as () => Promise<unknown>;
+      if (approvalHandler === undefined || typeof sessionId !== 'string' || sessionId === '') return nextFn();
+      const command = approvalCommandOf(request);
+      const result = approvalHandler({
+        sessionId,
+        toolName: typeof request.toolName === 'string' ? request.toolName : '',
+        ...(typeof request.callId === 'string' ? { callId: request.callId } : {}),
+        ...(command === undefined ? {} : { command }),
+        ...(typeof request.reason === 'string' ? { reason: request.reason } : {}),
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
+        next: next as () => Promise<HostApprovalOutcome>,
+      });
+      return result === undefined ? nextFn() : result;
+    }, { global: true, prepend: true });
+  };
+
+  const settingsUpdate = async (ns: string, patch: Record<string, unknown>): Promise<void> => {
+    const service = optionalService<RawSettingsLike>(ctx, 'settings');
+    if (service === undefined) throw new Error('settings 服务不可用');
+    await service.update(ns, patch);
+  };
+
+  const permissionRaw = (): RawPermissionPresetsLike => {
+    const raw = optionalService<RawPermissionPresetsLike>(ctx, 'permissionPresets');
+    if (raw === undefined) throw new Error('permissionPresets 服务不可用');
+    return raw;
+  };
+  const sessionOf = (sessionId: string): unknown => {
+    const session = liveSession(sessionId);
+    if (session === undefined) throw new Error('会话不在线');
+    return session;
+  };
+
   return {
-    get capabilities() {
-      return capabilities();
+    // ── AgentPort ──
+
+    liveToken(sessionId) {
+      const agent = liveAgent(sessionId);
+      return agent === undefined ? undefined : agent as AgentToken;
     },
 
-    sessionEvents(sessionId) {
-      const session = liveSession(sessionId) as { snapshotEvents?: () => readonly unknown[] } | undefined;
-      return session?.snapshotEvents?.() ?? [];
+    status(token) {
+      const agent = agentOf(token);
+      if (agent === undefined) return undefined;
+      const value = agent.status;
+      if (value === 'running') return 'running';
+      if (value === 'stopped' || value === 'disposed' || value === 'failed') return 'stopped';
+      return 'idle';
     },
 
-    async sessionHeader(sessionId) {
+    cancel(token, cause) {
+      const agent = agentOf(token);
+      if (agent === undefined) return;
+      agent.cancel?.(cause);
+    },
+
+    steer(token, text) {
+      const agent = agentOf(token);
+      if (agent === undefined) throw new Error('会话不在线');
+      const message = makeUserMessage(text);
+      if (typeof agent.steer !== 'function') throw new Error('宿主 agent 不支持插话');
+      agent.steer(message);
+      return message.id;
+    },
+
+    followup(token, text) {
+      const agent = agentOf(token);
+      if (agent === undefined) throw new Error('会话不在线');
+      const message = makeUserMessage(text);
+      if (typeof agent.followup !== 'function') throw new Error('宿主 agent 不支持 followup');
+      agent.followup(message);
+      return message.id;
+    },
+
+    selectModel(token, selection) {
+      const agent = agentOf(token);
+      if (agent === undefined || typeof agent.model?.select !== 'function') throw new Error('会话不在线');
+      agent.model.select(selection);
+    },
+
+    requestHeader(token) {
+      const agent = agentOf(token);
       try {
-        return (await persistence.stat(sessionId))?.header;
+        const header = agent?.session?.requestHeader?.();
+        return header as AgentRequestHeader | undefined;
       } catch {
-        return undefined; // 读不到 preset 不该阻断会话打开，回落到当前 effective preset
+        return undefined;
       }
     },
 
-    async sessionExists(sessionId) {
-      return (await persistence.stat(sessionId)) !== undefined;
+    inbox(token) {
+      const agent = agentOf(token);
+      return normalizeInbox(agent?.inbox);
+    },
+
+    headerCwd(token) {
+      const cwd = agentOf(token)?.session?.header?.cwd;
+      return typeof cwd === 'string' && cwd !== '' ? cwd : undefined;
+    },
+
+    onDisposed(handler) {
+      (ctx as unknown as {
+        on(event: string, handler: (payload: unknown) => void, options?: { global?: boolean }): void;
+      }).on('agent/disposed', (payload) => {
+        const agent = (payload as { agent?: unknown } | null)?.agent;
+        if (agent === null || typeof agent !== 'object') return;
+        const id = (agent as { id?: unknown }).id;
+        if (typeof id !== 'string' || id === '') return;
+        const event: AgentDisposedEvent = { sessionId: id, token: agent as AgentToken };
+        handler(event);
+      }, { global: true });
+    },
+
+    async create(options) {
+      const registry = rawAgents();
+      if (registry === undefined) throw new Error('agents 服务不可用');
+      return wrapHandle(await registry.create(options));
+    },
+
+    async resume(options) {
+      const registry = rawAgents();
+      if (registry === undefined) throw new Error('agents 服务不可用');
+      return wrapHandle(await registry.resume(options));
+    },
+
+    // ── HostPort: 会话事件与问答题 ──
+
+    sessionEvents(sessionId) {
+      const session = liveSession(sessionId) as { snapshotEvents?: () => readonly SessionEvent[] } | undefined;
+      return session?.snapshotEvents?.() ?? [];
     },
 
     async sessionLog(sessionId) {
@@ -464,9 +701,15 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
         if (!Array.isArray(events)) return undefined;
         return events.flatMap((event): HostSessionEvent[] => {
           if (event === null || typeof event !== 'object') return [];
-          const record = event as { seq?: unknown; type?: unknown; data?: unknown };
+          const record = event as { seq?: unknown; type?: unknown; data?: unknown; time?: unknown; message?: unknown };
           if (typeof record.seq !== 'number' || typeof record.type !== 'string') return [];
-          return [{ seq: record.seq, type: record.type, data: record.data }];
+          return [{
+            seq: record.seq,
+            type: record.type,
+            ...(typeof record.time === 'number' ? { time: record.time } : {}),
+            ...(record.data !== undefined ? { data: record.data as SessionEventData } : {}),
+            ...(record.message !== undefined ? { message: record.message as SessionEvent['message'] } : {}),
+          }];
         });
       } catch (err) {
         logger?.warn?.(`host adapter: sessionQuery.readSession 失败: ${errorMessage(err)}`);
@@ -497,195 +740,34 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       }
     },
 
-    async sessionWorktree(sessionId) {
-      const projections = optionalService<RawSessionProjectionsLike>(ctx, 'sessionProjections');
-      if (projections === undefined || typeof query.inspectSession !== 'function') return undefined;
+    async sessionHeader(sessionId) {
       try {
-        return await query.inspectSession<boolean>(sessionId, (session) => {
-          const snapshot = projections.snapshot(session, ['worktree']);
-          const created = (snapshot?.values?.worktree as { created?: unknown } | undefined)?.created;
-          return Array.isArray(created) && created.length > 0;
-        });
-      } catch (err) {
-        logger?.warn?.(`host adapter: sessionProjections.worktree 失败: ${errorMessage(err)}`);
+        return (await persistence.stat(sessionId))?.header;
+      } catch {
         return undefined;
       }
+    },
+
+    async sessionExists(sessionId) {
+      return (await persistence.stat(sessionId)) !== undefined;
     },
 
     async attachSessionToWorkspace(sessionId, cwd) {
       const registry = registryNow();
       if (registry === undefined) return;
       try {
-        // 不传 title：宿主按目录最后一段生成显示名（一般规律）
         const workspace = await registry.create(cwd);
         await workspace.attachSession(sessionId);
-        logger?.debug?.(`host adapter: attached session ${sessionId} to workspace ${workspace.path ?? cwd}`);
+        logger?.debug?.(`host adapter: attached session ${sessionId} to workspace ${typeof workspace.path === 'string' ? workspace.path : cwd}`);
       } catch (err) {
-        // 仅影响侧边栏展示，绝不打断消息处理；但属异常（cwd 不匹配/目录缺失等），warn 留痕
         logger?.warn?.(`host adapter: workspace attach failed for ${sessionId}: ${errorMessage(err)}`);
       }
-    },
-
-    /** 宿主工作区快照（顺序即侧边栏顺序） */
-    workspaceList,
-
-    defaultWorkspacePath() {
-      // 1) registry 里的默认项目（自动标题 = default-workspace）
-      const auto = workspaceList().find((workspace) => workspace.title === DEFAULT_WORKSPACE_TITLE);
-      if (auto) return auto.path;
-
-      // 2) workingDirectory.defaultDirectory（默认 = dsh 启动目录）
-      const working = host.workingDirectory;
-      if (typeof working?.defaultDirectory === 'string' && working.defaultDirectory !== '') {
-        return working.defaultDirectory;
-      }
-      return undefined;
-    },
-
-    sessionDirectory(sessionId) {
-      const session = liveSession(sessionId);
-      if (session === undefined) return undefined;
-      // workingDirectory.get(session) 覆盖运行期 cd；拿不到再退回 header.cwd
-      const working = host.workingDirectory;
-      if (typeof working?.get === 'function') {
-        try {
-          const dir = working.get(session);
-          if (typeof dir === 'string' && dir !== '') return dir;
-        } catch {
-          // 服务形态差异 → 走 header
-        }
-      }
-      const header = (session as { header?: { cwd?: unknown } } | null | undefined)?.header;
-      return typeof header?.cwd === 'string' && header.cwd !== '' ? header.cwd : undefined;
-    },
-
-    liveJobCount(sessionId) {
-      const jobs = optionalService<JobsRegistryLike>(ctx, 'jobs');
-      if (jobs === undefined) return 0;
-      try {
-        // list(caller) 也带回未归属的任务，归属在这里再判一次
-        return jobs.list(sessionId).filter((job) =>
-          job.owner === sessionId && (job.status === 'running' || job.status === 'stopping')).length;
-      } catch (err) {
-        logger?.debug?.(`host adapter: jobs.list 失败: ${errorMessage(err)}`);
-        return 0;
-      }
-    },
-
-    killLiveJobs(sessionId) {
-      const jobs = optionalService<JobsRegistryLike>(ctx, 'jobs');
-      if (jobs === undefined) return 0;
-      try {
-        let stopped = 0;
-        for (const job of jobs.list(sessionId)) {
-          // list(caller) 也带回未归属的任务，归属在这里再判一次
-          if (job.owner !== sessionId) continue;
-          if (job.status !== 'running' && job.status !== 'stopping') continue;
-          if (jobs.kill(job.id, sessionId, '用户执行 /stop') === 'requested') stopped += 1;
-        }
-        return stopped;
-      } catch (err) {
-        logger?.debug?.(`host adapter: jobs.kill 失败: ${errorMessage(err)}`);
-        return 0;
-      }
-    },
-
-    worktrees() {
-      const raw = optionalService<RawWorktreeServiceLike>(ctx, 'worktrees');
-      if (raw === undefined) return undefined;
-      return {
-        create: (sessionId, request, signal, onPhase) => {
-          const agent = liveAgent(sessionId);
-          if (agent === undefined) return Promise.reject(new Error('会话不在线'));
-          return raw.create(agent, request, signal, onPhase);
-        },
-        restore: (sessionId, request, signal) => {
-          const agent = liveAgent(sessionId);
-          if (agent === undefined) return Promise.reject(new Error('会话不在线'));
-          return raw.restore(agent, request, signal);
-        },
-      };
-    },
-
-    agentTeams() {
-      const raw = optionalService<RawTeamServiceLike>(ctx, 'agentTeams');
-      if (raw === undefined) return undefined;
-      return {
-        setEnabled: (sessionId, enabled, signal) => {
-          const agent = liveAgent(sessionId);
-          if (agent === undefined) return Promise.reject(new Error('会话不在线'));
-          return raw.setEnabled(agent, enabled, signal);
-        },
-      };
-    },
-
-    async headOf(directory) {
-      const subprocess = optionalService<SubprocessLike>(ctx, 'subprocess');
-      if (subprocess === undefined) return undefined;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), HEAD_TIMEOUT_MS);
-      try {
-        const git = await subprocess.resolveExecutable('git', undefined, controller.signal);
-        const commit = await gitStdout(subprocess, git, directory, ['rev-parse', '--verify', 'HEAD^{commit}'], controller.signal);
-        if (commit === undefined) return undefined;
-        const branch = await gitStdout(subprocess, git, directory, ['symbolic-ref', '-q', '--short', 'HEAD'], controller.signal);
-        return { commit, ...(branch === undefined ? {} : { branch }) };
-      } catch (err) {
-        logger?.debug?.(`host adapter: headOf 失败: ${errorMessage(err)}`);
-        return undefined;
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-
-    queueMutation() {
-      // 能力探测已进入每次命令派发的热路径，服务正在挂载时也不能抛穿。
-      let hasMutation = false;
-      try {
-        hasMutation = typeof optionalSessionController(ctx)?.updateQueue === 'function';
-      } catch (err) {
-        logger?.debug?.(`host adapter: sessionController 探测失败: ${errorMessage(err)}`);
-        return undefined;
-      }
-      if (!hasMutation) return undefined;
-      const mutation: QueueMutationLike = {
-        steer: async (sessionId, itemId) => {
-          const outcome = await updateQueueAction(sessionId, itemId, { kind: 'steer' });
-          if (outcome.ok) return { ok: true };
-          if (outcome.code === 'session/queue-item-not-found') return { ok: false, reason: 'not-found' };
-          if (outcome.code === 'session/steer-unavailable') return { ok: false, reason: 'steer-unavailable' };
-          if (outcome.message !== undefined) {
-            logger?.warn?.(`host adapter: sessionController.updateQueue(steer) 失败: ${outcome.message}`);
-          }
-          return {
-            ok: false,
-            reason: 'failed',
-            ...(outcome.message === undefined ? {} : { message: outcome.message }),
-          };
-        },
-        remove: async (sessionId, itemId) => {
-          const outcome = await updateQueueAction(sessionId, itemId, { kind: 'remove' });
-          if (outcome.ok) return { ok: true };
-          if (outcome.code === 'session/queue-item-not-found') return { ok: false, reason: 'not-found' };
-          if (outcome.message !== undefined) {
-            logger?.warn?.(`host adapter: sessionController.updateQueue(remove) 失败: ${outcome.message}`);
-          }
-          return {
-            ok: false,
-            reason: 'failed',
-            ...(outcome.message === undefined ? {} : { message: outcome.message }),
-          };
-        },
-      };
-      return mutation;
     },
 
     async listSessions() {
       try {
         const [records, meta] = await Promise.all([
           query.listSessions(),
-          // 使用点现查（与 registryNow 同理）：组合包注册服务与插件 apply 并发，
-          // 构造期取值会把「此刻没有」固化成「永远没有」，列表就永远按创建时间排
           sessionListMeta(optionalSessionController(ctx), logger),
         ]);
         return records
@@ -708,14 +790,27 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     async sessionTitles(ids) {
       const titles = new Map<string, string>();
       if (ids.length === 0) return titles;
-
       try {
-        // 标题要读日志（每会话一次完整读取），失败只影响该条，绝不影响列表本身
         collectTitles(await query.readTitleSnapshots(ids), titles);
       } catch (err) {
         logger?.warn?.(`host adapter: 批量读取会话标题失败: ${errorMessage(err)}`);
       }
       return titles;
+    },
+
+    async sessionWorktree(sessionId) {
+      const projections = optionalService<RawSessionProjectionsLike>(ctx, 'sessionProjections');
+      if (projections === undefined || typeof query.inspectSession !== 'function') return undefined;
+      try {
+        return await query.inspectSession<boolean>(sessionId, (session) => {
+          const snapshot = projections.snapshot(session, ['worktree']);
+          const created = (snapshot?.values?.worktree as { created?: unknown } | undefined)?.created;
+          return Array.isArray(created) && created.length > 0;
+        });
+      } catch (err) {
+        logger?.warn?.(`host adapter: sessionProjections.worktree 失败: ${errorMessage(err)}`);
+        return undefined;
+      }
     },
 
     renameSession(sessionId, title) {
@@ -737,8 +832,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       const registry = registryNow();
       if (registry === undefined) return workspaceUnavailable('archive');
       try {
-        // stopActivity：宿主先让 providers 停掉该会话的工作再写归档集，避免
-        // 活跃会话被 session-active 拒绝；进程内的 agent 由 manager 先释放
         await registry.archiveSession(sessionId, { stopActivity: true });
         logger?.debug?.(`host adapter: archived session ${sessionId}`);
         return { ok: true };
@@ -767,15 +860,81 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       return new Set(registryNow()?.pinnedSessionIds ?? []);
     },
 
-    workspaceRegistry: () => registryNow(),
+    workspaceList,
 
-    onAgentDisposed(handler) {
-      (ctx as unknown as {
-        on(event: string, handler: (payload: unknown) => void, options?: { global?: boolean }): void;
-      }).on('agent/disposed', (payload) => {
-        const id = (payload as { agent?: { id?: unknown } } | null)?.agent?.id;
-        if (typeof id === 'string' && id !== '') handler(id);
-      }, { global: true });
+    workspaceRegistryAvailable() {
+      return registryNow() !== undefined;
+    },
+
+    defaultWorkspacePath() {
+      const auto = workspaceList().find((workspace) => workspace.title === DEFAULT_WORKSPACE_TITLE);
+      if (auto) return auto.path;
+      const working = host.workingDirectory;
+      if (typeof working?.defaultDirectory === 'string' && working.defaultDirectory !== '') {
+        return working.defaultDirectory;
+      }
+      return undefined;
+    },
+
+    sessionDirectory(sessionId) {
+      const session = liveSession(sessionId);
+      if (session === undefined) return undefined;
+      const working = host.workingDirectory;
+      if (typeof working?.get === 'function') {
+        try {
+          const dir = working.get(session);
+          if (typeof dir === 'string' && dir !== '') return dir;
+        } catch {
+          // 服务形态差异 → 走 header
+        }
+      }
+      const header = (session as { header?: { cwd?: unknown } } | null | undefined)?.header;
+      return typeof header?.cwd === 'string' && header.cwd !== '' ? header.cwd : undefined;
+    },
+
+    liveJobCount(sessionId) {
+      const jobs = optionalService<JobsRegistryLike>(ctx, 'jobs');
+      if (jobs === undefined) return 0;
+      try {
+        return jobs.list(sessionId).filter((job) =>
+          job.owner === sessionId && (job.status === 'running' || job.status === 'stopping')).length;
+      } catch (err) {
+        logger?.debug?.(`host adapter: jobs.list 失败: ${errorMessage(err)}`);
+        return 0;
+      }
+    },
+
+    killLiveJobs(sessionId) {
+      const jobs = optionalService<JobsRegistryLike>(ctx, 'jobs');
+      if (jobs === undefined) return 0;
+      try {
+        let stopped = 0;
+        for (const job of jobs.list(sessionId)) {
+          if (job.owner !== sessionId) continue;
+          if (job.status !== 'running' && job.status !== 'stopping') continue;
+          if (jobs.kill(job.id, sessionId, '用户执行 /stop') === 'requested') stopped += 1;
+        }
+        return stopped;
+      } catch (err) {
+        logger?.debug?.(`host adapter: jobs.kill 失败: ${errorMessage(err)}`);
+        return 0;
+      }
+    },
+
+    worktreesAvailable() {
+      try {
+        return optionalService<RawWorktreeServiceLike>(ctx, 'worktrees') !== undefined;
+      } catch {
+        return false;
+      }
+    },
+
+    teamsAvailable() {
+      try {
+        return optionalService<RawTeamServiceLike>(ctx, 'agentTeams') !== undefined;
+      } catch {
+        return false;
+      }
     },
 
     onSessionArchived(handler) {
@@ -785,6 +944,16 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
         const id = (payload as { sessionId?: unknown } | null)?.sessionId;
         if (typeof id === 'string' && id !== '') handler(id);
       }, { global: true });
+    },
+
+    onQuestionRequest(handler) {
+      questionHandler = handler;
+      subscribeQuestion();
+    },
+
+    onApprovalRequest(handler) {
+      approvalHandler = handler;
+      subscribeApproval();
     },
 
     onSessionEvent(handler) {
@@ -801,6 +970,321 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
         const id = session?.header?.id;
         if (typeof id === 'string' && id !== '') handler(id, event);
       }, { global: true });
+    },
+
+    // ── HostPort: 预设 / 权限 / 模型 / 工作区 / 任务 ──
+
+    defaultAgentPresetId() {
+      const raw = optionalService<RawAgentPresetsLike>(ctx, 'agentPresets');
+      if (raw === undefined) return undefined;
+      return typeof raw.defaultId === 'string' ? raw.defaultId : undefined;
+    },
+
+    async listAgentPresets() {
+      const raw = optionalService<RawAgentPresetsLike>(ctx, 'agentPresets');
+      if (raw === undefined || typeof raw.list !== 'function') return [];
+      return raw.list();
+    },
+
+    async resolveAgentPreset(id) {
+      const raw = optionalService<RawAgentPresetsLike>(ctx, 'agentPresets');
+      if (raw === undefined || typeof raw.resolve !== 'function') throw new Error('agentPresets 服务不可用');
+      return raw.resolve(id);
+    },
+
+    async mountAgentPreset(agentCtx, id) {
+      const raw = optionalService<RawAgentPresetsLike>(ctx, 'agentPresets');
+      if (raw === undefined || typeof raw.mount !== 'function') throw new Error('agentPresets 服务不可用');
+      await raw.mount(agentCtx, id);
+    },
+
+    async saveDefaultAgentPreset(id) {
+      await settingsUpdate(AGENT_PRESET_SETTINGS_NS, { selectedDefault: id });
+    },
+
+    listPermissionPresets() {
+      const raw = permissionRaw();
+      const catalog = typeof raw.catalog === 'function' ? raw.catalog() : undefined;
+      const baseRows = (catalog?.options !== undefined && catalog.options.length > 0) ? catalog.options : (raw.names ?? []).map((name) => {
+        const detail = typeof raw.optionOf === 'function' ? raw.optionOf(name) : undefined;
+        if (detail === undefined) return { value: name };
+        return {
+          ...(typeof detail.value === 'string' && detail.value !== '' ? { value: detail.value } : { value: name }),
+          ...(typeof detail.name === 'string' ? { name: detail.name } : {}),
+          ...(typeof detail.description === 'string' ? { description: detail.description } : {}),
+        };
+      });
+      const rows = baseRows.map((row) => {
+        if (typeof row.value !== 'string' || row.value === '' || row.name !== undefined || typeof raw.optionOf !== 'function') return row;
+        const detail = raw.optionOf(row.value);
+        if (detail === undefined) return row;
+        return {
+          ...row,
+          ...(typeof detail.name === 'string' ? { name: detail.name } : {}),
+          ...(row.description === undefined && typeof detail.description === 'string' ? { description: detail.description } : {}),
+        };
+      });
+      const defaultValues = new Set(
+        catalog?.defaultOptions?.flatMap((row) => (typeof row.value === 'string' && row.value !== '' ? [row.value] : []))
+          ?? (raw.names ?? []).filter((name) => name !== 'auto'),
+      );
+      const list: PermissionPresetInfo[] = [];
+      for (const row of rows) {
+        if (typeof row.value !== 'string' || row.value === '') continue;
+        list.push({
+          value: row.value,
+          ...(typeof row.name === 'string' ? { name: row.name } : {}),
+          ...(typeof row.description === 'string' ? { description: row.description } : {}),
+          defaultable: defaultValues.has(row.value),
+        });
+      }
+      return list;
+    },
+
+    defaultPermissionPreset() {
+      const raw = permissionRaw();
+      const preset = raw.defaultPreset ?? (typeof raw.catalog === 'function' ? raw.catalog()?.defaultPreset : undefined);
+      if (typeof preset !== 'string' || preset === '') throw new Error('permissionPresets 默认预设不可用');
+      return preset;
+    },
+
+    async saveDefaultPermissionPreset(preset) {
+      await settingsUpdate(PERMISSION_SETTINGS_NS, { defaultPreset: preset });
+    },
+
+    sessionPermissionPreset(sessionId) {
+      const raw = permissionRaw();
+      if (typeof raw.current !== 'function') throw new Error('permissionPresets 服务不可用');
+      return raw.current(sessionOf(sessionId));
+    },
+
+    setSessionPermissionPreset(sessionId, preset) {
+      const raw = permissionRaw();
+      if (typeof raw.set !== 'function') throw new Error('permissionPresets 服务不可用');
+      raw.set(sessionOf(sessionId), preset);
+    },
+
+    async setSessionTeamEnabled(sessionId, enabled) {
+      const raw = optionalService<RawTeamServiceLike>(ctx, 'agentTeams');
+      if (raw === undefined) throw new Error('agentTeams 服务不可用');
+      const agent = liveAgent(sessionId);
+      if (agent === undefined) throw new Error('会话不在线');
+      await raw.setEnabled(agent, enabled);
+    },
+
+    sessionTeamEnabled(sessionId) {
+      const raw = optionalService<RawSessionProjectionsLike>(ctx, 'sessionProjections');
+      const session = raw === undefined ? undefined : liveSession(sessionId);
+      if (raw === undefined || session === undefined) return undefined;
+      try {
+        const state = raw.stateOf(session, 'agentTeam') as { enabled?: unknown } | undefined;
+        if (state === undefined) return undefined;
+        return state.enabled === true;
+      } catch {
+        return undefined;
+      }
+    },
+
+    modelSelectionState(sessionId) {
+      const raw = optionalService<RawSessionProjectionsLike>(ctx, 'sessionProjections');
+      const session = raw === undefined ? undefined : liveSession(sessionId);
+      if (raw === undefined || session === undefined) return undefined;
+      try {
+        return raw.stateOf(session, 'modelSelection') as HostModelSelectionState | undefined;
+      } catch {
+        return undefined;
+      }
+    },
+
+    worktreeCreations(sessionId) {
+      const raw = optionalService<RawSessionProjectionsLike>(ctx, 'sessionProjections');
+      const session = raw === undefined ? undefined : liveSession(sessionId);
+      if (raw === undefined || session === undefined) return [];
+      try {
+        const state = raw.stateOf(session, 'worktree') as { created?: readonly HostWorktreeCreation[] } | undefined;
+        return Array.isArray(state?.created) ? state.created : [];
+      } catch {
+        return [];
+      }
+    },
+
+    defaultModelSelection() {
+      const raw = optionalService<RawAgentDefaultModelLike>(ctx, 'agentDefaultModel');
+      if (raw === undefined) throw new Error('agentDefaultModel 服务不可用');
+      const selection = raw.currentSelection();
+      if (selection === undefined || typeof selection.provider !== 'string' || typeof selection.model !== 'string') {
+        return undefined;
+      }
+      return {
+        provider: selection.provider,
+        model: selection.model,
+        ...(selection.reasoningEffort !== undefined ? { reasoningEffort: String(selection.reasoningEffort) } : {}),
+      };
+    },
+
+    async saveDefaultModelSelection(selection) {
+      const raw = optionalService<RawAgentDefaultModelLike>(ctx, 'agentDefaultModel');
+      if (raw === undefined) throw new Error('agentDefaultModel 服务不可用');
+      await raw.saveSelection(selection);
+    },
+
+    listModelProviders(): readonly HostModelProvider[] {
+      const raw = optionalService<RawLlmServiceLike>(ctx, 'llm');
+      if (raw === undefined) throw new Error('llm 服务不可用');
+      return raw.listProviders().flatMap((provider) => (
+        typeof provider?.id === 'string' && provider.id !== ''
+          ? [{
+            id: provider.id,
+            ...(typeof provider.name === 'string' ? { name: provider.name } : {}),
+          }]
+          : []
+      ));
+    },
+
+    async listProviderModels(providerId): Promise<readonly HostModelEntry[]> {
+      const raw = optionalService<RawLlmServiceLike>(ctx, 'llm');
+      if (raw === undefined) throw new Error('llm 服务不可用');
+      return (await raw.listModels(providerId)).flatMap((model) => (
+        typeof model?.id === 'string' && model.id !== ''
+          ? [{
+            id: model.id,
+            ...(typeof model.name === 'string' ? { name: model.name } : {}),
+          }]
+          : []
+      ));
+    },
+
+    async modelReasoning(providerId, model) {
+      const raw = optionalService<RawLlmServiceLike>(ctx, 'llm');
+      if (raw === undefined || typeof raw.resolveModelInfo !== 'function') return undefined;
+      const info = await raw.resolveModelInfo(providerId, model);
+      const reasoning = info?.reasoning;
+      if (reasoning === undefined) return undefined;
+      const efforts = Array.isArray(reasoning.efforts)
+        ? reasoning.efforts.flatMap((entry) => (
+          entry !== null && typeof entry === 'object' && typeof entry.id === 'string' && entry.id !== ''
+            ? [{
+              id: entry.id,
+              ...(typeof entry.name === 'string' ? { name: entry.name } : {}),
+              ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
+            }]
+            : []
+        ))
+        : undefined;
+      return {
+        ...(efforts === undefined ? {} : { efforts }),
+        ...(typeof reasoning.defaultEffort === 'string' ? { defaultEffort: reasoning.defaultEffort } : {}),
+      } satisfies HostReasoningInfo;
+    },
+
+    async translateSessionReferences(sessionId, text) {
+      const refIds = collectSessionRefIds(text);
+      if (refIds.length === 0) return text;
+      const resolver = sessionReferenceResolverOf(ctx);
+      if (resolver === undefined) return text;
+      const agent = liveAgent(sessionId);
+      if (agent === undefined) return text;
+      try {
+        const candidates = await resolver.remoteExportCandidates(agent, '', new AbortController().signal);
+        return applySessionMentions(text, mentionMapFor(candidates ?? [], refIds));
+      } catch (err) {
+        logger?.warn?.(`host adapter: 会话引用翻译失败: ${errorMessage(err)}`);
+        return text;
+      }
+    },
+
+    sessionReferencesAvailable() {
+      return sessionReferenceResolverOf(ctx) !== undefined;
+    },
+
+    busySubmitMode() {
+      try {
+        const service = optionalService<{ describe?: () => readonly unknown[] }>(ctx, 'settings');
+        const entries = service?.describe?.() ?? [];
+        for (const raw of entries) {
+          const entry = raw as { ns?: unknown; value?: unknown };
+          if (entry.ns !== 'ui-conversation') continue;
+          const value = entry.value as Record<string, unknown> | undefined;
+          return value?.busyEnter === 'steer' ? 'steer' : 'queue';
+        }
+        return 'queue';
+      } catch (err) {
+        logger?.debug?.(`host adapter: busyEnter 读取失败: ${errorMessage(err)}`);
+        return 'queue';
+      }
+    },
+
+    queueMutationAvailable() {
+      try {
+        return typeof optionalSessionController(ctx)?.updateQueue === 'function';
+      } catch (err) {
+        logger?.debug?.(`host adapter: sessionController 探测失败: ${errorMessage(err)}`);
+        return false;
+      }
+    },
+
+    async steerQueuedPrompt(sessionId, itemId): Promise<QueueSteerOutcome> {
+      const outcome = await updateQueueAction(sessionId, itemId, { kind: 'steer' });
+      if (outcome.ok) return { ok: true };
+      if (outcome.code === 'session/queue-item-not-found') return { ok: false, reason: 'not-found' };
+      if (outcome.code === 'session/steer-unavailable') return { ok: false, reason: 'steer-unavailable' };
+      if (outcome.message !== undefined) {
+        logger?.warn?.(`host adapter: sessionController.updateQueue(steer) 失败: ${outcome.message}`);
+      }
+      return {
+        ok: false,
+        reason: 'failed',
+        ...(outcome.message === undefined ? {} : { message: outcome.message }),
+      };
+    },
+
+    async removeQueuedPrompt(sessionId, itemId): Promise<QueueRemoveOutcome> {
+      const outcome = await updateQueueAction(sessionId, itemId, { kind: 'remove' });
+      if (outcome.ok) return { ok: true };
+      if (outcome.code === 'session/queue-item-not-found') return { ok: false, reason: 'not-found' };
+      if (outcome.message !== undefined) {
+        logger?.warn?.(`host adapter: sessionController.updateQueue(remove) 失败: ${outcome.message}`);
+      }
+      return {
+        ok: false,
+        reason: 'failed',
+        ...(outcome.message === undefined ? {} : { message: outcome.message }),
+      };
+    },
+
+    async headOf(directory) {
+      const subprocess = optionalService<SubprocessLike>(ctx, 'subprocess');
+      if (subprocess === undefined) return undefined;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), HEAD_TIMEOUT_MS);
+      try {
+        const git = await subprocess.resolveExecutable('git', undefined, controller.signal);
+        const commit = await gitStdout(subprocess, git, directory, ['rev-parse', '--verify', 'HEAD^{commit}'], controller.signal);
+        if (commit === undefined) return undefined;
+        const branch = await gitStdout(subprocess, git, directory, ['symbolic-ref', '-q', '--short', 'HEAD'], controller.signal);
+        return { commit, ...(branch === undefined ? {} : { branch }) };
+      } catch (err) {
+        logger?.debug?.(`host adapter: headOf 失败: ${errorMessage(err)}`);
+        return undefined;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async createWorktree(sessionId, request, signal, onPhase) {
+      const raw = optionalService<RawWorktreeServiceLike>(ctx, 'worktrees');
+      if (raw === undefined) throw new Error('worktrees 服务不可用');
+      const agent = liveAgent(sessionId);
+      if (agent === undefined) throw new Error('会话不在线');
+      return raw.create(agent, request, signal, onPhase);
+    },
+
+    async restoreWorktree(sessionId, request, signal) {
+      const raw = optionalService<RawWorktreeServiceLike>(ctx, 'worktrees');
+      if (raw === undefined) throw new Error('worktrees 服务不可用');
+      const agent = liveAgent(sessionId);
+      if (agent === undefined) throw new Error('会话不在线');
+      return raw.restore(agent, request, signal);
     },
 
     presentToolResult(sessionId, name, rawArgs, data) {
@@ -822,113 +1306,33 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
           content,
           isError: block?.isError === true,
           ...(payload.meta !== undefined ? { meta: payload.meta } : {}),
-        });
+        }) as HostToolResultView | undefined;
       } catch {
         return undefined;
       }
     },
 
-    createUserMessage(text) {
-      return createUserMessage({
-        content: [{ type: 'text' as const, text }],
-        source: { kind: 'user' },
-      });
+    hasHostCommand(sessionId, name) {
+      const raw = optionalService<RawCommandsRegistryLike>(ctx, 'commands');
+      const agent = liveAgent(sessionId);
+      if (raw === undefined || agent === undefined) return false;
+      try {
+        return raw.find(agent, name) !== undefined;
+      } catch {
+        return false;
+      }
     },
 
-    // 软依赖一律现读：组合包注册服务与插件 apply 是并发的
-    agentPresets: () => optionalService<AgentPresetsLike>(ctx, 'agentPresets'),
-    sessionReferences(): SessionReferencesLike | undefined {
-      if (sessionReferenceResolverOf(ctx) === undefined) return undefined;
-      return {
-        async translate(sessionId, text) {
-          const refIds = collectSessionRefIds(text);
-          if (refIds.length === 0) return text;
-          const resolver = sessionReferenceResolverOf(ctx);
-          if (resolver === undefined) return text;
-          const agent = liveAgent(sessionId);
-          if (agent === undefined) return text;
-          try {
-            const candidates = await resolver.remoteExportCandidates(agent, '', new AbortController().signal);
-            return applySessionMentions(text, mentionMapFor(candidates ?? [], refIds));
-          } catch (err) {
-            logger?.warn?.(`host adapter: 会话引用翻译失败: ${errorMessage(err)}`);
-            return text;
-          }
-        },
-      };
-    },
-    settings(): SettingsLike {
-      const service = optionalService<SettingsLike>(ctx, 'settings');
-      if (service === undefined) throw new Error('settings 服务不可用');
-      return service;
-    },
-    permissionPresets(): PermissionPresetsLike {
-      const raw = optionalService<RawPermissionPresetsLike>(ctx, 'permissionPresets');
-      if (raw === undefined) throw new Error('permissionPresets 服务不可用');
-      const sessionOf = (sessionId: string): unknown => {
-        const session = liveSession(sessionId);
-        if (session === undefined) throw new Error('会话不在线');
-        return session;
-      };
-      return {
-        get names() { return raw.names; },
-        get defaultPreset() { return raw.defaultPreset; },
-        current: (sessionId) => raw.current(sessionOf(sessionId)),
-        set: (sessionId, name) => raw.set(sessionOf(sessionId), name),
-        ...(raw.optionOf === undefined ? {} : { optionOf: (name: string) => raw.optionOf!(name) }),
-        ...(raw.catalog === undefined ? {} : { catalog: () => raw.catalog!() }),
-      };
-    },
-    commands(): CommandsRegistryLike {
+    async executeHostCommand(sessionId, line, attachments, signal) {
       const raw = optionalService<RawCommandsRegistryLike>(ctx, 'commands');
-      if (raw === undefined) throw new Error('commands 服务不可用');
-      return {
-        find: (sessionId, name) => {
-          const agent = liveAgent(sessionId);
-          return agent === undefined ? undefined : raw.find(agent, name);
-        },
-        execute: (sessionId, line, attachments, signal) => {
-          const agent = liveAgent(sessionId);
-          return agent === undefined
-            ? Promise.resolve(undefined)
-            : raw.execute(agent, line, attachments, signal);
-        },
-      };
-    },
-    sessionProjections(): SessionProjectionsLike {
-      const raw = optionalService<RawSessionProjectionsLike>(ctx, 'sessionProjections');
-      if (raw === undefined) throw new Error('sessionProjections 服务不可用');
-      return {
-        snapshot: (sessionId, keys) => {
-          const session = liveSession(sessionId);
-          return session === undefined ? undefined : raw.snapshot(session, keys);
-        },
-        stateOf: (sessionId, key) => {
-          const session = liveSession(sessionId);
-          return session === undefined ? undefined : raw.stateOf(session, key);
-        },
-      };
-    },
-    agentDefaultModel(): AgentDefaultModelLike {
-      const service = optionalService<AgentDefaultModelLike>(ctx, 'agentDefaultModel');
-      if (service === undefined) throw new Error('agentDefaultModel 服务不可用');
-      return service;
-    },
-    llm(): LlmServiceLike {
-      const service = optionalService<LlmServiceLike>(ctx, 'llm');
-      if (service === undefined) throw new Error('llm 服务不可用');
-      return service;
+      const agent = liveAgent(sessionId);
+      if (raw === undefined || agent === undefined) return undefined;
+      const executed = await raw.execute(agent, line, attachments, signal);
+      return executed as HostCommandExecution | undefined;
     },
   };
 }
 
-/**
- * 把标题服务抛出的错误归一成改名结果。
- *
- * 类名判定（不用 instanceof）与归档一致：宿主可能装了同一个包的另一个副本。
- * 会话已关闭时宿主的报错文本不统一，按关键字识别成 `not-live`，让调用方给出
- * 「会话已关闭」这类可读提示，而不是把原始英文抛给用户。
- */
 function renameFailure(err: unknown): SessionRenameOutcome {
   const name = err instanceof Error ? err.name : '';
   const message = errorMessage(err);
@@ -939,18 +1343,11 @@ function renameFailure(err: unknown): SessionRenameOutcome {
   return { ok: false, reason: 'failed', message };
 }
 
-/** 部署里没有 workspaceRegistry：不归档，也不假装成功 */
 function workspaceUnavailable(verb: 'archive' | 'unarchive'): SessionArchiveOutcome {
   const action = verb === 'archive' ? '归档' : '取消归档';
   return { ok: false, reason: 'unavailable', message: `当前部署不支持${action}` };
 }
 
-/**
- * 把 registry 抛出的错误归一成归档结果。
- *
- * 识别按 `name` 而不是 instanceof：dsh-workspace 可能被宿主装成另一个副本，
- * 跨副本的 instanceof 恒假，按类名判定才稳。
- */
 function archiveFailure(
   err: unknown,
   verb: 'archive' | 'unarchive',
@@ -966,4 +1363,3 @@ function archiveFailure(
   }
   return { ok: false, reason: 'failed', message: `${verb === 'archive' ? '归档' : '取消归档'}失败: ${message}` };
 }
-

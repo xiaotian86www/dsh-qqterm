@@ -185,36 +185,30 @@ describe('sessionTargetLabel', () => {
 
 describe('sessionTitleOf', () => {
   it('取最新一条 session/title', () => {
-    const record = recordWithEvents([
+    const events = [
       { type: 'session/title', data: { title: '旧标题' } },
       { type: 'assistant/message', data: {} },
       { type: 'session/title', data: { title: '修登录' } },
-    ]);
-    expect(sessionTitleOf(record)).toBe('修登录');
+    ];
+    expect(sessionTitleOf({}, events)).toBe('修登录');
   });
 
   it('新追加的标题事件会被补扫到', () => {
     const events: Array<{ type?: string; data?: { title?: unknown } }> = [
       { type: 'session/title', data: { title: '旧标题' } },
     ];
-    const record = recordWithEvents(events);
-    expect(sessionTitleOf(record)).toBe('旧标题');
+    const record = {};
+    expect(sessionTitleOf(record, events)).toBe('旧标题');
 
     events.push({ type: 'session/title', data: { title: '新标题' } });
-    expect(sessionTitleOf(record)).toBe('新标题');
+    expect(sessionTitleOf(record, events)).toBe('新标题');
   });
 
   it('没有标题事件时返回 undefined', () => {
-    expect(sessionTitleOf(recordWithEvents([{ type: 'user/message', data: {} }]))).toBeUndefined();
+    expect(sessionTitleOf({}, [{ type: 'user/message', data: {} }])).toBeUndefined();
   });
 
-  it('快照读取失败不影响出站', () => {
-    const record = {
-      sessionKey: 'k',
-      sessionId: 's',
-      replyTarget: { scope: 'c2c', targetId: 'u' },
-      agent: { session: { id: 's', snapshotEvents: () => { throw new Error('boom'); } } },
-    } as unknown as SessionRecord;
-    expect(sessionTitleOf(record)).toBeUndefined();
+  it('没有事件时不影响出站', () => {
+    expect(sessionTitleOf({}, [])).toBeUndefined();
   });
 });

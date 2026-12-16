@@ -18,7 +18,7 @@ export interface Outbound {
    */
   text(markdown: string, ttlMs?: number): Promise<DropReason | undefined>;
   file(path: string): Promise<DropReason | undefined>;
-  image(mediaType: string, bytes: Uint8Array): Promise<DropReason | undefined>;
+  image(bytes: Uint8Array): Promise<DropReason | undefined>;
   /** 卡片：投递层内部使用，形状不出现在 OutboundPort 契约里；整帧不切分。 */
   card(
     markdown: string,
@@ -37,8 +37,8 @@ export interface CreateOutboundOptions {
   outbox: Outbox;
   /** 本地文件的真实发送；missing 表示路径已经不可用 */
   sendFile: (path: string) => Promise<'sent' | 'missing'>;
-  /** 图片的真实发送；mediaType 只作元数据，不参与 SDK 调用 */
-  sendImage: (mediaType: string, bytes: Uint8Array) => Promise<void>;
+  /** 图片的真实发送（平台按字节识别格式） */
+  sendImage: (bytes: Uint8Array) => Promise<void>;
 }
 
 export function createOutbound(options: CreateOutboundOptions): Outbound {
@@ -74,9 +74,9 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
       name: basename(path),
       run: () => sendFile(path),
     })),
-    image: (mediaType, bytes) => fire(delivery.file({
+    image: (bytes) => fire(delivery.file({
       name: '图片',
-      run: () => sendImage(mediaType, bytes),
+      run: () => sendImage(bytes),
     })),
     flush: async () => {
       await outbox.flush();

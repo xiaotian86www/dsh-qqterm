@@ -9,11 +9,7 @@ export interface ToolResultData {
   meta?: unknown;
 }
 
-type ToolResultView =
-  | { card: 'generic'; title?: string; content?: ReadonlyArray<{ type: string; text?: string }> }
-  | { card: 'terminal'; title?: string; output?: string; exitCode?: number }
-  | { card: 'diff'; title?: string; diffs: ReadonlyArray<unknown> }
-  | { card: 'read'; title?: string; path?: string; content?: ReadonlyArray<{ type: string; text?: string }> };
+import type { HostToolResultView } from './host-port.ts';
 
 const RESULT_PREVIEW_LIMIT = 1500;
 const ERROR_TARGET_LIMIT = 80;
@@ -23,15 +19,15 @@ export function formatToolResult(
   name: string,
   rawArgs: string,
   data: ToolResultData,
-  presentView?: () => unknown,
+  presentView?: () => HostToolResultView | undefined,
 ): string | null {
   if (data.error) {
     return formatError(name, rawArgs, data, data.error);
   }
 
-  let view: ToolResultView | undefined;
+  let view: HostToolResultView | undefined;
   try {
-    view = presentView?.() as ToolResultView | undefined;
+    view = presentView?.();
   } catch {
     view = undefined;
   }
@@ -92,7 +88,7 @@ function inline(text: string, limit: number): string {
 }
 
 
-function renderView(name: string, view: ToolResultView): string | null {
+function renderView(name: string, view: HostToolResultView): string | null {
   const header = `🔧 \`${name}\` 完成`;
 
   switch (view.card) {

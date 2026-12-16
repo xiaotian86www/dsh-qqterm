@@ -68,6 +68,17 @@ function makeManager(over: {
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
     steerQueued: vi.fn(async () => over.steer ?? { ok: true as const }),
     isCurrentSession: vi.fn((id: string) => over.current?.sessionId === id),
+    inboxOf: vi.fn((id: string) => {
+      const matched = [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
+        .find((record) => record.sessionId === id);
+      return (matched?.agent as unknown as { inbox?: { nextTurn: readonly { id: string }[]; nextStep: readonly { id: string }[] } })?.inbox
+        ?? { nextTurn: [], nextStep: [] };
+    }),
+    isRunningSession: vi.fn((id: string) => {
+      const matched = [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
+        .find((record) => record.sessionId === id);
+      return (matched?.agent as unknown as { status?: string })?.status === 'running';
+    }),
     sessionTitle: vi.fn((id: string) => {
       const matched = [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
         .find((record) => record.sessionId === id);

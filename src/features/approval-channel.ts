@@ -15,51 +15,10 @@ import type { AskHandle, AskResponse, OutboundPort } from './ports.ts';
 import type { SessionPresenter } from './session-source.ts';
 import type { SessionManager } from './session/session-manager.ts';
 import type { SessionRecord } from './session/types.ts';
+import type { HostApprovalOutcome, HostApprovalRequest, HostPort } from './host-port.ts';
 
-/** waterfall 注册选项（结构对齐宿主，不引入宿主类型） */
-interface EventOptions {
-  global?: boolean;
-  prepend?: boolean;
-}
-
-// ── 最小契约（对齐 dsh-user-approval，避免硬依赖） ──
-
-export type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable';
-
-/** session log 中 tool/call 事件的最小结构（commandOf 回显命令用） */
-interface ApprovalSessionEvent {
-  type: string;
-  data?: { callId?: unknown; arguments?: unknown; [key: string]: unknown };
-}
-
-export interface ApprovalRequest {
-  agent: {
-    id: string;
-    /**
-     * dsh-agent 的 `Agent.session` 在类型上是必选，但审批请求可能来自跨进程或
-     * 投影后的上下文，运行时拿不到 live session（类型契约与运行时的 gap）。此时
-     * 只是无法回显命令原文，不应让整个审批失败，故这里标为可选。
-     */
-    session?: { snapshotEvents?(): readonly ApprovalSessionEvent[] };
-  };
-  toolName: string;
-  /** 关联的 tool/call 事件 id，用于从 session log 找回被 gate 的命令 */
-  callId?: string;
-  /** asker 的人类可读解释 */
-  reason?: string;
-  signal?: AbortSignal;
-}
-
-// ── 依赖接口（结构化，便于单测） ──
-
-/** approval/request waterfall 的 answerer handler */
-export interface ApprovalChannelContext {
-  on(
-    event: string,
-    handler: (...args: unknown[]) => unknown,
-    options?: EventOptions,
-  ): () => boolean;
-}
+export type ApprovalOutcome = HostApprovalOutcome;
+export type ApprovalRequest = HostApprovalRequest;
 
 // ── 每会话挂起项（只用于交还宿主与取消） ──
 
@@ -70,39 +29,6 @@ interface PendingApproval {
   onAbort?: () => void;
   /** 交回宿主 answerer（渠道释放时用） */
   handoff?: () => Promise<ApprovalOutcome>;
-}
-
-const COMMAND_CLIP = 500;
-
-/**
- * 从 session log 按 callId 找回被 gate 的命令（审批请求本身不重复携带 arguments）。
- * 对齐 TUI/web 的 `commandOf` 语义。
- */
-function commandOf(req: ApprovalRequest): string | undefined {
-  if (req.callId === undefined) return undefined;
-  // 审批请求可能来自没有 live session 的上下文（例如跨进程/投影后的 Agent），
-  // 此时只是拿不到命令原文，不能因此让整个审批失败。
-  const events = req.agent.session?.snapshotEvents?.();
-  if (!Array.isArray(events)) return undefined;
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const event = events[i];
-    if (!event || event.type !== 'tool/call') continue;
-    const data = event.data;
-    if (String(data?.callId) !== String(req.callId)) continue;
-    const raw = data?.arguments;
-    if (typeof raw !== 'string') return undefined;
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (parsed !== null && typeof parsed === 'object' && 'command' in parsed) {
-        const command = (parsed as { command?: unknown }).command;
-        if (typeof command === 'string') return command;
-      }
-    } catch {
-      // 非 JSON，回退到原始字符串
-    }
-    return raw.length <= COMMAND_CLIP ? raw : `${raw.slice(0, COMMAND_CLIP)}…`;
-  }
-  return undefined;
 }
 
 function outcomeOf(response: AskResponse): ApprovalOutcome {
@@ -139,15 +65,13 @@ export class ApprovalChannel {
    * `global` 是必需的：approval/request 按 agent 作用域派发，根作用域注册的
    * 监听器不带 global 会被作用域过滤掉。
    */
-  public install(ctx: ApprovalChannelContext): void {
+  public install(host: Pick<HostPort, 'onApprovalRequest'>): void {
     const self = this;
-    ctx.on('approval/request', (req: unknown, next: unknown) => {
-      const request = req as ApprovalRequest;
-      const nextFn = next as () => Promise<ApprovalOutcome>;
-      const record = self.manager.findBySessionId(request.agent.id);
-      if (record) return self.park(record, request, nextFn);
-      return nextFn();
-    }, { global: true, prepend: true });
+    host.onApprovalRequest((request) => {
+      const record = self.manager.findBySessionId(request.sessionId);
+      if (record === undefined) return undefined;
+      return self.park(record, request);
+    });
     this.logger.info('qqterm: QQ approval channel installed');
   }
 
@@ -202,14 +126,13 @@ export class ApprovalChannel {
   private park(
     record: SessionRecord,
     request: ApprovalRequest,
-    delegate: () => Promise<ApprovalOutcome>,
   ): Promise<ApprovalOutcome> {
     const sessionId = record.sessionId;
     // 会话回收/取消可能在发送前发生：signal 已 abort 则直接失败
     if (request.signal?.aborted) return Promise.resolve('cancelled');
 
     return new Promise<ApprovalOutcome>((resolve) => {
-      const entry: PendingApproval = { request, resolve, handoff: delegate };
+      const entry: PendingApproval = { request, resolve, handoff: request.next };
       if (request.signal) {
         const onAbort = (): void => {
           if (this.pending.get(sessionId) !== entry) return;
@@ -222,8 +145,7 @@ export class ApprovalChannel {
       }
       this.pending.set(sessionId, entry);
       const handle = this.ask.ask({
-        sessionId,
-        markdown: this.present(sessionId, buildApprovalText(request, commandOf(request)), false),
+        markdown: this.present(sessionId, buildApprovalText(request, request.command), false),
         options: buildApprovalOptions(),
         multiSelect: false,
         allowCustom: false,

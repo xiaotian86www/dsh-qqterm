@@ -76,7 +76,7 @@ describe('apply 扫码绑定后的网关启动', () => {
 
     expect(bound).toBeNull();
     expect(bootstrapGateway).toHaveBeenCalledTimes(1);
-    expect(bootstrapGateway.mock.calls[0]![2]).toMatchObject({ appId: 'qr-app', appSecret: 'qr-secret' });
+    expect(bootstrapGateway.mock.calls[0]![1]).toMatchObject({ appId: 'qr-app', appSecret: 'qr-secret' });
   });
 
   it('凭据已落盘：宽限窗口内不启动，超时后由本 fiber 启动', async () => {

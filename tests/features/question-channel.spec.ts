@@ -422,21 +422,21 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     options?: { global?: boolean; prepend?: boolean };
   }
 
-  function makeEventCtx() {
-    const listeners = new Map<string, Listener>();
-    const on = vi.fn((event: string, handler: (...args: unknown[]) => unknown, options?: Listener['options']) => {
-      listeners.set(event, { handler, options });
-      return () => true;
-    });
-    return { on, listeners };
-  }
-
   function installChannel(ch: QuestionChannel) {
-    const ctx = makeEventCtx();
-    ch.install(ctx as unknown as Parameters<QuestionChannel['install']>[0]);
-    const listener = ctx.listeners.get('user-questions/request');
-    if (!listener) throw new Error('waterfall listener not registered');
-    return { ctx, handler: listener.handler, options: listener.options };
+    let neutral: ((request: UserQuestionRequest) => Promise<UserQuestionResult | undefined> | undefined) | undefined;
+    ch.install({ onQuestionRequest: (handler) => { neutral = handler; } });
+    if (neutral === undefined) throw new Error('question handler not registered');
+    const handler = (req: unknown, next: () => Promise<UserQuestionResult>): unknown => {
+      const raw = req as { questions: UserQuestion[]; agent?: { id?: string }; signal?: AbortSignal };
+      const result = neutral!({
+        sessionId: raw.agent?.id ?? '',
+        questions: raw.questions,
+        ...(raw.signal === undefined ? {} : { signal: raw.signal }),
+        next,
+      });
+      return result === undefined ? next() : result;
+    };
+    return { handler };
   }
 
   function routedSetup() {
@@ -448,10 +448,10 @@ describe('QuestionChannel.install routing（user-questions/request waterfall）'
     return { record, manager };
   }
 
-  it('registers a global, prepended waterfall listener', () => {
+  it('通道只挂到宿主端口，不直接订阅宿主事件', () => {
     const { ch } = setup();
-    const { options } = installChannel(ch);
-    expect(options).toEqual({ global: true, prepend: true });
+    const { handler } = installChannel(ch);
+    expect(handler).toBeTypeOf('function');
   });
 
   it('routes QQ sessions to QQ and delegates others', async () => {

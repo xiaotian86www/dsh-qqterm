@@ -18,7 +18,6 @@ import { startMediaCleanup } from '../media/index.ts';
 import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
 import {
   createFeatureRuntime,
-  type DshAgentRegistry,
   type FeatureRuntime,
   type OutboundPort,
   type SlashCommand,
@@ -33,7 +32,6 @@ export interface BootstrapOptions {
 
 export async function bootstrapGateway(
   ctx: Context,
-  agents: DshAgentRegistry,
   config: QQTermConfig,
   logger: Logger,
   options: BootstrapOptions = {},
@@ -75,14 +73,13 @@ export async function bootstrapGateway(
   const outboundPort: OutboundPort = {
     text: sendText,
     file: (path) => { void sender.file(path); },
-    image: (mediaType, bytes) => { void sender.image(mediaType, bytes); },
+    image: (bytes) => { void sender.image(bytes); },
     ask,
   };
 
   const reloader = createReloader(ctx, logger, { notify: sendText });
   const installer = createPluginInstaller(ctx, logger, { notify: sendText });
   const features = createFeatureRuntime({
-    agents,
     host: hostPort,
     model: modelResolver,
     config,
@@ -95,7 +92,7 @@ export async function bootstrapGateway(
   });
   featuresRef.current = features;
   options.onCommandsReady?.(features.commands);
-  features.install(ctx);
+  features.install();
 
   platform.setInbound(async (message) => {
     // 能收到消息就说明通道通了：先把上次没发出去的补发掉，再处理这一条

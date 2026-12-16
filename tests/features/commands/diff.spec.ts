@@ -125,7 +125,6 @@ function shellFromGit(git: GitRunner): ShellPort {
         argv: ['git', ...args],
         exitCode: result.code,
         timedOut: result.timedOut,
-        timeoutMs: request.timeoutMs,
         stdout: result.stdout,
         stderr: result.stderr,
       };

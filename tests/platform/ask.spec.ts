@@ -16,7 +16,6 @@ function askAt(
   ttlMs?: number,
 ) {
   return ask.ask({
-    ...(sessionId === undefined ? {} : { sessionId }),
     markdown,
     ...(options === undefined ? {} : { options }),
     multiSelect,
@@ -165,14 +164,14 @@ describe('submit：文本作答', () => {
     const first = askAt(ask, sessionA, '允许执行？', OPTIONS, false, false);
     const second = askAt(ask, sessionA, '允许执行？', OPTIONS, false, false);
 
-    expect(first.submit('1')).toBe(true);
+    expect(first.submit('1')).toBe('consumed');
     expect(await first.response).toEqual({ state: 'answered', answer: { values: ['allow'] } });
 
     let settled = false;
     void second.response.then(() => { settled = true; });
     await flush();
     expect(settled).toBe(false);
-    expect(second.submit('2')).toBe(true);
+    expect(second.submit('2')).toBe('consumed');
     expect(await second.response).toEqual({ state: 'answered', answer: { values: ['deny'] } });
   });
 
@@ -180,14 +179,14 @@ describe('submit：文本作答', () => {
     const { ask, sendText } = setup();
     const handle = askAt(ask, sessionA, '允许执行？', OPTIONS, false, false);
 
-    expect(handle.submit('随便聊聊')).toBe(true);
+    expect(handle.submit('随便聊聊')).toBe('consumed');
     expect(sendText).toHaveBeenCalledWith('❌ 这个问题不支持文本回答');
 
     let settled = false;
     void handle.response.then(() => { settled = true; });
     await flush();
     expect(settled).toBe(false);
-    expect(handle.submit('2')).toBe(true);
+    expect(handle.submit('2')).toBe('consumed');
     expect(await handle.response).toEqual({ state: 'answered', answer: { values: ['deny'] } });
   });
 
@@ -195,61 +194,61 @@ describe('submit：文本作答', () => {
     const { ask } = setup();
     const options: AskOption[] = [{ label: 'Approve', value: 'allow' }];
     const handle = askAt(ask, sessionA, '允许执行？', options, false, false);
-    expect(handle.submit('approve')).toBe(true);
+    expect(handle.submit('approve')).toBe('consumed');
     expect(await handle.response).toEqual({ state: 'answered', answer: { values: ['allow'] } });
   });
 
   it('允许自由文本也先按选项认，认不出才当自定义回答', async () => {
     const { ask } = setup();
     const byNumber = askAt(ask, sessionA, '选一个', OPTIONS, false, true);
-    expect(byNumber.submit('1')).toBe(true);
+    expect(byNumber.submit('1')).toBe('consumed');
     expect(await byNumber.response).toEqual({ state: 'answered', answer: { values: ['allow'] } });
 
     const custom = askAt(ask, sessionA, '选一个', OPTIONS, false, true);
-    expect(custom.submit('选 B')).toBe(true);
+    expect(custom.submit('选 B')).toBe('consumed');
     expect(await custom.response).toEqual({ state: 'answered', answer: { values: [], custom: '选 B' } });
   });
 
   it('多选认数字列表（含全角与分隔符）并按编号取选项值', async () => {
     const { ask } = setup();
     const handle = askAt(ask, sessionA, '选哪些', OPTIONS, true, false);
-    expect(handle.submit('１，２')).toBe(true);
+    expect(handle.submit('１，２')).toBe('consumed');
     expect(await handle.response).toEqual({ state: 'answered', answer: { values: ['allow', 'deny'] } });
   });
 
   it('单选不接受多个编号，越界不结算', async () => {
     const { ask, sendText } = setup();
     const handle = askAt(ask, sessionA, '允许执行？', OPTIONS, false, false);
-    expect(handle.submit('1,2')).toBe(true);
-    expect(handle.submit('9')).toBe(true);
+    expect(handle.submit('1,2')).toBe('consumed');
+    expect(handle.submit('9')).toBe('consumed');
     expect(sendText).toHaveBeenCalledTimes(2);
     let settled = false;
     void handle.response.then(() => { settled = true; });
     await flush();
     expect(settled).toBe(false);
-    expect(handle.submit('1')).toBe(true);
+    expect(handle.submit('1')).toBe('consumed');
     expect(await handle.response).toEqual({ state: 'answered', answer: { values: ['allow'] } });
   });
 
   it('没有选项时按是否允许自由文本处理', async () => {
     const { ask, sendText } = setup();
     const open = askAt(ask, sessionA, '说说看', undefined, false, true);
-    expect(open.submit('   ')).toBe(false);
-    expect(open.submit('选 B')).toBe(true);
+    expect(open.submit('   ')).toBe('empty');
+    expect(open.submit('选 B')).toBe('consumed');
     expect(await open.response).toEqual({ state: 'answered', answer: { values: [], custom: '选 B' } });
 
     const closed = askAt(ask, sessionA, '说说看', undefined, false, false);
-    expect(closed.submit('选 B')).toBe(true);
+    expect(closed.submit('选 B')).toBe('consumed');
     expect(sendText).toHaveBeenCalledWith('❌ 这个问题不支持文本回答');
   });
 
-  it('空文本与已结束的题不再消费输入', async () => {
+  it('空文本返回 empty，已结束的题返回 closed，均不消费输入', async () => {
     const { ask, sendText } = setup();
     const handle = askAt(ask, sessionA, '允许执行？', OPTIONS, false, false);
-    expect(handle.submit('   ')).toBe(false);
-    expect(handle.submit('1')).toBe(true);
+    expect(handle.submit('   ')).toBe('empty');
+    expect(handle.submit('1')).toBe('consumed');
     await handle.response;
-    expect(handle.submit('2')).toBe(false);
+    expect(handle.submit('2')).toBe('closed');
     expect(sendText).not.toHaveBeenCalled();
   });
 });
@@ -260,7 +259,7 @@ describe('超时、放弃与多题并存', () => {
     const handle = askAt(ask, sessionA, '允许执行？', OPTIONS, false, false, 10);
     expect(await handle.response).toEqual({ state: 'timeout' });
     expect(ask.handleButton(dataOf(sent), 'U1')).toBe(false);
-    expect(handle.submit('1')).toBe(false);
+    expect(handle.submit('1')).toBe('closed');
   });
 
   it('放弃只结束自己的句柄，同会话的其它题不受影响', async () => {

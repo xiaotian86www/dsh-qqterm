@@ -4,7 +4,8 @@ import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@te
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import type { DropReason, InboundMessage, OutboundPort } from '../features/ports.ts';
+import type { InboundMessage, OutboundPort } from '../features/ports.ts';
+import type { Outbound } from '../transport/index.ts';
 import type { SlashCommand } from '../features/commands/types.ts';
 import { createMediaSender, type MediaSenderLike } from '../media/index.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from './reply-store.ts';
@@ -20,17 +21,13 @@ import { commandPanelCatalog } from './panel-catalog.ts';
 import { syncCommandMenu } from './command-menu.ts';
 import { buildUserAgent } from '../features/shared/utils.ts';
 
-export type PlatformCardSender = (
-  markdown: string,
-  keyboard: unknown,
-  ttlMs?: number,
-) => Promise<DropReason | undefined>;
+export type PlatformCardSender = Outbound['card'];
 
 export interface PlatformRuntime {
   readonly chat: ReturnType<typeof createPlatformPort>;
   readonly defaultTextTtlMs: number;
   readonly sendFile: (path: string) => Promise<'sent' | 'missing'>;
-  readonly sendImage: (mediaType: string, bytes: Uint8Array) => Promise<void>;
+  readonly sendImage: (bytes: Uint8Array) => Promise<void>;
   bindAsk(sendCard: PlatformCardSender, sendText: (markdown: string) => void): OutboundPort['ask'];
   setInbound(handler: (message: InboundMessage) => Promise<void> | void): void;
   onConnected(handler: (event: 'ready' | 'resumed') => void): void;
@@ -117,7 +114,7 @@ export function createPlatformRuntime(config: QQTermConfig, logger: Logger): Pla
     chat,
     defaultTextTtlMs: REPLY_WINDOW_MS,
     sendFile: async (path) => (await mediaSender.send(path)).outcome,
-    sendImage: (mediaType, bytes) => outboundImages.send(mediaType, bytes),
+    sendImage: (bytes) => outboundImages.send(bytes),
     bindAsk(sendCard, sendText) {
       const delivery = createAsk({
         sendCard: (markdown, keyboard, ttlMs) => sendCard(markdown, keyboard, ttlMs),

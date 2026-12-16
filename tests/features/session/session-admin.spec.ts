@@ -246,7 +246,7 @@ function createManager(ctx: Context, registry = createRegistry().registry, logge
   const hostCtx = Object.create(ctx) as Context & { get(name: string): unknown };
   hostCtx.get = (name: string) => name === 'agents' ? registry : (ctx as unknown as { get(name: string): unknown }).get(name);
   const host = createHostAdapter(hostCtx, logger);
-  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as DshAgentRegistry, config, logger);
+  const manager = new SessionManager(host, new ModelResolver(host, logger), config, logger);
   managers.push(manager);
   return { manager, registry, logger };
 }
@@ -280,7 +280,7 @@ describe('listWorkspaceGroups', () => {
     });
     const { manager } = createManager(ctx);
     await manager.switchSession(id);
-    manager.findBySessionId(id)!.agent.status = 'running';
+    manager.findBySessionId(id)!.agentToken.status = 'running';
 
     const groups = await manager.listWorkspaceGroups();
     const entry = groups.flatMap((group) => group.sessions).find((session) => session.id === id);
@@ -505,11 +505,12 @@ describe('switchSession', () => {
     const before = await manager.getOrCreate();
     expect(before.sessionId).not.toBe(target);
 
+    const dispose = vi.spyOn(before.handle!, 'dispose');
     const outcome = await manager.switchSession(target);
 
     expect(outcome).toEqual({ ok: true });
     // 切走不 dispose、不 cancel，切走的会话仍在已获取集合里继续回 QQ
-    expect(before.handle?.dispose).not.toHaveBeenCalled();
+    expect(dispose).not.toHaveBeenCalled();
     expect(manager.findBySessionId(before.sessionId)).toBe(before);
     expect(manager.getSessionRecord()?.sessionId).toBe(target);
     expect(persistedId()).toBe(target);
@@ -983,7 +984,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect(registry.resume).toHaveBeenCalledWith(expect.objectContaining({ resumeSessionId: 'session-cold' }));
     const acquired = manager.findBySessionId('session-cold');
     expect(acquired).toBeDefined();
-    expect(acquired?.agent.followup).toHaveBeenCalledTimes(1);
+    expect(acquired?.agentToken.followup).toHaveBeenCalledTimes(1);
     // 回复别的会话不改「当前会话」
     expect(manager.getSessionRecord()?.sessionId).toBe(current.sessionId);
   });
@@ -1064,11 +1065,12 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     await manager.sendTo(TARGET, 'hi');
     registry.resume.mockClear();
 
+    const dispose = vi.spyOn(first.handle!, 'dispose');
     const outcome = await manager.switchSession(TARGET);
 
     expect(outcome).toEqual({ ok: true });
     expect(registry.resume).not.toHaveBeenCalled();
-    expect(first.handle?.dispose).not.toHaveBeenCalled();
+    expect(dispose).not.toHaveBeenCalled();
     expect(manager.findBySessionId(first.sessionId)).toBe(first);
     expect(manager.getSessionRecord()?.sessionId).toBe(TARGET);
     expect(handles).toHaveLength(1); // 首次 getOrCreate 创建的那个，仍在
@@ -1168,7 +1170,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const current = await manager.getOrCreate();
     await manager.sendTo(TARGET, 'hi');
     Object.assign(agent, { status: 'running' });
-    Object.assign(current.agent, { status: 'running' });
+    Object.assign(current.agentToken, { status: 'running' });
     const cancelPending = vi.fn();
     manager.questionChannel = {
       handoffPending: vi.fn(),
@@ -1180,7 +1182,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect([...outcome.cancelled].sort()).toEqual([TARGET, current.sessionId].sort());
     expect(outcome.jobs).toBe(0);
     expect(agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(current.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
+    expect(current.agentToken.cancel).toHaveBeenCalledWith({ kind: 'user' });
     expect(cancelPending).toHaveBeenCalledWith(TARGET);
     expect(cancelPending).toHaveBeenCalledWith(current.sessionId);
   });
@@ -1208,11 +1210,12 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
       cancelPending,
     } as unknown as NonNullable<typeof manager.questionChannel>;
 
+    const dispose = vi.spyOn(current.handle!, 'dispose');
     const stopped = await manager.resetCurrentSession();
 
     expect(stopped).toBe(true);
-    expect(current.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(current.handle?.dispose).toHaveBeenCalled();
+    expect(current.agentToken.cancel).toHaveBeenCalledWith({ kind: 'user' });
+    expect(dispose).toHaveBeenCalled();
     expect(manager.findBySessionId(current.sessionId)).toBeUndefined();
     expect(manager.findBySessionId(TARGET)).toBeDefined();
     expect(manager.currentSessionId()).toBeUndefined();
@@ -1251,11 +1254,12 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const current = await manager.getOrCreate();
     await manager.sendTo(TARGET, 'hi');
 
+    const dispose = vi.spyOn(current.handle!, 'dispose');
     const stopped = await manager.resetAllSessions();
 
     expect(stopped).toBe(2);
-    expect(current.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(current.handle?.dispose).toHaveBeenCalled();
+    expect(current.agentToken.cancel).toHaveBeenCalledWith({ kind: 'user' });
+    expect(dispose).toHaveBeenCalled();
     expect(agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
     expect(manager.size).toBe(0);
     expect(manager.currentSessionId()).toBeUndefined();

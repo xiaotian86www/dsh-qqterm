@@ -8,7 +8,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type QQTermConfig } from './config.ts';
 import { bootstrapGateway } from './gateway/index.ts';
-import type { DshAgentRegistry } from './features/session/index.ts';
 import { getProfileDir, resolveEnv } from './features/shared/index.ts';
 import { outsideHmrTransaction } from './host/index.ts';
 import { ensureCredentials, persistCredentialsToProfile, registerBoundCredentialRoutes } from './setup/index.ts';
@@ -59,7 +58,6 @@ const HMR_GRACE_MS = 2000;
 
 // ── 插件主体 ──
 export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
-  const agents = (ctx as unknown as Record<string, unknown>).agents as DshAgentRegistry;
   const logger = (ctx as unknown as Record<string, unknown>).logger as Logger;
 
   let appId = resolveEnv(config.appId, 'QQBOT_APPID');
@@ -111,7 +109,7 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
           boundAppId = credentials.appId;
           // 网关必须建在 HMR 事务之外：否则它派生的每条入站消息都带着
           // 「正在应用变更」标记，之后写配置会被宿主当成嵌套事务拒绝
-          void outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, agents, {
+          void outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, {
             ...config,
             appId: credentials.appId,
             appSecret: credentials.appSecret,
@@ -148,5 +146,5 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
 
   const resolvedConfig: QQTermConfig = { ...config, appId, appSecret };
 
-  await outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, agents, resolvedConfig, logger, { onCommandsReady }));
+  await outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, resolvedConfig, logger, { onCommandsReady }));
 }

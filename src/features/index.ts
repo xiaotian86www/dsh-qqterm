@@ -1,5 +1,4 @@
 export { createFeatureRuntime } from './runtime.ts';
 export type { FeatureRuntime, FeatureRuntimeDeps } from './runtime.ts';
-export type { DshAgentRegistry } from './session/index.ts';
 export type { InboundPort, OutboundPort } from './ports.ts';
 export type { SlashCommand } from './commands/types.ts';

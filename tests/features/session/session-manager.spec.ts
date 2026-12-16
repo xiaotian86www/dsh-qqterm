@@ -263,7 +263,7 @@ function createManagerWithCtx(
     (ctx as unknown as Context & { on(event: string, handler: (...args: unknown[]) => void, opts?: { global?: boolean }): void })
       .on(event, handler, opts);
   const host = createHostAdapter(hostCtx, logger);
-  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as DshAgentRegistry, config, logger);
+  const manager = new SessionManager(host, new ModelResolver(host, logger), config, logger);
   managers.push(manager);
   return manager;
 }
@@ -437,10 +437,10 @@ describe('getOrCreate — E2 并发改写映射', () => {
       kind: 'success',
       text: 'Compacted 2 history items (~300 tokens).',
     });
-    expect(execute).toHaveBeenCalledWith(record.agent, '/compact', [], expect.anything());
+    expect(execute).toHaveBeenCalledWith(record.agentToken, '/compact', [], expect.anything());
 
     await manager.runHostCommand(record.sessionId, 'goal', ['ship it', 'now']);
-    expect(execute).toHaveBeenLastCalledWith(record.agent, '/goal ship it now', [], expect.anything());
+    expect(execute).toHaveBeenLastCalledWith(record.agentToken, '/goal ship it now', [], expect.anything());
   });
 
   it('error kind 原样带回，插件不翻成败', async () => {
@@ -519,7 +519,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     expect(createdIds(registry)).toEqual([record.sessionId]);
     expect(record.sessionId).toMatch(MINTED);
     expect(handles).toHaveLength(1); // 不再产生无人回收的多余 agent
-    expect(manager.getSessionRecord()?.handle).toBe(handles[0]);
+    expect(manager.getSessionRecord()?.agentToken).toBe(handles[0]!.agent);
   });
 
   it('E2-3 singleflight 失败时两个调用方都收到同一错误，且不残留在途记录', async () => {
@@ -1476,8 +1476,8 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, stopCtx(jobs));
     const record = await manager.getOrCreate();
-    record.agent.status = 'running';
-    const cancel = record.agent.cancel as unknown as ReturnType<typeof vi.fn>;
+    record.agentToken.status = 'running';
+    const cancel = record.agentToken.cancel as unknown as ReturnType<typeof vi.fn>;
     cancel.mockImplementation(() => { order.push('cancel'); });
 
     expect(manager.stopSessionActivity(record.sessionId)).toEqual({ cancelled: true, jobs: 1 });
@@ -1497,7 +1497,7 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     const record = await manager.getOrCreate();
 
     expect(manager.stopSessionActivity(record.sessionId)).toEqual({ cancelled: false, jobs: 1 });
-    expect(record.agent.cancel).not.toHaveBeenCalled();
+    expect(record.agentToken.cancel).not.toHaveBeenCalled();
   });
 
   it('没有获取过的会话按没有处理，不去查宿主', () => {
@@ -1514,7 +1514,7 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, absentCtx());
     const record = await manager.getOrCreate();
-    record.agent.status = 'running';
+    record.agentToken.status = 'running';
 
     expect(manager.stopSessionActivity(record.sessionId)).toEqual({ cancelled: true, jobs: 0 });
   });
@@ -1532,12 +1532,12 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     registry.get = vi.fn((id: string) => (id === 'session-other' ? otherAgent : undefined));
     const manager = createManagerWithCtx(registry, stopCtx(jobs));
     const current = await manager.getOrCreate();
-    current.agent.status = 'running';
+    current.agentToken.status = 'running';
     const switched = await manager.switchSession('session-other', { openOnly: true });
     expect(switched.ok).toBe(true);
 
     expect(manager.stopAllActivity()).toEqual({ cancelled: [current.sessionId], jobs: 1 });
-    expect(current.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
+    expect(current.agentToken.cancel).toHaveBeenCalledWith({ kind: 'user' });
     expect(otherAgent.cancel).not.toHaveBeenCalled();
     expect(jobs.kill).toHaveBeenCalledWith('job-b', 'session-other', '用户执行 /stop');
   });
@@ -1568,7 +1568,7 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     });
     const manager = createManagerWithCtx(registry, stopCtx(jobs));
     const current = await manager.getOrCreate();
-    current.agent.status = 'running';
+    current.agentToken.status = 'running';
     expect((await manager.switchSession('session-other', { openOnly: true })).ok).toBe(true);
     expect((await manager.switchSession('session-idle', { openOnly: true })).ok).toBe(true);
 
@@ -2125,8 +2125,8 @@ function placementCtx(describe?: () => unknown): Context {
 
 async function runningRecord(manager: InstanceType<typeof SessionManager>) {
   const record = await manager.getOrCreate();
-  record.agent.status = 'running';
-  record.agent.steer = vi.fn();
+  record.agentToken.status = 'running';
+  record.agentToken.steer = vi.fn();
   return record;
 }
 
@@ -2137,14 +2137,14 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
       { ns: 'ui-conversation', value: { busyEnter: 'steer' } },
     ])));
     const record = await manager.getOrCreate();
-    record.agent.steer = vi.fn();
+    record.agentToken.steer = vi.fn();
 
     const submitted = await manager.submitPrompt(record, '  继续  ');
 
     expect(submitted.placement).toBe('started');
     expect(record.lastPrompt).toBe('继续');
-    expect(record.agent.followup).toHaveBeenCalledTimes(1);
-    expect(record.agent.steer).not.toHaveBeenCalled();
+    expect(record.agentToken.followup).toHaveBeenCalledTimes(1);
+    expect(record.agentToken.steer).not.toHaveBeenCalled();
   });
 
   it('生成中且 busyEnter=queue：followup 排队，回 queued', async () => {
@@ -2157,8 +2157,8 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const submitted = await manager.submitPrompt(record, '继续');
 
     expect(submitted.placement).toBe('queued');
-    expect(record.agent.followup).toHaveBeenCalledTimes(1);
-    expect(record.agent.steer).not.toHaveBeenCalled();
+    expect(record.agentToken.followup).toHaveBeenCalledTimes(1);
+    expect(record.agentToken.steer).not.toHaveBeenCalled();
   });
 
   it('生成中且 busyEnter=steer：agent.steer，回 steered', async () => {
@@ -2171,8 +2171,8 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const submitted = await manager.submitPrompt(record, '继续');
 
     expect(submitted.placement).toBe('steered');
-    expect(record.agent.steer).toHaveBeenCalledTimes(1);
-    expect(record.agent.followup).not.toHaveBeenCalled();
+    expect(record.agentToken.steer).toHaveBeenCalledTimes(1);
+    expect(record.agentToken.followup).not.toHaveBeenCalled();
   });
 
   it('设置服务缺失或读失败：按排队处理，不冒充插话', async () => {
@@ -2180,13 +2180,13 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const missing = createManagerWithCtx(missingRegistry, placementCtx());
     const missingRecord = await runningRecord(missing);
     expect((await missing.submitPrompt(missingRecord, '继续')).placement).toBe('queued');
-    expect(missingRecord.agent.followup).toHaveBeenCalledTimes(1);
+    expect(missingRecord.agentToken.followup).toHaveBeenCalledTimes(1);
 
     const { registry: brokenRegistry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const broken = createManagerWithCtx(brokenRegistry, placementCtx(() => { throw new Error('EIO'); }));
     const brokenRecord = await runningRecord(broken);
     expect((await broken.submitPrompt(brokenRecord, '继续')).placement).toBe('queued');
-    expect(brokenRecord.agent.steer).not.toHaveBeenCalled();
+    expect(brokenRecord.agentToken.steer).not.toHaveBeenCalled();
   });
 
   it('认不出的 busyEnter 值按排队处理', async () => {
@@ -2197,7 +2197,7 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const record = await runningRecord(manager);
 
     expect((await manager.submitPrompt(record, '继续')).placement).toBe('queued');
-    expect(record.agent.steer).not.toHaveBeenCalled();
+    expect(record.agentToken.steer).not.toHaveBeenCalled();
   });
 });
 
@@ -2224,7 +2224,7 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
 
     expect(submitted.placement).toBe('started');
     expect(record.lastPrompt).toBe(`看看 ${MENTION} 这个会话`);
-    expect(record.agent.followup).toHaveBeenCalledTimes(1);
+    expect(record.agentToken.followup).toHaveBeenCalledTimes(1);
   });
 
   it('解析不到就按原文发出去', async () => {
@@ -2235,7 +2235,7 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
     await manager.submitPrompt(record, '问 @session:#deadbeef 一下');
 
     expect(record.lastPrompt).toBe('问 @session:#deadbeef 一下');
-    expect(record.agent.followup).toHaveBeenCalledTimes(1);
+    expect(record.agentToken.followup).toHaveBeenCalledTimes(1);
   });
 
   it('服务缺失：不翻译也不报错', async () => {
@@ -2376,7 +2376,7 @@ describe('getOrCreate — 新会话取待定开关', () => {
 
     const record = await manager.getOrCreate();
 
-    expect(setEnabled).toHaveBeenCalledWith(record.agent, true, undefined);
+    expect(setEnabled).toHaveBeenCalledWith(record.agentToken, true);
     expect(manager.teamEnabled()).toBe(true);
     expect(manager.pendingTeamEnabled()).toBe(false);
   });

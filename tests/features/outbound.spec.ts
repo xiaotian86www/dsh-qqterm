@@ -70,9 +70,9 @@ function setup(opts?: {
   const manager = {
     findBySessionId: vi.fn((id: string) => (id === 'sess-qq' ? record : undefined)),
     isCurrentSession: vi.fn(() => opts?.current ?? true),
-    directoryForAgent: vi.fn(() => opts?.dir),
+    directoryForRecord: vi.fn(() => opts?.dir),
     workspaceRegistryAvailable: vi.fn(() => opts?.archivable ?? false),
-    sessionTitle: vi.fn((id: string) => (id === 'sess-qq' ? sessionTitleOf(record) : undefined)),
+    sessionTitle: vi.fn((id: string) => (id === 'sess-qq' ? sessionTitleOf(record, (record as unknown as { agent?: { session?: { snapshotEvents?: () => readonly { type?: string; data?: { title?: unknown } }[] } } }).agent?.session?.snapshotEvents?.() ?? []) : undefined)),
     sessionReferencesAvailable: vi.fn(() => false),
     ...(opts?.retryChannel !== undefined ? { retryChannel: opts.retryChannel } : {}),
   } as unknown as SessionManager;
@@ -89,7 +89,7 @@ function setup(opts?: {
     logger,
     outbox,
     sendFile: (path) => sendFile(path),
-    sendImage: async (mediaType, bytes) => { await opts?.images?.send(mediaType, bytes); },
+    sendImage: async (bytes) => { await opts?.images?.send(bytes); },
   });
   const present = createSessionPresenter(sessionViewOf(manager));
   const outbound = createOutboundRouter(
@@ -350,7 +350,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     const manager = {
       findBySessionId: vi.fn(() => record),
       isCurrentSession: vi.fn(() => true),
-      directoryForAgent: vi.fn(() => undefined),
+      directoryForRecord: vi.fn(() => undefined),
       workspaceRegistryAvailable: vi.fn(() => false),
     } as unknown as SessionManager;
     const deliver = vi.fn().mockResolvedValue(undefined);
@@ -530,7 +530,7 @@ describe('OutboundRouter assistant/message 图片', () => {
 
     expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `看图\n\n${diffLinkOf('sess-qq')}`);
     expect(images.send).toHaveBeenCalledTimes(1);
-    expect(images.send.mock.calls[0]).toEqual(['image/png', new Uint8Array([1])]);
+    expect(images.send.mock.calls[0]).toEqual([new Uint8Array([1])]);
     const sendOrder = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
     expect(images.send.mock.invocationCallOrder[0]).toBeGreaterThan(sendOrder!);
   });

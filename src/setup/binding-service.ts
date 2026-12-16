@@ -9,6 +9,7 @@
 import { startQrConnect } from '@tencent-connect/qqbot-connector';
 import type { QrConnectCallbacks, QrConnectCredentials, QrConnectOptions } from '@tencent-connect/qqbot-connector';
 import type { Logger } from '../types.ts';
+import type { BindStateWire } from '../features/shared/bind-protocol.ts';
 import type { QrPresenter } from './presenters.ts';
 import { renderQrSvgDataUrl } from './qr-svg.ts';
 import type { SetupCredentials } from './persist.ts';
@@ -24,12 +25,7 @@ export type BindPhase =
   | { kind: 'saving' }
   | { kind: 'failed'; reason: string };
 
-/** HTTP 路由序列化形态（线上协议，供端内绑定页消费） */
-export type BindStateWire =
-  | { phase: 'starting' }
-  | { phase: 'waiting'; url: string; qrSvg?: string; issuedAt: number }
-  | { phase: 'saving' }
-  | { phase: 'failed'; reason: string };
+export type { BindStateWire };
 
 /** 构造参数 */
 export interface BindingServiceOptions {

@@ -134,21 +134,12 @@ export interface SessionTitleEventLike {
   data?: unknown;
 }
 
-/** 能给出标题的会话：只看 agent 的事件快照 */
-export interface SessionTitleRecordLike {
-  agent: { session: { snapshotEvents(): readonly SessionTitleEventLike[] } };
-}
+const titleCache = new WeakMap<object, TitleCache>();
 
-const titleCache = new WeakMap<SessionTitleRecordLike, TitleCache>();
-
-export function sessionTitleOf(record: SessionTitleRecordLike): string | undefined {
-  let events: readonly SessionTitleEventLike[] = [];
-  try {
-    events = record.agent.session.snapshotEvents();
-  } catch {
-    return undefined;
-  }
-
+export function sessionTitleOf(
+  record: object,
+  events: readonly SessionTitleEventLike[],
+): string | undefined {
   const cached = titleCache.get(record);
   if (cached !== undefined && cached.count === events.length) return cached.title;
 

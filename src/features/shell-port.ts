@@ -18,8 +18,6 @@ export interface ShellRunResult {
   readonly argv: readonly string[];
   readonly exitCode: number | null;
   readonly timedOut: boolean;
-  /** 生效的超时毫秒数（执行面可能按自己的配置决定） */
-  readonly timeoutMs: number;
   readonly stdout: string;
   readonly stderr: string;
 }

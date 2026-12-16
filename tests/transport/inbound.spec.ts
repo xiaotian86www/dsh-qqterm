@@ -57,7 +57,7 @@ function makeRecord(sessionId: string, status: 'idle' | 'running' = 'running'): 
   const record: SessionRecord = {
     sessionKey: 'qqterm:app:chat',
     sessionId,
-    agent: agent as unknown as SessionRecord['agent'],
+    agentToken: agent as unknown as SessionRecord['agentToken'],
     replyTarget: { scope: 'c2c', targetId: 'u1', msgId: 'm1' },
     scope: 'c2c',
     peerId: 'u1',
@@ -77,8 +77,8 @@ function managerOf(
     // 入站只消费 submitPrompt 的结果，落点判定在 manager 单测里覆盖
     submitPrompt: vi.fn((record: SessionRecord, text: string) => {
       record.lastPrompt = text;
-      const message = createHostAdapter({} as never).createUserMessage(text) as { id: string }; 
-      record.agent.followup(message);
+      const message = { id: 'm1', content: [{ type: 'text', text }] };
+      (record.agentToken as unknown as { followup: (msg: unknown) => void }).followup(message);
       return { messageId: message.id, placement };
     }),
     isCurrentSession: vi.fn(() => true),
@@ -125,7 +125,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
       new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), 100); }),
     ]);
     expect(returned).toBe(true);
-    expect(record.agent.followup).toHaveBeenCalledTimes(1);
+    expect(record.agentToken.followup).toHaveBeenCalledTimes(1);
     expect(sendText).toHaveBeenCalledTimes(1);
     const body = String(sendText.mock.calls[0]?.[0]);
     expect(body).toContain('✅ 正在排队');
@@ -142,7 +142,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
 
     await deliver(manager, sendText, '继续');
 
-    expect(record.agent.followup).toHaveBeenCalledTimes(1);
+    expect(record.agentToken.followup).toHaveBeenCalledTimes(1);
     expect(sendText.mock.calls[0]?.[0]).toBe('✅ 已插话');
   });
 
