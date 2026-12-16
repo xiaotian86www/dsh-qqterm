@@ -431,7 +431,7 @@ src/
 ├── shared/                      # Shared utilities (paging, inline commands, data dir)
 ├── reload/                      # /plugins reload
 ├── plugins/                     # /plugins install and update
-└── commands/                    # Slash commands
+└── shell/                       # Local execution (implements ShellPort)
 ```
 
 ## Session routing

@@ -18,18 +18,17 @@ const srcDir = join(root, 'src');
 
 const LAYERS = {
   client: ['features'],
-  commands: ['features', 'middleware', 'model', 'plugins', 'reload', 'shell', 'transport'],
   features: [],
-  gateway: ['commands', 'features', 'host', 'media', 'middleware', 'model', 'plugins', 'reload', 'transport'],
+  gateway: ['features', 'host', 'media', 'middleware', 'model', 'plugins', 'reload', 'shell', 'transport'],
   host: ['features'],
   media: ['features'],
   middleware: ['features', 'transport'],
   model: ['features'],
-  plugins: ['commands', 'features'],
+  plugins: ['features'],
   reload: ['features'],
   setup: ['features'],
-  shell: [],
-  transport: ['features', 'media', 'shell'],
+  shell: ['features'],
+  transport: ['features', 'media'],
 };
 
 const PATTERNS = [

@@ -306,7 +306,7 @@ export interface QueueMutationLike {
   remove(sessionId: string, itemId: string): Promise<QueueRemoveOutcome>;
 }
 
-/** 排队消息改成插话的结果（只暴露命令层要区分的三种） */
+/** 排队消息改成插话的结果（只暴露命令要区分的三种） */
 export type QueueSteerOutcome =
   | { ok: true }
   | { ok: false; reason: 'not-found' | 'steer-unavailable' | 'failed'; message?: string };

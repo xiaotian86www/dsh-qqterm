@@ -1,16 +1,29 @@
-/**
- * 自定义菜单同步：四个平铺按钮 + 权限 / 思考两个折叠项、整表覆盖
- */
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { OpenApiLike } from '../../src/types.ts';
+import { buildCommandList } from '../../src/features/commands/index.ts';
+import type { CommandDeps } from '../../src/features/commands/types.ts';
+import type { ShellPort } from '../../src/features/shell-port.ts';
+import type { SessionManager } from '../../src/features/session/index.ts';
 import {
-  MENU_ENTRIES,
   MENU_MAX_CHILDREN,
   MENU_MAX_ITEMS,
+  menuEntries,
   menuItems,
   syncCommandMenu,
   type MenuItemPayload,
 } from '../../src/features/command-menu.ts';
+
+function commandList() {
+  const manager = new Proxy({}, { get: () => () => false }) as unknown as SessionManager;
+  const shell: ShellPort = {
+    root: () => '',
+    async run() { throw new Error('shell not used'); },
+  };
+  return buildCommandList({ manager, shell, sendText: () => {}, gitSummaryMaxFiles: 20 } as unknown as CommandDeps);
+}
+
+const COMMANDS = commandList();
+const OUR_ITEMS = menuItems(COMMANDS);
 
 interface Call {
   method: 'get' | 'put';
@@ -34,16 +47,14 @@ function makeApi(items?: Array<Record<string, unknown>>) {
   return { api, calls };
 }
 
-const OUR_ITEMS = menuItems();
-
 function putItems(calls: Call[]): MenuItemPayload[] {
-  const put = calls.find((c) => c.method === 'put');
+  const put = calls.find((call) => call.method === 'put');
   return (put?.body as { menu: { items: MenuItemPayload[] } }).menu.items;
 }
 
-describe('MENU_ENTRIES', () => {
+describe('菜单来自功能层命令目录', () => {
   it('四个平铺按钮 + 权限预设 / 思考强度两个折叠项', () => {
-    expect(OUR_ITEMS.map((item) => item.name)).toEqual([
+    expect(menuEntries(COMMANDS).map((item) => item.name)).toEqual([
       '会话状态', '会话列表', '重置会话', '压缩会话', '权限预设', '思考强度',
     ]);
     expect(OUR_ITEMS.filter((item) => item.type === 'menu').map((item) => item.name)).toEqual(['权限预设', '思考强度']);
@@ -72,9 +83,8 @@ describe('MENU_ENTRIES', () => {
   });
 
   it('符合平台限制：顶层 ≤10 项、折叠项 1–5 个子菜单、名字长度', () => {
-    expect(MENU_ENTRIES.length).toBeLessThanOrEqual(MENU_MAX_ITEMS);
+    expect(menuEntries(COMMANDS).length).toBeLessThanOrEqual(MENU_MAX_ITEMS);
     for (const item of OUR_ITEMS) {
-      // 一个汉字算 2 个字符
       expect(item.name.length * 2).toBeLessThanOrEqual(10);
       if (item.type === 'menu') {
         const children = item.sub_menu_items ?? [];
@@ -90,22 +100,22 @@ describe('MENU_ENTRIES', () => {
 });
 
 describe('syncCommandMenu', () => {
-  it('空菜单时写入固定入口', async () => {
+  it('空菜单时写入命令目录生成的入口', async () => {
     const { api, calls } = makeApi();
-    const result = await syncCommandMenu(api);
+    const result = await syncCommandMenu(api, COMMANDS);
 
     expect(result).toEqual({ action: 'updated', count: 6 });
-    const put = calls.find((c) => c.method === 'put');
+    const put = calls.find((call) => call.method === 'put');
     expect(put?.path).toBe('/v2/menu');
     expect(put?.body).toEqual({ menu: { items: OUR_ITEMS } });
   });
 
   it('菜单已是目标状态时不再 PUT', async () => {
     const { api, calls } = makeApi(OUR_ITEMS);
-    const result = await syncCommandMenu(api);
+    const result = await syncCommandMenu(api, COMMANDS);
 
     expect(result).toEqual({ action: 'unchanged', count: 6 });
-    expect(calls.some((c) => c.method === 'put')).toBe(false);
+    expect(calls.some((call) => call.method === 'put')).toBe(false);
   });
 
   it('服务端补了 icon 之类字段时仍判定为一致', async () => {
@@ -117,16 +127,16 @@ describe('syncCommandMenu', () => {
         : {}),
     }));
     const { api, calls } = makeApi(withIcon);
-    const result = await syncCommandMenu(api);
+    const result = await syncCommandMenu(api, COMMANDS);
 
     expect(result).toEqual({ action: 'unchanged', count: 6 });
-    expect(calls.some((c) => c.method === 'put')).toBe(false);
+    expect(calls.some((call) => call.method === 'put')).toBe(false);
   });
 
-  it('整表覆盖：已有其它按钮时直接写本插件的固定入口', async () => {
+  it('整表覆盖：已有其它按钮时直接写本插件入口', async () => {
     const manual = { type: 'link', name: '官网', link: 'https://example.com' };
     const { api, calls } = makeApi([manual]);
-    const result = await syncCommandMenu(api);
+    const result = await syncCommandMenu(api, COMMANDS);
 
     expect(result).toEqual({ action: 'updated', count: 6 });
     expect(putItems(calls)).toEqual(OUR_ITEMS);
@@ -139,7 +149,7 @@ describe('syncCommandMenu', () => {
       send_message: `/m${i}`,
     }));
     const { api, calls } = makeApi(legacy);
-    const result = await syncCommandMenu(api);
+    const result = await syncCommandMenu(api, COMMANDS);
 
     expect(result).toEqual({ action: 'updated', count: 6 });
     expect(putItems(calls)).toEqual(OUR_ITEMS);

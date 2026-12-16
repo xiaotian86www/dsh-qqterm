@@ -42,7 +42,7 @@ export interface PanelGroupLike {
 }
 
 /**
- * 指令目录快照：分组、归组与可见性由命令层维护，装配处把命令表包成它再传进来。
+ * 指令目录快照：分组、归组与可见性由命令维护，装配处把命令表包成它再传进来。
  * 功能层不认识命令注册表，只按这份快照排面板。
  */
 export interface PanelCatalogLike {

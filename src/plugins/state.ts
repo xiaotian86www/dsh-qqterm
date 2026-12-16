@@ -15,41 +15,22 @@ import { readJsonFile, writeJsonFile } from '../features/shared/json-file.ts';
 import { formatRelativeTime } from '../features/shared/utils.ts';
 import type { Logger } from '../types.ts';
 
-export type PluginAction = 'install' | 'update' | 'enable' | 'disable';
-
-/** 这一轮的结论；undefined 表示还在跑（只有 startedAt 与 notify） */
-export type PluginOpPhase = 'done' | 'failed';
-
-/** 结果通知：唯一绑定用户是固定目标，这里只标记「需要补发结果」 */
-export type PluginOpNotice = true;
-
-export interface PluginOpState {
-  startedAt: number;
-  phase?: PluginOpPhase;
-  action: PluginAction;
-  /** install 的 spec 或 update 的包名：既用于展示，也用于重试按钮 */
-  target: string;
-  /** 宿主认定的包名（install 完成后才知道；展示优先用它） */
-  name?: string;
-  notify?: PluginOpNotice;
-  /** 装上的版本 */
-  version?: string;
-  /** 更新前后的版本 */
-  from?: string;
-  to?: string;
-  /** 宿主的 application（applied / restart-required / overridden） */
-  application?: string;
-  /** 失败原因码（宿主 ManagementError.code 或本模块自造的 pending-builds/timeout） */
-  code?: string;
-  /** 失败详情（已截断） */
-  error?: string;
-  /** 被构建脚本策略拦下的包名，需用户显式批准 */
-  pendingBuilds?: string[];
-  /** 更新失败后是否已装回旧版本 */
-  rolledBack?: boolean;
-  /** registry 上没有更新的版本 */
-  upToDate?: boolean;
-}
+import type {
+  PluginAction,
+  PluginOpNotice,
+  PluginOpPhase,
+  PluginOpState,
+  PluginUpdateCache,
+  PluginUpdateCheck,
+} from '../features/commands/plugin-admin.ts';
+export type {
+  PluginAction,
+  PluginOpNotice,
+  PluginOpPhase,
+  PluginOpState,
+  PluginUpdateCache,
+  PluginUpdateCheck,
+};
 
 const STATE_DIR = resolve(PLUGIN_HOME, 'plugin-ops');
 
@@ -57,22 +38,6 @@ const STATE_DIR = resolve(PLUGIN_HOME, 'plugin-ops');
 export function pluginOpStatePath(profileDir?: string | null): string {
   const digest = createHash('sha1').update(profileDir ?? '').digest('hex').slice(0, 8);
   return resolve(STATE_DIR, `${digest}.json`);
-}
-
-/** 后台检查出来的可更新版本：包名 → 新版本号 */
-export interface PluginUpdateCache {
-  checkedAt: number;
-  versions: Record<string, string>;
-}
-
-/** 一次更新检查的结果：手上没有就能回执（手动 `/plugins check` 用，后台检查忽略返回值） */
-export interface PluginUpdateCheck {
-  /** 本轮参与检查的包数（registry 安装的第三方插件） */
-  checked: number;
-  /** 可更新的包 → 新版本；查询失败的包沿用上一轮已知结果 */
-  versions: Record<string, string>;
-  /** 这一轮没查通的包名 */
-  failed: string[];
 }
 
 /** 检查结果路径：与操作状态同目录，多 profile 各自一份 */

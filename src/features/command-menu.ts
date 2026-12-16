@@ -1,19 +1,15 @@
 /**
  * 自定义菜单同步 — 单聊窗口底部的固定入口（`/v2/menu`）
  *
- * 菜单是机器人级全局配置，仅 C2C 生效：所有用户看到同一份，改完要退出对话框
- * 再进来才看得到新内容，所以不做按会话变化的动态文案——只写静态动作。
- *
- * 结构：四个平铺按钮（会话状态 / 会话列表 / 重置会话 / 压缩会话）+ 两个
- * 含子菜单的折叠项（权限预设 / 思考强度）。折叠项的子菜单只能是 send_message 或 link，
- * 不支持再嵌套。
+ * 菜单由功能层命令声明的 menu 元数据生成：命令目录是唯一来源，这里只按平台限制
+ * 映射成菜单协议并整表覆盖同步。菜单是机器人级全局配置，仅 C2C 生效；不做按会话
+ * 变化的动态文案，只写静态动作。
  *
  * 平台限制：顶层最多 10 项，按钮名最多 10 字符（一个汉字算 2）；子菜单最多
  * 5 项，子项名最多 14 字符。
- * 同步策略：菜单接口是整体覆盖，每次 PUT 本插件固定这一份（用户手工加的
- * 其它按钮会被覆盖）；内容一致时不发 PUT。
  */
 import type { Logger, OpenApiLike } from '../types.ts';
+import type { SlashCommand } from './commands/types.ts';
 
 /** 顶层菜单最多 10 项 */
 export const MENU_MAX_ITEMS = 10;
@@ -43,33 +39,30 @@ function isSubmenu(entry: MenuEntry): entry is MenuSubmenu {
   return 'children' in entry;
 }
 
-/** 本插件固定的六个入口：四个平铺按钮 + 权限预设 / 思考强度两个折叠项 */
-export const MENU_ENTRIES: readonly MenuEntry[] = [
-  { name: '会话状态', command: '/status' },
-  { name: '会话列表', command: '/sessions' },
-  { name: '重置会话', command: '/reset' },
-  { name: '压缩会话', command: '/compact' },
-  {
-    name: '权限预设',
-    children: [
-      { name: '查看权限', command: '/permission' },
-      { name: '仅可查看', command: '/permission read-only' },
-      { name: '工作区内修改', command: '/permission workspace-write' },
-      { name: '完全权限', command: '/permission danger-full-access' },
-      { name: '自动审查', command: '/permission auto' },
-    ],
-  },
-  {
-    name: '思考强度',
-    children: [
-      { name: '查看强度', command: '/reasoning' },
-      { name: '关闭', command: '/reasoning off' },
-      { name: '低', command: '/reasoning low' },
-      { name: '高', command: '/reasoning high' },
-      { name: '最高', command: '/reasoning max' },
-    ],
-  },
-];
+function primaryName(command: SlashCommand): string {
+  return Array.isArray(command.name) ? (command.name[0] ?? '') : command.name;
+}
+
+/** 功能层命令目录 → 菜单入口：只取声明了 menu 的命令，按声明的 order 排序 */
+export function menuEntries(commands: readonly SlashCommand[]): MenuEntry[] {
+  const entries: Array<{ order: number; entry: MenuEntry }> = [];
+  for (const command of commands) {
+    const menu = command.menu;
+    if (menu === undefined) continue;
+    const name = menu.command ?? primaryName(command);
+    const entry: MenuEntry = menu.items === undefined
+      ? { name: menu.label, command: `/${name}` }
+      : {
+          name: menu.label,
+          children: menu.items.map((item) => ({
+            name: item.label,
+            command: item.args === undefined ? `/${name}` : `/${name} ${item.args}`,
+          })),
+        };
+    entries.push({ order: menu.order, entry });
+  }
+  return entries.sort((a, b) => a.order - b.order).map((item) => item.entry);
+}
 
 export interface MenuSyncResult {
   action: 'updated' | 'unchanged';
@@ -106,8 +99,8 @@ function toMenuItem(entry: MenuEntry): MenuItemPayload {
 }
 
 /** 本插件要写入的菜单项（测试直接比对这份结构） */
-export function menuItems(): MenuItemPayload[] {
-  return MENU_ENTRIES.map(toMenuItem);
+export function menuItems(commands: readonly SlashCommand[]): MenuItemPayload[] {
+  return menuEntries(commands).map(toMenuItem);
 }
 
 /** 比较一个菜单项：本插件写的字段一致即视为等价（服务端会补 icon 等） */
@@ -131,19 +124,20 @@ function sameMenu(existing: RawMenuItem[], ours: RawMenuItem[]): boolean {
 }
 
 /**
- * 把固定入口同步进全局菜单
+ * 把命令目录里的菜单入口同步进全局菜单
  *
  * 整表覆盖：菜单是插件加载时就能确定的静态内容，不需要命令触发，也不保留
  * 其它按钮。完全一致时不发 PUT（省配额，也避免无意义覆盖）。
  */
 export async function syncCommandMenu(
   api: OpenApiLike,
+  commands: readonly SlashCommand[],
   logger?: Pick<Logger, 'debug' | 'warn'>,
 ): Promise<MenuSyncResult> {
   const current = await api.get<MenuResponse>('/v2/menu');
   const existing = current.menu?.items ?? [];
 
-  const ours = menuItems();
+  const ours = menuItems(commands);
 
   if (sameMenu(existing, ours)) {
     logger?.debug?.(`[qqterm] 自定义菜单已是最新: ${ours.length} 项`);

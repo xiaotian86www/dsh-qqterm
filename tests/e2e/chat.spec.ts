@@ -86,7 +86,7 @@ async function inbound(host: Host, manager: Manager, bot: Bot, text: string): Pr
   const sendText = async (body: string): Promise<void> => {
     await bot.sendMarkdown({ scope: 'c2c', targetId: OWNER } as never, body);
   };
-  const port = createSessionInbound({ manager, logger: host.logger, sendText });
+  const port = createSessionInbound({ manager, logger: host.logger, sendText, commands: [], maxQueue: 20 });
   await port.message(toInboundMessage(mCtx));
 }
 

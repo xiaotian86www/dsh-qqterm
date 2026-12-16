@@ -66,7 +66,7 @@ export function worktreeFailureText(err: unknown): string {
 export const WORKTREE_NOT_REPO_REASON = '目录不是 Git 仓库';
 
 /**
- * 建树事实：回执从它拼句，命令层与入站路径共用。
+ * 建树事实：回执从它拼句，命令与入站路径共用。
  *
  * 会话落在哪个工作区、是不是后台会话不算事实：同一棵树落在前台还是后台，
  * 取决于用户怎么要的，由调用方补进 options。
