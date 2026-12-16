@@ -220,6 +220,38 @@ export interface SessionInteractions {
   cancelConfirmation(): void;
 }
 
+/** 子会话按直接父会话归组：只认 origin 为 subagent 的派生会话 */
+function subagentIdsByParent(sessions: readonly HostSessionInfo[]): Map<string, string[]> {
+  const byParent = new Map<string, string[]>();
+  for (const session of sessions) {
+    if (session.origin !== 'subagent' || session.parentSession === undefined) continue;
+    const siblings = byParent.get(session.parentSession);
+    if (siblings === undefined) byParent.set(session.parentSession, [session.id]);
+    else siblings.push(session.id);
+  }
+  return byParent;
+}
+
+/** 一个会话名下正在生成的子会话数（含隔代）；子会话的生成状态以宿主 agent 注册表为准 */
+function runningDescendantCount(
+  rootId: string,
+  byParent: ReadonlyMap<string, readonly string[]>,
+  agents: DshAgentRegistry,
+): number {
+  let count = 0;
+  const visited = new Set<string>([rootId]);
+  const walk = (parentId: string): void => {
+    for (const childId of byParent.get(parentId) ?? []) {
+      if (visited.has(childId)) continue;
+      visited.add(childId);
+      if (agents.get(childId)?.status === 'running') count += 1;
+      walk(childId);
+    }
+  };
+  walk(rootId);
+  return count;
+}
+
 export class SessionManager {
   /** 已获取集合：sessionId → 记录（普通消息 / resume / /to 实际拿到 agent 的） */
   private readonly records = new Map<string, SessionRecord>();
@@ -1614,6 +1646,18 @@ export class SessionManager {
   liveJobCount(sessionId?: string): number {
     const record = this.getSessionRecord(sessionId);
     return record === undefined ? 0 : this.host.liveJobCount(record.sessionId);
+  }
+
+  /**
+   * 会话名下仍在生成的子会话数（`/status` 用）。
+   *
+   * 子会话没有 QQ 侧记录，是否生成只看宿主 agent 注册表；隔代子会话也算。
+   */
+  async runningChildCount(sessionId?: string): Promise<number> {
+    const record = this.getSessionRecord(sessionId);
+    if (record === undefined) return 0;
+    const all = await this.host.listSessions().catch(() => []);
+    return runningDescendantCount(record.sessionId, subagentIdsByParent(all), this.agents);
   }
 
   getTokenUsage(sessionId?: string): TokenUsageStats {
@@ -3161,6 +3205,7 @@ export class SessionManager {
       .map(({ group }) => group);
 
     const all = await this.host.listSessions();
+    const childrenByParent = subagentIdsByParent(all);
     const sessions = all
       .filter((session) => session.origin !== 'subagent')
       // 与 Web 的列表口径一致：live 会话全部可见，cold 会话只留带 cwd 的
@@ -3187,6 +3232,7 @@ export class SessionManager {
         live: session.live,
         running: record?.agent.status === 'running',
         liveJobs: liveJobs.get(session.id) ?? 0,
+        runningChildren: runningDescendantCount(session.id, childrenByParent, this.agents),
         isSeeded: session.isSeeded,
         archived: archived.has(session.id),
         ...(worktree === undefined ? {} : { worktree }),

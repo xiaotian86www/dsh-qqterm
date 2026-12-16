@@ -52,6 +52,8 @@ interface StubOptions {
   progress?: SessionTurnProgress;
   /** 会话名下仍在跑的后台任务数（默认没有） */
   liveJobs?: number;
+  /** 仍在生成的子会话数（默认没有） */
+  runningChildren?: number;
 }
 
 function makeManager(options: StubOptions = {}) {
@@ -95,6 +97,7 @@ function makeManager(options: StubOptions = {}) {
     getContextUsage: vi.fn(() => options.context ?? {}),
     getTurnProgress: vi.fn(() => options.progress),
     liveJobCount: vi.fn(() => options.liveJobs ?? 0),
+    runningChildCount: vi.fn(async () => options.runningChildren ?? 0),
     getEffortView: vi.fn(async () => options.effort ?? {
       options: [{ id: 'high', name: 'High' }],
       current: { id: 'high', name: 'High' },
@@ -276,6 +279,18 @@ describe('/status（有会话）', () => {
     expect(text).not.toContain('**状态**: 空闲');
     expect(text).not.toContain('**后台任务**:');
     expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
+  });
+
+  it('空闲但子会话在生成时显示等待子会话，不再写「空闲」', async () => {
+    const text = await run(makeManager({ agentStatus: 'idle', runningChildren: 1 }));
+    expect(text).toContain('**状态**: ⏳ 等待 1 个子会话结束');
+    expect(text).not.toContain('**状态**: 空闲');
+  });
+
+  it('后台任务与子会话同时在跑时一并写进等待状态', async () => {
+    const text = await run(makeManager({ agentStatus: 'idle', liveJobs: 2, runningChildren: 1 }));
+    expect(text).toContain('**状态**: ⏳ 等待 2 个后台任务、1 个子会话结束');
+    expect(text).not.toContain('**状态**: 空闲');
   });
 
   it('生成中与后台任务同时在跑时生成优先，仍给任务数', async () => {
