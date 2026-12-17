@@ -220,35 +220,29 @@ export interface SessionInteractions {
   cancelConfirmation(): void;
 }
 
-/** 子会话按直接父会话归组：只认 origin 为 subagent 的派生会话 */
-function subagentIdsByParent(sessions: readonly HostSessionInfo[]): Map<string, string[]> {
-  const byParent = new Map<string, string[]>();
-  for (const session of sessions) {
-    if (session.origin !== 'subagent' || session.parentSession === undefined) continue;
-    const siblings = byParent.get(session.parentSession);
-    if (siblings === undefined) byParent.set(session.parentSession, [session.id]);
-    else siblings.push(session.id);
-  }
-  return byParent;
-}
-
-/** 一个会话名下正在生成的子会话数（含隔代）；子会话的生成状态以宿主 agent 注册表为准 */
-function runningDescendantCount(
-  rootId: string,
-  byParent: ReadonlyMap<string, readonly string[]>,
-  agents: DshAgentRegistry,
-): number {
+/**
+ * 一个会话名下正在生成的子会话数（含隔代）。
+ *
+ * 只扫进程内存活的 agent：运行中的子会话必然还活着，读会话头的父子关系就能
+ * 向上找到祖先，不必为一次 /status 把宿主全部持久化会话再列一遍。
+ */
+function runningDescendantCount(rootId: string, agents: DshAgentRegistry): number {
   let count = 0;
-  const visited = new Set<string>([rootId]);
-  const walk = (parentId: string): void => {
-    for (const childId of byParent.get(parentId) ?? []) {
-      if (visited.has(childId)) continue;
-      visited.add(childId);
-      if (agents.get(childId)?.status === 'running') count += 1;
-      walk(childId);
+  for (const agent of agents.list()) {
+    if (agent.status !== 'running') continue;
+    const visited = new Set<string>([agent.id]);
+    let header = agent.session.header;
+    while (header?.origin === 'subagent' && header.parentSession !== undefined) {
+      const parentId = header.parentSession;
+      if (parentId === rootId) {
+        count += 1;
+        break;
+      }
+      if (visited.has(parentId)) break;
+      visited.add(parentId);
+      header = agents.get(parentId)?.session.header;
     }
-  };
-  walk(rootId);
+  }
   return count;
 }
 
@@ -1654,8 +1648,7 @@ export class SessionManager {
   async runningChildCount(sessionId?: string): Promise<number> {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return 0;
-    const all = await this.host.listSessions().catch(() => []);
-    return runningDescendantCount(record.sessionId, subagentIdsByParent(all), this.agents);
+    return runningDescendantCount(record.sessionId, this.agents);
   }
 
   getTokenUsage(sessionId?: string): TokenUsageStats {
@@ -2413,11 +2406,7 @@ export class SessionManager {
   ): Promise<SessionTargetResolution> {
     let entries: { id: string; title?: string }[];
     try {
-      const groups = await this.listWorkspaceGroups();
-      entries = groups.flatMap((group) => group.sessions).map((session) => ({
-        id: session.id,
-        ...(session.title === undefined ? {} : { title: session.title }),
-      }));
+      entries = (await this.listVisibleSessions()).map((session) => ({ id: session.id }));
     } catch (err) {
       this.logger.warn(`session list unavailable while resolving target: ${errorMessage(err)}`);
       entries = this.listAcquiredSessions().map((record) => {
@@ -2428,11 +2417,12 @@ export class SessionManager {
 
     const matched = matchSessionTarget(entries, raw);
     if (matched.ok) {
+      const title = (await this.loadSessionTitles([matched.entry.id])).get(matched.entry.id);
       return {
         ok: true,
         target: {
           sessionId: matched.entry.id,
-          ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }),
+          ...(title === undefined ? {} : { title }),
         },
       };
     }
@@ -3177,6 +3167,21 @@ export class SessionManager {
   }
 
   /**
+   * `/sessions` 列清单与按 id 解析目标共用的可见会话集合。
+   *
+   * 与 Web 的列表口径一致：live 会话全部可见，cold 会话只留带 cwd 的，
+   * blank 会话只留当前打开的那个；子会话不单独列出。
+   */
+  private async listVisibleSessions(): Promise<HostSessionInfo[]> {
+    const currentId = this.currentSessionId(this.sessionKey());
+    const all = await this.host.listSessions();
+    return all
+      .filter((session) => session.origin !== 'subagent')
+      .filter((session) => session.live || session.cwd !== undefined)
+      .filter((session) => !session.blank || session.id === currentId);
+  }
+
+  /**
    * 按宿主的 workspace 分组列出全部会话（`/sessions`）。
    *
    * 与 Web 侧栏同一口径：分组只认 registry 的 `sessionIds` 记账，记账之外
@@ -3202,38 +3207,25 @@ export class SessionManager {
       })
       .map(({ group }) => group);
 
-    const all = await this.host.listSessions();
-    const childrenByParent = subagentIdsByParent(all);
-    const sessions = all
-      .filter((session) => session.origin !== 'subagent')
-      // 与 Web 的列表口径一致：live 会话全部可见，cold 会话只留带 cwd 的
-      .filter((session) => session.live || session.cwd !== undefined)
-      // Web 侧栏只显示当前打开的那个 blank 会话
-      .filter((session) => !session.blank || session.id === currentId)
+    const sessions = (await this.listVisibleSessions())
       .sort((a, b) => (b.updatedAt - a.updatedAt) || (a.id < b.id ? -1 : 1));
 
-    // 一次快照把展示要用的标题 / 工作树 / 后台任务数补齐，命令直接渲染，不再逐会话惰性补全
+    // 标题与工作树要读会话日志，命令算定当前页后按页补全；列表本身只带不读日志的字段
     const ids = sessions.map((session) => session.id);
-    const titles = await this.loadSessionTitles(ids);
-    const worktrees = await this.loadSessionWorktrees(ids);
     const liveJobs = await this.loadLiveJobCounts(ids.filter((id) => this.records.has(id)));
     const asEntry = (session: HostSessionInfo, workspace: string): WorkspaceSession => {
       const record = this.records.get(session.id);
-      const title = titles.get(session.id);
-      const worktree = worktrees.get(session.id);
       return {
         id: session.id,
-        ...(title === undefined ? {} : { title }),
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
         current: session.id === currentId,
         live: session.live,
         running: record?.agent.status === 'running',
         liveJobs: liveJobs.get(session.id) ?? 0,
-        runningChildren: runningDescendantCount(session.id, childrenByParent, this.agents),
+        runningChildren: runningDescendantCount(session.id, this.agents),
         isSeeded: session.isSeeded,
         archived: archived.has(session.id),
-        ...(worktree === undefined ? {} : { worktree }),
         workspace,
       };
     };
@@ -3318,6 +3310,23 @@ export class SessionManager {
     for (const entry of missing) {
       const title = titles.get(entry.id);
       if (title !== undefined) entry.title = title;
+    }
+  }
+
+  /** 给当前页的列表条目补标题与工作树标记；标题要读日志，只为会展示的行付代价 */
+  async fillSessionDetails(entries: readonly { id: string; title?: string; worktree?: boolean }[]): Promise<void> {
+    const titleIds = entries.filter((entry) => entry.title === undefined).map((entry) => entry.id);
+    const worktreeIds = entries.filter((entry) => entry.worktree === undefined).map((entry) => entry.id);
+    if (titleIds.length === 0 && worktreeIds.length === 0) return;
+    const [titles, worktrees] = await Promise.all([
+      titleIds.length === 0 ? new Map<string, string>() : this.loadSessionTitles(titleIds),
+      worktreeIds.length === 0 ? new Map<string, boolean>() : this.loadSessionWorktrees(worktreeIds),
+    ]);
+    for (const entry of entries) {
+      const title = titles.get(entry.id);
+      if (entry.title === undefined && title !== undefined) entry.title = title;
+      const worktree = worktrees.get(entry.id);
+      if (entry.worktree === undefined && worktree !== undefined) entry.worktree = worktree;
     }
   }
 

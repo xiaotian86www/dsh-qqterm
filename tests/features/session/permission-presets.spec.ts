@@ -43,6 +43,7 @@ function createRegistry() {
   const live = new Map<string, DshAgent>();
   const registry = {
     get: vi.fn((id: string) => live.get(id)),
+    list: vi.fn(() => [...new Set(live.values())]),
     // 盘上没有这个会话：resume 失败 → 首次创建
     resume: vi.fn(async ({ resumeSessionId }: { resumeSessionId: string }) => {
       throw Object.assign(new Error(`session "${resumeSessionId}" not found`), { name: 'SessionPersistenceNotFoundError' });

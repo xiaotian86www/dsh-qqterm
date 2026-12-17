@@ -70,6 +70,13 @@ export interface DshAgent {
   /** 底层 session（snapshotEvents 用于统计/导出；requestHeader 读实际路由） */
   readonly session: {
     readonly id: string;
+    /** 会话头：只读列子会话祖先所需的派生关系，不拿它做状态判定 */
+    readonly header?: {
+      readonly id?: string;
+      readonly cwd?: string;
+      readonly parentSession?: string;
+      readonly origin?: string;
+    };
     snapshotEvents(): readonly SessionEventLike[];
     /** 最近一次请求头：读会话实际的 provider/model/思考强度 */
     requestHeader?(): RequestHeaderLike | undefined;
@@ -191,6 +198,8 @@ export interface DshAgentHandle {
 export interface DshAgentRegistry {
   /** 获取进程内已存活的 agent */
   get(sessionId: string): DshAgent | undefined;
+  /** 全部进程内存活 agent，按注册顺序 */
+  list(): readonly DshAgent[];
   /** 从持久化存储恢复 session */
   resume(options: {
     resumeSessionId: string;
@@ -474,7 +483,7 @@ export interface WorkspaceSession {
   /**
    * 是否建过工作树（宿主 worktree 投影非空）。
    *
-   * `undefined` = 查不到（无投影 / 读取失败）；列表快照会一次补全，
+   * `undefined` = 还没查或查不到（无投影 / 读取失败）；列表只为当前页补全，
    * 渲染层只认 `true` 标图标，不把「查不到」说成「没有」。
    */
   worktree?: boolean;
