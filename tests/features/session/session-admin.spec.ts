@@ -19,7 +19,6 @@ const env = vi.hoisted(() => ({ home: '' }));
 
 const { SessionManager } = await import('../../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../../src/host/adapter.ts');
-const { ModelResolver } = await import('../../../src/model/model-resolver.ts');
 const { SessionPrefsStore } = await import('../../../src/persistence/session-prefs-store.ts');
 const prefsStore = () => new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
 
@@ -244,7 +243,7 @@ function createManager(ctx: Context, registry = createRegistry().registry, logge
   const hostCtx = Object.create(ctx) as Context & { get(name: string): unknown };
   hostCtx.get = (name: string) => name === 'agents' ? registry : (ctx as unknown as { get(name: string): unknown }).get(name);
   const host = createHostAdapter(hostCtx, logger);
-  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as DshAgentRegistry, config, logger, prefsStore(), `${env.home}/workspace`, interactions);
+  const manager = new SessionManager(host, registry as DshAgentRegistry, config, logger, prefsStore(), `${env.home}/workspace`, interactions);
   managers.push(manager);
   return { manager, registry, logger };
 }

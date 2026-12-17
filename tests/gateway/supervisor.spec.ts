@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createGatewaySupervisor } from '../../src/gateway/supervisor.ts';
+import { createGatewaySupervisor } from '../../src/platform/supervisor.ts';
 
 const logger = { warn: vi.fn(), error: vi.fn() };
 

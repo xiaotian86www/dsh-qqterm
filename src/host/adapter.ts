@@ -9,12 +9,12 @@ import { basename } from 'node:path';
 import type { RawSessionEvent } from '../features/events.ts';
 import { createEventImagePreparer, type AttachmentReaderLike } from './image-source.ts';
 import { optionalService } from './optional-service.ts';
+import { createHostModelPort } from './model.ts';
 import { errorMessage } from '../errors.ts';
 import { shortSessionId } from '../features/session/session-id.ts';
 import { applySessionMentions, collectSessionRefIds } from '../features/session/session-reference.ts';
 import type {
   AdapterLogger,
-  AgentDefaultModelLike,
   AgentPresetsLike,
   CommandsRegistryLike,
   HostApprovalOutcome,
@@ -26,7 +26,6 @@ import type {
   HostUserQuestion,
   HostUserQuestionRequest,
   HostUserQuestionResult,
-  LlmServiceLike,
   CreatedWorktreeLike,
   PermissionPresetsLike,
   QueueMutationLike,
@@ -350,9 +349,6 @@ function optionalWorkspaceRegistry(ctx: Context): WorkspaceRegistryLike | undefi
 }
 
 const COMMAND_CLIP = 500;
-
-/** 部署默认模型选择在宿主服务缺失或返回不可用时的唯一兜底 */
-const FALLBACK_DEFAULT_MODEL = { provider: 'deepseek-official', model: 'deepseek-v4-flash' } as const;
 
 interface RawApprovalRequestLike {
   agent?: {
@@ -1058,37 +1054,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
         },
       };
     },
-    agentDefaultModel(): AgentDefaultModelLike {
-      // 默认模型只有这一处判定：宿主服务在就现读，缺失或读不出有效选择才回落插件默认；
-      // 写默认值仍只找宿主服务，拿不到就如实报错。
-      return {
-        currentSelection: () => {
-          const service = optionalService<AgentDefaultModelLike>(ctx, 'agentDefaultModel');
-          if (service !== undefined) {
-            try {
-              const selection = service.currentSelection();
-              if (selection?.provider && selection?.model) return selection;
-            } catch (err) {
-              logger?.warn?.(`host adapter: agentDefaultModel.currentSelection 失败，回落默认模型: ${errorMessage(err)}`);
-            }
-          }
-          return {
-            provider: FALLBACK_DEFAULT_MODEL.provider,
-            model: FALLBACK_DEFAULT_MODEL.model,
-          };
-        },
-        saveSelection: async (selection) => {
-          const service = optionalService<AgentDefaultModelLike>(ctx, 'agentDefaultModel');
-          if (service === undefined) throw new Error('agentDefaultModel service unavailable');
-          await service.saveSelection(selection);
-        },
-      };
-    },
-    llm(): LlmServiceLike {
-      const service = optionalService<LlmServiceLike>(ctx, 'llm');
-      if (service === undefined) throw new Error('llm service unavailable');
-      return service;
-    },
+    ...createHostModelPort(ctx, logger),
   };
 }
 
@@ -1126,4 +1092,3 @@ function archiveFailure(err: unknown): SessionArchiveOutcome {
   }
   return { ok: false, reason: 'failed', message };
 }
-

@@ -50,7 +50,7 @@ function makeOutbound(script: Array<Error | undefined> = [], current = true, lim
     outbox,
     sendFile: (path) => sendFile(path),
     sendImage: async () => {},
-  });
+  }).control;
   return { sender, calls, outbox, sendFile };
 }
 

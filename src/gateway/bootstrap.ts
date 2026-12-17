@@ -1,11 +1,15 @@
-/** 网关装配：只把各层的公开入口接起来，并持有生命周期。 */
+/** 装配根：网关对象只在这里构造、互相注入并交给生命周期；装配后不再回填可变引用。 */
 import type { Context } from '@deepseek-ai/cordis';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import { createPlatformRuntime, REPLY_WINDOW_MS } from '../platform/index.ts';
+import {
+  createPlatformConnection,
+  REPLY_WINDOW_MS,
+  type PlatformRuntime,
+} from '../platform/index.ts';
 import { HostStateStore, ReplyIdsStore, SessionPrefsStore } from '../persistence/index.ts';
 import {
   attachHostLifecycle,
@@ -13,10 +17,11 @@ import {
   createPluginInstaller,
   createReloader,
   startUpdateCheck,
+  type PluginInstaller,
+  type Reloader,
 } from '../host/index.ts';
-import { ModelResolver } from '../model/index.ts';
+import type { HostPort } from '../features/host-port.ts';
 import { createShellPort } from '../shell/index.ts';
-import { startMediaCleanup } from '../platform/index.ts';
 import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
 import {
   createFeatureRuntime,
@@ -25,7 +30,6 @@ import {
   type OutboundPort,
   type SlashCommand,
 } from '../features/index.ts';
-import { createGatewaySupervisor } from './supervisor.ts';
 
 /** 网关组装期间可注入的回调 */
 export interface BootstrapOptions {
@@ -35,6 +39,127 @@ export interface BootstrapOptions {
   profileDir?: string;
 }
 
+/** 装配根的显式句柄：所有长生命周期对象都由它持有，停止顺序也由它决定。 */
+export class GatewayRoot {
+  readonly platform: PlatformRuntime;
+  readonly features: FeatureRuntime;
+
+  private readonly sender: Outbound;
+  private readonly stopUpdateCheck: () => void;
+  private readonly logger: Logger;
+  private stopped = false;
+
+  constructor(
+    ctx: Context,
+    agents: DshAgentRegistry,
+    config: QQTermConfig,
+    logger: Logger,
+    options: BootstrapOptions,
+  ) {
+    this.logger = logger;
+    const pluginHome = resolve(homedir(), '.dsh-qqterm');
+    const mediaRoot = resolve(pluginHome, 'media');
+    const host: HostPort = createHostAdapter(ctx, logger);
+    const replyPersistence = new ReplyIdsStore({
+      appId: config.appId,
+      logger,
+      ttlMs: REPLY_WINDOW_MS,
+      file: resolve(pluginHome, 'reply-ids.json'),
+    });
+    const connection = createPlatformConnection(config, logger, replyPersistence, {
+      gatewayDir: resolve(pluginHome, 'gateway'),
+      mediaRoot,
+    });
+    const hostState = new HostStateStore({ profileDir: options.profileDir ?? '', homeDir: pluginHome, logger });
+    const sessionPrefs = new SessionPrefsStore({
+      path: resolve(pluginHome, 'model-prefs.json'),
+      logger,
+      debug: config.debug,
+    });
+
+    const outbox = new Outbox({ logger, classify: connection.chat.classify });
+    const sender = createOutbound({
+      chat: connection.chat,
+      logger,
+      outbox,
+      sendFile: connection.sendFile,
+      sendImage: connection.sendImage,
+      isOwner: connection.chat.isOwner,
+    });
+    this.sender = sender;
+
+    const sendText: OutboundPort['text'] = (body, ttlMs = connection.defaultTextTtlMs) => {
+      sender.port.text(body, ttlMs);
+    };
+    const reloader: Reloader = createReloader(ctx, logger, { store: hostState, notify: sendText });
+    const installer: PluginInstaller = createPluginInstaller(ctx, logger, { store: hostState, notify: sendText });
+    const features = createFeatureRuntime({
+      agents,
+      host,
+      config,
+      logger,
+      outbound: sender.port,
+      shell: createShellPort(config),
+      reloader,
+      installer,
+      prefs: sessionPrefs,
+      fallbackWorkspacePath: resolve(pluginHome, 'workspace'),
+    });
+    this.features = features;
+    options.onCommandsReady?.(features.commands);
+
+    // 处理器在连接启动前一次交给平台根；装配完成后不再回填。
+    this.platform = connection.attach({
+      inbound: async (message) => {
+        void sender.control.flush();
+        await features.inbound.message(message);
+      },
+      button: (raw, clicker) => sender.control.handleButton(raw, clicker),
+      connected: (event) => {
+        logger.info(`Bot ${event} appId=${config.appId}`);
+        void sender.control.flush();
+        features.restoreCurrentSession();
+        void reloader.announce().catch((err: unknown) => {
+          logger.warn(`热重载结果播报失败: ${errorMessage(err)}`);
+        });
+        void installer.announce().catch((err: unknown) => {
+          logger.warn(`插件操作结果播报失败: ${errorMessage(err)}`);
+        });
+        this.platform.syncPanels(features.commands);
+        this.platform.syncMenu(features.commands);
+      },
+      disconnected: () => {
+        sender.control.drop();
+        features.releaseAll('gateway');
+      },
+    });
+
+    outbox.onChannelBroken((reason: string) => {
+      sender.control.drop();
+      features.releaseAll(`auth: ${reason}`);
+    });
+
+    this.stopUpdateCheck = startUpdateCheck(installer, logger);
+  }
+
+  start(): void {
+    this.logger.info('Starting bot');
+    this.platform.run();
+  }
+
+  async stop(): Promise<void> {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.logger.info('Shutting down');
+    this.stopUpdateCheck();
+    await this.platform.stop();
+    await this.features.disposeAll();
+    this.sender.control.dispose();
+    this.sender.control.drop();
+    this.platform.dispose();
+  }
+}
+
 export async function bootstrapGateway(
   ctx: Context,
   agents: DshAgentRegistry,
@@ -42,121 +167,10 @@ export async function bootstrapGateway(
   logger: Logger,
   options: BootstrapOptions = {},
 ): Promise<void> {
-  const pluginHome = resolve(homedir(), '.dsh-qqterm');
-  const mediaRoot = resolve(pluginHome, 'media');
-  const hostPort = createHostAdapter(ctx, logger);
-  const modelResolver = new ModelResolver(hostPort, logger);
-  const replyPersistence = new ReplyIdsStore({
-    appId: config.appId,
-    logger,
-    ttlMs: REPLY_WINDOW_MS,
-    file: resolve(pluginHome, 'reply-ids.json'),
-  });
-  const platform = createPlatformRuntime(config, logger, replyPersistence, {
-    gatewayDir: resolve(pluginHome, 'gateway'),
-    mediaRoot,
-  });
-  const hostState = new HostStateStore({ profileDir: options.profileDir ?? '', homeDir: pluginHome, logger });
-  const sessionPrefs = new SessionPrefsStore({
-    path: resolve(pluginHome, 'model-prefs.json'),
-    logger,
-    debug: config.debug,
-  });
-  const supervisor = createGatewaySupervisor({
-    start: (signal) => platform.start(signal),
-    logger,
-  });
-
-  const senderHolder: { current?: Outbound } = {};
-  const featuresRef: { current?: FeatureRuntime } = {};
-  const outbox = new Outbox({
-    logger,
-    classify: platform.chat.classify,
-    // 鉴权失败 = 整条渠道没了：丢掉积压，释放全部持有（会话仍在宿主里跑）
-    onChannelBroken: (reason: string) => {
-      senderHolder.current?.drop();
-      featuresRef.current?.releaseAll(`auth: ${reason}`);
-    },
-  });
-  const sender: Outbound = createOutbound({
-    chat: platform.chat,
-    logger,
-    outbox,
-    sendFile: platform.sendFile,
-    sendImage: platform.sendImage,
-    isOwner: platform.chat.isOwner,
-  });
-  senderHolder.current = sender;
-  const sendText: OutboundPort['text'] = (body, ttlMs = platform.defaultTextTtlMs) => {
-    sender.text(body, ttlMs);
-  };
-  const outboundPort: OutboundPort = {
-    text: sendText,
-    file: (path) => { void sender.file(path); },
-    image: (bytes) => { void sender.image(bytes); },
-    ask: sender.ask,
-  };
-  platform.setButtonHandler((raw, clicker) => sender.handleButton(raw, clicker));
-
-  const reloader = createReloader(ctx, logger, { store: hostState, notify: sendText });
-  const installer = createPluginInstaller(ctx, logger, { store: hostState, notify: sendText });
-  const features = createFeatureRuntime({
-    agents,
-    host: hostPort,
-    model: modelResolver,
-    config,
-    logger,
-    outbound: outboundPort,
-    shell: createShellPort(config),
-    reloader,
-    installer,
-    prefs: sessionPrefs,
-    fallbackWorkspacePath: resolve(pluginHome, 'workspace'),
-  });
-  featuresRef.current = features;
-  options.onCommandsReady?.(features.commands);
-
-  platform.setInbound(async (message) => {
-    // 能收到消息就说明通道通了：先把上次没发出去的补发掉，再处理这一条
-    void sender.flush();
-    await features.inbound.message(message);
-  });
-
-  platform.onConnected((event) => {
-    supervisor.markConnected();
-    logger.info(`Bot ${event} appId=${config.appId}`);
-    void sender.flush();
-    features.restoreCurrentSession();
-    void reloader.announce().catch((err: unknown) => {
-      logger.warn(`热重载结果播报失败: ${errorMessage(err)}`);
-    });
-    void installer.announce().catch((err: unknown) => {
-      logger.warn(`插件操作结果播报失败: ${errorMessage(err)}`);
-    });
-    platform.syncPanels(features.commands);
-    platform.syncMenu(features.commands);
-  });
-
-  platform.onDisconnected(() => {
-    sender.drop();
-    features.releaseAll('gateway');
-  });
-
-  startMediaCleanup(ctx, mediaRoot, config.media.ttlHours, logger);
-  startUpdateCheck(ctx, installer, logger);
-
+  const root = new GatewayRoot(ctx, agents, config, logger, options);
   attachHostLifecycle(ctx, {
     name: 'qqterm.lifecycle',
-    onStart: () => {
-      logger.info(`Starting bot (appId=${config.appId})`);
-      supervisor.run();
-    },
-    onStop: async () => {
-      logger.info('Shutting down');
-      await supervisor.stop();
-      await features.disposeAll();
-      sender.dispose();
-      platform.dispose();
-    },
+    onStart: () => root.start(),
+    onStop: () => root.stop(),
   });
 }

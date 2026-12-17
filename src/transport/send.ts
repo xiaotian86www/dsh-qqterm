@@ -1,5 +1,5 @@
-// 发送端口实现：出站唯一对外的门；发给谁在装配处绑定，调用点看不到。
-// 正文与文件之外的载荷形状（卡片、ack、面板）各归各的生命周期，不再走这里。
+// 发送端口与控制句柄：公共 OutboundPort 只交出成形内容与提问；卡片的注册、配对、补发与丢弃
+// 是通道生命周期动作，留在控制句柄里由装配根持有。发给谁在装配处绑定，调用点看不到。
 import { basename } from 'node:path';
 import type { Logger } from '../types.ts';
 import type { Keyboard } from './content.ts';
@@ -12,16 +12,12 @@ import type { DropReason, OutboundPort } from '../features/ports.ts';
 
 export type { DropReason } from '../features/ports.ts';
 
-export interface Outbound {
-  /**
-   * 正文 / 文件 / 图片的交接结果：公共出站端口按 void 暴露，实现把结局返回出来，
-   * 让提问卡片与测试能等到「已发 / 已入队 / 判死」；功能层拿不到这个返回值。
-   */
+/** 投递层的控制面：只由装配根持有，功能层看不到。 */
+export interface OutboundControl {
+  /** 正文 / 文件 / 图片的交接结果：公共端口按 void 暴露，实现把结局返回出来供测试等待。 */
   text(markdown: string, ttlMs?: number): Promise<DropReason | undefined>;
   file(path: string): Promise<DropReason | undefined>;
   image(bytes: Uint8Array): Promise<DropReason | undefined>;
-  /** 提问：投递层实现 OutboundPort.ask，卡片发送与终态都在这里。 */
-  ask: OutboundPort['ask'];
   /** 按钮点击配对：身份已由平台层校验，这里再复核一次。 */
   handleButton(raw: string, clicker: string | undefined): boolean;
   /** 卡片：投递层内部使用，形状不出现在 OutboundPort 契约里；整帧不切分。 */
@@ -37,6 +33,12 @@ export interface Outbound {
   drop(): void;
   /** 卸载收尾：结束本层持有的全部未决提问；生命周期由装配处持有，功能层不调。 */
   dispose(): void;
+}
+
+/** 装配根拿到的两半：公共端口交给功能层，控制句柄自己持有。 */
+export interface Outbound {
+  readonly port: OutboundPort;
+  readonly control: OutboundControl;
 }
 
 export interface CreateOutboundOptions {
@@ -90,10 +92,9 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
     isOwner: isOwner ?? (() => false),
   });
 
-  return {
+  const control: OutboundControl = {
     text: (markdown, ttlMs) => fire(deliverText(markdown, undefined, ttlMs)),
     card: (markdown, keyboard, ttlMs, onDiscard) => deliverText(markdown, keyboard, ttlMs, onDiscard),
-    ask: (request) => askDelivery.ask(request),
     handleButton: (raw, clicker) => askDelivery.handleButton(raw, clicker),
     file: (path) => fire(delivery.file({
       name: basename(path),
@@ -111,6 +112,22 @@ export function createOutbound(options: CreateOutboundOptions): Outbound {
     },
     dispose: () => {
       askDelivery.dispose();
+    },
+  };
+
+  return {
+    control,
+    port: {
+      text: (markdown, ttlMs) => {
+        void control.text(markdown, ttlMs);
+      },
+      file: (path) => {
+        void control.file(path);
+      },
+      image: (bytes) => {
+        void control.image(bytes);
+      },
+      ask: (request) => askDelivery.ask(request),
     },
   };
 }

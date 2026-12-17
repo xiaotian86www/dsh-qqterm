@@ -12,9 +12,10 @@
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import { buildApprovalOptions, buildApprovalText } from './approval-renderer.ts';
-import type { AskHandle, AskResponse, OutboundPort } from './ports.ts';
+import type { AskResponse, OutboundPort } from './ports.ts';
 import type { SessionPresenter } from './session-source.ts';
 import type { HostApprovalOutcome, HostApprovalRequest } from './host-port.ts';
+import { attachAbort, detachAbort, PendingRegistry, type PendingEntryBase } from './pending-registry.ts';
 
 // ── 最小契约（由宿主端口归一，不暴露宿主对象） ──
 
@@ -23,11 +24,9 @@ export type ApprovalRequest = HostApprovalRequest;
 
 // ── 每会话挂起项（只用于交还宿主与取消） ──
 
-interface PendingApproval {
+interface PendingApproval extends PendingEntryBase {
   request: ApprovalRequest;
   resolve: (outcome: ApprovalOutcome) => void;
-  handle?: AskHandle;
-  onAbort?: () => void;
   /** 交回宿主 answerer（渠道释放时用） */
   handoff?: () => Promise<ApprovalOutcome>;
 }
@@ -38,7 +37,7 @@ function outcomeOf(response: AskResponse): ApprovalOutcome {
 }
 
 export class ApprovalChannel {
-  private readonly pending = new Map<string, PendingApproval>();
+  private readonly pending = new PendingRegistry<string, PendingApproval>();
   private readonly ask: Pick<OutboundPort, 'ask'>;
   private readonly logger: Logger;
   private readonly present: SessionPresenter;
@@ -65,11 +64,8 @@ export class ApprovalChannel {
 
   /** 会话回收时清理其 pending 审批，避免 Promise 悬挂 */
   public cancelPending(sessionId: string): void {
-    const entry = this.pending.get(sessionId);
+    const entry = this.pending.remove(sessionId);
     if (!entry) return;
-    this.pending.delete(sessionId);
-    this.removeAbort(entry);
-    entry.handle?.abandon();
     entry.resolve('cancelled');
   }
 
@@ -79,11 +75,8 @@ export class ApprovalChannel {
    * 不 await 调用方（Web 端可能很久才决策）；no answerer 时按「未决策」结束。
    */
   public async handoffPending(sessionId: string): Promise<void> {
-    const entry = this.pending.get(sessionId);
+    const entry = this.pending.remove(sessionId);
     if (entry === undefined) return;
-    this.pending.delete(sessionId);
-    this.removeAbort(entry);
-    entry.handle?.abandon();
     if (entry.handoff === undefined) {
       entry.resolve('cancelled');
       return;
@@ -107,7 +100,7 @@ export class ApprovalChannel {
   }
 
   public replayPending(sessionId: string): void {
-    this.pending.get(sessionId)?.handle?.replay();
+    this.pending.replay(sessionId);
   }
 
   /** 走 QQ 通道：先登记待批，再投递卡片；投递失败留在队列里，等重连重发 */
@@ -123,16 +116,11 @@ export class ApprovalChannel {
 
     return new Promise<ApprovalOutcome>((resolve) => {
       const entry: PendingApproval = { request, resolve, handoff: delegate };
-      if (request.signal) {
-        const onAbort = (): void => {
-          if (this.pending.get(sessionId) !== entry) return;
-          this.pending.delete(sessionId);
-          entry.handle?.abandon();
-          resolve('cancelled');
-        };
-        entry.onAbort = onAbort;
-        request.signal.addEventListener('abort', onAbort, { once: true });
-      }
+      attachAbort(entry, request.signal, () => {
+        if (this.pending.get(sessionId) !== entry) return;
+        this.pending.remove(sessionId);
+        resolve('cancelled');
+      });
       this.pending.set(sessionId, entry);
       const handle = this.ask.ask({
         sessionId,
@@ -145,7 +133,7 @@ export class ApprovalChannel {
       void handle.response.then((response) => {
         if (this.pending.get(sessionId) !== entry) return;
         this.pending.delete(sessionId);
-        this.removeAbort(entry);
+        detachAbort(entry);
         const outcome = outcomeOf(response);
         this.logger.info(`qqterm: approval decided via QQ sessionId=${sessionId} outcome=${outcome}`);
         entry.resolve(outcome);
@@ -153,9 +141,4 @@ export class ApprovalChannel {
     });
   }
 
-  private removeAbort(entry: PendingApproval): void {
-    if (entry.onAbort && entry.request.signal) {
-      entry.request.signal.removeEventListener('abort', entry.onAbort);
-    }
-  }
 }

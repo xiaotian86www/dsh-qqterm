@@ -71,7 +71,12 @@ function setup(opts?: {
   const logger = opts?.logger ?? createLogger();
   const sender = opts?.sender ?? createSender(sent);
   const ask = createTestAsk(sender, { owner: 'U1', logger });
-  const ch = new QuestionChannel(ask, sender, { askTimeoutMs: opts?.askTimeoutMs ?? 60_000 }, logger, opts?.present ?? ((_sessionId, markdown) => markdown));
+  const ch = new QuestionChannel(
+    { ask: (request) => ask.ask(request), text: (markdown, ttlMs) => sender.text(markdown, ttlMs) },
+    { askTimeoutMs: opts?.askTimeoutMs ?? 60_000 },
+    logger,
+    opts?.present ?? ((_sessionId, markdown) => markdown),
+  );
   return { ch, ask, sent, logger };
 }
 

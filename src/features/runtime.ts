@@ -3,7 +3,6 @@ import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import type { HostPort } from './host-port.ts';
-import type { ModelPort } from './model-port.ts';
 import type { ShellPort } from './shell-port.ts';
 import type { InboundPort, OutboundPort } from './ports.ts';
 import type { Reloader, PluginInstaller } from './commands/plugin-admin.ts';
@@ -27,7 +26,6 @@ import type { SessionPrefs } from './session/prefs.ts';
 export interface FeatureRuntimeDeps {
   agents: DshAgentRegistry;
   host: HostPort;
-  model: ModelPort;
   config: QQTermConfig;
   logger: Logger;
   outbound: OutboundPort;
@@ -48,22 +46,21 @@ export interface FeatureRuntime {
 }
 
 export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
-  const { agents, host, model, config, logger, outbound: outboundPort, shell, reloader, installer, prefs, fallbackWorkspacePath } = deps;
+  const { agents, host, config, logger, outbound: outboundPort, shell, reloader, installer, prefs, fallbackWorkspacePath } = deps;
   let manager!: SessionManager;
   let present!: SessionPresenter;
   const channelPresent: SessionPresenter = (sessionId, markdown, withFooter) =>
     present(sessionId, markdown, withFooter);
-  const questionChannel = new QuestionChannel(outboundPort, outboundPort, config, logger, channelPresent);
+  const questionChannel = new QuestionChannel(outboundPort, config, logger, channelPresent);
   const approvalChannel = new ApprovalChannel(outboundPort, logger, channelPresent);
   const retryChannel = new RetryChannel(
-    outboundPort,
     outboundPort,
     config,
     logger,
     (sessionId, text) => manager.retryLastPrompt(sessionId, text),
     channelPresent,
   );
-  const sessionConfirmChannel = new SessionConfirmChannel(outboundPort, outboundPort, logger);
+  const sessionConfirmChannel = new SessionConfirmChannel(outboundPort, logger);
   const interactions: SessionInteractions = {
     hasPendingQuestion: (sessionId) => questionChannel.hasPending(sessionId),
     answerQuestion: (sessionId, text) => questionChannel.answer(sessionId, text),
@@ -97,7 +94,7 @@ export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
       sessionConfirmChannel.cancelPending();
     },
   };
-  manager = new SessionManager(host, model, agents, config, logger, prefs, fallbackWorkspacePath, interactions);
+  manager = new SessionManager(host, agents, config, logger, prefs, fallbackWorkspacePath, interactions);
   present = createSessionPresenter(sessionViewOf(manager));
   const deliverables = new DeliverablesDeliverer(outboundPort, config, logger, present);
   const replay = createOutboundRouter(manager, outboundPort, config, logger, deliverables, present);

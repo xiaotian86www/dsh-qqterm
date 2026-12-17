@@ -405,7 +405,6 @@ src/
 ├── config.ts                    # 配置 Schema
 ├── types.ts                     # 跨层共享类型
 ├── host/                        # 宿主适配层（实现 HostPort）
-├── model/                       # 模型发现与思考强度（实现 ModelPort）
 ├── features/                    # 功能层：会话、入站、交互与端口契约（只依赖自身与 node）
 │   ├── commands/                # QQ 命令与宿主命令转发
 │   ├── format/                  # 内联指令、数字、时间与思考强度排版
@@ -415,7 +414,7 @@ src/
 ├── persistence/                 # 持久化：实现各层定义的存储接口（会话偏好、回复凭证、宿主状态）
 ├── platform/                    # 平台层（实现 PlatformPort）：QQ 适配、附件、媒体与被动回复
 ├── transport/                   # 出站投递
-├── gateway/                     # 网关装配
+├── gateway/                     # 装配根（持有对象与生命周期，不是层）
 ├── setup/                       # 凭据绑定
 ├── client/                      # 浏览器半边
 └── shell/                       # 本地执行（实现 ShellPort）

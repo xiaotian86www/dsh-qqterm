@@ -21,18 +21,20 @@
  * 挂载 preset（工具集、prompt sections 等），实现场景化配置。
  */
 import { matchSessionTarget, mintSessionId, targetIdCandidate } from './session-id.ts';
+import { samePath, SessionWorkspace } from './workspace.ts';
+import { SessionWorktrees } from './session-worktrees.ts';
+import { SessionPermissions } from './session-permissions.ts';
+import { SessionModelSettings } from './session-model-settings.ts';
+import { SessionListing } from './session-listing.ts';
 import type { SessionPrefs } from './prefs.ts';
 import {
-  mainRepositoryRoot,
   WORKTREE_NOT_REPO_REASON,
   WORKTREE_TIMEOUT_MS,
   WorktreeError,
   worktreeFailureText,
-  worktreeSourceRoot,
   type WorktreeReceiptFacts,
 } from './worktree.ts';
 import type {
-  AgentDefaultModelLike,
   CommandsRegistryLike,
   CreatedWorktreeLike,
   HostPort,
@@ -40,13 +42,11 @@ import type {
   HostSessionInfo,
   SessionProjectionsLike,
 } from '../host-port.ts';
-import { existsSync, mkdirSync, statSync } from 'node:fs';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
 import { sessionTitleOf } from '../session-source.ts';
 import type { Logger } from '../../types.ts';
 import type { QQTermConfig } from '../../config.ts';
-import type { ModelPort, ModelRoute, ModelEntry, ReasoningInfo } from '../model-port.ts';
-import type { EffortOption } from '../model-port.ts';
+import type { ModelRoute, ModelEntry } from '../model-port.ts';
 import type { SessionConfirmAction } from '../session-confirm.ts';
 import type {
   SessionEventLike,
@@ -62,8 +62,6 @@ import type {
   EffortSwitchOutcome,
   AgentOptionsLike,
   SettingsLike,
-  RequestHeaderLike,
-  PermissionPresetsLike,
   PermissionPresetEntry,
   PermissionSwitchOutcome,
   ModelSettingsView,
@@ -85,7 +83,6 @@ import type {
   SessionContextUsage,
   SessionTurnProgress,
   HostCommandRun,
-  WorkspaceSession,
   WorkspaceGroup,
   WorkspaceInfo,
   ChangeWorkspaceOutcome,
@@ -105,15 +102,6 @@ import type {
 } from './types.ts';
 import type { PullSnapshot } from './pull.ts';
 import { errorMessage } from '../../errors.ts';
-
-/** 没有活跃会话时，部署默认选择用的串行化键 */
-const DEFAULT_SELECTION_KEY = '@default';
-
-/** agent preset 默认值所在的配置条目（与设置页写的是同一个 namespace） */
-const PRESET_SETTINGS_NS = 'agent-preset-registry';
-
-/** 权限预设默认值所在的配置条目（与设置页写的是同一个 namespace） */
-const PERMISSION_SETTINGS_NS = 'permission';
 
 /** 会话页「生成中发送」设置的命名空间与字段（宿主 ui-conversation） */
 const BUSY_ENTER_SETTINGS_NS = 'ui-conversation';
@@ -146,36 +134,6 @@ export function latestCompletedPrefixBoundary(events: readonly unknown[]): numbe
 interface SpawnedWorktree {
   tree: CreatedWorktreeLike;
   parent?: string;
-}
-
-interface SelectionState {
-  lastUsed?: HostSelection | null;
-  pending?: HostSelection | null;
-}
-
-/** 会话创建过的一棵检出（宿主 worktree 投影的一项） */
-interface WorktreeCreationLike {
-  worktree: CreatedWorktreeLike;
-  owned: boolean;
-}
-
-/** 宿主 worktree projection 的状态（键 'worktree'） */
-interface WorktreeProjectionLike {
-  created?: readonly WorktreeCreationLike[];
-}
-
-/** projection / 请求头产物统一成 HostSelection */
-function toHostSelection(input: {
-  provider?: string;
-  model?: string;
-  reasoningEffort?: string;
-}): HostSelection | undefined {
-  if (!input.provider || !input.model) return undefined;
-  return {
-    provider: input.provider,
-    model: input.model,
-    ...(input.reasoningEffort !== undefined ? { reasoningEffort: String(input.reasoningEffort) } : {}),
-  };
 }
 
 /**
@@ -272,7 +230,11 @@ export class SessionManager {
    * 运行期 `cd` 不写（那是会话的运行目录，宿主记在会话里、重启回放恢复）。
    * 构造时优先读回上次记下的目录，没有或已不存在才取宿主默认工作区；读取不回退。
    */
-  private chatDir: string;
+  private readonly workspace: SessionWorkspace;
+  private readonly worktrees: SessionWorktrees;
+  private readonly permissions: SessionPermissions;
+  private readonly modelSettings: SessionModelSettings;
+  private readonly listing: SessionListing;
   /**
    * 下一个新建会话的参数：`/worktree` / `/team`（及 `/new -w` / `-t`）的开关，
    * 加上无会话时按下的模型 / 思考强度 / preset / 权限。
@@ -282,7 +244,6 @@ export class SessionManager {
    * `/new`、`/clear` 都不清。内存态，重启即丢。
    */
   private pendingSession: PendingSession = { worktree: false, team: false };
-  private readonly modelResolver: ModelPort;
   private readonly prefs: SessionPrefs;
   private readonly host: HostPort;
   private readonly agents: DshAgentRegistry;
@@ -297,7 +258,6 @@ export class SessionManager {
 
   constructor(
     host: HostPort,
-    modelResolver: ModelPort,
     agents: DshAgentRegistry,
     config: QQTermConfig,
     logger: Logger,
@@ -310,19 +270,42 @@ export class SessionManager {
     this.config = config;
     this.logger = logger;
     this.host = host;
-    this.modelResolver = modelResolver;
     this.prefs = prefs;
-    this.chatDir = this.host.defaultWorkspacePath() ?? fallbackWorkspacePath;
+    this.workspace = new SessionWorkspace(
+      this.host,
+      this.prefs,
+      () => this.sessionKey(),
+      fallbackWorkspacePath,
+      this.logger,
+    );
+    this.worktrees = new SessionWorktrees(this.host, () => this.sessionProjections, this.logger);
+    this.permissions = new SessionPermissions(this.host, this.logger, this.pendingSession, {
+      sessionKey: () => this.sessionKey(),
+      currentRecord: (key) => this.currentRecord(key),
+      findRecord: (sessionId) => this.findBySessionId(sessionId),
+      settings: () => this.getSettingsService(),
+    });
+    this.modelSettings = new SessionModelSettings(
+      this.host,
+      this.logger,
+      () => this.pendingSession,
+      () => this.sessionProjections,
+      {
+        sessionKey: () => this.sessionKey(),
+        getSessionRecord: (id) => this.getSessionRecord(id),
+        currentRecord: (key) => this.currentRecord(key),
+        serializeSelection: (id, operation) => this.serializeSelection(id, operation),
+        defaultPresetId: () => this.defaultPresetId(),
+        resolvePersistedPreset: (id) => this.resolvePersistedPreset(id),
+      },
+    );
+    this.listing = new SessionListing(this.host, this.agents, this.prefs, this.worktrees, this.logger, {
+      sessionKey: () => this.sessionKey(),
+      currentSessionId: (key) => this.currentSessionId(key),
+      recordOf: (id) => this.records.get(id),
+      workspaceRegistryAvailable: () => this.workspaceRegistryAvailable(),
+    });
     this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
-    // 启动时优先用上次记下的工作目录；目录已不存在才退回默认值。
-    // 读回时归一到主仓库根（工作树路径也按同一规则处理）
-    const savedDir = this.prefs.getDirectory(this.sessionKey());
-    if (savedDir !== undefined && isDirectory(savedDir)) {
-      this.chatDir = this.workspaceDirOf(savedDir);
-      // 归一到主仓库根后顺手刷新磁盘镜像，避免两边不一致
-      if (this.chatDir !== savedDir) this.prefs.setDirectory(this.sessionKey(), this.chatDir);
-    }
-
     this.registerAgentDisposed();
     this.registerSessionArchived();
   }
@@ -404,73 +387,19 @@ export class SessionManager {
     return (await this.host.sessionHeader(sessionId))?.agentPreset;
   }
 
-  // ── 模型相关（委托给 ModelResolver） ──
+  // ── 模型相关（委托给 HostPort 的模型端口） ──
 
-  /**
-   * 当前会话的生效模型：会话自己记录的选择 → 核心默认值
-   *
-   * 选择由宿主记录在会话日志的 `model/selection` 事件里（Web 端切模型走同一条），
-   * 插件不再另存一份；没有活跃会话时显示核心默认值。
-   */
-  getEffectiveModel(sessionId?: string): ModelRoute {
-    const record = this.getSessionRecord(sessionId);
-    return record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
-  }
+  getEffectiveModel(sessionId?: string): ModelRoute { return this.modelSettings.getEffectiveModel(sessionId); }
 
-  /** 某个会话实际生效的路由（宿主选择 → 默认链） */
-  private routeOf(record: SessionRecord): ModelRoute {
-    const selection = this.hostSelection(record.agent);
-    if (selection) {
-      return {
-        provider: selection.provider,
-        model: selection.model,
-        ...(selection.reasoningEffort !== undefined
-          ? { reasoningEffort: selection.reasoningEffort }
-          : {}),
-      };
-    }
-    return this.modelResolver.resolveDefault();
-  }
+  getEffectivePreset(sessionId?: string): string | undefined { return this.modelSettings.getEffectivePreset(sessionId); }
 
-  /**
-   * 当前会话的 preset（已开始的会话取它锁定的值，未开始的取部署默认值）
-   */
-  getEffectivePreset(sessionId?: string): string | undefined {
-    const record = this.getSessionRecord(sessionId);
-    return record ? record.agentPreset : (this.pendingSession.preset ?? this.defaultPresetId());
-  }
+  getModelSettings(): ModelSettingsView { return this.modelSettings.getModelSettings(); }
 
-  /** 模型当前/默认两行视图 */
-  getModelSettings(): ModelSettingsView {
-    const record = this.getSessionRecord();
-    return {
-      hasSession: record !== undefined,
-      current: this.getEffectiveModel(),
-      default: this.modelResolver.resolveDefault(),
-    };
-  }
+  getPresetSettings(): PresetSettingsView { return this.modelSettings.getPresetSettings(); }
 
-  /** preset 当前/默认两行视图 */
-  getPresetSettings(): PresetSettingsView {
-    const record = this.getSessionRecord();
-    return {
-      hasSession: record !== undefined,
-      current: this.getEffectivePreset(),
-      default: this.defaultPresetId(),
-    };
-  }
-
-  /** 权限预设当前/默认两行视图 */
+    /** 权限预设当前/默认两行视图 */
   getPermissionSettings(): PermissionSettingsView {
-    const record = this.currentRecord();
-    const presets = this.getPermissionPresetsService();
-    const defaultPreset = this.getDefaultPermissionPreset(presets);
-    return {
-      hasSession: record !== undefined,
-      current: this.currentPermissionPreset(presets, record) ?? defaultPreset,
-      pendingAuto: record === undefined && this.pendingSession.permission === 'auto',
-      default: defaultPreset,
-    };
+    return this.permissions.getView();
   }
 
   /** 工作树当前/默认视图：有会话取会话，没有会话取下一条消息的待定值 */
@@ -495,28 +424,9 @@ export class SessionManager {
     };
   }
 
-  /** 当前路由的显式档位：无会话时先看待定，再看部署默认选择 */
-  private selectedEffortFor(route: ModelRoute, record?: SessionRecord): string | undefined {
-    if (record) return this.selectedEffortOf(this.hostSelection(record.agent), route);
-    if (this.pendingSession.effort !== undefined) return this.pendingSession.effort.value;
-    if (this.pendingSession.model !== undefined) return undefined;
-    return this.selectedEffortOf(this.defaultSelection(), route);
-  }
+  presetsAvailable(): boolean { return this.modelSettings.presetsAvailable(); }
 
-  /**
-   * 部署里有没有 agentPresets 服务（/preset 每次现查：没有就按未知指令处理）
-   */
-  presetsAvailable(): boolean {
-    // 与 canMutateQueue 同一来源：每次现查，不在构造期固化缺失。
-    try {
-      return this.getPresetsService() !== undefined;
-    } catch (err) {
-      this.logger.debug(`presetsAvailable 探测失败: ${errorMessage(err)}`);
-      return false;
-    }
-  }
-
-  /**
+    /**
    * 部署里有没有 worktrees 服务（决定 `/new --worktree` 认不认这个参数：没有就按
    * 未知参数处理，不解释部署差异）
    */
@@ -531,8 +441,7 @@ export class SessionManager {
    * `-w` 的意图不会被留下，下一条消息不必再撞一次。
    */
   private worktreeAvailableAt(directory: string): boolean {
-    if (!this.worktreesAvailable()) return true;
-    return mainRepositoryRoot(directory) !== undefined;
+    return this.worktrees.availableAt(directory);
   }
 
   /**
@@ -540,7 +449,7 @@ export class SessionManager {
    * 未知参数处理，不解释部署差异）
    */
   teamsAvailable(): boolean {
-    return this.host.agentTeams() !== undefined;
+    return this.worktrees.teamsAvailable();
   }
 
   /**
@@ -586,14 +495,14 @@ export class SessionManager {
             model: fallback.model,
             ...(fallback.reasoningEffort !== undefined ? { reasoningEffort: fallback.reasoningEffort } : {}),
           }
-        : this.modelResolver.resolveDefault());
+        : this.host.resolveDefault());
       let effort = pendingEffort?.value;
-      const hasModel = pendingModel === undefined || await this.modelResolver.hasModel(base.provider, base.model).catch(() => false);
+      const hasModel = pendingModel === undefined || await this.host.hasModel(base.provider, base.model).catch(() => false);
 
       if (!hasModel) {
         warnings.push(`模型 ${base.provider}/${base.model} 不可用`);
       } else if (effort !== undefined) {
-        const reasoning = await this.modelResolver.reasoningInfo(base).catch(() => undefined);
+        const reasoning = await this.host.reasoningInfo(base).catch(() => undefined);
         if (!reasoning?.efforts.some((option) => option.id === effort)) {
           warnings.push(`思考强度 ${effort} 不被模型支持`);
           effort = undefined;
@@ -616,12 +525,11 @@ export class SessionManager {
 
     const permission = this.pendingSession.permission;
     if (permission !== undefined) {
-      const presets = this.getPermissionPresetsService();
-      if (!presets.names.includes(permission)) {
+      if (!this.permissions.names().includes(permission)) {
         warnings.push(`权限预设 ${permission} 不可用`);
       } else {
         try {
-          presets.set(agent.id, permission);
+          this.permissions.setForSession(agent.id, permission);
           this.logger.info(`pending permission applied: key=${key} preset=${permission}`);
         } catch (err) {
           warnings.push(`权限预设 ${permission} 没写成: ${errorText(err)}`);
@@ -639,801 +547,52 @@ export class SessionManager {
    * 团队工具。失败不回滚会话——会话已经存在，原因带回回执，`/status` 如实显示「关」。
    */
   private async enableTeam(agent: DshAgent, key: string): Promise<string | undefined> {
-    const teams = this.host.agentTeams();
-    if (teams === undefined) return '团队服务不可用';
-    try {
-      await teams.setEnabled(agent.id, true);
-      this.logger.info(`team mode enabled: key=${key}`);
-      return undefined;
-    } catch (err) {
-      const message = errorMessage(err);
-      this.logger.warn(`team enable failed: key=${key} ${message}`);
-      return message;
-    }
+    return this.worktrees.enableTeam(agent, key);
   }
 
-  /**
-   * 列出所有可用 preset（/preset 命令用）
-   */
-  async listPresets(): Promise<PresetEntry[]> {
-    const presets = this.getPresetsService();
-    if (!presets) return [];
-    try {
-      const list = await presets.list();
-      const defaultId = this.defaultPresetId();
-      return list.map((p) => ({
-        id: p.id,
-        name: p.name,
-        description: p.description,
-        isDefault: p.isDefault ?? (defaultId !== undefined && p.id === defaultId),
-      }));
-    } catch (err) {
-      this.logger.warn(`list presets failed: ${errorMessage(err)}`);
-      return [];
-    }
-  }
+  async listPresets(): Promise<PresetEntry[]> { return this.modelSettings.listPresets(); }
 
-  /**
-   * 切换模型
-   *
-   * 有活跃会话时把选择写进这个会话的 `model/selection`（宿主 dsh-agent 的
-   * `agent.model.select`，与 Web 端切模型落的是同一条事件）：下一轮生效，会话
-   * 历史不重建、插件不另存偏好。没有活跃会话时记成待定值。
-   * 带 `--default` 才同时写部署默认值；settings.yaml 固定默认模型时以实际生效值为准。
-   *
-   * 整段「读当前值 → 校验 → 写回」在 `serializeSelection` 里跑：QQ 侧并发的
-   * `/model` 与 `/reasoning` 不能互相覆盖。Web 端同时改同一个会话不在这里处理。
-   */
-  async setModelOverride(
-    route: ModelRoute,
-    options: SettingWriteOptions = {},
-  ): Promise<ModelSwitchOutcome> {
-    const key = this.sessionKey();
-    const record = this.getSessionRecord();
-    const writeDefault = options.writeDefault === true;
+  async setModelOverride(route: ModelRoute, options: SettingWriteOptions = {}): Promise<ModelSwitchOutcome> { return this.modelSettings.setModelOverride(route, options); }
 
-    return this.serializeSelection(record?.sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<ModelSwitchOutcome> => {
-      const current = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
-      const fallback = this.modelResolver.resolveDefault();
-      // 只写模型名时命令传空 provider，由当前路由继承；校验与写入都用解析后的目标
-      const target: ModelRoute = {
-        provider: route.provider === '' ? current.provider : route.provider,
-        model: route.model,
-      };
-      const currentSame = current.provider === target.provider && current.model === target.model;
-      const defaultSame = fallback.provider === target.provider && fallback.model === target.model;
-      const viewOf = (currentRoute: ModelRoute, defaultRoute: ModelRoute): ModelSettingsView => ({
-        hasSession: record !== undefined,
-        current: currentRoute,
-        default: defaultRoute,
-      });
+  async getEffortView(sessionId?: string): Promise<EffortView> { return this.modelSettings.getEffortView(sessionId); }
 
-      // 当前值与默认值各自判重：只改一个目标时，另一个即使已经相等也不写
-      if (currentSame && (!writeDefault || defaultSame)) {
-        this.logger.debug(`model switch skipped (already current): key=${key} → ${target.provider}/${target.model}`);
-        return {
-          ...target,
-          unchanged: true,
-          ...(writeDefault ? { defaultChanged: false } : {}),
-          view: viewOf(current, fallback),
-        };
-      }
+  async getEffortSettings(): Promise<EffortSettingsView> { return this.modelSettings.getEffortSettings(); }
 
-      // 拼错的路由一律不落盘：只校验这次真正要写的目标
-      let known: boolean;
-      try {
-        known = await this.modelResolver.hasModel(target.provider, target.model);
-      } catch (err) {
-        const message = errorMessage(err);
-        this.logger.warn(`model switch failed: key=${key} err=${message}`);
-        return { ...target, reason: 'failed', message };
-      }
-      if (!known) {
-        this.logger.debug(`model switch refused (unknown model): key=${key} → ${target.provider}/${target.model}`);
-        return { ...target, reason: 'unknown-model' };
-      }
+  async selectEffort(effort: string | undefined, options: SettingWriteOptions = {}): Promise<EffortSwitchOutcome> { return this.modelSettings.selectEffort(effort, options); }
 
-      let effortReset = false;
-      let currentAfter: ModelRoute = current;
+    private hostSelection(agent?: DshAgent): HostSelection | undefined { return this.modelSettings.hostSelection(agent); }
 
-      // 1. 当前值：有会话写进会话，没有会话记成待定
-      if (!currentSame) {
-        if (!record) {
-          this.pendingSession.model = { provider: target.provider, model: target.model };
-          currentAfter = { provider: target.provider, model: target.model };
-          const pendingEffort = this.pendingSession.effort?.value;
-          if (pendingEffort !== undefined && await this.keepEffortFor(target, pendingEffort) === undefined) {
-            delete this.pendingSession.effort;
-            effortReset = true;
-          }
-        } else {
-          const currentEffort = this.hostSelection(record.agent)?.reasoningEffort;
-          const keepEffort = await this.keepEffortFor(target, currentEffort);
-          if (currentEffort !== undefined && keepEffort === undefined) effortReset = true;
-          const selected: HostSelection = {
-            provider: target.provider,
-            model: target.model,
-            ...(keepEffort !== undefined ? { reasoningEffort: keepEffort } : {}),
-          };
-          try {
-            record.agent.model.select(selected);
-            currentAfter = {
-              provider: target.provider,
-              model: target.model,
-              ...(keepEffort !== undefined ? { reasoningEffort: keepEffort } : {}),
-            };
-          } catch (err) {
-            const message = errorMessage(err);
-            this.logger.warn(`model switch failed: key=${key} err=${message}`);
-            return { ...target, reason: 'failed', message };
-          }
-        }
-      }
+  private agentOptionsFor(): AgentOptionsLike { return this.modelSettings.agentOptionsFor(); }
 
-      // 2. 默认值：只有显式 --default 才写；写失败不回滚当前值
-      let defaultChanged = false;
-      let defaultError: string | undefined;
-      if (writeDefault && !defaultSame) {
-        const keepEffort = await this.keepEffortFor(target, this.defaultSelection()?.reasoningEffort);
-        try {
-          await this.agentDefaultModel.saveSelection({
-            provider: target.provider,
-            model: target.model,
-            ...(keepEffort !== undefined ? { reasoningEffort: keepEffort } : {}),
-          });
-          // settings.yaml 的 agent-default-model 优先于宿主默认选择：写后重读，
-          // 避免回执报了成功、实际默认模型却没变。
-          const applied = this.modelResolver.resolveDefault();
-          if (applied.provider === target.provider && applied.model === target.model) {
-            defaultChanged = true;
-          } else {
-            defaultError = `默认值仍是 ${applied.provider}/${applied.model}`;
-            this.logger.warn(
-              `default model switch not applied: key=${key} → ${applied.provider}/${applied.model}`,
-            );
-          }
-        } catch (err) {
-          defaultError = errorMessage(err);
-          this.logger.warn(`default model switch failed: key=${key} err=${defaultError}`);
-        }
-      }
+    async setPresetOverride(presetId: string, options: SettingWriteOptions = {}): Promise<PresetSwitchOutcome> { return this.modelSettings.setPresetOverride(presetId, options); }
 
-      this.logger.info(`model switched: key=${key} → ${target.provider}/${target.model}`);
-      return {
-        ...target,
-        ...(currentSame ? { unchanged: true } : {}),
-        ...(defaultChanged ? { defaultChanged: true } : {}),
-        ...(defaultError !== undefined ? { defaultError } : {}),
-        ...(effortReset ? { effortReset: true } : {}),
-        view: viewOf(
-          currentAfter,
-          writeDefault && defaultChanged
-            ? { provider: target.provider, model: target.model }
-            : fallback,
-        ),
-      };
-    });
-  }
+    // ── 权限预设（permission-presets，可选服务） ──
 
-  /**
-   * 换模型时把当前的思考强度一起带过去（Web 端也传整份选择）。
-   *
-   * 目标模型不支持的档位丢弃，交给它的默认值；直接不传 effort 会被宿主当成
-   * 「模型默认」，等于把用户选的档位清掉。
-   */
-  private async keepEffortFor(route: ModelRoute, effort: string | undefined): Promise<string | undefined> {
-    if (effort === undefined) return undefined;
-    const reasoning = await this.modelResolver.reasoningInfo(route);
-    return reasoning?.efforts.some((option) => option.id === effort) ? effort : undefined;
-  }
-
-  /**
-   * 当前会话的思考强度视图（/reasoning、/model、/status 用）
-   *
-   * 只读宿主状态：会话自己的选择（projection 的 pending / 最近请求头）→
-   * 部署默认选择 → 模型默认值。这里不维护第二份偏好。
-   * 宿主拿不到元数据时 options 为 undefined：命令据此显示「不支持」。
-   */
-  async getEffortView(sessionId?: string): Promise<EffortView> {
-    const record = this.getSessionRecord(sessionId);
-    const route = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
-    return this.effortViewOf(route, this.selectedEffortFor(route, record));
-  }
-
-  /** 思考强度当前/默认两行视图 */
-  async getEffortSettings(): Promise<EffortSettingsView> {
-    const record = this.getSessionRecord();
-    const currentRoute = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
-    const currentView = await this.effortViewOf(currentRoute, this.selectedEffortFor(currentRoute, record));
-    const defaultRoute = this.modelResolver.resolveDefault();
-    const defaultView = await this.effortViewOf(
-      defaultRoute,
-      this.selectedEffortOf(this.defaultSelection(), defaultRoute),
-    );
-    return {
-      hasSession: record !== undefined,
-      ...(currentView.options ? { options: currentView.options } : {}),
-      ...(currentView.current ? { current: currentView.current } : {}),
-      currentDefaulted: currentView.defaulted,
-      ...(defaultView.current ? { default: defaultView.current } : {}),
-      defaultDefaulted: defaultView.defaulted,
-    };
-  }
-
-  /** 按路由与显式档位拼思考强度视图 */
-  private async effortViewOf(route: ModelRoute, selectedEffort: string | undefined): Promise<EffortView> {
-    const reasoning = await this.modelResolver.reasoningInfo(route);
-    if (!reasoning || reasoning.efforts.length === 0) return { defaulted: true };
-
-    const chosen = selectedEffort === undefined
-      ? undefined
-      : reasoning.efforts.find((option) => option.id === selectedEffort);
-    const current = chosen ?? this.modelDefault(reasoning);
-    return {
-      options: reasoning.efforts,
-      ...(current ? { current } : {}),
-      defaulted: chosen === undefined,
-    };
-  }
-
-  /**
-   * 切换思考强度
-   *
-   * 写进当前会话的 `model/selection`（`agent.model.select`）：下一轮生效，
-   * `effort` 为 undefined 表示恢复模型默认值。没有活跃会话时记成待定值。
-   * 带 `--default` 才同时写部署默认值；与 `/model` 共用 `serializeSelection`，
-   * 同一会话的选择写入不交错。
-   */
-  async selectEffort(
-    effort: string | undefined,
-    options: SettingWriteOptions = {},
-  ): Promise<EffortSwitchOutcome> {
-    const key = this.sessionKey();
-    const record = this.getSessionRecord();
-    const writeDefault = options.writeDefault === true;
-
-    return this.serializeSelection(record?.sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<EffortSwitchOutcome> => {
-      const currentRoute = record ? this.routeOf(record) : (this.pendingSession.model ?? this.modelResolver.resolveDefault());
-      const reasoning = await this.modelResolver.reasoningInfo(currentRoute);
-      if (!reasoning || reasoning.efforts.length === 0) return { ok: false, reason: 'unsupported' };
-
-      const effortOptions = reasoning.efforts;
-      const target = effort === undefined
-        ? undefined
-        : effortOptions.find((option) => option.id === effort);
-      if (effort !== undefined && target === undefined) {
-        return { ok: false, reason: 'unknown-effort', options: effortOptions };
-      }
-
-      const currentSelected = this.selectedEffortFor(currentRoute, record);
-      const modelDefault = this.modelDefault(reasoning);
-      // 未显式选择时「选中模型默认档位」不产生变化，不写当前值
-      const sameAsCurrent = target?.id === currentSelected
-        || (target !== undefined && currentSelected === undefined && target.id === modelDefault?.id)
-        || (target === undefined && currentSelected === undefined);
-
-      const defaultRoute = this.modelResolver.resolveDefault();
-      const defaultReasoning = await this.modelResolver.reasoningInfo(defaultRoute);
-      const defaultSelected = this.selectedEffortOf(this.defaultSelection(), defaultRoute);
-      const defaultModelDefault = defaultReasoning ? this.modelDefault(defaultReasoning) : undefined;
-      const defaultSame = (effort === undefined && defaultSelected === undefined)
-        || (target !== undefined && target.id === defaultSelected)
-        || (target !== undefined && defaultSelected === undefined && target.id === defaultModelDefault?.id);
-
-      const viewOf = (
-        selected: string | undefined,
-        defaultSel: string | undefined,
-        defaultReason: ReasoningInfo | undefined,
-      ): EffortSettingsView => {
-        const chosen = selected === undefined
-          ? undefined
-          : effortOptions.find((option) => option.id === selected);
-        const current = chosen ?? modelDefault;
-        const defaultOptions = defaultReason?.efforts ?? [];
-        const defaultChosen = defaultSel === undefined
-          ? undefined
-          : defaultOptions.find((option) => option.id === defaultSel);
-        const defaultEffort = defaultReason && defaultOptions.length > 0
-          ? (defaultChosen ?? this.modelDefault(defaultReason))
-          : undefined;
-        return {
-          hasSession: record !== undefined,
-          options: effortOptions,
-          ...(current ? { current } : {}),
-          currentDefaulted: chosen === undefined,
-          ...(defaultEffort ? { default: defaultEffort } : {}),
-          defaultDefaulted: defaultChosen === undefined,
-        };
-      };
-
-      if (sameAsCurrent && (!writeDefault || defaultSame)) {
-        this.logger.debug(`reasoning effort skipped (already current): key=${key} → ${target?.id ?? 'model default'}`);
-        const shown = target ?? (currentSelected !== undefined
-          ? effortOptions.find((option) => option.id === currentSelected)
-          : modelDefault);
-        return {
-          ok: true,
-          ...(shown ? { effort: shown.id } : {}),
-          unchanged: true,
-          view: viewOf(currentSelected, defaultSelected, defaultReasoning),
-        };
-      }
-
-      // 默认值先校验：默认模型不支持该档位时整次失败，当前值也不动（原子）
-      if (writeDefault && !defaultSame && effort !== undefined
-        && !defaultReasoning?.efforts.some((option) => option.id === effort)) {
-        return { ok: false, reason: 'default-unsupported', options: effortOptions };
-      }
-
-      // 1. 当前值：有会话写进会话，没有会话记成待定
-      if (!sameAsCurrent) {
-        if (!record) {
-          this.pendingSession.effort = { value: effort };
-        } else {
-          try {
-            record.agent.model.select({
-              provider: currentRoute.provider,
-              model: currentRoute.model,
-              ...(effort !== undefined ? { reasoningEffort: effort } : {}),
-            });
-          } catch (err) {
-            const message = errorMessage(err);
-            this.logger.warn(`reasoning effort switch failed: ${message}`);
-            return { ok: false, reason: 'failed', message };
-          }
-        }
-      }
-
-      // 2. 默认值：只有显式 --default 才写；失败不回滚当前值
-      let defaultChanged = false;
-      let defaultError: string | undefined;
-      if (writeDefault && !defaultSame) {
-        try {
-          await this.agentDefaultModel.saveSelection({
-            provider: defaultRoute.provider,
-            model: defaultRoute.model,
-            ...(effort !== undefined ? { reasoningEffort: effort } : {}),
-          });
-          // 写后重读宿主现状：保存没有落地（例如被部署配置覆盖）时不报成功。
-          const appliedEffort = this.selectedEffortOf(this.defaultSelection(), this.modelResolver.resolveDefault());
-          const applied = effort === undefined ? appliedEffort === undefined : appliedEffort === effort;
-          if (applied) {
-            defaultChanged = true;
-          } else {
-            defaultError = appliedEffort === undefined ? '默认值仍是模型默认' : `默认值仍是 ${appliedEffort}`;
-            this.logger.warn(
-              `default reasoning effort switch not applied: ${appliedEffort ?? 'model default'}`,
-            );
-          }
-        } catch (err) {
-          defaultError = errorMessage(err);
-          this.logger.warn(`default reasoning effort switch failed: ${defaultError}`);
-        }
-      }
-
-      const display = target ?? modelDefault;
-      this.logger.info(`reasoning effort switched: key=${key} → ${display?.id ?? 'model default'}`);
-      return {
-        ok: true,
-        ...(display ? { effort: display.id } : {}),
-        ...(sameAsCurrent ? { unchanged: true } : {}),
-        ...(defaultChanged ? { defaultChanged: true } : {}),
-        ...(defaultError !== undefined ? { defaultError } : {}),
-        view: viewOf(
-          sameAsCurrent ? currentSelected : effort,
-          writeDefault && defaultChanged ? effort : defaultSelected,
-          defaultReasoning,
-        ),
-      };
-    });
-  }
-
-  /**
-   * 会话当前选择：projection 待生效的选择 → 最近请求头（排除 adapter 默认）
-   * → 部署默认选择。都没有时返回 undefined。
-   */
-  private hostSelection(agent?: DshAgent): HostSelection | undefined {
-    if (agent) {
-      const state = this.selectionState(agent);
-      if (state?.pending) return toHostSelection(state.pending);
-
-      const header = this.requestHeader(agent);
-      if (header?.config?.provider && header.config.model) {
-        const effort = header.adapterDefaults?.reasoningEffort === true
-          ? undefined
-          : header.config.reasoningEffort;
-        return {
-          provider: header.config.provider,
-          model: header.config.model,
-          ...(effort !== undefined ? { reasoningEffort: String(effort) } : {}),
-        };
-      }
-
-      if (state?.lastUsed) return toHostSelection(state.lastUsed);
-    }
-    return this.defaultSelection();
-  }
-
-  /** 宿主的 modelSelection projection（未注册时返回 undefined） */
-  private selectionState(agent: DshAgent): SelectionState | undefined {
-    try {
-      const state = this.sessionProjections.stateOf(agent.id, 'modelSelection') as SelectionState | undefined;
-      return state ?? undefined;
-    } catch (err) {
-      this.logger.debug(
-        `modelSelection projection unavailable: ${errorMessage(err)}`,
-      );
-      return undefined;
-    }
-  }
-
-  /** 宿主最近一次请求头 */
-  private requestHeader(agent: DshAgent): RequestHeaderLike | undefined {
-    try {
-      return agent.session.requestHeader?.();
-    } catch {
-      return undefined;
-    }
-  }
-
-  /** 部署默认选择（agentDefaultModel.currentSelection） */
-  private defaultSelection(): HostSelection | undefined {
-    const selection = this.agentDefaultModel.currentSelection();
-    return selection?.provider && selection.model ? toHostSelection(selection) : undefined;
-  }
-
-  /** 宿主选择里的档位，只有选择的就是当前路由时才算数 */
-  private selectedEffortOf(selection: HostSelection | undefined, route: ModelRoute): string | undefined {
-    if (!selection) return undefined;
-    if (selection.provider !== route.provider || selection.model !== route.model) return undefined;
-    return selection.reasoningEffort;
-  }
-
-  /** 模型默认档位：defaultEffort，没有时用第一项 */
-  private modelDefault(reasoning: ReasoningInfo): EffortOption | undefined {
-    if (reasoning.defaultEffort !== undefined) {
-      const hit = reasoning.efforts.find((option) => option.id === reasoning.defaultEffort);
-      if (hit) return hit;
-    }
-    return reasoning.efforts[0];
-  }
-
-  /**
-   * create / resume 的 agentOptions
-   *
-   * 与宿主核心一致：传响应式 getter，读 agentDefaultModel 的当前选择。会话一旦
-   * 记录过 `model/selection`，宿主优先用会话自己的选择；getter 只在「这个会话
-   * 还没选过模型」时生效，新会话因此始终跟随核心默认值。
-   */
-  private agentOptionsFor(): AgentOptionsLike {
-    const fallback = (): ModelRoute => this.modelResolver.resolveDefault();
-    const current = (): HostSelection | undefined => this.defaultSelection();
-    return {
-      get provider() {
-        return current()?.provider ?? fallback().provider;
-      },
-      get model() {
-        return current()?.model ?? fallback().model;
-      },
-      get reasoningEffort() {
-        return current()?.reasoningEffort;
-      },
-    };
-  }
-
-  /**
-   * 切换部署默认 preset
-   *
-   * preset 决定新建会话的工具集与提示词，由核心 agent-preset-registry 持有：
-   * 这里写它的 `selectedDefault`（与设置页「设为默认」同一个入口），之后新建的
-   * 会话用它；已经开始的会话保持自己的值。插件不落盘 preset；待定值只活在内存里，接上会话即清。
-   */
-  async setPresetOverride(
-    presetId: string,
-    options: SettingWriteOptions = {},
-  ): Promise<PresetSwitchOutcome> {
-    const key = this.sessionKey();
-
-    // 部署里没有注册表（base / headless / 自组 profile）：没有可切换的 preset
-    const presets = this.getPresetsService();
-    if (!presets) return { ok: false, reason: 'unavailable' };
-
-    // 1. 校验 preset 存在 + 可加载（broken 拒绝）
-    let resolved: { id: string; broken?: string };
-    try {
-      resolved = await presets.resolve(presetId);
-    } catch (err) {
-      return { ok: false, reason: 'unknown-preset', message: errorText(err) };
-    }
-    if (resolved.broken !== undefined) {
-      return { ok: false, reason: 'broken', message: resolved.broken };
-    }
-
-    const targetId = resolved.id;
-    const writeDefault = options.writeDefault === true;
-    const record = this.currentRecord(key);
-
-    // preset 是会话创建参数：运行中的会话不能改，必须先明确改默认值
-    if (record && !writeDefault) {
-      this.logger.debug(`preset switch refused (session immutable): key=${key} → ${targetId}`);
-      return { ok: false, reason: 'session-immutable' };
-    }
-
-    const current = record ? record.agentPreset : (this.pendingSession.preset ?? this.defaultPresetId());
-    const fallback = this.defaultPresetId();
-    const currentSame = current === targetId;
-    const defaultSame = fallback === targetId;
-
-    if (currentSame && (!writeDefault || defaultSame)) {
-      this.logger.debug(`preset switch skipped (already current): key=${key} → ${targetId}`);
-      return { ok: true, presetId: targetId, unchanged: true };
-    }
-
-    // 2. 当前值：只有新会话（没有运行中的会话）才有待定值
-    if (!record && !currentSame) {
-      this.pendingSession.preset = targetId;
-    }
-
-    // 3. 默认值：只有显式 --default 才写；失败不回滚待定值
-    let defaultChanged = false;
-    let defaultError: string | undefined;
-    if (writeDefault && !defaultSame) {
-      try {
-        await this.getSettingsService().update(PRESET_SETTINGS_NS, { selectedDefault: targetId });
-        defaultChanged = true;
-      } catch (err) {
-        defaultError = errorText(err);
-        this.logger.warn(`preset switch failed: key=${key} → ${targetId} err=${defaultError}`);
-      }
-    }
-
-    this.logger.info(`preset set: key=${key} → ${targetId}`);
-    return {
-      ok: true,
-      presetId: targetId,
-      ...(defaultChanged ? { defaultChanged: true } : {}),
-      ...(defaultError !== undefined ? { defaultError } : {}),
-    };
-  }
-
-  // ── 权限预设（permission-presets，可选服务） ──
-
-  /**
-   * permissionPresets 服务（已加入 inject，缺服务时插件不激活）
-   *
-   * 它是「沙箱模式 + 审批策略」这一对旋钮的唯一写入口。
-   */
-  private getPermissionPresetsService(): PermissionPresetsLike {
-    return this.host.permissionPresets();
-  }
-
-  /**
-   * 可切换的权限预设：宿主的 names（配置表顺序 + 在线的 auto）。
-   *
-   * 不按有没有会话裁剪：auto 虽然写不进部署默认，但没有会话时可以记成「下一个会话
-   * 用它」的意图，所以列表面在任何时候都是完整的，菜单与列表不会各说一套。
-   */
   listPermissionPresets(): PermissionPresetEntry[] {
-    const presets = this.getPermissionPresetsService();
-    try {
-      const names = this.permissionNames(presets);
-      return names.map((name) => {
-        const option = presets.optionOf?.(name);
-        return { id: name, name: option?.name, description: option?.description };
-      });
-    } catch (err) {
-      // 目录读不出来不该让 /permission 抛到命令（宿主投影缺失等）
-      this.logger.warn(`list permission presets failed: ${errorText(err)}`);
-      return [];
-    }
+    return this.permissions.list();
   }
 
-  /** 宿主的全量预设名（配置表顺序 + 在线的 auto） */
-  private permissionNames(presets: PermissionPresetsLike): readonly string[] {
-    return Array.isArray(presets.names) ? presets.names : [];
-  }
-
-  /** 能当部署默认的预设名：宿主 defaultOptions；投影缺失时退回配置键（去掉会话级的 auto） */
-  private deploymentDefaultNames(presets: PermissionPresetsLike): readonly string[] {
-    try {
-      const options = presets.catalog?.().defaultOptions;
-      if (options) return options.map((option) => option.value);
-    } catch (err) {
-      this.logger.debug(`permission catalog unavailable: ${errorText(err)}`);
-    }
-    return this.permissionNames(presets).filter((name) => name !== 'auto' && name !== 'custom');
-  }
-
-  /**
-   * 某 chat 当前会话生效的权限预设。
-   *
-   * 会话还在内存里就读它自己的投影；会话还没起来（新聊天、刚 `/new`、重启后尚未打开）
-   * 时退回宿主默认预设——下一条消息创建出来的会话就是按这个默认值走的，展示
-   * 默认值比什么都不显示更接近「当前」。
-   */
   getPermissionPreset(sessionId?: string): string | undefined {
-    const presets = this.getPermissionPresetsService();
-    const record = sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
-    return this.currentPermissionPreset(presets, record) ?? this.getDefaultPermissionPreset(presets);
+    return this.permissions.getPreset(sessionId);
   }
 
-  /** 会话自己或待定的权限预设；取不到时返回 undefined，由调用方回落到部署默认 */
-  private currentPermissionPreset(
-    presets: PermissionPresetsLike,
-    record: SessionRecord | undefined,
-  ): string | undefined {
-    if (record) {
-      try {
-        return presets.current(record.sessionId);
-      } catch (err) {
-        this.logger.debug(`permission state unavailable: key=${record.sessionKey} ${errorText(err)}`);
-      }
-      return undefined;
-    }
-    // 没有会话：先看待定值（`/permission auto` 等），再看部署默认
-    const pending = this.pendingSession.permission;
-    if (pending !== undefined && this.permissionNames(presets).includes(pending)) return pending;
-    return undefined;
-  }
-
-  /**
-   * 部署默认权限预设：现读宿主事实，读坏时按配置里可作默认的预设回退。
-   *
-   * 读视图只做无副作用回退；回正写回放在新建会话这类写路径（见
-   * {@link repairUnreadableDefaultPermission}）。
-   */
-  private getDefaultPermissionPreset(
-    presets: PermissionPresetsLike = this.getPermissionPresetsService(),
-  ): string | undefined {
-    try {
-      return presets.defaultPreset;
-    } catch (err) {
-      this.logger.debug(`default permission preset unreadable: ${errorText(err)}`);
-      return this.deploymentDefaultNames(presets)[0];
-    }
-  }
-
-  /** 建新会话前确认部署默认可读；读坏时回正配置，避免拖住新会话 */
   private repairUnreadableDefaultPermission(): void {
-    let presets: PermissionPresetsLike;
-    try {
-      presets = this.getPermissionPresetsService();
-    } catch (err) {
-      this.logger.debug(`permission presets unavailable: ${errorText(err)}`);
-      return;
-    }
-    try {
-      void presets.defaultPreset;
-    } catch (err) {
-      const fallback = this.deploymentDefaultNames(presets)[0];
-      if (!fallback) return;
-      this.logger.warn(`default permission preset unreadable, restoring ${fallback}: ${errorText(err)}`);
-      this.restoreDefaultPermission(fallback);
-    }
+    this.permissions.repairUnreadableDefault();
   }
 
-  /** 这个预设能不能当部署默认（会话级 auto 与派生的 custom 不行） */
-  private isDeploymentDefault(presets: PermissionPresetsLike, preset: string): boolean {
-    return this.deploymentDefaultNames(presets).includes(preset);
-  }
-
-  /** 写回部署默认预设（自愈，失败只记日志，不影响展示） */
-  private restoreDefaultPermission(preset: string): void {
-    try {
-      void this.getSettingsService()
-        .update(PERMISSION_SETTINGS_NS, { defaultPreset: preset })
-        .catch((err: unknown) => {
-          this.logger.warn(`default permission restore failed: preset=${preset} ${errorText(err)}`);
-        });
-    } catch (err) {
-      this.logger.warn(`default permission restore failed: preset=${preset} ${errorText(err)}`);
-    }
-  }
-
-  /**
-   * 切换权限预设（沙箱模式 + 审批策略立即生效）。
-   *
-   * 有会话时写进这个会话（下一轮生效）；没有会话时记成下一条消息要建的会话的
-   * 待定值。带 `--default` 才同时写部署默认预设
-   * （`settings.update('permission', { defaultPreset })`，与设置页同一个入口）；
-   * 写默认失败只记日志，不回滚已生效的当前值。
-   *
-   * 例外只有 `auto`：它是会话级的实验预设，写不进部署默认（宿主 defaultSettings
-   * 只认配置表里的键），所以只改当前值，不能设默认；没有会话时记进
-   * `pendingSession.permission`，由下一条消息建出来的会话用上。
-   */
   async setPermissionPreset(
     preset: string,
     options: SettingWriteOptions = {},
   ): Promise<PermissionSwitchOutcome> {
-    const key = this.sessionKey();
-    const presets = this.getPermissionPresetsService();
-    const names = this.permissionNames(presets);
-    if (!names.includes(preset)) return { ok: false, reason: 'unknown-preset' };
-
-    const writeDefault = options.writeDefault === true;
-    const record = this.currentRecord(key);
-    const defaultPreset = this.getDefaultPermissionPreset(presets);
-    const current = this.currentPermissionPreset(presets, record) ?? defaultPreset;
-    const currentSame = current === preset;
-    const defaultSame = defaultPreset === preset;
-    const defaultable = this.isDeploymentDefault(presets, preset);
-    const viewOf = (
-      currentAfter: string | undefined,
-      defaultAfter: string | undefined,
-    ): PermissionSettingsView => ({
-      hasSession: record !== undefined,
-      current: currentAfter,
-      pendingAuto: record === undefined && this.pendingSession.permission === 'auto',
-      default: defaultAfter,
-    });
-
-    // auto 是会话级预设，任何情况下都不能写成部署默认；先拒绝，当前值也不动
-    if (writeDefault && !defaultable) {
-      this.logger.debug(`permission switch refused (not defaultable): key=${key} preset=${preset}`);
-      return { ok: false, reason: 'not-defaultable' };
-    }
-
-    // 可重入：目标就是当前生效的预设，且没有同时要求改默认值时直接返回
-    if (currentSame && (!writeDefault || defaultSame)) {
-      this.logger.debug(`permission switch skipped (already current): key=${key} preset=${preset}`);
-      return {
-        ok: true,
-        preset,
-        unchanged: true,
-        ...(preset === 'auto' ? { sessionOnly: true } : {}),
-        ...(writeDefault ? { defaultChanged: false } : {}),
-        view: viewOf(current, defaultPreset),
-      };
-    }
-
-    // 1. 当前值：有会话写进会话，没有会话记成待定
-    if (!currentSame) {
-      if (!record) {
-        this.pendingSession.permission = preset;
-      } else {
-        try {
-          presets.set(record.sessionId, preset);
-        } catch (err) {
-          // auto 的准入检查失败（集成下线）也会走到这里：如实报错，不静默降级
-          const message = errorText(err);
-          this.logger.warn(`permission switch failed: key=${key} preset=${preset} err=${message}`);
-          return { ok: false, reason: 'failed', message };
-        }
-      }
-    }
-
-    // 2. 默认值：只有显式 --default 才写；写失败只记日志，不回滚已经切过去的当前值
-    let defaultChanged = false;
-    let defaultError: string | undefined;
-    if (writeDefault && !defaultSame) {
-      try {
-        await this.getSettingsService().update(PERMISSION_SETTINGS_NS, { defaultPreset: preset });
-        defaultChanged = true;
-      } catch (err) {
-        defaultError = errorText(err);
-        this.logger.warn(`default permission switch failed: key=${key} preset=${preset} err=${defaultError}`);
-      }
-    }
-
-    this.logger.info(`permission switched: key=${key} preset=${preset}`);
-    return {
-      ok: true,
-      preset,
-      ...(currentSame ? { unchanged: true } : {}),
-      ...(defaultChanged ? { defaultChanged: true } : {}),
-      ...(defaultError !== undefined ? { defaultError } : {}),
-      ...(preset === 'auto' ? { sessionOnly: true } : {}),
-      view: viewOf(currentSame ? current : preset, writeDefault && defaultChanged ? preset : defaultPreset),
-    };
+    return this.permissions.set(preset, options);
   }
 
   async listAvailableModels(): Promise<ModelEntry[]> {
-    return this.modelResolver.listModels();
+    return this.host.listModels();
   }
 
   listProviders(): string[] {
-    return this.modelResolver.listProviders();
+    return this.host.listProviders();
   }
 
   // ── 会话状态 / 统计 ──
@@ -1891,11 +1050,6 @@ export class SessionManager {
     return this.host.sessionProjections();
   }
 
-  /** 宿主部署默认模型选择（inject 保证存在） */
-  private get agentDefaultModel(): AgentDefaultModelLike {
-    return this.host.agentDefaultModel();
-  }
-
   /** 把当前会话 id 落盘，后续（重启、切换、并发调用）一律以 prefs 为准 */
   private persistSessionId(sessionKey: string, sessionId: string): void {
     if (this.prefs.getSessionId(sessionKey) !== sessionId) {
@@ -2059,7 +1213,7 @@ export class SessionManager {
           await handle.dispose().catch(() => {});
           throw err;
         }
-        const resumedRoute = this.hostSelection(agent) ?? this.modelResolver.resolveDefault();
+        const resumedRoute = this.hostSelection(agent) ?? this.host.resolveDefault();
         this.logger.info(`resumed session: key=${key} preset=${agentPreset ?? 'none'} route=${resumedRoute.provider}/${resumedRoute.model}`);
       } catch (err) {
         // 目录重建失败不是「会话不存在」：换个会话也不能把树找回来，直接上抛
@@ -2134,9 +1288,7 @@ export class SessionManager {
    * 会话只读不在预检里拦：照常交给宿主的 create，被拒就整个会话不建、只回报原因。
    */
   private worktreeBase(directory: string, wanted: boolean): string | undefined {
-    if (!wanted) return undefined;
-    if (this.host.worktrees() === undefined) return undefined;
-    return mainRepositoryRoot(directory);
+    return this.worktrees.base(directory, wanted);
   }
 
   /**
@@ -2217,12 +1369,7 @@ export class SessionManager {
    * 读 chatDir 的 HEAD 提交；读不到就建不了树，本次会话不创建（不降级到主检出 HEAD）。
    */
   private async headForWorktree(directory: string): Promise<{ commit: string; branch?: string }> {
-    const head = await this.host.headOf(directory);
-    if (head === undefined) {
-      this.logger.warn(`worktree base unreadable: directory=${directory}`);
-      throw new WorktreeError('base', '没能读到当前分支的提交');
-    }
-    return head;
+    return this.worktrees.headFor(directory);
   }
 
   /**
@@ -2232,23 +1379,7 @@ export class SessionManager {
    * 路径。目录还在、会话不在树里（非仓库 / headless）时原样返回。
    */
   private async restoreWorktree(agent: DshAgent, directory: string): Promise<string> {
-    const worktrees = this.host.worktrees();
-    if (worktrees === undefined) return directory;
-    const creation = this.worktreeCreations(agent).find((entry) => entry.owned)?.worktree;
-    if (creation === undefined || existsSync(creation.path)) return directory;
-    if (!samePath(directory, creation.path)) return directory;
-    try {
-      const restored = await worktrees.restore(
-        agent.id,
-        creation,
-        AbortSignal.timeout(WORKTREE_TIMEOUT_MS),
-      );
-      this.logger.info(`restored worktree: path=${restored.path} branchRecreated=${restored.branchRecreated}`);
-      return restored.path;
-    } catch (err) {
-      this.logger.warn(`worktree restore failed: ${errorMessage(err)}`);
-      throw new WorktreeError('restore', worktreeFailureText(err), err);
-    }
+    return this.worktrees.restore(agent, directory);
   }
 
   /**
@@ -2257,39 +1388,14 @@ export class SessionManager {
    * 运行期 cd 只改 workingDirectory，不该把工作区挂载点或建树基点带走。
    */
   private headerCwd(agent: DshAgent): string | undefined {
-    const header = (agent.session as { header?: { cwd?: unknown } } | undefined)?.header;
-    return typeof header?.cwd === 'string' && header.cwd !== '' ? header.cwd : undefined;
-  }
-
-  /**
-   * 会话日志里的工作树投影（创建顺序）；没有该投影返回空数组。
-   *
-   * 模型自己调 `create_worktree` 建的树也写同一条记录，所以这里不等于「插件建的」。
-   */
-  private worktreeCreations(agent: DshAgent): readonly WorktreeCreationLike[] {
-    try {
-      const state = this.sessionProjections.stateOf(agent.id, 'worktree') as WorktreeProjectionLike | undefined;
-      return Array.isArray(state?.created) ? state.created : [];
-    } catch (err) {
-      this.logger.debug(`worktree projection unavailable: ${errorMessage(err)}`);
-      return [];
-    }
+    return this.worktrees.headerCwd(agent);
   }
 
   /** 当前会话所在的工作树（/status 用）；没有投影返回 undefined */
   worktreeOf(sessionId?: string): WorktreeInfo | undefined {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
-    const creations = this.worktreeCreations(record.agent);
-    if (creations.length === 0) return undefined;
-    const current = this.host.sessionDirectory(record.sessionId);
-    const match = current === undefined
-      ? undefined
-      : creations.find((entry) => samePath(entry.worktree.path, current));
-    const picked = (match ?? creations[creations.length - 1])?.worktree;
-    return picked === undefined
-      ? undefined
-      : { branch: picked.branch, baseCommit: picked.baseCommit, path: picked.path };
+    return this.worktrees.of(record);
   }
 
   /**
@@ -2301,22 +1407,13 @@ export class SessionManager {
   teamEnabled(sessionId?: string): boolean | undefined {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
-    try {
-      const state = this.sessionProjections.stateOf(record.sessionId, 'agentTeam') as
-        | { enabled?: boolean }
-        | undefined;
-      if (state === undefined) return undefined;
-      return state.enabled === true;
-    } catch (err) {
-      this.logger.debug(`team projection unavailable: ${errorMessage(err)}`);
-      return undefined;
-    }
+    return this.worktrees.teamEnabled(record);
   }
 
   /** 已获取会话有没有工作树（归档回执用）；冷会话查不到，按没有处理 */
   hasWorktree(sessionId: string): boolean {
     const record = this.records.get(sessionId);
-    return record !== undefined && this.worktreeCreations(record.agent).length > 0;
+    return record !== undefined && this.worktrees.has(record);
   }
 
   /**
@@ -2986,7 +2083,7 @@ export class SessionManager {
    * 持久化记录 / 默认工作区。
    */
   private chatDirectory(): string {
-    return this.chatDir;
+    return this.workspace.chatDirectory();
   }
 
   /**
@@ -2997,7 +2094,7 @@ export class SessionManager {
    * 树路径，凭空长出一个以树名命名的工作区。
    */
   private workspaceDirOf(directory: string): string {
-    return worktreeSourceRoot(directory) ?? directory;
+    return this.workspace.workspaceDirOf(directory);
   }
 
   /**
@@ -3007,9 +2104,7 @@ export class SessionManager {
    * 落点），不存会话的运行目录；树路径由 {@link workspaceDirOf} 归一。
    */
   private setChatDir(directory: string): void {
-    if (this.chatDir === directory) return;
-    this.chatDir = directory;
-    this.prefs.setDirectory(this.sessionKey(), directory);
+    this.workspace.setChatDir(directory);
   }
 
   /** 某个 agent 所属会话当前的工作目录（交付物投递、`/get` 相对路径的基准） */
@@ -3081,10 +2176,7 @@ export class SessionManager {
 
   /** 目录对应的工作区：有 registry 用它的标题，没有就只给路径（不拿末段目录名冒充） */
   private workspaceInfoOf(directory: string): { title: string; path: string; missing: boolean } {
-    const info = this.host.workspaceList().find((item) => samePath(item.path, directory));
-    if (info) return { title: info.title, path: info.path, missing: !isDirectory(info.path) };
-    const title = this.workspaceRegistryAvailable() ? basename(directory) : '';
-    return { title, path: directory, missing: !isDirectory(directory) };
+    return this.workspace.workspaceInfoOf(directory);
   }
 
   /**
@@ -3094,16 +2186,12 @@ export class SessionManager {
    * 子命令处理，也不能按名字新建会话。
    */
   workspaceRegistryAvailable(): boolean {
-    return this.host.workspaceRegistry() !== undefined;
+    return this.workspace.workspaceRegistryAvailable();
   }
 
   /** 宿主工作区清单（`/new --dir <工作区>` 匹配用） */
   listWorkspaceInfos(): WorkspaceInfo[] {
-    return this.host.workspaceList().map((item) => ({
-      title: item.title,
-      path: item.path,
-      missing: !isDirectory(item.path),
-    }));
+    return this.workspace.listWorkspaceInfos();
   }
 
   /**
@@ -3116,31 +2204,7 @@ export class SessionManager {
    * @param arg 工作区标题 / 目录名 / 绝对路径
    */
   resolveWorkspace(arg: string): ChangeWorkspaceOutcome {
-    const target = arg.trim();
-    if (target === '') return { ok: false, reason: 'not-found', arg: target };
-
-    let path: string;
-    let title: string;
-    let isNew = false;
-
-    if (isAbsolute(target)) {
-      // 工作树路径不是工作区：会话总从主仓库开新树，报给用户的也按主仓库算
-      path = this.workspaceDirOf(resolve(target));
-      const known = this.listWorkspaceInfos().find((item) => samePath(item.path, path));
-      title = known?.title ?? basename(path);
-      isNew = known === undefined;
-    } else if (!this.workspaceRegistryAvailable()) {
-      // 没有 registry 就没有工作区名可匹配：只认绝对路径
-      return { ok: false, reason: 'unavailable', arg: target };
-    } else {
-      const picked = matchWorkspace(this.listWorkspaceInfos(), target);
-      if ('error' in picked) return picked.error;
-      path = picked.workspace.path;
-      title = picked.workspace.title;
-    }
-
-    if (!isDirectory(path)) return { ok: false, reason: 'missing', path };
-    return { ok: true, title, path, isNew };
+    return this.workspace.resolveWorkspace(arg);
   }
 
   /**
@@ -3153,234 +2217,23 @@ export class SessionManager {
   async changeChatWorkspace(
     arg: string,
   ): Promise<ChangeWorkspaceOutcome> {
-    const resolved = this.resolveWorkspace(arg);
-    if (!resolved.ok) return resolved;
-
-    this.setChatDir(resolved.path);
-    this.logger.info(`chat workspace changed: dir=${resolved.path}`);
-    return resolved;
+    return this.workspace.changeChatWorkspace(arg, this.logger);
   }
 
   /** 置顶 / 取消置顶一个工作区；置顶顺序由 listWorkspaceGroups 带入展示 */
   setWorkspacePinned(workspaceId: string, pinned: boolean): void {
-    this.prefs.setWorkspacePinned(workspaceId, pinned);
+    this.workspace.setWorkspacePinned(workspaceId, pinned);
   }
 
-  /**
-   * `/sessions` 列清单与按 id 解析目标共用的可见会话集合。
-   *
-   * 与 Web 的列表口径一致：live 会话全部可见，cold 会话只留带 cwd 的，
-   * blank 会话只留当前打开的那个；子会话不单独列出。
-   */
-  private async listVisibleSessions(): Promise<HostSessionInfo[]> {
-    const currentId = this.currentSessionId(this.sessionKey());
-    const all = await this.host.listSessions();
-    return all
-      .filter((session) => session.origin !== 'subagent')
-      .filter((session) => session.live || session.cwd !== undefined)
-      .filter((session) => !session.blank || session.id === currentId);
-  }
+  private listVisibleSessions(): Promise<HostSessionInfo[]> { return this.listing.listVisibleSessions(); }
 
-  /**
-   * 按宿主的 workspace 分组列出全部会话（`/sessions`）。
-   *
-   * 与 Web 侧栏同一口径：分组只认 registry 的 `sessionIds` 记账，记账之外
-   * （哪怕 cwd 正好落在某个工作区）一律进「未分组」；可见性只保留 live 或
-   * 带 cwd 的 cold 会话，blank 会话只留当前那个。数据字段来自 sessionQuery。
-   *
-   */
-  async listWorkspaceGroups(): Promise<WorkspaceGroup[]> {
-    const key = this.sessionKey();
-    const currentId = this.currentSessionId(key);
-    const archived = this.host.archivedSessionIds();
-    const pinned = this.host.pinnedSessionIds();
-    const workspacePinList = this.prefs.getWorkspacePins();
-    const workspacePins = new Set(workspacePinList);
-    const pinRank = new Map(workspacePinList.map((id, index) => [id, index] as const));
-    /** 置顶组按置顶先后（最近置顶在前）排，其余保持宿主顺序 */
-    const withPinsFirst = (list: WorkspaceGroup[]): WorkspaceGroup[] => list
-      .map((group, index) => ({ group, index }))
-      .sort((left, right) => {
-        const leftRank = left.group.pinned ? pinRank.get(left.group.id) ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
-        const rightRank = right.group.pinned ? pinRank.get(right.group.id) ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
-        return (leftRank - rightRank) || (left.index - right.index);
-      })
-      .map(({ group }) => group);
+  async listWorkspaceGroups(): Promise<WorkspaceGroup[]> { return this.listing.listWorkspaceGroups(); }
 
-    const sessions = (await this.listVisibleSessions())
-      .sort((a, b) => (b.updatedAt - a.updatedAt) || (a.id < b.id ? -1 : 1));
+  async fillSessionTitles(entries: readonly { id: string; title?: string }[]): Promise<void> { return this.listing.fillSessionTitles(entries); }
 
-    // 标题与工作树要读会话日志，命令算定当前页后按页补全；列表本身只带不读日志的字段
-    const ids = sessions.map((session) => session.id);
-    const liveJobs = await this.loadLiveJobCounts(ids.filter((id) => this.records.has(id)));
-    const asEntry = (session: HostSessionInfo, workspace: string): WorkspaceSession => {
-      const record = this.records.get(session.id);
-      return {
-        id: session.id,
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt,
-        current: session.id === currentId,
-        live: session.live,
-        running: record?.agent.status === 'running',
-        liveJobs: liveJobs.get(session.id) ?? 0,
-        runningChildren: runningDescendantCount(session.id, this.agents),
-        isSeeded: session.isSeeded,
-        archived: archived.has(session.id),
-        workspace,
-      };
-    };
+  async fillSessionDetails(entries: readonly { id: string; title?: string; worktree?: boolean }[]): Promise<void> { return this.listing.fillSessionDetails(entries); }
 
-    // 没有 registry 时不按会话记账分组：按会话所在目录聚合，组标题只有路径
-    if (!this.workspaceRegistryAvailable()) {
-      const groups: WorkspaceGroup[] = [];
-      const byPath = new Map<string, WorkspaceGroup>();
-      for (const session of sessions) {
-        const dir = (session.cwd ?? '').trim();
-        // Windows 大小写不敏感；其它平台保留原样，避免合并仅大小写不同的目录
-        const folded = process.platform === 'win32' ? dir.toLowerCase() : dir;
-        const key = dir === '' ? 'ungrouped' : `path:${folded}`;
-        let group = byPath.get(key);
-        if (group === undefined) {
-          group = dir === ''
-            ? { id: 'ungrouped', title: '未分组', path: '', missing: false, sessions: [] }
-            : { id: key, title: '', path: dir, missing: !isDirectory(dir), sessions: [], pinned: workspacePins.has(key) };
-          byPath.set(key, group);
-          groups.push(group);
-        }
-        group.sessions.push(asEntry(session, group.title));
-      }
-      return withPinsFirst(groups);
-    }
-
-    const byId = new Map(sessions.map((session) => [session.id, session]));
-    const pinOrder = [...pinned];
-    const orderOf = (id: string): number => {
-      const pinnedAt = pinOrder.indexOf(id);
-      return pinnedAt === -1 ? Number.MAX_SAFE_INTEGER : pinnedAt;
-    };
-
-    const groups: WorkspaceGroup[] = [];
-    const consumed = new Set<string>();
-
-    for (const workspace of this.host.workspaceList()) {
-      // 与 Web 一致：只认 registry 记账，不再按 cwd 兜底归组
-      const merged = workspace.sessionIds
-        .filter((id) => !consumed.has(id))
-        .map((id) => byId.get(id))
-        .filter((session): session is HostSessionInfo => session !== undefined);
-      for (const session of merged) consumed.add(session.id);
-
-      merged.sort((left, right) => {
-        const pin = orderOf(left.id) - orderOf(right.id);
-        if (pin !== 0) return pin;
-        // 与 Web 侧栏默认排序一致：最近人类消息时间倒序，同时间按 id 升序
-        const recency = right.updatedAt - left.updatedAt;
-        return recency !== 0 ? recency : left.id < right.id ? -1 : 1;
-      });
-
-      groups.push({
-        id: workspace.id,
-        title: workspace.title,
-        path: workspace.path,
-        missing: !isDirectory(workspace.path),
-        sessions: merged.map((session) => asEntry(session, workspace.title)),
-        pinned: workspacePins.has(workspace.id),
-      });
-    }
-
-    const ungrouped = sessions.filter((session) => !consumed.has(session.id));
-    if (ungrouped.length > 0) {
-      groups.push({
-        id: 'ungrouped',
-        title: '未分组',
-        path: '',
-        missing: false,
-        sessions: ungrouped.map((session) => asEntry(session, '未分组')),
-      });
-    }
-
-    return withPinsFirst(groups);
-  }
-
-  /** 给列表条目补标题（供 /diff、/pull、/to 等按目标读取标题用） */
-  async fillSessionTitles(entries: readonly { id: string; title?: string }[]): Promise<void> {
-    const missing = entries.filter((entry) => entry.title === undefined);
-    if (missing.length === 0) return;
-    const titles = await this.loadSessionTitles(missing.map((entry) => entry.id));
-    for (const entry of missing) {
-      const title = titles.get(entry.id);
-      if (title !== undefined) entry.title = title;
-    }
-  }
-
-  /** 给当前页的列表条目补标题与工作树标记；标题要读日志，只为会展示的行付代价 */
-  async fillSessionDetails(entries: readonly { id: string; title?: string; worktree?: boolean }[]): Promise<void> {
-    const titleIds = entries.filter((entry) => entry.title === undefined).map((entry) => entry.id);
-    const worktreeIds = entries.filter((entry) => entry.worktree === undefined).map((entry) => entry.id);
-    if (titleIds.length === 0 && worktreeIds.length === 0) return;
-    const [titles, worktrees] = await Promise.all([
-      titleIds.length === 0 ? new Map<string, string>() : this.loadSessionTitles(titleIds),
-      worktreeIds.length === 0 ? new Map<string, boolean>() : this.loadSessionWorktrees(worktreeIds),
-    ]);
-    for (const entry of entries) {
-      const title = titles.get(entry.id);
-      if (entry.title === undefined && title !== undefined) entry.title = title;
-      const worktree = worktrees.get(entry.id);
-      if (entry.worktree === undefined && worktree !== undefined) entry.worktree = worktree;
-    }
-  }
-
-  /** 批量读会话标题（宿主的批量入口；缺失或失败按查不到处理） */
-  private async loadSessionTitles(ids: readonly string[]): Promise<Map<string, string>> {
-    if (ids.length === 0) return new Map();
-    try {
-      return await this.host.sessionTitles(ids);
-    } catch (err) {
-      this.logger.warn(`session titles batch failed: ${errorMessage(err)}`);
-      return new Map();
-    }
-  }
-
-  /**
-   * 批量读「有没有工作树」：已获取会话读进程内投影，冷会话交给宿主批量入口。
-   * 宿主尚未提供批量入口时退回逐会话读取保持行为；查不到就不标。
-   */
-  private async loadSessionWorktrees(ids: readonly string[]): Promise<Map<string, boolean>> {
-    const result = new Map<string, boolean>();
-    const pending: string[] = [];
-    for (const id of ids) {
-      const record = this.records.get(id);
-      if (record !== undefined) {
-        result.set(id, this.worktreeCreations(record.agent).length > 0);
-      } else {
-        pending.push(id);
-      }
-    }
-    if (pending.length === 0) return result;
-    try {
-      const found = await this.host.sessionWorktrees(pending);
-      for (const [id, value] of found) result.set(id, value);
-    } catch (err) {
-      this.logger.warn(`session worktrees batch failed: ${errorMessage(err)}`);
-    }
-    return result;
-  }
-
-  /**
-   * 批量读会话名下的后台任务数。宿主提供批量入口时只问一次；未提供时退回
-   * 逐会话安全调用，保持旧宿主可用。
-   */
-  private loadLiveJobCounts(ids: readonly string[]): Map<string, number> {
-    const counts = new Map<string, number>();
-    if (ids.length === 0) return counts;
-    try {
-      const found = this.host.liveJobCounts(ids);
-      for (const id of ids) counts.set(id, found.get(id) ?? 0);
-    } catch (err) {
-      this.logger.warn(`live job counts batch failed: ${errorMessage(err)}`);
-    }
-    return counts;
-  }
+  private loadSessionTitles(ids: readonly string[]): Promise<Map<string, string>> { return this.listing.loadSessionTitles(ids); }
 
   /**
    * 启动时把上次的会话接回来（网关在 QQ ready 后调用，失败不抛出）。
@@ -3475,7 +2328,7 @@ export class SessionManager {
       this.touch(existing);
       if (!openOnly) {
         this.setCurrent(key, sessionId);
-        this.setChatDir(this.headerCwd(existing.agent) ?? this.host.sessionDirectory(sessionId) ?? this.chatDir);
+        this.setChatDir(this.headerCwd(existing.agent) ?? this.host.sessionDirectory(sessionId) ?? this.chatDirectory());
       }
       this.logger.info(`session switched (already acquired): key=${key} sessionId=${sessionId}`);
       return wasCurrent
@@ -3765,68 +2618,6 @@ export class SessionManager {
 /** 错误文案（日志用） */
 function errorText(err: unknown): string {
   return errorMessage(err);
-}
-
-/**
- * 两个路径是否指向同一目录。
- *
- * 会话 header 里的 cwd 由宿主原样保存（可能带尾分隔符、大小写与配置不同），
- * 直接字符串比较会把本工作区的会话漏掉；Windows 上大小写不敏感。
- * 空路径一律视为不匹配（`resolve('')` 会落到进程 cwd，误判成同一个目录）。
- */
-function samePath(a: string, b: string): boolean {
-  if (a === '' || b === '') return false;
-  const left = resolve(a).replace(/[\\/]+$/, '');
-  const right = resolve(b).replace(/[\\/]+$/, '');
-  return process.platform === 'win32'
-    ? left.toLowerCase() === right.toLowerCase()
-    : left === right;
-}
-
-/** 目录当前是否存在且真的是目录（工作区「missing-dir」提示用） */
-function isDirectory(path: string): boolean {
-  if (path === '') return false;
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/**
- * 按标题 / 目录名匹配一个工作区。
- *
- * 大小写不敏感；先全等，没有全等才退到唯一前缀（和 `/sessions` 的 id 前缀同一
- * 手感）。标题一般是宿主按目录名自动生成的，但用户可能改过，所以目录名也算
- * 别名。
- */
-function matchWorkspace(
-  workspaces: readonly WorkspaceInfo[],
-  raw: string,
-): { workspace: WorkspaceInfo } | { error: ChangeWorkspaceOutcome } {
-  const needle = raw.toLowerCase();
-  const namesOf = (item: WorkspaceInfo): string[] => [
-    item.title.toLowerCase(),
-    basename(item.path).toLowerCase(),
-  ];
-
-  const exact = workspaces.filter((item) => namesOf(item).includes(needle));
-  const candidates = exact.length > 0
-    ? exact
-    : workspaces.filter((item) => namesOf(item).some((name) => name.startsWith(needle)));
-
-  const [only] = candidates;
-  if (candidates.length === 1 && only) return { workspace: only };
-  if (candidates.length > 1) {
-    return {
-      error: {
-        ok: false,
-        reason: 'ambiguous',
-        matches: candidates.map((item) => item.title),
-      },
-    };
-  }
-  return { error: { ok: false, reason: 'not-found', arg: raw } };
 }
 
 /** 从消息对象中提取纯文本（用于导出/统计） */

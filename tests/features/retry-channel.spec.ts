@@ -79,7 +79,13 @@ function createChannel(
     messageId: 'm1',
     placement: 'started',
   }));
-  const channel = new RetryChannel(ask, sender, { retryOffer: { enabled: opts?.enabled ?? true } }, logger, resend, present);
+  const channel = new RetryChannel(
+    { ask: (request) => ask.ask(request), text: (markdown, ttlMs) => sender.text(markdown, ttlMs) },
+    { retryOffer: { enabled: opts?.enabled ?? true } },
+    logger,
+    resend,
+    present,
+  );
   return { channel, ask, sender, logger, resend };
 }
 

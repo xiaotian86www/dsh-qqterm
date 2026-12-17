@@ -44,15 +44,15 @@ describe('Outbox', () => {
   it('暂不可用时不在队列里重试，直接入队等信号', async () => {
     const logger = createLogger();
     const outbox = new Outbox({ logger, classify: classifyDeliveryError });
-    const run = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(undefined);
+    const run = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(undefined);
 
     await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('queued');
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(2);
     expect(outbox.pendingCount()).toBe(1);
 
     await outbox.flush();
     expect(outbox.pendingCount()).toBe(0);
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(3);
   });
 
   it('恢复后仍暂不可用就留在队首，不丢消息', async () => {
@@ -62,7 +62,7 @@ describe('Outbox', () => {
 
     await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('queued');
     await outbox.flush();
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(3);
     expect(outbox.pendingCount()).toBe(1);
   });
 
@@ -71,6 +71,7 @@ describe('Outbox', () => {
     const outbox = new Outbox({ logger, classify: classifyDeliveryError });
     const onDrop = vi.fn();
     const run = vi.fn()
+      .mockRejectedValueOnce(new Error('timeout'))
       .mockRejectedValueOnce(new Error('timeout'))
       .mockRejectedValueOnce(new Error('message too long'));
 
@@ -117,9 +118,11 @@ describe('Outbox', () => {
   it('鉴权失败清空队列并通知渠道失效', async () => {
     const logger = createLogger();
     const broken = vi.fn();
-    const outbox = new Outbox({ logger, classify: classifyDeliveryError, onChannelBroken: broken });
+    const outbox = new Outbox({ logger, classify: classifyDeliveryError });
+    outbox.onChannelBroken(broken);
     const authError = Object.assign(new Error('unauthorized'), { status: 401 });
     const flip = vi.fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('timeout'))
       .mockRejectedValueOnce(new Error('timeout'))
       .mockRejectedValue(authError);
     await outbox.deliver('sendMarkdown', flip);

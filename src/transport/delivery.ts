@@ -70,18 +70,8 @@ function labelOf(kind: string, name?: string): string {
 export function createDelivery(options: DeliveryOptions): Delivery {
   const { chat, logger, outbox } = options;
 
-  const retryOnce = async <T>(run: () => Promise<T>, label: string): Promise<T> => {
-    try {
-      return await run();
-    } catch (err) {
-      if (chat.classify(err) !== 'transient') throw err;
-      logger?.warn(`qqterm: ${label} failed, retrying once: ${errorMessage(err)}`);
-      return await run();
-    }
-  };
-
-  const sendFrame = (frame: Frame, label: string): Promise<void> =>
-    retryOnce(() => chat.send(frame), label);
+  // 重试策略统一归 Outbox：首次暂不可用即时重试一次，仍失败才入队。
+  const sendFrame = (frame: Frame): Promise<void> => chat.send(frame);
 
   const diagnose = (fault: ChannelFault, frames: readonly Frame[], index: number, label: string): void => {
     if (fault !== 'oversize') return;
@@ -118,11 +108,11 @@ export function createDelivery(options: DeliveryOptions): Delivery {
   const dropped = (outcome: DeliveryOutcome): DropReason | undefined =>
     outcome === 'sent' || outcome === 'queued' ? undefined : outcome;
 
-  const framesRun = (frames: readonly Frame[], label: string) => {
+  const framesRun = (frames: readonly Frame[]) => {
     let sent = 0;
     const run = async (): Promise<void> => {
       while (sent < frames.length) {
-        await sendFrame(frames[sent]!, label);
+        await sendFrame(frames[sent]!);
         sent += 1;
       }
     };
@@ -136,7 +126,7 @@ export function createDelivery(options: DeliveryOptions): Delivery {
       : renderPrompt(request.markdown, chat.capacity, request.keyboard).slice(0, 1);
     if (frames.length === 0) return undefined;
 
-    const { run, failedAt } = framesRun(frames, label);
+    const { run, failedAt } = framesRun(frames);
     const outcome = await outbox.deliver(label, run, {
       ...(request.ttlMs === undefined ? {} : { ttlMs: request.ttlMs }),
       onDiscard: async (reason) => {
@@ -160,7 +150,7 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     const outcome = await outbox.deliver(
       label,
       async () => {
-        const result = await retryOnce(request.run, label);
+        const result = await request.run();
         if (result === 'missing') {
           missing = true;
           logger?.warn(`qqterm: ${label} 文件在发送时已不存在，跳过`);

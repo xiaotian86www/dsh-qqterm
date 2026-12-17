@@ -17,7 +17,6 @@ const env = vi.hoisted(() => ({ home: '' }));
 
 const { SessionManager } = await import('../../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../../src/host/adapter.ts');
-const { ModelResolver } = await import('../../../src/model/model-resolver.ts');
 const { SessionPrefsStore } = await import('../../../src/persistence/session-prefs-store.ts');
 
 const APP_ID = 'app1';
@@ -130,7 +129,7 @@ function createManager(
   } as QQTermConfig);
   const host = createHostAdapter(createCtx(permissions, settings, registry), logger);
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
-  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as unknown as DshAgentRegistry, config, logger, prefs, `${env.home}/workspace`);
+  const manager = new SessionManager(host, registry as unknown as DshAgentRegistry, config, logger, prefs, `${env.home}/workspace`);
   managers.push(manager);
   return manager;
 }

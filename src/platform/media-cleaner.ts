@@ -2,7 +2,6 @@
 import { existsSync } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 
@@ -37,31 +36,22 @@ export async function cleanupExpiredMedia(mediaRoot: string, ttlHours: number, l
 }
 
 
-export function startMediaCleanup(ctx: Context, mediaRoot: string, ttlHours: number, logger: Logger): void {
-  if (ttlHours <= 0) return;
+/** 启动周期清理并返回停止函数；定时器由平台根的 dispose 收掉。 */
+export function startMediaCleanup(mediaRoot: string, ttlHours: number, logger: Logger): () => void {
+  if (ttlHours <= 0) return () => {};
 
   logger.info(`qqterm: media cleanup started (ttl=${ttlHours}h, interval=1h, root=${mediaRoot})`);
 
-  void cleanupExpiredMedia(mediaRoot, ttlHours, logger)
-    .then((cleaned) => {
-      if (cleaned > 0) logger.info(`qqterm: cleaned ${cleaned} expired media files`);
-    })
-    .catch((err) => {
-      logger.warn(`qqterm: media cleanup failed: ${errorMessage(err)}`);
-    });
-
-  (ctx as unknown as { effect(fn: () => (() => Promise<void>) | void, name?: string): void })
-    .effect(() => {
-      const timer = setInterval(() => {
-        void cleanupExpiredMedia(mediaRoot, ttlHours, logger)
-          .then((n) => {
-            if (n > 0) logger.info(`qqterm: cleaned ${n} expired media files`);
-          })
-          .catch((err) => {
-            logger.warn(`qqterm: media cleanup failed: ${errorMessage(err)}`);
-          });
-      }, CLEANUP_INTERVAL_MS);
-
-      return async () => { clearInterval(timer); };
-    }, 'qqterm.media-cleanup');
+  const sweep = (): void => {
+    void cleanupExpiredMedia(mediaRoot, ttlHours, logger)
+      .then((cleaned) => {
+        if (cleaned > 0) logger.info(`qqterm: cleaned ${cleaned} expired media files`);
+      })
+      .catch((err) => {
+        logger.warn(`qqterm: media cleanup failed: ${errorMessage(err)}`);
+      });
+  };
+  sweep();
+  const timer = setInterval(sweep, CLEANUP_INTERVAL_MS);
+  return () => { clearInterval(timer); };
 }
