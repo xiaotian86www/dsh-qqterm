@@ -483,7 +483,7 @@ export interface WorkspaceSession {
   /**
    * 是否建过工作树（宿主 worktree 投影非空）。
    *
-   * `undefined` = 查不到（无投影 / 读取失败）；列表快照会一次补全，
+   * `undefined` = 还没查或查不到（无投影 / 读取失败）；列表只为当前页补全，
    * 渲染层只认 `true` 标图标，不把「查不到」说成「没有」。
    */
   worktree?: boolean;

@@ -492,6 +492,33 @@ describe('listWorkspaceGroups', () => {
 });
 
 describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
+  it('列表本身不读标题与工作树，只为传入的条目补明细', async () => {
+    const first = 'session-aaa1';
+    const second = 'session-bbb2';
+    const ctx = createCtx({
+      withQuery: true,
+      sessions: [
+        { id: first, cwd: WORKSPACE(), createdAt: 2 },
+        { id: second, cwd: WORKSPACE(), createdAt: 1 },
+      ],
+      workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [first, second] }],
+      worktrees: {
+        [first]: [],
+        [second]: [{ worktree: { path: join(env.home, 'tree-b'), branch: 'qq/b' } }],
+      },
+    });
+    const { manager } = createManager(ctx);
+
+    const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);
+    expect(entries.map((entry) => [entry.title, entry.worktree]))
+      .toEqual([[undefined, undefined], [undefined, undefined]]);
+
+    await manager.fillSessionDetails([entries[0]!]);
+    expect(entries[0]).toMatchObject({ title: '标题-aaa1', worktree: false });
+    expect(entries[1]?.title).toBeUndefined();
+    expect(entries[1]?.worktree).toBeUndefined();
+  });
+
   it('已获取会话读进程内投影，冷会话问宿主（不 attach）', async () => {
     const liveId = 'session-live-tree';
     const coldId = 'session-cold-tree';
@@ -512,6 +539,7 @@ describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
 
     const entries = (await manager.listWorkspaceGroups())
       .flatMap((group) => group.sessions);
+    await manager.fillSessionDetails(entries);
 
     expect(entries.find((entry) => entry.id === liveId)?.worktree).toBe(true);
     expect(entries.find((entry) => entry.id === coldId)?.worktree).toBe(true);
@@ -530,6 +558,7 @@ describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
     const readableManager = createManager(readable).manager;
     const plainEntries = (await readableManager.listWorkspaceGroups())
       .flatMap((group) => group.sessions);
+    await readableManager.fillSessionDetails(plainEntries);
     expect(plainEntries[0]?.worktree).toBe(false);
 
     // 宿主没给 inspectSession：查不到就保持 undefined，渲染层按没有处理
@@ -541,6 +570,7 @@ describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
     const unreadableManager = createManager(unreadable).manager;
     const unknownEntries = (await unreadableManager.listWorkspaceGroups())
       .flatMap((group) => group.sessions);
+    await unreadableManager.fillSessionDetails(unknownEntries);
     expect(unknownEntries[0]?.worktree).toBeUndefined();
   });
 });

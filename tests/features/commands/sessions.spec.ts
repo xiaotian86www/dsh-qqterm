@@ -52,6 +52,7 @@ function groupsOf(...sessions: WorkspaceSession[]): WorkspaceGroup[] {
 
 type ManagerStub = Partial<Record<
   'listWorkspaceGroups'
+  | 'fillSessionDetails' | 'fillSessionTitles'
   | 'switchSession' | 'renameSessionWithOpen'
   | 'archiveSession' | 'unarchiveSession' | 'workspaceRegistryAvailable' | 'hasWorktree'
   | 'sessionReferencesAvailable' | 'setWorkspacePinned',
@@ -62,6 +63,8 @@ function makeManager(over: ManagerStub = {}) {
   const manager = {
     // 默认一个 repo 工作区里只有一条会话；用例直接注入 listWorkspaceGroups
     listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ workspace: 'repo' }))),
+    fillSessionDetails: vi.fn(async () => {}),
+    fillSessionTitles: vi.fn(async () => {}),
     resolveSessionTarget: vi.fn(async (raw: string) => {
       const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions)
         .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
@@ -1650,5 +1653,30 @@ describe('没有 workspaceRegistry 的部署', () => {
     expect(text).toContain('/sessions resume <id>');
     expect(text).not.toContain('/sessions archive');
     expect(text).not.toContain('/sessions unarchive');
+  });
+});
+
+describe('/sessions 只为当前页补标题与工作树', () => {
+  it('翻页时请求的明细只覆盖当前页会话', async () => {
+    const sessions = Array.from({ length: 12 }, (_, index) => entry({
+      id: `session-page${String(index + 1).padStart(4, '0')}`,
+      title: undefined,
+      updatedAt: 5000 - index,
+    }));
+    const fill = vi.fn(async () => {});
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => [{
+        id: 'ws-1', title: 'repo', path: '/repo', missing: false, sessions,
+      }]),
+      fillSessionDetails: fill,
+    });
+
+    await run(manager, '');
+    expect(fill).toHaveBeenCalledTimes(1);
+    expect(fill.mock.calls[0]?.[0]).toEqual(sessions.slice(0, 10));
+
+    await run(manager, '2');
+    expect(fill).toHaveBeenCalledTimes(2);
+    expect(fill.mock.calls[1]?.[0]).toEqual(sessions.slice(10));
   });
 });

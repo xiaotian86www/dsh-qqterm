@@ -547,6 +547,7 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
             const groups = await loadGroups();
             if (typeof groups === 'string') return groups;
             const ordered = orderGroupsByRecency(groups);
+            await manager.fillSessionDetails(sessionPageEntries(ordered, page));
             return renderGroups(ordered, page, archivable, manager.sessionReferencesAvailable());
           }
 
@@ -563,6 +564,10 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
             const groups = await loadGroups();
             if (typeof groups === 'string') return groups;
             const rows = archivedRows(groups);
+            const pages = pageCount(rows.length);
+            if (page >= 1 && page <= pages) {
+              await manager.fillSessionTitles(pageSlice(rows, page).shown.map((row) => row.entry));
+            }
             return renderArchived(rows, page);
           }
 
@@ -788,6 +793,21 @@ function groupRows(groups: readonly WorkspaceGroup[]): GroupRow[] {
   return rows;
 }
 
+/** 全部会话里会展示的工作区：空工作区与整组已归档的不占位，置顶工作区例外 */
+function displayableGroups(groups: readonly WorkspaceGroup[]): WorkspaceGroup[] {
+  return groups.filter(
+    (group) => group.pinned || group.sessions.some((entry) => !entry.archived),
+  );
+}
+
+/** 当前页会展示的会话行；与 renderGroups 共用同一行序列与分页，供按页补明细 */
+function sessionPageEntries(groups: readonly WorkspaceGroup[], page: number): WorkspaceSession[] {
+  const rows = groupRows(displayableGroups(groups));
+  const pages = pageCount(rows.length);
+  if (page < 1 || page > pages) return [];
+  return pageSlice(rows, page).shown.flatMap((row) => (row.entry === undefined ? [] : [row.entry]));
+}
+
 /**
  * `全部会话` 的工作区顺序：与 `/sessions` 同一口径。
  *
@@ -894,9 +914,7 @@ function renderGroups(
   // 只列有未归档会话的工作区：空工作区、整组已归档的工作区都不在这里占位，
   // 否则标题下没有一行会话（全部工作区看 workspaces，归档看 archived）。
   // 置顶工作区例外：它必须始终出现，没有会话时只留标题行。
-  const displayable = groups.filter(
-    (group) => group.pinned || group.sessions.some((entry) => !entry.archived),
-  );
+  const displayable = displayableGroups(groups);
   const rows = groupRows(displayable);
   // 置顶组没有会话时只有标题行；这一行参与分页，但不能算进会话数
   const totalSessions = rows.filter((row) => row.entry !== undefined).length;
