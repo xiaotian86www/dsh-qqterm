@@ -5,8 +5,6 @@
  * 损坏文件先备份一次再按空处理，避免覆盖掉还能人工恢复的映射。
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { PLUGIN_HOME } from '../features/paths.ts';
 import { errorMessage } from '../errors.ts';
 import type { SessionPrefs } from '../features/session/prefs.ts';
 import { writeJsonAtomic } from './atomic-json.ts';
@@ -26,7 +24,7 @@ interface Tombstones {
 }
 
 export interface SessionPrefsStoreOptions {
-  path?: string;
+  path: string;
   logger?: Logger;
   debug?: boolean;
   debugLog?: (msg: string) => void;
@@ -47,8 +45,8 @@ export class SessionPrefsStore implements SessionPrefs {
   private readonly debugLog?: (msg: string) => void;
   private readonly onError?: (msg: string) => void;
 
-  constructor(options: SessionPrefsStoreOptions = {}) {
-    this.prefsPath = options.path ?? resolve(PLUGIN_HOME, 'model-prefs.json');
+  constructor(options: SessionPrefsStoreOptions) {
+    this.prefsPath = options.path;
     this.debugLog = options.debugLog ?? (options.debug && options.logger ? (msg) => options.logger!.debug(msg) : undefined);
     this.onError = options.onError ?? (options.logger ? (msg) => options.logger!.warn(`qqterm: ${msg}`) : undefined);
     this.load();

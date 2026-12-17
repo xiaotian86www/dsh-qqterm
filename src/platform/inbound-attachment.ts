@@ -12,13 +12,13 @@ import type { Logger, RawAttachment } from '../types.ts';
 import { quoteAttachmentsOf } from './inbound-state.ts';
 import { errorMessage } from '../errors.ts';
 
-export function attachmentProcessor(config: QQTermConfig, logger: Logger) {
+export function attachmentProcessor(config: QQTermConfig, logger: Logger, mediaRoot: string) {
   return async (ctx: MiddlewareContext, next: () => Promise<void>): Promise<void> => {
     const msg = ctx.message as { attachments?: RawAttachment[] };
 
     try {
       // 当前消息附件
-      const downloaded = await downloadMediaAttachments(msg.attachments, config.media, logger);
+      const downloaded = await downloadMediaAttachments(msg.attachments, config.media, logger, mediaRoot);
       ctx.state.downloadedFiles = downloaded;
 
       // 引用消息附件：同一套下载逻辑（voice 跳过，ASR 文本来自 quote.attachments）
@@ -26,6 +26,7 @@ export function attachmentProcessor(config: QQTermConfig, logger: Logger) {
         quoteAttachmentsOf(ctx.state.quote),
         config.media,
         logger,
+        mediaRoot,
       );
     } catch (err) {
       logger.warn(`qqterm: attachment download failed: ${errorMessage(err)}`);

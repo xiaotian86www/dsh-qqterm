@@ -12,9 +12,7 @@
  * 写入不节流（`saveThrottleMs: 0`）：网关每收到一个事件就落一次 seq，
  * 避免刚处理完的消息因为 seq 还没写盘，在重载后被当成漏收事件重放一遍。
  */
-import { join } from 'node:path';
 import { FileKVStore, kvSessionPersistence } from '@tencent-connect/qqbot-nodejs';
-import { PLUGIN_HOME } from '../features/paths.ts';
 
 export interface GatewaySession {
   /** 传给 `new QQBot({ sessionPersistence })` 的端口 */
@@ -25,9 +23,9 @@ export interface GatewaySession {
 
 /**
  * @param appId 机器人 appId，作为 KV key 的一部分，多机器人之间互不覆盖
- * @param dir 票据目录，单测注入临时目录；默认 ~/.dsh-qqterm/gateway
+ * @param dir 票据目录，由装配处确定
  */
-export function createGatewaySession(appId: string, dir: string = join(PLUGIN_HOME, 'gateway')): GatewaySession {
+export function createGatewaySession(appId: string, dir: string): GatewaySession {
   const store = new FileKVStore({
     dir,
     fileName: 'session.json',

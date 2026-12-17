@@ -1,5 +1,7 @@
 /** 网关装配：只把各层的公开入口接起来，并持有生命周期。 */
 import type { Context } from '@deepseek-ai/cordis';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
@@ -40,12 +42,26 @@ export async function bootstrapGateway(
   logger: Logger,
   options: BootstrapOptions = {},
 ): Promise<void> {
+  const pluginHome = resolve(homedir(), '.dsh-qqterm');
+  const mediaRoot = resolve(pluginHome, 'media');
   const hostPort = createHostAdapter(ctx, logger);
   const modelResolver = new ModelResolver(hostPort, logger);
-  const replyPersistence = new ReplyIdsStore({ appId: config.appId, logger, ttlMs: REPLY_WINDOW_MS });
-  const platform = createPlatformRuntime(config, logger, replyPersistence);
-  const hostState = new HostStateStore({ profileDir: options.profileDir ?? '', logger });
-  const sessionPrefs = new SessionPrefsStore({ logger, debug: config.debug });
+  const replyPersistence = new ReplyIdsStore({
+    appId: config.appId,
+    logger,
+    ttlMs: REPLY_WINDOW_MS,
+    file: resolve(pluginHome, 'reply-ids.json'),
+  });
+  const platform = createPlatformRuntime(config, logger, replyPersistence, {
+    gatewayDir: resolve(pluginHome, 'gateway'),
+    mediaRoot,
+  });
+  const hostState = new HostStateStore({ profileDir: options.profileDir ?? '', homeDir: pluginHome, logger });
+  const sessionPrefs = new SessionPrefsStore({
+    path: resolve(pluginHome, 'model-prefs.json'),
+    logger,
+    debug: config.debug,
+  });
   const supervisor = createGatewaySupervisor({
     start: (signal) => platform.start(signal),
     logger,
@@ -95,6 +111,7 @@ export async function bootstrapGateway(
     reloader,
     installer,
     prefs: sessionPrefs,
+    fallbackWorkspacePath: resolve(pluginHome, 'workspace'),
   });
   featuresRef.current = features;
   options.onCommandsReady?.(features.commands);
@@ -125,7 +142,7 @@ export async function bootstrapGateway(
     features.releaseAll('gateway');
   });
 
-  startMediaCleanup(ctx, config.media.ttlHours, logger);
+  startMediaCleanup(ctx, mediaRoot, config.media.ttlHours, logger);
   startUpdateCheck(ctx, installer, logger);
 
   attachHostLifecycle(ctx, {

@@ -6,13 +6,12 @@ import type { HostStatePersistence } from '../host/persistence.ts';
 import type { PluginOpState, PluginUpdateCache } from '../features/commands/plugin-admin.ts';
 import { parsePluginOpState, parsePluginUpdateCache } from '../host/plugins/state.ts';
 import { parseReloadState, type ReloadState } from '../host/reload/state.ts';
-import { PLUGIN_HOME } from '../features/paths.ts';
 import { readJsonFile, writeJsonFile } from './atomic-json.ts';
 
 export interface HostStateStoreOptions {
   profileDir: string;
   logger: Logger;
-  homeDir?: string;
+  homeDir: string;
 }
 
 export class HostStateStore implements HostStatePersistence {
@@ -22,7 +21,7 @@ export class HostStateStore implements HostStatePersistence {
   private readonly reloadPath: string;
 
   constructor(options: HostStateStoreOptions) {
-    const home = options.homeDir ?? PLUGIN_HOME;
+    const home = options.homeDir;
     const digest = createHash('sha1').update(options.profileDir).digest('hex').slice(0, 8);
     this.logger = options.logger;
     this.opPath = resolve(home, 'plugin-ops', `${digest}.json`);

@@ -15,11 +15,6 @@ import { join } from 'node:path';
 /** 插件数据目录（隔离会话偏好写盘） */
 const env = vi.hoisted(() => ({ home: '' }));
 
-vi.mock('../../src/features/paths.ts', () => ({
-  get PLUGIN_HOME() { return env.home; },
-  resolveAgentCwd: (cwd: string | undefined) => cwd || `${env.home}/workspace`,
-}));
-
 const { SessionManager } = await import('../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../src/host/adapter.ts');
 const { ModelResolver } = await import('../../src/model/model-resolver.ts');
@@ -50,7 +45,8 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const host = createHostFixture({ home: env.home });
   const bot = fakeQQBot();
   const hostPort = createHostAdapter(host.ctx, host.logger);
-  const manager = new SessionManager(hostPort, new ModelResolver(hostPort, host.logger), host.agents, host.config, host.logger, new SessionPrefsStore());
+  const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
+  const manager = new SessionManager(hostPort, new ModelResolver(hostPort, host.logger), host.agents, host.config, host.logger, prefs, `${env.home}/workspace`);
   const sender = createOutbound({
     chat: createPlatformPort(bot, { owner: host.config.access.owner }),
     logger: host.logger,

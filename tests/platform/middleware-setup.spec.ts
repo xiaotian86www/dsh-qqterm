@@ -41,6 +41,7 @@ describe('setupMiddlewares', () => {
       config,
       logger,
       replyStore: {} as ReplyStore,
+      mediaRoot: '/tmp/qqterm-media',
     });
 
     const tags = use.mock.calls

@@ -18,6 +18,7 @@ import { downloadMediaAttachments, downloadQuoteAttachments } from '../../src/pl
 import { attachmentProcessor } from '../../src/platform/inbound-attachment.ts';
 
 const logger: Logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+const mediaRoot = '/tmp/qqterm-media';
 const config: QQTermConfig = ConfigSchema({ appId: 'app', appSecret: 'secret', access: { owner: 'user1' } } as QQTermConfig);
 const downloadMedia = vi.mocked(downloadMediaAttachments);
 const downloadQuote = vi.mocked(downloadQuoteAttachments);
@@ -45,7 +46,7 @@ describe('attachmentProcessor', () => {
     );
     const next = vi.fn(async () => {});
 
-    await attachmentProcessor(config, logger)(ctx, next);
+    await attachmentProcessor(config, logger, mediaRoot)(ctx, next);
 
     const state = ctx.state as InboundState;
     expect(state.downloadedFiles).toEqual(current);
@@ -54,6 +55,7 @@ describe('attachmentProcessor', () => {
       [{ kind: 'file', filename: 'q.pdf', url: 'https://example.com/q.pdf' }],
       config.media,
       logger,
+      mediaRoot,
     );
     expect(next).toHaveBeenCalledTimes(1);
   });
@@ -64,7 +66,7 @@ describe('attachmentProcessor', () => {
     const ctx = context([], { attachments: [{ filename: 'q.png', contentType: 'image/png', url: 'https://example.com/q.png' }] });
     const next = vi.fn(async () => {});
 
-    await attachmentProcessor(config, logger)(ctx, next);
+    await attachmentProcessor(config, logger, mediaRoot)(ctx, next);
 
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('network down'));
     expect(next).toHaveBeenCalledTimes(1);

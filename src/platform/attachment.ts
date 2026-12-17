@@ -3,7 +3,7 @@
  *
  * 下载后仅通过本地绝对路径提示模型，由模型用 ffmpeg / tool-fs 等工具自行分析，
  *
- * 下载目录固定为 ~/.dsh-qqterm/media，
+ * 下载目录由平台装配注入，
  * 文件名用时间戳+随机数防重名，不依赖 agent cwd，便于 ffmpeg / tool-fs 等工具稳定访问。
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,6 @@ import * as dns from 'node:dns';
 import type { Logger, RawAttachment } from '../types.ts';
 import type { Attachment, AttachmentKind } from '../features/inbound.ts';
 import type { MediaConfig } from '../config.ts';
-import { MEDIA_ROOT } from './media-cleaner.ts';
 import { errorMessage } from '../errors.ts';
 
 /** 下载超时（毫秒） */
@@ -183,6 +182,7 @@ export async function downloadMediaAttachments(
   attachments: RawAttachment[] | undefined,
   media: MediaConfig,
   logger: Logger,
+  mediaRoot: string,
 ): Promise<DownloadedFile[]> {
   if (!media.enabled) return [];
 
@@ -191,14 +191,14 @@ export async function downloadMediaAttachments(
     .filter(({ attachment }) => classifyContentType(attachment.content_type) !== 'voice' && attachment.url);
   if (targets.length === 0) return [];
 
-  mkdirSync(MEDIA_ROOT, { recursive: true });
+  mkdirSync(mediaRoot, { recursive: true });
 
   const maxBytes = media.maxMB * 1024 * 1024;
 
   const results: DownloadedFile[] = [];
   for (const { attachment: att, index } of targets) {
     const contentType = classifyContentType(att.content_type) as 'image' | 'video' | 'file';
-    const destPath = toPosixPath(join(MEDIA_ROOT, uniqueFilename(att.filename)));
+    const destPath = toPosixPath(join(mediaRoot, uniqueFilename(att.filename)));
 
     if (att.size > maxBytes) {
       logger.debug(`qqterm: skip download (${att.size}B too large): ${att.filename}`);
@@ -232,6 +232,7 @@ export async function downloadQuoteAttachments(
   attachments: readonly Attachment[],
   media: MediaConfig,
   logger: Logger,
+  mediaRoot: string,
 ): Promise<DownloadedFile[]> {
   if (attachments.length === 0) return [];
 
@@ -242,5 +243,5 @@ export async function downloadQuoteAttachments(
     size: a.size ?? 0,
     url: a.url ?? '',
   }));
-  return downloadMediaAttachments(raw, media, logger);
+  return downloadMediaAttachments(raw, media, logger, mediaRoot);
 }

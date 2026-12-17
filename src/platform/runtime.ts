@@ -49,9 +49,10 @@ export function createPlatformRuntime(
   config: QQTermConfig,
   logger: Logger,
   replyPersistence: ReplyPersistence,
+  paths: { gatewayDir: string; mediaRoot: string },
 ): PlatformRuntime {
   const replyStore = new ReplyStore({ persistence: replyPersistence, logger });
-  const gatewaySession = createGatewaySession(config.appId);
+  const gatewaySession = createGatewaySession(config.appId, paths.gatewayDir);
   const userAgent = buildUserAgent();
   const bot = new QQBot({
     appId: config.appId,
@@ -69,7 +70,7 @@ export function createPlatformRuntime(
   const chat = createPlatformPort(bot as unknown as QQBotSender, { owner: config.access.owner });
   const mediaSender = createMediaSender(bot as unknown as MediaSenderLike, config.access.owner);
   const outboundImages = new OutboundImages(bot as unknown as ImageSenderLike, config.access.owner);
-  setupMiddlewares({ bot, config, logger, replyStore });
+  setupMiddlewares({ bot, config, logger, replyStore, mediaRoot: paths.mediaRoot });
 
   let buttonHandler: ((raw: string, clicker: string | undefined) => boolean) | undefined;
   let inboundHandler: ((message: InboundMessage) => Promise<void> | void) | undefined;

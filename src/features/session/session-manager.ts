@@ -42,7 +42,6 @@ import type {
 } from '../host-port.ts';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
-import { resolveAgentCwd } from '../paths.ts';
 import { sessionTitleOf } from '../session-source.ts';
 import type { Logger } from '../../types.ts';
 import type { QQTermConfig } from '../../config.ts';
@@ -303,6 +302,7 @@ export class SessionManager {
     config: QQTermConfig,
     logger: Logger,
     prefs: SessionPrefs,
+    fallbackWorkspacePath: string,
     interactions?: SessionInteractions,
   ) {
     this.interactions = interactions;
@@ -312,7 +312,7 @@ export class SessionManager {
     this.host = host;
     this.modelResolver = modelResolver;
     this.prefs = prefs;
-    this.chatDir = this.host.defaultWorkspacePath() ?? resolveAgentCwd(undefined);
+    this.chatDir = this.host.defaultWorkspacePath() ?? fallbackWorkspacePath;
     this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
     // 启动时优先用上次记下的工作目录；目录已不存在才退回默认值。
     // 读回时归一到主仓库根（工作树路径也按同一规则处理）

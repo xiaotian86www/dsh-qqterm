@@ -1,17 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { readFileSync, readdirSync, rmSync } from 'node:fs';
-import { basename, extname } from 'node:path';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, extname, join } from 'node:path';
 import * as dns from 'node:dns';
-import { MEDIA_ROOT } from '../../src/platform/media-cleaner.ts';
 import { downloadMediaAttachments, downloadQuoteAttachments, imageExtension, correctImageExt } from '../../src/platform/attachment.ts';
 import type { Logger } from '../../src/types.ts';
 
-vi.mock('../../src/platform/media-cleaner.ts', async () => {
-  const { mkdtempSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  return { MEDIA_ROOT: mkdtempSync(join(tmpdir(), 'dsh-qqterm-attachment-')) };
-});
+const mediaRoot = mkdtempSync(join(tmpdir(), 'dsh-qqterm-attachment-'));
 
 const logger: Logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const gif = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1');
@@ -26,11 +21,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
-  rmSync(MEDIA_ROOT, { recursive: true, force: true });
+  rmSync(mediaRoot, { recursive: true, force: true });
 });
 
 afterAll(() => {
-  rmSync(MEDIA_ROOT, { recursive: true, force: true });
+  rmSync(mediaRoot, { recursive: true, force: true });
 });
 
 describe('downloadMediaAttachments', () => {
@@ -53,6 +48,7 @@ describe('downloadMediaAttachments', () => {
       [{ filename, content_type: contentType, size: bytes.length, url: 'https://example.com/image' }],
       { enabled: true, maxMB: 1, ttlHours: 24 },
       logger,
+      mediaRoot,
     );
 
     expect(results).toHaveLength(1);
@@ -62,7 +58,7 @@ describe('downloadMediaAttachments', () => {
     expect(result.filename).toBe(filename);
     expect(result.contentType).toBe(contentType === 'file' ? 'file' : 'image');
     expect(readFileSync(result.localPath)).toEqual(bytes);
-    expect(readdirSync(MEDIA_ROOT)).toEqual([basename(result.localPath)]);
+    expect(readdirSync(mediaRoot)).toEqual([basename(result.localPath)]);
     expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining(`→ ${result.localPath}`));
   });
 });
@@ -76,6 +72,7 @@ describe('附件下标配对', () => {
       [attachment, { ...attachment, url: 'https://example.com/image2' }],
       { enabled: true, maxMB: 1, ttlHours: 24 },
       logger,
+      mediaRoot,
     );
 
     expect(results.map(result => result.index)).toEqual([0, 1]);
@@ -92,6 +89,7 @@ describe('附件下标配对', () => {
       ],
       { enabled: true, maxMB: 1, ttlHours: 24 },
       logger,
+      mediaRoot,
     );
 
     expect(results.map(result => result.index)).toEqual([1]);
