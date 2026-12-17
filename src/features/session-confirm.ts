@@ -8,7 +8,8 @@
  */
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import type { AskHandle, AskOption, OutboundPort } from './ports.ts';
+import type { AskOption, OutboundPort } from './ports.ts';
+import { PendingRegistry, type PendingEntryBase } from './pending-registry.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';
 
@@ -18,11 +19,12 @@ export interface SessionConfirmRequest {
   run: () => Promise<string>;
 }
 
-interface PendingConfirm {
+interface PendingConfirm extends PendingEntryBase {
   action: SessionConfirmAction;
   run: () => Promise<string>;
-  handle?: AskHandle;
 }
+
+const CONFIRM_KEY = 'confirm';
 
 /**
  * 卡片正文：与审批 / 问答卡片同一骨架——加粗标题（是什么）+ 空行 +
@@ -48,18 +50,15 @@ export function buildConfirmOptions(): AskOption[] {
 
 export class SessionConfirmChannel {
   /** 同一聊天只留最新一张卡：发新卡即作废旧卡 */
-  private pending?: PendingConfirm;
-  private readonly ask: Pick<OutboundPort, 'ask'>;
-  private readonly sender: Pick<OutboundPort, 'text'>;
+  private readonly pending = new PendingRegistry<string, PendingConfirm>();
+  private readonly outbound: Pick<OutboundPort, 'ask' | 'text'>;
   private readonly logger: Logger;
 
   public constructor(
-    ask: Pick<OutboundPort, 'ask'>,
-    sender: Pick<OutboundPort, 'text'>,
+    outbound: Pick<OutboundPort, 'ask' | 'text'>,
     logger: Logger,
   ) {
-    this.ask = ask;
-    this.sender = sender;
+    this.outbound = outbound;
     this.logger = logger;
   }
 
@@ -70,8 +69,8 @@ export class SessionConfirmChannel {
       action: request.action,
       run: request.run,
     };
-    this.pending = entry;
-    const handle = this.ask.ask({
+    this.pending.set(CONFIRM_KEY, entry);
+    const handle = this.outbound.ask({
       markdown: confirmText(request.action),
       options: buildConfirmOptions(),
       multiSelect: false,
@@ -80,8 +79,8 @@ export class SessionConfirmChannel {
     entry.handle = handle;
     void handle.response.then((response) => {
       // 旧卡被新命令作废 / 会话释放：终态已由那条路径处理
-      if (this.pending !== entry) return;
-      this.pending = undefined;
+      if (this.pending.get(CONFIRM_KEY) !== entry) return;
+      this.pending.delete(CONFIRM_KEY);
       if (response.state === 'not-asked') {
         this.logger.warn('qqterm: session confirm card not delivered');
         this.reply('⚠️ 确认卡片没能发出');
@@ -98,9 +97,7 @@ export class SessionConfirmChannel {
 
   /** 会话释放 / 渠道回退 / 卸载：清掉待确认状态 */
   public cancelPending(): void {
-    const entry = this.pending;
-    this.pending = undefined;
-    entry?.handle?.abandon();
+    this.pending.remove(CONFIRM_KEY);
   }
 
   private async execute(pending: PendingConfirm): Promise<void> {
@@ -114,6 +111,6 @@ export class SessionConfirmChannel {
   }
 
   private reply(text: string): void {
-    this.sender.text(text);
+    this.outbound.text(text);
   }
 }

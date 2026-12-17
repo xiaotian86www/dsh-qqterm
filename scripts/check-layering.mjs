@@ -20,9 +20,7 @@ const srcDir = join(root, 'src');
 const LAYERS = {
   client: ['features'],
   features: [],
-  gateway: ['features', 'host', 'model', 'persistence', 'platform', 'shell', 'transport'],
   host: ['features'],
-  model: ['features'],
   persistence: ['features', 'host', 'platform'],
   platform: ['features', 'transport'],
   setup: ['features'],
@@ -39,6 +37,8 @@ const ROOT_FILES = new Set([
   'types.ts',
 ]);
 const ROOT_EXEMPT = new Set(['index.ts', 'types-augment.d.ts']);
+// gateway 是装配根而不是层：只构造、注入、持有生命周期，不限制依赖方向。
+const ASSEMBLY_DIRS = new Set(['gateway']);
 
 const PATTERNS = [
   /\bfrom\s+['"]([^'"]+)['"]/g,
@@ -73,7 +73,10 @@ function layerOf(abs) {
 
 const violations = [];
 const allFiles = sourceFiles(srcDir);
-const files = allFiles.filter((file) => relative(srcDir, file).split(sep).length > 1);
+const files = allFiles.filter((file) => {
+  const parts = relative(srcDir, file).split(sep);
+  return parts.length > 1 && !ASSEMBLY_DIRS.has(parts[0]);
+});
 
 for (const file of allFiles) {
   const rel = relative(srcDir, file).split(sep);

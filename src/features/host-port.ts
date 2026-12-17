@@ -4,7 +4,7 @@
  * 功能层只认这里的中性类型；宿主层负责把 SDK 对象、事件与错误翻译成这些形状，
  * 这样功能层可以脱离具体 agent 运行时迁移。
  */
-import type { EffortOption } from './model-port.ts';
+import type { ModelPort, ModelSelection } from './model-port.ts';
 
 export interface AdapterLogger {
   info(msg: string): void;
@@ -150,7 +150,7 @@ export interface HostPendingQuestion {
   questions: readonly unknown[];
 }
 
-export interface HostPort {
+export interface HostSessionPort {
   /** 会话事件读取（宿主 snapshotEvents） */
   sessionEvents(sessionId: string): readonly unknown[];
   /**
@@ -175,15 +175,6 @@ export interface HostPort {
    * 后端故障时抛错（求证失败 ≠ 不存在）：那正是重建已存在会话、撞出重复 id 的根因。
    */
   sessionExists(sessionId: string): Promise<boolean>;
-  /**
-   * 将会话挂载到其 cwd 对应的工作区（侧边栏可见性）。
-   *
-   * 全部 fail-soft：create/attach 失败或宿主接口演进（无 attachSession）→ warn，绝不抛出。
-   * `attachSession` 幂等，创建与恢复路径都可安全调用；升级后老会话自动补挂。
-   *
-   * 不传标题：工作区显示名交给宿主按目录名生成（一般规律，不写死显示名）。
-   */
-  attachSessionToWorkspace(sessionId: string, cwd: string): Promise<void>;
   /**
    * 列出宿主持久化的全部会话；`updatedAt` / `blank` 取自
    * `sessionController.list()`（Web 侧栏同一份摘要）。
@@ -240,6 +231,59 @@ export interface HostPort {
   /** 当前置顶集（最近置顶在前）；宿主无此能力时为空集 */
   pinnedSessionIds(): ReadonlySet<string>;
   /**
+   * 该会话名下仍在跑的后台任务数（宿主 `jobs` 服务）。
+   *
+   * 只数 `running` / `stopping`：任务结束只有进程内的注册表知道，会话日志里的
+   * 登记与结束事件分不出重放时的幽灵任务。未归属的任务不算任何会话的；服务缺失
+   * 或读取失败按 0（`/status` 状态行不补后缀，其余字段照常）。
+   */
+  liveJobCount(sessionId: string): number;
+  /**
+   * 批量读多个会话名下仍在跑的后台任务数（一次取宿主任务表）。
+   *
+   * 结果覆盖传入的每个 id，查不到按 0；失败不抛。
+   */
+  liveJobCounts(ids: readonly string[]): ReadonlyMap<string, number>;
+  /**
+   * 请求停止该会话名下仍在跑的后台任务（`/stop`）。
+   *
+   * 只处理 owner 匹配且处于 running / stopping 的任务；宿主 `kill` 是同步
+   * first-wins，返回真正受理（requested）的数量。服务缺失或调用失败按 0，
+   * 绝不抛出。
+   */
+  killLiveJobs(sessionId: string): number;
+  /**
+   * 订阅宿主事件。
+   *
+   * 根作用域的监听器必须带 `global` 才收得到按 agent 作用域派发的事件，这里统一加，
+   * 免得每个调用点各写一遍。只开放插件必须跟着处理的三类事件。
+   */
+  /** 宿主 agent 被释放（会话结束/卸载） */
+  onAgentDisposed(handler: (sessionId: string) => void): void;
+  /** 会话被宿主归档 */
+  onSessionArchived(handler: (sessionId: string) => void): void;
+  /** 会话日志新增事件（出站路由按事件顺序发往 QQ） */
+  onSessionEvent(
+    handler: (
+      sessionId: string,
+      event: { type: string; data: Record<string, unknown> },
+    ) => void,
+  ): void;
+  /** 构造一条宿主认的 user 消息（用户消息是标题/轮次的人机触发条件） */
+  createUserMessage(text: string): { id: string };
+}
+
+export interface HostWorkspacePort {
+  /**
+   * 将会话挂载到其 cwd 对应的工作区（侧边栏可见性）。
+   *
+   * 全部 fail-soft：create/attach 失败或宿主接口演进（无 attachSession）→ warn，绝不抛出。
+   * `attachSession` 幂等，创建与恢复路径都可安全调用；升级后老会话自动补挂。
+   *
+   * 不传标题：工作区显示名交给宿主按目录名生成（一般规律，不写死显示名）。
+   */
+  attachSessionToWorkspace(sessionId: string, cwd: string): Promise<void>;
+  /**
    * 宿主的工作区列表（顺序即侧边栏顺序）。
    *
    * 只读快照；部署里没有 workspaceRegistry 时返回空数组。`sessionIds` 是该
@@ -267,28 +311,6 @@ export interface HostPort {
    */
   sessionDirectory(sessionId: string): string | undefined;
   /**
-   * 该会话名下仍在跑的后台任务数（宿主 `jobs` 服务）。
-   *
-   * 只数 `running` / `stopping`：任务结束只有进程内的注册表知道，会话日志里的
-   * 登记与结束事件分不出重放时的幽灵任务。未归属的任务不算任何会话的；服务缺失
-   * 或读取失败按 0（`/status` 状态行不补后缀，其余字段照常）。
-   */
-  liveJobCount(sessionId: string): number;
-  /**
-   * 批量读多个会话名下仍在跑的后台任务数（一次取宿主任务表）。
-   *
-   * 结果覆盖传入的每个 id，查不到按 0；失败不抛。
-   */
-  liveJobCounts(ids: readonly string[]): ReadonlyMap<string, number>;
-  /**
-   * 请求停止该会话名下仍在跑的后台任务（`/stop`）。
-   *
-   * 只处理 owner 匹配且处于 running / stopping 的任务；宿主 `kill` 是同步
-   * first-wins，返回真正受理（requested）的数量。服务缺失或调用失败按 0，
-   * 绝不抛出。
-   */
-  killLiveJobs(sessionId: string): number;
-  /**
    * 工作树服务（只有 web / Desktop 的 forge 组合包提供）。
    *
    * 每次现读、不缓存：组合包的服务注册顺序不保证在插件 apply 之前。
@@ -301,22 +323,16 @@ export interface HostPort {
    */
   agentTeams(): TeamServiceLike | undefined;
   /**
-   * 订阅宿主事件。
+   * 目录所在仓库的 HEAD（当前分支名 + 提交）。
    *
-   * 根作用域的监听器必须带 `global` 才收得到按 agent 作用域派发的事件，这里统一加，
-   * 免得每个调用点各写一遍。只开放插件必须跟着处理的三类事件。
+   * 建工作树的基点用它：宿主默认取 repository root 的 HEAD，在树里再开会话会
+   * 从主检出而不是当前分支拉出。只跑只读的 git 命令，不套沙箱写策略；服务
+   * 缺失、超时、非仓库都返回 undefined，调用方据此判定建树失败（不降级）。
    */
-  /** 宿主 agent 被释放（会话结束/卸载） */
-  onAgentDisposed(handler: (sessionId: string) => void): void;
-  /** 会话被宿主归档 */
-  onSessionArchived(handler: (sessionId: string) => void): void;
-  /** 会话日志新增事件（出站路由按事件顺序发往 QQ） */
-  onSessionEvent(
-    handler: (
-      sessionId: string,
-      event: { type: string; data: Record<string, unknown> },
-    ) => void,
-  ): void;
+  headOf(directory: string): Promise<RepoHead | undefined>;
+}
+
+export interface HostInteractionPort {
   /**
    * 订阅宿主提问 / 审批请求。
    *
@@ -324,8 +340,6 @@ export interface HostPort {
    * 功能层只接收中性请求，决定走 QQ 或调用 next 交还宿主。
    */
   onRequests(handlers: HostRequestHandlers): void;
-  /** 构造一条宿主认的 user 消息（用户消息是标题/轮次的人机触发条件） */
-  createUserMessage(text: string): { id: string };
   /** agent-presets 服务（可选）：部署里没有 preset 注册表时整条 /preset 关闭 */
   agentPresets(): AgentPresetsLike | undefined;
   /** dsh-settings 服务：写部署默认 preset 的唯一入口 */
@@ -336,32 +350,20 @@ export interface HostPort {
   commands(): CommandsRegistryLike;
   /** 会话 projection 注册表：模型选择、工作树、团队状态都从这里读 */
   sessionProjections(): SessionProjectionsLike;
-  /**
-   * 部署默认模型选择的唯一读取与写入入口。
-   *
-   * 读取时宿主服务缺失或返回无效选择，由适配层回落
-   * `deepseek-official/deepseek-v4-flash`；写入仍只走宿主服务。
-   */
-  agentDefaultModel(): AgentDefaultModelLike;
-  /** llm 服务：provider / model 目录与思考强度元数据 */
-  llm(): LlmServiceLike;
   /** 跨会话引用服务（可选）：缺时 `@session:#id` 原样留在正文里 */
   sessionReferences(): SessionReferencesLike | undefined;
-  /**
-   * 目录所在仓库的 HEAD（当前分支名 + 提交）。
-   *
-   * 建工作树的基点用它：宿主默认取 repository root 的 HEAD，在树里再开会话会
-   * 从主检出而不是当前分支拉出。只跑只读的 git 命令，不套沙箱写策略；服务
-   * 缺失、超时、非仓库都返回 undefined，调用方据此判定建树失败（不降级）。
-   */
-  headOf(directory: string): Promise<RepoHead | undefined>;
   /** 排队消息改写入口（可选）：只有 web 组合包挂载，缺时 /steer、/unqueue 按未知指令处理 */
   queueMutation(): QueueMutationLike | undefined;
   /** 把一条工具结果交给宿主工具注册表投影成展示视图；服务缺失或不可投影时返回 undefined */
   presentToolResult(sessionId: string, name: string, rawArgs: string, data: unknown): unknown;
+}
+
+export interface HostCapabilityPort {
   /** 探测结果摘要（启动契约检查用） */
   readonly capabilities: string[];
 }
+
+export interface HostPort extends ModelPort, HostSessionPort, HostWorkspacePort, HostInteractionPort, HostCapabilityPort {}
 /** 工作区快照（供 /sessions 分组展示） */
 export interface WorkspaceInfo {
   id: string;
@@ -544,31 +546,4 @@ export interface CommandsRegistryLike {
 }
 
 /** 会话在一次请求 / 选择里用的模型与思考强度 */
-export interface HostSelection {
-  provider: string;
-  model: string;
-  reasoningEffort?: string;
-}
-
-/** ctx.agentDefaultModel 的最小契约 */
-export interface AgentDefaultModelLike {
-  currentSelection(): HostSelection;
-  /** 写部署默认选择（没有活跃会话时 /model、/reasoning 用它） */
-  saveSelection(selection: HostSelection): Promise<void>;
-}
-
-/** ctx.llm 的最小契约（listProviders 同步，listModels / resolveModelInfo 异步） */
-export interface LlmServiceLike {
-  listProviders(): readonly { id: string; name: string }[];
-  listModels(providerId: string): Promise<readonly { id: string; name?: string }[]>;
-  /**
-   * 精确模型元数据（catalog 只是 advisory）。
-   *
-   * 思考强度只在 `reasoning` 段里，`listModels` 拿不到；宿主没挂 llm 服务或
-   * 该 provider 不提供元数据时为 undefined——此时按「不支持思考强度」处理。
-   */
-  resolveModelInfo?(providerId: string, model: string, signal?: AbortSignal): Promise<{
-    reasoning?: { efforts?: readonly EffortOption[]; defaultEffort?: string };
-  }>;
-}
-
+export type HostSelection = ModelSelection;

@@ -21,7 +21,6 @@ const env = vi.hoisted(() => ({ home: '' }));
 
 const { SessionManager } = await import('../../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../../src/host/adapter.ts');
-const { ModelResolver } = await import('../../../src/model/model-resolver.ts');
 const { SessionPrefsStore } = await import('../../../src/persistence/session-prefs-store.ts');
 const prefsStore = () => new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
 
@@ -261,7 +260,7 @@ function createManagerWithCtx(
       .on(event, handler, opts);
   const host = createHostAdapter(hostCtx, logger);
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json`, logger });
-  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as DshAgentRegistry, config, logger, prefs, `${env.home}/workspace`);
+  const manager = new SessionManager(host, registry as DshAgentRegistry, config, logger, prefs, `${env.home}/workspace`);
   managers.push(manager);
   return manager;
 }
@@ -819,8 +818,8 @@ describe('切换类操作 — 可重入', () => {
     } as unknown as Context;
     const manager = createManagerWithCtx(registry, ctx);
     // 模拟 settings.yaml 的 agent-default-model 固定住默认模型：宿主默认写进去也不生效
-    (manager as unknown as { modelResolver: { resolveDefault: () => { provider: string; model: string } } })
-      .modelResolver.resolveDefault = () => ({ provider: 'p', model: 'm' });
+    (manager as unknown as { host: { resolveDefault: () => { provider: string; model: string } } })
+      .host.resolveDefault = () => ({ provider: 'p', model: 'm' });
 
     const outcome = await manager.setModelOverride({ provider: 'p', model: 'other' }, { writeDefault: true },
     );

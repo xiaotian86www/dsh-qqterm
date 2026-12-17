@@ -52,7 +52,7 @@
 
 ### 3.2 ModelPort：模型端口
 
-模型发现与思考强度解析由 `src/features/model-port.ts` 的 `ModelPort` 定义，`src/model/model-resolver.ts` 实现。会话偏好（会话模型、落点、工作区置顶）由功能层在 `src/features/session/prefs.ts` 定义 `SessionPrefs`，由持久化层实现，不经 `ModelPort`。功能层只读端口，不认识宿主模型服务；模型层实现端口并依赖功能层。
+模型发现、默认选择与思考强度解析由 `src/features/model-port.ts` 的 `ModelPort` 定义，宿主适配层（`src/host/model.ts`）实现，与 `HostPort` 由同一个适配器对象给出——两者读的是同一份宿主模型事实，不拆成两个各自读默认值的对象。会话偏好（会话模型、落点、工作区置顶）由功能层在 `src/features/session/prefs.ts` 定义 `SessionPrefs`，由持久化层实现，不经 `ModelPort`。功能层只读端口，不认识宿主模型服务。
 
 ### 3.3 入站契约：功能层入口
 
@@ -145,7 +145,6 @@ profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、�
 
 ```
 宿主适配层 ──实现 HostPort──► 功能层（命令 / 出站路由 / 呈现 / 会话 / 共享）
-模型层     ──实现 ModelPort─► 功能层
 平台层（QQ）──实现 PlatformPort► 投递层 ──► 功能层 ──► QQ
 网关适配器 ──调用 InboundPort──► 功能层
 持久化层   ──实现 SessionPrefs / HostStatePersistence / ReplyPersistence──► 功能层 / 宿主适配层 / 平台层
@@ -158,7 +157,7 @@ profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、�
 - 入站附件（当前消息与引用附件）在网关中间件链中、进入功能层之前下载落盘，适配器只把已有本地路径写进 `InboundMessage`，功能层不下载附件。
 - 命令全部归功能层（`src/features/commands/`），依赖只经功能层端口注入；命令表由功能层的 `buildCommandList` 生成，同时供入站解析、帮助、指令面板与菜单初始化使用。通道自己的扩展命令 `/diff`、`/get`、`/ls`、`/run` 也在这层：工作目录与起进程经功能层的 `ShellPort` 注入，由 shell 层实现；文件发送经 `OutboundPort`。
 - 平台层实现 `PlatformPort`（`src/platform/platform-port.ts`）：只发帧、绑定目标、翻译平台异常与告知，并把 QQ 的按钮键盘、附件下载、被动回复凭证、SDK 中间件链编排与入站中间件收在一层；投递层通过端口取得错误分类与告知，不 import QQ SDK。
-- 宿主适配层与模型层只实现功能层端口；宿主 SDK 类型、事件与错误只在适配层出现。
+- 宿主适配层只实现功能层端口；宿主 SDK 类型、事件与错误只在适配层出现。
 - 功能层、平台层与宿主适配层各自定义自己需要的持久化接口；`src/persistence/` 依赖它们并实现，装配处注入；业务层不 import 持久化层。
 
 每层不知道什么：
@@ -168,7 +167,6 @@ profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、�
 | 功能层 | 队列、分片、帧、宿主 SDK 对象与错误类、模型服务实现 |
 | 投递层 | 会话语义、生成、宿主、命令、平台 SDK 实现 |
 | 平台层 | 队列、分片、重试、会话语义、宿主 |
-| ModelPort | QQ、队列、宿主服务对象 |
 | 平台端口 | markdown 结构、重试、队列、署名、内容语义 |
 | HostPort | QQ、卡片、分片、队列 |
 | 持久化层 | QQ、会话语义、协议与展示、宿主服务对象 |
@@ -177,7 +175,7 @@ profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、�
 
 1. 所有发给用户的正文、文件与图片都经 `OutboundPort`；提问经 `ask` 的句柄，卡片只经投递层内部的私有投递入口，功能层不碰键盘。`OutboundPort` 不带会话归属，目标聊天由装配处绑定。点击 ack、面板与菜单同步是平台动作，由装配处直接调用。
 2. 功能层只 import 自身相对路径与 `node:*`；对外只认自己定义的端口（`HostPort` / `ModelPort` / `OutboundPort` / `InboundPort` / `ShellPort`），不 import 宿主 SDK、cordis、第三方包或兄弟层，也不得 import 投递实现（`outbox`、`chunker`、`platform-port`、`delivery`、`send`）。
-3. 投递层不 import `host/`、`shell/`；宿主层、模型层与 shell 层只实现功能层端口，不反向被功能层依赖。
+3. 投递层不 import `host/`、`shell/`；宿主层与 shell 层只实现功能层端口，不反向被功能层依赖。
 4. `InboundPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。`message` 统一承载命令、回答与普通消息，由功能层按顺序分流；按钮点击不进 `InboundPort`。
 5. 告知（拦截、超长、丢弃、文本回答被回绝）只由投递层发，功能层不重复播报。
 6. 终态只在投递层给出：`OutboundPort` 的发送动作不回执，功能层无从推断「有没有发出去」；提问只能拿 `AskResponse`，不自行推断或播报终态。
@@ -194,10 +192,9 @@ profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、�
 |---|---|
 | features | —（只允许自身相对引用与 `node:*` 内置模块） |
 | shell | features |
-| host、model、setup、client | features |
+| host、setup、client | features |
 | platform | features、transport |
 | transport | features |
 | persistence | features、host、platform |
-| gateway | features、host、model、platform、persistence、shell、transport |
 
-新增目录必须先在 `LAYERS` 登记；未登记的层只能引用自己与共享，否则门禁报错。功能层不依赖任何兄弟层，其它层可以依赖它；持久化层是例外，它实现业务层定义的接口，依赖 features、host、platform，业务层不反向依赖它。`gateway` 只做装配：跨层 import 只能指向该层公开入口 `src/<layer>/index.ts`，不能直接取层内模块。
+新增目录必须先在 `LAYERS` 登记；未登记的层只能引用自己与共享，否则门禁报错。功能层不依赖任何兄弟层，其它层可以依赖它；持久化层是例外，它实现业务层定义的接口，依赖 features、host、platform，业务层不反向依赖它。`gateway` 是装配根而不是层：只构造、注入并持有长生命周期对象，不设依赖方向限制，也不参与分层矩阵。其它层跨层 import 只能指向该层公开入口 `src/<layer>/index.ts`，不能直接取层内模块。

@@ -16,13 +16,12 @@ import type { BindingService } from './binding-service.ts';
 import {
   persistCredentialsToProfile,
   removeCredentialsFromProfile,
-  updateProfileConfig,
   type SetupCredentials,
 } from './persist.ts';
-import { AccessControlSchema, PanelConfigSchema } from '../config.ts';
 import { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_REFRESH_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH, type BindStateWire } from '../bind-protocol.ts';
-import { type PanelCommandWire } from '../panel-protocol.ts';
 import { errorMessage } from '../errors.ts';
+import { readJsonBody, sendJson, trusted } from './route-http.ts';
+import { registerConfigRoute, type ConfigRoutesOptions } from './config-routes.ts';
 
 // 协议单一来源：根级 bind-protocol.ts（类型 + 路径常量，客户端共用）
 export { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_REFRESH_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH };
@@ -55,7 +54,7 @@ export interface UnbindResult {
 }
 
 /** 路由行为注入 */
-export interface BindRoutesOptions {
+export interface BindRoutesOptions extends ConfigRoutesOptions {
   /** 装配根解析一次的 profile 目录；由网关注入，不在路由里重新探测 */
   profileDir?: string;
   /**
@@ -73,48 +72,10 @@ export interface BindRoutesOptions {
    * 未绑定态调用返回 409，不触达本回调。
    */
   onUnbind?: () => UnbindResult;
-  /**
-   * 当前生效配置（apply 时 loader 合并后的值，含默认值填充），
-   * 用于 GET 回显（appSecret 剔除后返回）。
-   */
-  currentConfig?: () => Record<string, unknown>;
-  /**
-   * 配置写入处理（默认：最小合并写入 profile patch）。
-   */
-  onUpdateConfig?: (config: Record<string, unknown>) => boolean;
-  /**
-   * 指令面板设置页的命令目录（请求时现查；网关未就绪时返回空数组）。
-   */
-  panelCommands?: () => PanelCommandWire[];
-}
-
-/** 可经 UI 编辑的配置键（白名单：只收用户必要的字段，其余走 patch/env） */
-const EDITABLE_CONFIG_KEYS = new Set([
-  'showToolResults',
-  'access',
-  'panel',
-]);
-
-/** 白名单键的子 Schema（服务端校验：客户端校验仅为体验，安全边界在宿主） */
-const EDITABLE_CONFIG_SCHEMAS: Record<string, (value: unknown) => unknown> = {
-  showToolResults: (v) => booleanSchema(v, 'showToolResults'),
-  access: (v) => AccessControlSchema(v as never),
-  panel: (v) => PanelConfigSchema(v as never),
-};
-
-function booleanSchema(value: unknown, name: string): boolean {
-  if (typeof value !== 'boolean') throw new TypeError(`${name} 必须是布尔值`);
-  return value;
 }
 
 /** manual 请求体大小上限（appId + appSecret 远小于此值） */
 const MAX_MANUAL_BODY_BYTES = 4096;
-
-/**
- * config 请求体大小上限：access 只剩一个 openid 字符串，512KB 仅作为反滥用
- * 闸门，语义校验在 Schema。
- */
-const MAX_CONFIG_BODY_BYTES = 512 * 1024;
 
 /**
  * 注册绑定路由（状态查询 / 刷新二维码 / 手动凭据）。
@@ -158,11 +119,7 @@ export function registerBindRoutes(
       path: BIND_UNBIND_PATH,
       handler: (req, res) => handleUnbind(req, res, options, logger),
     }),
-    webServer.register({
-      kind: 'exact',
-      path: BIND_CONFIG_PATH,
-      handler: (req, res) => handleConfig(req, res, options, logger),
-    }),
+    registerConfigRoute(webServer, logger, options),
   ];
   logger.info(`qqterm: 端内绑定页已就绪: ${BIND_STATE_PATH}`);
   return () => { for (const dispose of disposers) dispose(); };
@@ -189,32 +146,6 @@ export function mountBindRoutes(
     (scoped as unknown as { effect(fn: () => () => void, name?: string): void })
       .effect(() => disposeRoutes, 'qqterm.bind-routes');
   });
-}
-
-/**
- * 请求来源校验（最小 CSRF 防护）。
- *
- * 带 Origin 的请求必须与 Host 同源；同源 fetch 与 Desktop IPC 桥
- * （后者会删除 origin 头）均放行。本路由数据不敏感且动作无害，
- * 该级别的防护足够。
- */
-function trusted(req: IncomingMessage): boolean {
-  const origin = req.headers.origin;
-  if (origin === undefined) return true;
-  try {
-    return new URL(origin).host === req.headers.host;
-  } catch {
-    return false;
-  }
-}
-
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-  });
-  res.end(payload);
 }
 
 function handleState(
@@ -256,20 +187,6 @@ function handleRefresh(req: IncomingMessage, res: ServerResponse, service: Bindi
   sendJson(res, 200, { phase: 'starting' });
 }
 
-/** 读取并解析 JSON 请求体（带大小上限） */
-async function readJsonBody(req: IncomingMessage, maxBytes: number = MAX_MANUAL_BODY_BYTES): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buffer = chunk as Buffer;
-    size += buffer.length;
-    if (size > maxBytes) throw new Error('request body too large');
-    chunks.push(buffer);
-  }
-  if (size === 0) throw new Error('empty request body');
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-}
-
 /** 校验手动提交的凭据形态（不打印内容）；owner 可选，留空则拒绝所有人 */
 function parseCredentials(body: unknown): SetupCredentials | null {
   if (typeof body !== 'object' || body === null) return null;
@@ -298,7 +215,7 @@ async function handleManual(
   }
   let body: unknown;
   try {
-    body = await readJsonBody(req);
+    body = await readJsonBody(req, MAX_MANUAL_BODY_BYTES);
   } catch (err) {
     sendJson(res, 400, { ok: false, error: `invalid request body: ${errorMessage(err)}` });
     return;
@@ -352,75 +269,4 @@ function handleUnbind(req: IncomingMessage, res: ServerResponse, options: BindRo
   }
   // 移除后写入触发 HMR 重载，插件回到未绑定态（绑定流程重新可用）
   sendJson(res, 200, { ok: true, message: '已解绑，插件将重载并重新进入绑定流程' });
-}
-
-/**
- * 配置读写：
- * - GET：回显当前生效配置（appSecret 剔除，cwd 等只读字段正常返回）
- * - POST：白名单 + 子 Schema 校验 → 最小写入 profile patch → HMR 重载
- */
-async function handleConfig(req: IncomingMessage, res: ServerResponse, options: BindRoutesOptions, logger: Logger): Promise<void> {
-  if (!trusted(req)) {
-    sendJson(res, 403, { error: 'forbidden' });
-    return;
-  }
-  if (req.method !== 'GET' && req.method !== 'POST') {
-    sendJson(res, 405, { error: 'method not allowed' });
-    return;
-  }
-
-  if (req.method === 'GET') {
-    const current = options.currentConfig?.() ?? {};
-    // appSecret 永不回传；其余（工作目录跟随会话，不是配置项）原样回显
-    const { appSecret: _s, ...safe } = current;
-    // panelCommands 供设置页逐条渲染「是否进入指令面板」开关
-    sendJson(res, 200, { config: safe, panelCommands: options.panelCommands?.() ?? [] });
-    return;
-  }
-
-  let body: unknown;
-  try {
-    body = await readJsonBody(req, MAX_CONFIG_BODY_BYTES);
-  } catch (err) {
-    sendJson(res, 400, { ok: false, error: `invalid request body: ${errorMessage(err)}` });
-    return;
-  }
-  if (typeof body !== 'object' || body === null) {
-    sendJson(res, 400, { ok: false, error: '请求体必须是 JSON 对象' });
-    return;
-  }
-  const submitted = body as Record<string, unknown>;
-
-  // 白名单与凭据/只读字段拦截
-  for (const key of Object.keys(submitted)) {
-    if (!EDITABLE_CONFIG_KEYS.has(key)) {
-      const reason = key === 'appId' || key === 'appSecret'
-        ? '凭据请使用绑定/更换/解绑功能'
-        : '不支持的字段';
-      sendJson(res, 400, { ok: false, error: `${reason}: ${key}` });
-      return;
-    }
-  }
-
-  // 逐键 Schema 校验（非法值拒绝，返回首个错误）
-  let validated: Record<string, unknown> = {};
-  try {
-    validated = Object.fromEntries(Object.entries(submitted).map(([key, value]) => {
-      const check = EDITABLE_CONFIG_SCHEMAS[key];
-      if (check === undefined) throw new TypeError(`不支持的字段: ${key}`);
-      return [key, check(value)];
-    }));
-  } catch (err) {
-    sendJson(res, 400, { ok: false, error: err instanceof TypeError ? err.message : String(err) });
-    return;
-  }
-
-  const persisted = options.onUpdateConfig === undefined
-    ? updateProfileConfig(validated, options.profileDir, logger)
-    : options.onUpdateConfig(validated);
-  if (!persisted) {
-    sendJson(res, 500, { ok: false, error: '无法定位 profile 目录或写入失败' });
-    return;
-  }
-  sendJson(res, 200, { ok: true, message: '配置已保存' });
 }

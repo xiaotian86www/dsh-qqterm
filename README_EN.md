@@ -392,7 +392,6 @@ src/
 ├── config.ts                    # Config schema
 ├── types.ts                     # Cross-layer shared types
 ├── host/                        # Host adapter (implements HostPort)
-├── model/                       # Model discovery and reasoning effort (implements ModelPort)
 ├── features/                    # Feature layer: sessions, inbound, interaction, and port contracts (depends only on itself and node)
 │   ├── commands/                # QQ commands and host command forwarding
 │   ├── format/                  # Inline commands, numbers, time, and reasoning effort formatting
@@ -402,7 +401,7 @@ src/
 ├── persistence/                 # Persistence: implements stores defined by features, host, and platform (session prefs, reply credentials, host state)
 ├── platform/                    # QQ platform layer (implements PlatformPort): adapter, attachments, media, and passive replies
 ├── transport/                   # Outbound delivery
-├── gateway/                     # Gateway assembly
+├── gateway/                     # Assembly root (holds objects and lifecycle, not a layer)
 ├── setup/                       # Credential binding
 ├── client/                      # Browser half
 └── shell/                       # Local execution (implements ShellPort)

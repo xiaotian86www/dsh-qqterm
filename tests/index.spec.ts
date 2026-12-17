@@ -14,9 +14,12 @@ const registerBoundCredentialRoutes = vi.fn();
 const bootstrapGateway = vi.fn();
 
 vi.mock('../src/setup/index.ts', () => ({
-  ensureCredentials: (...args: unknown[]) => ensureCredentials(...args),
+  createSetupRuntime: () => ({
+    ensureCredentials: (...args: unknown[]) => ensureCredentials(...args),
+    registerBoundCredentialRoutes: (...args: unknown[]) => registerBoundCredentialRoutes(...args),
+    dispose: () => {},
+  }),
   persistCredentialsToProfile: (...args: unknown[]) => persistCredentialsToProfile(...args),
-  registerBoundCredentialRoutes: (...args: unknown[]) => registerBoundCredentialRoutes(...args),
 }));
 
 vi.mock('../src/gateway/index.ts', () => ({

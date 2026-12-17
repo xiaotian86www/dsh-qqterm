@@ -10,7 +10,7 @@ import { ConfigSchema, type QQTermConfig } from './config.ts';
 import { bootstrapGateway } from './gateway/index.ts';
 import type { DshAgentRegistry } from './features/session/index.ts';
 import { outsideHmrTransaction, resolveProfileDir } from './host/index.ts';
-import { ensureCredentials, persistCredentialsToProfile, registerBoundCredentialRoutes } from './setup/index.ts';
+import { createSetupRuntime, persistCredentialsToProfile } from './setup/index.ts';
 import type { Logger } from './types.ts';
 import { listPanelCommands, commandPanelCatalog } from './platform/index.ts';
 import type { PanelCommandWire } from './panel-protocol.ts';
@@ -69,6 +69,9 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   const agents = (ctx as unknown as Record<string, unknown>).agents as DshAgentRegistry;
   const logger = (ctx as unknown as Record<string, unknown>).logger as Logger;
   const profileDir = resolveProfileDir(ctx);
+  const setup = createSetupRuntime();
+  (ctx as unknown as { effect(fn: () => () => void, name?: string): void })
+    .effect(() => () => setup.dispose(), 'qqterm.setup');
 
   let appId = resolveEnv(config.appId, 'QQBOT_APPID');
   let appSecret = resolveEnv(config.appSecret, 'QQBOT_SECRET');
@@ -92,7 +95,7 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
     // 无限期等待用户扫码会阻塞 Host ready——Desktop 界面无法进入、
     // Web 的 URL 延迟输出。绑定编排（路由/呈现/生命周期）在
     // ensureCredentials 的同步阶段即完成，凭据就绪后由异步链接管。
-    void ensureCredentials(ctx, {
+    void setup.ensureCredentials(ctx, {
       logger,
       config: { ...config },
       boundAppId: () => boundAppId,
@@ -153,7 +156,7 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   }
 
   // 已绑定：注册常驻路由（状态回显 + 手动编辑/更换凭据 + 配置编辑）
-  registerBoundCredentialRoutes(ctx, logger, appId, { ...config }, currentPanelCommands, profileDir);
+  setup.registerBoundCredentialRoutes(ctx, logger, appId, { ...config }, currentPanelCommands, profileDir);
 
   const resolvedConfig: QQTermConfig = { ...config, appId, appSecret };
 

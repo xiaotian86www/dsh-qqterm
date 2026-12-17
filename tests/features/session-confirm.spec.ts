@@ -47,7 +47,10 @@ function createChannel(
   const sender = createSender(sent, { fail: opts?.fail });
   const logger = opts?.logger ?? createLogger();
   const ask = createTestAsk(sender, { owner: 'U1', logger });
-  const channel = new SessionConfirmChannel(ask, sender, logger);
+  const channel = new SessionConfirmChannel(
+    { ask: (request) => ask.ask(request), text: (markdown, ttlMs) => sender.text(markdown, ttlMs) },
+    logger,
+  );
   return { channel, ask, sender, logger };
 }
 

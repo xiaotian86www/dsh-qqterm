@@ -9,17 +9,6 @@ import { CHECK_DELAY_MS, CHECK_INTERVAL_MS, startUpdateCheck } from '../../../sr
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger;
 
-/** 只保留 effect 的 ctx 桩：拿到清理函数，模拟插件卸载 */
-function fakeCtx(): { ctx: Context; dispose: () => void } {
-  let cleanup: (() => void) | undefined;
-  const ctx = {
-    effect: (fn: () => (() => void) | void) => {
-      cleanup = (fn() as (() => void) | undefined) ?? undefined;
-    },
-  } as unknown as Context;
-  return { ctx, dispose: () => cleanup?.() };
-}
-
 const installerWith = (check: () => Promise<void>): PluginInstaller =>
   ({ checkUpdates: check }) as unknown as PluginInstaller;
 
@@ -35,8 +24,7 @@ describe('startUpdateCheck', () => {
 
   it('启动两分钟后查一次，之后每六小时一次', async () => {
     const checkUpdates = vi.fn(async () => {});
-    const { ctx } = fakeCtx();
-    startUpdateCheck(ctx, installerWith(checkUpdates), logger);
+    startUpdateCheck(installerWith(checkUpdates), logger);
 
     expect(checkUpdates).not.toHaveBeenCalled();
 
@@ -49,8 +37,7 @@ describe('startUpdateCheck', () => {
 
   it('插件卸载后不再检查', async () => {
     const checkUpdates = vi.fn(async () => {});
-    const { ctx, dispose } = fakeCtx();
-    startUpdateCheck(ctx, installerWith(checkUpdates), logger);
+    const dispose = startUpdateCheck(installerWith(checkUpdates), logger);
 
     await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
     dispose();
@@ -60,8 +47,7 @@ describe('startUpdateCheck', () => {
   });
 
   it('检查失败只记 warn，不抛到宿主', async () => {
-    const { ctx } = fakeCtx();
-    startUpdateCheck(ctx, installerWith(async () => {
+    startUpdateCheck(installerWith(async () => {
       throw new Error('boom');
     }), logger);
 

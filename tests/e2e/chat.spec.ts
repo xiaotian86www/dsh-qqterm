@@ -17,7 +17,6 @@ const env = vi.hoisted(() => ({ home: '' }));
 
 const { SessionManager } = await import('../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../src/host/adapter.ts');
-const { ModelResolver } = await import('../../src/model/model-resolver.ts');
 const { createSessionInbound } = await import('../../src/features/session/inbound.ts');
 const { toInboundMessage } = await import('../../src/platform/inbound-adapter.ts');
 const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
@@ -46,7 +45,7 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const bot = fakeQQBot();
   const hostPort = createHostAdapter(host.ctx, host.logger);
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
-  const manager = new SessionManager(hostPort, new ModelResolver(hostPort, host.logger), host.agents, host.config, host.logger, prefs, `${env.home}/workspace`);
+  const manager = new SessionManager(hostPort, host.agents, host.config, host.logger, prefs, `${env.home}/workspace`);
   const sender = createOutbound({
     chat: createPlatformPort(bot, { owner: host.config.access.owner }),
     logger: host.logger,
@@ -55,7 +54,7 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
     sendImage: async () => {},
   });
   const present = createSessionPresenter(sessionViewOf(manager));
-  const outbound = createOutboundRouter(manager, sender, host.config, host.logger, undefined, present);
+  const outbound = createOutboundRouter(manager, sender.port, host.config, host.logger, undefined, present);
   outbound.install(hostPort);
   return { host, bot, manager };
 }

@@ -11,10 +11,11 @@
  */
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import type { AskHandle, OutboundPort } from './ports.ts';
+import type { OutboundPort } from './ports.ts';
 import { buildRetryOptions, formatRetryOffer, formatTurnFailure, type TurnFailureInfo } from './retry-renderer.ts';
 import type { SessionPresenter } from './session-source.ts';
 import type { RetryPromptOutcome } from './session/types.ts';
+import { PendingRegistry, type PendingEntryBase } from './pending-registry.ts';
 
 // ── 依赖接口（结构化，便于单测） ──
 
@@ -30,18 +31,16 @@ export interface RetryChannelConfigLike {
   retryOffer: { enabled: boolean };
 }
 
-interface PendingRetry {
+interface PendingRetry extends PendingEntryBase {
   sessionId: string;
   lastPrompt: string;
-  handle?: AskHandle;
 }
 
 export class RetryChannel {
   /** 待确认的重发：sessionId → 状态（同一会话只留最新一张卡） */
-  private readonly pending = new Map<string, PendingRetry>();
+  private readonly pending = new PendingRegistry<string, PendingRetry>();
   /** 卡片 / 文本 + 非当前会话署名：署名规则只在发送端口里实现一次 */
-  private readonly sender: Pick<OutboundPort, 'text'>;
-  private readonly ask: Pick<OutboundPort, 'ask'>;
+  private readonly outbound: Pick<OutboundPort, 'ask' | 'text'>;
   private readonly config: RetryChannelConfigLike;
   private readonly logger: Logger;
   /** 重发原文交给会话层的入口；功能层不构造宿主消息 */
@@ -49,15 +48,13 @@ export class RetryChannel {
   private readonly present: SessionPresenter;
 
   public constructor(
-    ask: Pick<OutboundPort, 'ask'>,
-    sender: Pick<OutboundPort, 'text'>,
+    outbound: Pick<OutboundPort, 'ask' | 'text'>,
     config: RetryChannelConfigLike,
     logger: Logger,
     resendPrompt: RetryResend,
     present: SessionPresenter,
   ) {
-    this.ask = ask;
-    this.sender = sender;
+    this.outbound = outbound;
     this.config = config;
     this.logger = logger;
     this.resendPrompt = resendPrompt;
@@ -90,7 +87,7 @@ export class RetryChannel {
 
     const entry: PendingRetry = { sessionId, lastPrompt: prompt };
     this.pending.set(sessionId, entry);
-    const handle = this.ask.ask({
+    const handle = this.outbound.ask({
       sessionId,
       markdown: this.present(sessionId, formatRetryOffer(failure, retries), false),
       options: buildRetryOptions(),
@@ -125,15 +122,11 @@ export class RetryChannel {
 
   /** 会话回收 / 卸载时清掉待确认状态，避免闭包泄漏 */
   public cancelPending(sessionId: string): void {
-    const entry = this.pending.get(sessionId);
-    if (!entry) return;
-    this.pending.delete(sessionId);
-    entry.handle?.abandon();
+    this.pending.remove(sessionId);
   }
 
   /** 卸载：清掉全部待确认状态 */
   public uninstall(): void {
-    for (const entry of this.pending.values()) entry.handle?.abandon();
     this.pending.clear();
   }
 
@@ -163,6 +156,6 @@ export class RetryChannel {
   }
 
   private send(sessionId: string, body: string): void {
-    this.sender.text(this.present(sessionId, body));
+    this.outbound.text(this.present(sessionId, body));
   }
 }

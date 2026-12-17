@@ -767,7 +767,7 @@ describe('jobs（可选服务）', () => {
       expect(logger.warn).toHaveBeenCalled();
     });
 
-    it('settings / permissionPresets / commands / sessionProjections / agentDefaultModel / llm 每次现读', async () => {
+    it('settings / permissionPresets / commands / sessionProjections / 模型端口每次现读', async () => {
       const session = { header: { id: 's1' } };
       const agent = { id: 's1', session };
       const services: Record<string, unknown> = { agents: { get: () => agent } };
@@ -800,37 +800,43 @@ describe('jobs（可选服务）', () => {
         saveSelection: vi.fn(async () => undefined),
       };
       services.agentDefaultModel = agentDefaultModel;
-      expect(adapter.agentDefaultModel().currentSelection()).toEqual({ provider: 'p', model: 'm' });
-      await adapter.agentDefaultModel().saveSelection({ provider: 'x', model: 'y' });
+      expect(adapter.defaultSelection()).toEqual({ provider: 'p', model: 'm' });
+      expect(adapter.resolveDefault()).toEqual({ provider: 'p', model: 'm' });
+      await adapter.saveDefaultSelection({ provider: 'x', model: 'y' });
       expect(agentDefaultModel.saveSelection).toHaveBeenCalledWith({ provider: 'x', model: 'y' });
 
-      const llm = { listProviders: () => [], listModels: async () => [] };
+      const llm = {
+        listProviders: () => [{ id: 'p', name: 'P' }],
+        listModels: async () => [{ id: 'm', name: 'M' }],
+      };
       services.llm = llm;
-      expect(adapter.llm()).toBe(llm);
+      expect(adapter.listProviders()).toEqual(['p']);
+      expect(await adapter.listModels()).toEqual([{ provider: 'p', id: 'm', name: 'M' }]);
+      expect(await adapter.hasModel('p', 'm')).toBe(true);
     });
 
-    it('agentDefaultModel：缺失或无效选择时由适配层回落插件默认，ModelResolver 只读这一处', async () => {
-      const { ModelResolver } = await import('../../src/model/model-resolver.ts');
+    it('模型端口：缺失或无效选择时回落插件默认，写默认值只走宿主服务', async () => {
       const fallback = { provider: 'deepseek-official', model: 'deepseek-v4-flash' };
 
       const absent = createHostAdapter(makeCtx());
-      expect(absent.agentDefaultModel().currentSelection()).toEqual(fallback);
-      expect(new ModelResolver(absent).resolveDefault()).toEqual(fallback);
-      await expect(absent.agentDefaultModel().saveSelection({ provider: 'x', model: 'y' }))
+      expect(absent.defaultSelection()).toEqual(fallback);
+      expect(absent.resolveDefault()).toEqual(fallback);
+      expect(() => absent.listProviders()).toThrow(/unavailable/);
+      await expect(absent.saveDefaultSelection({ provider: 'x', model: 'y' }))
         .rejects.toThrow(/unavailable/);
 
       const invalid = createHostAdapter(makeCtx({
         agentDefaultModel: { currentSelection: () => ({}), saveSelection: async () => undefined },
       }));
-      expect(invalid.agentDefaultModel().currentSelection()).toEqual(fallback);
+      expect(invalid.defaultSelection()).toEqual(fallback);
 
       const service = {
         currentSelection: () => ({ provider: 'p', model: 'm' }),
         saveSelection: vi.fn(async () => undefined),
       };
       const present = createHostAdapter(makeCtx({ agentDefaultModel: service }));
-      expect(present.agentDefaultModel().currentSelection()).toEqual({ provider: 'p', model: 'm' });
-      expect(new ModelResolver(present).resolveDefault()).toEqual({ provider: 'p', model: 'm' });
+      expect(present.defaultSelection()).toEqual({ provider: 'p', model: 'm' });
+      expect(present.resolveDefault()).toEqual({ provider: 'p', model: 'm' });
     });
   });
 });

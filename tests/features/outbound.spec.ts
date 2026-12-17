@@ -83,13 +83,10 @@ function setup(opts?: {
   } as unknown as SessionManager;
   const logger = createLogger();
   const config = opts?.config ?? createConfig();
-  const outbox = new Outbox({
-    logger,
-    classify: classifyDeliveryError,
-    ...(opts?.onChannelBroken === undefined ? {} : { onChannelBroken: opts.onChannelBroken }),
-  });
+  const outbox = new Outbox({ logger, classify: classifyDeliveryError });
+  if (opts?.onChannelBroken !== undefined) outbox.onChannelBroken(opts.onChannelBroken);
   const sendFile = vi.fn(async (_path: string): Promise<'sent' | 'missing'> => 'sent');
-  const sender = createOutbound({
+  const outboundSender = createOutbound({
     chat: createPlatformPort(bot, { owner: config.access.owner }),
     logger,
     outbox,
@@ -98,9 +95,9 @@ function setup(opts?: {
   });
   const present = createSessionPresenter(sessionViewOf(manager));
   const outbound = createOutboundRouter(
-    manager, sender, config, logger, opts?.deliverer as never, present,
+    manager, outboundSender.port, config, logger, opts?.deliverer as never, present,
   );
-  return { outbound, sender, bot, record, outbox, sendFile };
+  return { outbound, sender: outboundSender.control, bot, record, outbox, sendFile };
 }
 
 const diffLinkOf = (id: string): string => `<qqbot-cmd-input text="/diff #${id}" show="差异"/>`;
@@ -361,7 +358,7 @@ describe('OutboundRouter: deliverables/presented', () => {
     const deliver = vi.fn().mockResolvedValue(undefined);
     const logger = createLogger();
     const config = createConfig();
-    const sender = createOutbound({
+    const outboundSender = createOutbound({
       chat: createPlatformPort(bot, { owner: config.access.owner }),
       logger,
       outbox: new Outbox({ logger, classify: classifyDeliveryError }),
@@ -369,7 +366,7 @@ describe('OutboundRouter: deliverables/presented', () => {
       sendImage: async () => {},
     });
     const present = createSessionPresenter(sessionViewOf(manager));
-    const outbound = createOutboundRouter(manager, sender, config, logger, { deliver } as never, present);
+    const outbound = createOutboundRouter(manager, outboundSender.port, config, logger, { deliver } as never, present);
 
     outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
     outbound.routeSessionEvent('sess-qq', {

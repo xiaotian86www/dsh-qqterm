@@ -13,6 +13,12 @@ import type { Logger } from '../types.ts';
 import type { AskHandle, OutboundPort } from './ports.ts';
 import { formatQuestion, questionOptions } from './question-renderer.ts';
 import type { SessionPresenter } from './session-source.ts';
+import {
+  attachAbort,
+  detachAbort,
+  PendingRegistry,
+  type PendingEntryBase,
+} from './pending-registry.ts';
 import type {
   HostUserQuestion,
   HostUserQuestionAnswer,
@@ -52,12 +58,11 @@ class QuestionChannelError extends Error {
 
 // ── 每会话状态机 ──
 
-interface PendingEntry {
+interface PendingEntry extends PendingEntryBase {
   sessionId: string;
   request: UserQuestionRequest;
   resolve: (result: UserQuestionResult) => void;
   reject: (err: Error) => void;
-  onAbort?: () => void;
   /** 当前这题的句柄；取消、交还或替换时按题放弃 */
   handle?: AskHandle;
   /** 当前正在问的问题在 request.questions 的下标 */
@@ -70,22 +75,19 @@ interface PendingEntry {
 
 export class QuestionChannel {
   /** 待答问题：sessionId → 状态机（不再按 chatKey，切走 current 不会撞 key） */
-  private readonly pending = new Map<string, PendingEntry>();
-  private readonly ask: Pick<OutboundPort, 'ask'>;
-  private readonly sender: Pick<OutboundPort, 'text'>;
+  private readonly pending = new PendingRegistry<string, PendingEntry>();
+  private readonly outbound: Pick<OutboundPort, 'ask' | 'text'>;
   private readonly config: QuestionChannelConfigLike;
   private readonly logger: Logger;
   private readonly present: SessionPresenter;
 
   public constructor(
-    ask: Pick<OutboundPort, 'ask'>,
-    sender: Pick<OutboundPort, 'text'>,
+    outbound: Pick<OutboundPort, 'ask' | 'text'>,
     config: QuestionChannelConfigLike,
     logger: Logger,
     present: SessionPresenter,
   ) {
-    this.ask = ask;
-    this.sender = sender;
+    this.outbound = outbound;
     this.config = config;
     this.logger = logger;
     this.present = present;
@@ -106,21 +108,17 @@ export class QuestionChannel {
   }
 
   public uninstall(): void {
-    for (const [, entry] of this.pending) {
-      this.removeAbort(entry);
+    for (const entry of this.pending.takeAll()) {
+      detachAbort(entry);
       entry.handle?.abandon();
       entry.reject(new QuestionChannelError('QQ question channel was unloaded before the user answered', ASK_ABORTED));
     }
-    this.pending.clear();
   }
 
   /** 会话回收时清理其待答问题，避免 pending 悬挂导致 Promise 与闭包泄漏 */
   public cancelPending(sessionId: string): void {
-    const entry = this.pending.get(sessionId);
-    if (!entry) return;
-    this.pending.delete(sessionId);
-    this.removeAbort(entry);
-    entry.handle?.abandon();
+    const entry = this.pending.remove(sessionId);
+    if (entry === undefined) return;
     entry.reject(new QuestionChannelError('ask_user_question was cancelled before the user answered', ASK_ABORTED));
   }
 
@@ -131,11 +129,8 @@ export class QuestionChannel {
    * 已答过的题不保留，宿主会从头重问整组——与投递失败退回宿主时的行为一致。
    */
   public handoffPending(sessionId: string): void {
-    const entry = this.pending.get(sessionId);
+    const entry = this.pending.remove(sessionId);
     if (entry === undefined) return;
-    this.pending.delete(sessionId);
-    this.removeAbort(entry);
-    entry.handle?.abandon();
     if (entry.handoff === undefined) {
       entry.reject(new QuestionChannelError(
         'QQ question channel was released before the user answered',
@@ -171,11 +166,8 @@ export class QuestionChannel {
       return Promise.reject(new QuestionChannelError('ask_user_question was aborted before delivery', ASK_ABORTED));
     }
     // 同会话已有待答问题（理论上不会发生：回合阻塞在第一个问题上）→ 拒绝旧的
-    const prev = this.pending.get(sessionId);
+    const prev = this.pending.remove(sessionId);
     if (prev) {
-      this.pending.delete(sessionId);
-      this.removeAbort(prev);
-      prev.handle?.abandon();
       prev.reject(new QuestionChannelError('superseded by a new question', ASK_ABORTED));
     }
 
@@ -192,16 +184,11 @@ export class QuestionChannel {
         collected: [],
         handoff: nextFn,
       };
-      if (request.signal) {
-        const onAbort = (): void => {
-          if (this.pending.get(sessionId) !== entry) return;
-          this.pending.delete(sessionId);
-          entry.handle?.abandon();
-          reject(new QuestionChannelError('ask_user_question was aborted before the user answered', ASK_ABORTED));
-        };
-        entry.onAbort = onAbort;
-        request.signal.addEventListener('abort', onAbort, { once: true });
-      }
+      attachAbort(entry, request.signal, () => {
+        if (this.pending.get(sessionId) !== entry) return;
+        this.pending.remove(sessionId);
+        reject(new QuestionChannelError('ask_user_question was aborted before the user answered', ASK_ABORTED));
+      });
       this.pending.set(sessionId, entry);
       void this.deliver(entry);
     });
@@ -221,7 +208,7 @@ export class QuestionChannel {
     const withButtons = options.length > 0 && question.multiSelect !== true;
     // 有效期与提问超时同源：超时之后这张卡已经答不了，送到也没有意义
     const ttlMs = this.config.askTimeoutMs > 0 ? this.config.askTimeoutMs : undefined;
-    const handle = this.ask.ask({
+    const handle = this.outbound.ask({
       sessionId,
       markdown: this.present(sessionId, formatQuestion(question, withButtons, sessionId), false),
       options,
@@ -245,21 +232,21 @@ export class QuestionChannel {
       }
       case 'timeout': {
         this.pending.delete(sessionId);
-        this.removeAbort(entry);
-        this.sender.text(this.present(sessionId, '⚠️ 提问已超时，未收到回答。'));
+        detachAbort(entry);
+        this.outbound.text(this.present(sessionId, '⚠️ 提问已超时，未收到回答。'));
         entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
         return;
       }
       case 'not-asked': {
         this.pending.delete(sessionId);
-        this.removeAbort(entry);
+        detachAbort(entry);
         entry.reject(new QuestionChannelError('ask_user_question could not be delivered', ASK_ABORTED));
         return;
       }
       case 'cancelled': {
         // 只有 dispose 会走到这里；按未作答结束
         this.pending.delete(sessionId);
-        this.removeAbort(entry);
+        detachAbort(entry);
         entry.reject(new QuestionChannelError('ask_user_question was cancelled before the user answered', ASK_ABORTED));
         return;
       }
@@ -278,7 +265,7 @@ export class QuestionChannel {
     }
 
     this.pending.delete(sessionId);
-    this.removeAbort(entry);
+    detachAbort(entry);
     this.logger.info(`qqterm: question answered via QQ sessionId=${sessionId}`);
     entry.resolve({ answers: entry.collected });
   }
@@ -290,12 +277,6 @@ export class QuestionChannel {
    * 相同的路径，回放出去的就是同一道题。
    */
   public replayPending(sessionId: string): void {
-    this.pending.get(sessionId)?.handle?.replay();
-  }
-
-  private removeAbort(entry: PendingEntry): void {
-    if (entry.onAbort && entry.request.signal) {
-      entry.request.signal.removeEventListener('abort', entry.onAbort);
-    }
+    this.pending.replay(sessionId);
   }
 }

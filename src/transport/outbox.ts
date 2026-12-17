@@ -36,7 +36,6 @@ interface QueuedSend {
 export interface OutboxOptions {
   logger: Logger;
   classify: (err: unknown) => ChannelFault;
-  onChannelBroken?: (reason: string) => void;
 }
 
 function errorText(err: unknown): string {
@@ -52,13 +51,12 @@ export class Outbox {
   private chain: Promise<void> = Promise.resolve();
   private readonly logger: Logger;
   private readonly classify: (err: unknown) => ChannelFault;
-  private readonly onChannelBroken: ((reason: string) => void) | undefined;
+  private readonly brokenHandlers: Array<(reason: string) => void> = [];
   private flushing = false;
 
   public constructor(options: OutboxOptions) {
     this.logger = options.logger;
     this.classify = options.classify;
-    this.onChannelBroken = options.onChannelBroken;
   }
 
   public deliver(
@@ -84,6 +82,15 @@ export class Outbox {
     } finally {
       this.flushing = false;
     }
+  }
+
+  /** 渠道永久不可用时通知；装配根在这里收回投递层与功能层的挂起状态。 */
+  public onChannelBroken(handler: (reason: string) => void): () => void {
+    this.brokenHandlers.push(handler);
+    return () => {
+      const index = this.brokenHandlers.indexOf(handler);
+      if (index >= 0) this.brokenHandlers.splice(index, 1);
+    };
   }
 
   public clear(): void {
@@ -117,7 +124,18 @@ export class Outbox {
       await item.run();
       return 'sent';
     } catch (err) {
-      const failure = this.classify(err);
+      let failure = this.classify(err);
+      if (failure === 'transient') {
+        // 首次失败只给一次即时重试；之后仍失败就入队等恢复信号，补发阶段不再重试。
+        this.logger.warn(`qqterm: ${item.label} failed, retrying once: ${errorText(err)}`);
+        try {
+          await item.run();
+          return 'sent';
+        } catch (retryErr) {
+          err = retryErr;
+          failure = this.classify(retryErr);
+        }
+      }
       if (failure === 'unavailable') return this.breakChannel(err);
       if (failure !== 'transient') {
         this.logger.warn(`qqterm: ${item.label} not delivered (${failure}): ${errorText(err)}`);
@@ -192,7 +210,7 @@ export class Outbox {
     const reason = errorText(err);
     this.logger.error(`qqterm: QQ channel is no longer usable (${reason})`);
     this.queue = [];
-    this.onChannelBroken?.(reason);
+    for (const handler of this.brokenHandlers) handler(reason);
     return 'unavailable';
   }
 }

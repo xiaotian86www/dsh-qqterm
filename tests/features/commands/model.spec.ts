@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager } from '../../../src/features/session/index.ts';
-import type { ModelEntry, ModelRoute } from '../../../src/model/index.ts';
+import type { ModelEntry, ModelRoute } from '../../../src/features/model-port.ts';
 import type { Logger } from '../../../src/types.ts';
 import { modelCommand } from '../../../src/features/commands/model.ts';
 
