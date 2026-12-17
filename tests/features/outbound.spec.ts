@@ -83,12 +83,13 @@ function setup(opts?: {
   } as unknown as SessionManager;
   const logger = createLogger();
   const config = opts?.config ?? createConfig();
-  const outbox = new Outbox({ logger, classify: classifyDeliveryError });
+  const outbox = new Outbox({ logger });
+  outbox.wire({ classify: classifyDeliveryError });
   if (opts?.onChannelBroken !== undefined) outbox.onChannelBroken(opts.onChannelBroken);
   const sendFile = vi.fn(async (_path: string): Promise<'sent' | 'missing'> => 'sent');
-  const outboundSender = createOutbound({
+  const outboundSender = createOutbound(logger);
+  outboundSender.wire({
     chat: createPlatformPort(bot, { owner: config.access.owner }),
-    logger,
     outbox,
     sendFile: (path) => sendFile(path),
     sendImage: async (bytes) => { await opts?.images?.send(bytes); },
@@ -358,10 +359,12 @@ describe('OutboundRouter: deliverables/presented', () => {
     const deliver = vi.fn().mockResolvedValue(undefined);
     const logger = createLogger();
     const config = createConfig();
-    const outboundSender = createOutbound({
+    const outboxForTest = new Outbox({ logger });
+    outboxForTest.wire({ classify: classifyDeliveryError });
+    const outboundSender = createOutbound(logger);
+    outboundSender.wire({
       chat: createPlatformPort(bot, { owner: config.access.owner }),
-      logger,
-      outbox: new Outbox({ logger, classify: classifyDeliveryError }),
+      outbox: outboxForTest,
       sendFile: async () => 'sent',
       sendImage: async () => {},
     });

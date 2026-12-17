@@ -35,6 +35,10 @@ interface QueuedSend {
 
 export interface OutboxOptions {
   logger: Logger;
+}
+
+/** 平台故障分类；装配处注入，队列本身不摸平台错误形状。 */
+export interface OutboxDeps {
   classify: (err: unknown) => ChannelFault;
 }
 
@@ -50,13 +54,23 @@ export class Outbox {
   private queue: QueuedSend[] = [];
   private chain: Promise<void> = Promise.resolve();
   private readonly logger: Logger;
-  private readonly classify: (err: unknown) => ChannelFault;
+  private classify: ((err: unknown) => ChannelFault) | undefined;
   private readonly brokenHandlers: Array<(reason: string) => void> = [];
   private flushing = false;
 
   public constructor(options: OutboxOptions) {
     this.logger = options.logger;
-    this.classify = options.classify;
+  }
+
+  /** 注入平台故障分类；只允许调用一次。 */
+  public wire(deps: OutboxDeps): void {
+    if (this.classify !== undefined) throw new Error('投递队列已 wire');
+    this.classify = deps.classify;
+  }
+
+  private fault(err: unknown): ChannelFault {
+    if (this.classify === undefined) throw new Error('投递队列尚未 wire');
+    return this.classify(err);
   }
 
   public deliver(
@@ -124,7 +138,7 @@ export class Outbox {
       await item.run();
       return 'sent';
     } catch (err) {
-      let failure = this.classify(err);
+      let failure = this.fault(err);
       if (failure === 'transient') {
         // 首次失败只给一次即时重试；之后仍失败就入队等恢复信号，补发阶段不再重试。
         this.logger.warn(`qqterm: ${item.label} failed, retrying once: ${errorText(err)}`);
@@ -133,7 +147,7 @@ export class Outbox {
           return 'sent';
         } catch (retryErr) {
           err = retryErr;
-          failure = this.classify(retryErr);
+          failure = this.fault(retryErr);
         }
       }
       if (failure === 'unavailable') return this.breakChannel(err);
@@ -183,7 +197,7 @@ export class Outbox {
         await item.run();
         this.queue.shift();
       } catch (err) {
-        const failure = this.classify(err);
+        const failure = this.fault(err);
         if (failure === 'unavailable') {
           this.breakChannel(err);
           return;

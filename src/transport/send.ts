@@ -39,11 +39,13 @@ export interface OutboundControl {
 export interface Outbound {
   readonly port: OutboundPort;
   readonly control: OutboundControl;
+  /** 注入跨层依赖；只允许调用一次。 */
+  wire(deps: OutboundDeps): void;
 }
 
-export interface CreateOutboundOptions {
+/** 投递层的跨层依赖；构造时只带日志。 */
+export interface OutboundDeps {
   chat: PlatformPort;
-  logger?: Logger;
   outbox: Outbox;
   /** 本地文件的真实发送；missing 表示路径已经不可用 */
   sendFile: (path: string) => Promise<'sent' | 'missing'>;
@@ -53,81 +55,94 @@ export interface CreateOutboundOptions {
   isOwner?: (clicker: string | undefined) => boolean;
 }
 
-export function createOutbound(options: CreateOutboundOptions): Outbound {
-  const { chat, logger, outbox, sendFile, sendImage, isOwner } = options;
-  const delivery = createDelivery({
-    chat,
-    outbox,
-    ...(logger === undefined ? {} : { logger }),
-  });
-
-  const deliverText = (
-    markdown: string,
-    keyboard: Keyboard | undefined,
-    ttlMs: number | undefined,
-    onDiscard?: (reason: DropReason) => void,
-  ): Promise<DropReason | undefined> => delivery.text({
-    markdown,
-    ...(keyboard === undefined ? {} : { keyboard }),
-    ...(ttlMs === undefined || ttlMs < 0 ? {} : { ttlMs }),
-    ...(onDiscard === undefined ? {} : { onDiscard }),
-  });
-
-  // 正文、文件、图片只走到「交给投递层」为止；终态与告知都在投递层，
-  // 这里只兜住意外抛错，免得变成宿主侧的致命未捕获 rejection。
-  const fire = (work: Promise<DropReason | undefined>): Promise<DropReason | undefined> =>
-    work.catch((err: unknown) => {
-      logger?.error(`qqterm: send failed: ${errorMessage(err)}`);
-      return 'transient';
-    });
-
-  const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
-  const askDelivery = createAsk({
-    sendCard: (markdown, keyboard, ttlMs, onDiscard) =>
-      deliverText(markdown, keyboard as Keyboard | undefined, ttlMs, onDiscard),
-    sendText: (markdown) => {
-      void fire(deliverText(markdown, undefined, undefined));
-    },
-    logger: logger ?? noopLogger,
-    isOwner: isOwner ?? (() => false),
-  });
-
-  const control: OutboundControl = {
-    text: (markdown, ttlMs) => fire(deliverText(markdown, undefined, ttlMs)),
-    card: (markdown, keyboard, ttlMs, onDiscard) => deliverText(markdown, keyboard, ttlMs, onDiscard),
-    handleButton: (raw, clicker) => askDelivery.handleButton(raw, clicker),
-    file: (path) => fire(delivery.file({
-      name: basename(path),
-      run: () => sendFile(path),
-    })),
-    image: (bytes) => fire(delivery.file({
-      name: '图片',
-      run: () => sendImage(bytes),
-    })),
-    flush: async () => {
-      await outbox.flush();
-    },
-    drop: () => {
-      outbox.clear();
-    },
-    dispose: () => {
-      askDelivery.dispose();
-    },
+export function createOutbound(logger?: Logger): Outbound {
+  let built: { port: OutboundPort; control: OutboundControl } | undefined;
+  const requireBuilt = () => {
+    if (built === undefined) throw new Error('投递层尚未 wire');
+    return built;
   };
-
   return {
-    control,
-    port: {
-      text: (markdown, ttlMs) => {
-        void control.text(markdown, ttlMs);
-      },
-      file: (path) => {
-        void control.file(path);
-      },
-      image: (bytes) => {
-        void control.image(bytes);
-      },
-      ask: (request) => askDelivery.ask(request),
+    get port() { return requireBuilt().port; },
+    get control() { return requireBuilt().control; },
+
+    wire(deps) {
+      if (built !== undefined) throw new Error('投递层已 wire');
+      const { chat, outbox, sendFile, sendImage, isOwner } = deps;
+      const delivery = createDelivery({
+        chat,
+        outbox,
+        ...(logger === undefined ? {} : { logger }),
+      });
+
+      const deliverText = (
+        markdown: string,
+        keyboard: Keyboard | undefined,
+        ttlMs: number | undefined,
+        onDiscard?: (reason: DropReason) => void,
+      ): Promise<DropReason | undefined> => delivery.text({
+        markdown,
+        ...(keyboard === undefined ? {} : { keyboard }),
+        ...(ttlMs === undefined || ttlMs < 0 ? {} : { ttlMs }),
+        ...(onDiscard === undefined ? {} : { onDiscard }),
+      });
+
+      // 正文、文件、图片只走到「交给投递层」为止；终态与告知都在投递层，
+      // 这里只兜住意外抛错，免得变成宿主侧的致命未捕获 rejection。
+      const fire = (work: Promise<DropReason | undefined>): Promise<DropReason | undefined> =>
+        work.catch((err: unknown) => {
+          logger?.error(`qqterm: send failed: ${errorMessage(err)}`);
+          return 'transient';
+        });
+
+      const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+      const askDelivery = createAsk({
+        sendCard: (markdown, keyboard, ttlMs, onDiscard) =>
+          deliverText(markdown, keyboard as Keyboard | undefined, ttlMs, onDiscard),
+        sendText: (markdown) => {
+          void fire(deliverText(markdown, undefined, undefined));
+        },
+        logger: logger ?? noopLogger,
+        isOwner: isOwner ?? (() => false),
+      });
+
+      const control: OutboundControl = {
+        text: (markdown, ttlMs) => fire(deliverText(markdown, undefined, ttlMs)),
+        card: (markdown, keyboard, ttlMs, onDiscard) => deliverText(markdown, keyboard, ttlMs, onDiscard),
+        handleButton: (raw, clicker) => askDelivery.handleButton(raw, clicker),
+        file: (path) => fire(delivery.file({
+          name: basename(path),
+          run: () => sendFile(path),
+        })),
+        image: (bytes) => fire(delivery.file({
+          name: '图片',
+          run: () => sendImage(bytes),
+        })),
+        flush: async () => {
+          await outbox.flush();
+        },
+        drop: () => {
+          outbox.clear();
+        },
+        dispose: () => {
+          askDelivery.dispose();
+        },
+      };
+
+      built = {
+        control,
+        port: {
+          text: (markdown, ttlMs) => {
+            void control.text(markdown, ttlMs);
+          },
+          file: (path) => {
+            void control.file(path);
+          },
+          image: (bytes) => {
+            void control.image(bytes);
+          },
+          ask: (request) => askDelivery.ask(request),
+        },
+      };
     },
   };
 }

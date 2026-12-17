@@ -94,32 +94,49 @@ async function reloadOnce(hmr: HmrLike): Promise<{ restartReason?: string }> {
   }
 }
 
-export function createReloader(ctx: Context, logger: Logger, options: ReloaderOptions): Reloader {
+/** 装配根持有的句柄：wire 只出现在这里，功能层只看到 Reloader。 */
+export interface ReloaderHandle extends Reloader {
+  wire(options: ReloaderOptions): void;
+}
+
+export function createReloader(ctx: Context, logger: Logger): ReloaderHandle {
   const services = ctx as unknown as { get?: (name: string) => unknown };
   /**
    * 按需读服务：hmr 可能晚于本插件的 apply 才注册，启动时快照会误判成不可用。
    * 本插件被换掉之后旧 ctx 不可再访问，所以 run() 入口处取一次并持有到调度结束。
    */
   const service = <T>(name: string): T | undefined => services.get?.(name) as T | undefined;
-  const notify = options.notify;
-  const store = options.store;
-
-  const deferred = createDeferredNotice<ReloadState>({
-    read: () => store.readReloadState(),
-    write: (state) => store.writeReloadState(state),
-    expire: (state) => ({ ...state, phase: 'failed', error: '重载超时' }),
-    render: resultText,
-    notify,
-    warnLabel: '热重载结果通知失败',
-    logger,
-  });
+  let built: {
+    store: HostStatePersistence;
+    deferred: ReturnType<typeof createDeferredNotice<ReloadState>>;
+  } | undefined;
+  const requireBuilt = () => {
+    if (built === undefined) throw new Error('热重载尚未 wire');
+    return built;
+  };
 
   return {
+    wire(options) {
+      if (built !== undefined) throw new Error('热重载已 wire');
+      const store = options.store;
+      const deferred = createDeferredNotice<ReloadState>({
+        read: () => store.readReloadState(),
+        write: (state) => store.writeReloadState(state),
+        expire: (state) => ({ ...state, phase: 'failed', error: '重载超时' }),
+        render: resultText,
+        notify: options.notify,
+        warnLabel: '热重载结果通知失败',
+        logger,
+      });
+      built = { store, deferred };
+    },
+
     get available(): boolean {
       return service<HmrLike>('hmr') !== undefined;
     },
 
     run(notice?: ReloadNotice): void {
+      const { store, deferred } = requireBuilt();
       const startedAt = Date.now();
       const hmr = service<HmrLike>('hmr');
       const loader = service<LoaderLike>('loader');
@@ -177,11 +194,11 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
     },
 
     state(): ReloadState | undefined {
-      return store.readReloadState();
+      return requireBuilt().store.readReloadState();
     },
 
     async announce(): Promise<void> {
-      await deferred.announce();
+      await requireBuilt().deferred.announce();
     },
   };
 }

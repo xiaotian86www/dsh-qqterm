@@ -1,4 +1,4 @@
-/** 功能层组装入口：把会话语义、通道、命令、出站路由与入站统一接在一次创建里。 */
+/** 功能层组装入口：先构造外壳，再注入依赖并装配内部对象，最后把会话回调交给宿主。 */
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
@@ -23,11 +23,10 @@ import { commandLink } from './format/inline.ts';
 import { shortSessionId } from './session/session-id.ts';
 import type { SessionPrefs } from './session/prefs.ts';
 
+/** 跨层依赖；配置与日志在构造时传入，不在这里重复。 */
 export interface FeatureRuntimeDeps {
   agents: DshAgentRegistry;
   host: HostPort;
-  config: QQTermConfig;
-  logger: Logger;
   outbound: OutboundPort;
   shell: ShellPort;
   reloader: Reloader;
@@ -39,28 +38,90 @@ export interface FeatureRuntimeDeps {
 export interface FeatureRuntime {
   readonly commands: readonly SlashCommand[];
   readonly inbound: InboundPort;
+  /** 注入跨层依赖并建好内部对象；只允许调用一次。 */
+  wire(deps: FeatureRuntimeDeps): void;
+  /** 把会话回调交给宿主；wired 后才能调用。 */
+  install(): void;
   /** 启动恢复：失败时主动发一条带重试入口的消息。 */
   restoreCurrentSession(): void;
   releaseAll(reason: string): void;
   disposeAll(): Promise<void>;
 }
 
-export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
-  const { agents, host, config, logger, outbound: outboundPort, shell, reloader, installer, prefs, fallbackWorkspacePath } = deps;
+interface Assembled {
+  readonly commands: readonly SlashCommand[];
+  readonly inbound: InboundPort;
+  readonly manager: SessionManager;
+  readonly outbound: OutboundPort;
+  install(): void;
+}
+
+export function createFeatureRuntime(config: QQTermConfig, logger: Logger): FeatureRuntime {
+  let ready: Assembled | undefined;
+  const requireReady = (): Assembled => {
+    if (ready === undefined) throw new Error('功能层尚未 wire');
+    return ready;
+  };
+
+  return {
+    get commands() { return requireReady().commands; },
+    get inbound() { return requireReady().inbound; },
+
+    wire(deps) {
+      if (ready !== undefined) throw new Error('功能层已 wire');
+      ready = assemble(deps, config, logger);
+    },
+
+    install() {
+      requireReady().install();
+    },
+
+    restoreCurrentSession() {
+      const manager = requireReady().manager;
+      void manager.restoreCurrentSession()
+        .then(async (outcome) => {
+          if (outcome.kind !== 'failed') return;
+          const reason = outcome.locked ? '另一个客户端正在使用' : '宿主报错';
+          const text = [
+            `⚠️ 上次的会话没能恢复（${reason}）`,
+            commandLink(`/sessions resume #${shortSessionId(outcome.sessionId)}`, '重试恢复'),
+          ].join('\n');
+          requireReady().outbound.text(text);
+        })
+        .catch((err: unknown) => {
+          logger.warn(`启动恢复会话失败: ${errorMessage(err)}`);
+        });
+    },
+
+    releaseAll(reason: string) {
+      requireReady().manager.releaseAll(reason);
+    },
+
+    disposeAll: () => requireReady().manager.disposeAll(),
+  };
+}
+
+/** 内部对象都在这里建；构造期不做任何宿主订阅或发送。 */
+function assemble(
+  deps: FeatureRuntimeDeps,
+  config: QQTermConfig,
+  logger: Logger,
+): Assembled {
+  const { agents, host, outbound, shell, reloader, installer, prefs, fallbackWorkspacePath } = deps;
   let manager!: SessionManager;
   let present!: SessionPresenter;
   const channelPresent: SessionPresenter = (sessionId, markdown, withFooter) =>
     present(sessionId, markdown, withFooter);
-  const questionChannel = new QuestionChannel(outboundPort, config, logger, channelPresent);
-  const approvalChannel = new ApprovalChannel(outboundPort, logger, channelPresent);
+  const questionChannel = new QuestionChannel(outbound, config, logger, channelPresent);
+  const approvalChannel = new ApprovalChannel(outbound, logger, channelPresent);
   const retryChannel = new RetryChannel(
-    outboundPort,
+    outbound,
     config,
     logger,
     (sessionId, text) => manager.retryLastPrompt(sessionId, text),
     channelPresent,
   );
-  const sessionConfirmChannel = new SessionConfirmChannel(outboundPort, logger);
+  const sessionConfirmChannel = new SessionConfirmChannel(outbound, logger);
   const interactions: SessionInteractions = {
     hasPendingQuestion: (sessionId) => questionChannel.hasPending(sessionId),
     answerQuestion: (sessionId, text) => questionChannel.answer(sessionId, text),
@@ -96,62 +157,48 @@ export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
   };
   manager = new SessionManager(host, agents, config, logger, prefs, fallbackWorkspacePath, interactions);
   present = createSessionPresenter(sessionViewOf(manager));
-  const deliverables = new DeliverablesDeliverer(outboundPort, config, logger, present);
-  const replay = createOutboundRouter(manager, outboundPort, config, logger, deliverables, present);
-  replay.install(host);
-  const sendText = outboundPort.text;
+  const deliverables = new DeliverablesDeliverer(outbound, config, logger, present);
+  const replay = createOutboundRouter(manager, outbound, config, logger, deliverables, present);
   const commands = buildCommandList({
     manager,
     logger,
     reloader,
     installer,
     replay,
-    sendText,
-    sendFile: (path) => outboundPort.file(path),
+    sendText: outbound.text,
+    sendFile: (path) => outbound.file(path),
     shell,
     gitSummaryMaxFiles: config.gitSummary.maxFiles,
   });
   const inbound = createSessionInbound({
     manager,
     logger,
-    sendText,
+    sendText: outbound.text,
     commands,
     maxQueue: config.maxQueue,
   });
-  host.onRequests({
-    question: (request, next) => {
-      const sessionId = request.sessionId;
-      if (sessionId === undefined || manager.findBySessionId(sessionId) === undefined) return next();
-      return questionChannel.handleRequest(request, next);
-    },
-    approval: (request, next) => {
-      const sessionId = request.sessionId;
-      if (sessionId === undefined || manager.findBySessionId(sessionId) === undefined) return next();
-      return approvalChannel.handleRequest(request, next);
-    },
-  });
-
+  let installed = false;
   return {
     commands,
     inbound,
-    restoreCurrentSession() {
-      void manager.restoreCurrentSession()
-        .then(async (outcome) => {
-          if (outcome.kind !== 'failed') return;
-          const reason = outcome.locked ? '另一个客户端正在使用' : '宿主报错';
-          const text = [
-            `⚠️ 上次的会话没能恢复（${reason}）`,
-            commandLink(`/sessions resume #${shortSessionId(outcome.sessionId)}`, '重试恢复'),
-          ].join('\n');
-          sendText(text);
-        })
-        .catch((err: unknown) => {
-          logger.warn(`启动恢复会话失败: ${errorMessage(err)}`);
-        });
+    manager,
+    outbound,
+    install() {
+      if (installed) throw new Error('功能层已 install');
+      installed = true;
+      replay.install(host);
+      host.onRequests({
+        question: (request, next) => {
+          const sessionId = request.sessionId;
+          if (sessionId === undefined || manager.findBySessionId(sessionId) === undefined) return next();
+          return questionChannel.handleRequest(request, next);
+        },
+        approval: (request, next) => {
+          const sessionId = request.sessionId;
+          if (sessionId === undefined || manager.findBySessionId(sessionId) === undefined) return next();
+          return approvalChannel.handleRequest(request, next);
+        },
+      });
     },
-    releaseAll(reason: string) {
-      manager.releaseAll(reason);
-    },
-    disposeAll: () => manager.disposeAll(),
   };
 }

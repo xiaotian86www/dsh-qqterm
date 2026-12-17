@@ -6,12 +6,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createReloader } from '../../../src/host/reload/index.ts';
+import { createReloader as createReloaderRaw } from '../../../src/host/reload/index.ts';
 import type { ReloadState } from '../../../src/host/reload/state.ts';
 import { HostStateStore } from '../../../src/persistence/index.ts';
 import type { Logger } from '../../src/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+
+function createReloader(
+  ctx: Context,
+  log: Logger,
+  options: Parameters<ReturnType<typeof createReloaderRaw>['wire']>[0],
+): ReturnType<typeof createReloaderRaw> {
+  const reloader = createReloaderRaw(ctx, log);
+  reloader.wire(options);
+  return reloader;
+}
 
 /** 结果通知由装配处注入，这里只记录它发出去的正文 */
 let notify: ReturnType<typeof vi.fn>;
