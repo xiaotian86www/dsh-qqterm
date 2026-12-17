@@ -46,10 +46,12 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const hostPort = createHostAdapter(host.ctx, host.logger);
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
   const manager = new SessionManager(hostPort, host.agents, host.config, host.logger, prefs, `${env.home}/workspace`);
-  const sender = createOutbound({
+  const outbox = new Outbox({ logger: host.logger });
+  outbox.wire({ classify: classifyDeliveryError });
+  const sender = createOutbound(host.logger);
+  sender.wire({
     chat: createPlatformPort(bot, { owner: host.config.access.owner }),
-    logger: host.logger,
-    outbox: new Outbox({ logger: host.logger, classify: classifyDeliveryError }),
+    outbox,
     sendFile: async () => 'sent',
     sendImage: async () => {},
   });

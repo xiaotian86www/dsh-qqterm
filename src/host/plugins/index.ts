@@ -100,7 +100,34 @@ function updateOutcome(outcome: UpdateOutcome): Partial<PluginOpState> {
   return { phase: 'done', from, to, application: result.application, version: to };
 }
 
-export function createPluginInstaller(
+/** 装配根持有的句柄：wire 只出现在这里，功能层只看到 PluginInstaller。 */
+export interface PluginInstallerHandle extends PluginInstaller {
+  wire(options: PluginInstallerOptions): void;
+}
+
+export function createPluginInstaller(ctx: Context, logger: Logger): PluginInstallerHandle {
+  let built: PluginInstaller | undefined;
+  const requireBuilt = (): PluginInstaller => {
+    if (built === undefined) throw new Error('插件管理尚未 wire');
+    return built;
+  };
+  return {
+    wire(options) {
+      if (built !== undefined) throw new Error('插件管理已 wire');
+      built = buildPluginInstaller(ctx, logger, options);
+    },
+    list: () => requireBuilt().list(),
+    find: (name) => requireBuilt().find(name),
+    pending: () => requireBuilt().pending(),
+    run: (request) => requireBuilt().run(request),
+    announce: () => requireBuilt().announce(),
+    state: () => requireBuilt().state(),
+    updates: () => requireBuilt().updates(),
+    checkUpdates: () => requireBuilt().checkUpdates(),
+  };
+}
+
+function buildPluginInstaller(
   ctx: Context,
   logger: Logger,
   options: PluginInstallerOptions,

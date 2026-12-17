@@ -42,16 +42,17 @@ function view(current = true): { isCurrent: (id: string) => boolean; titleOf: ()
 
 function makeOutbound(script: Array<Error | undefined> = [], current = true, limit = 20) {
   const { bot, calls } = makeBot(script);
-  const outbox = new Outbox({ logger, classify: classifyDeliveryError });
+  const outbox = new Outbox({ logger });
+  outbox.wire({ classify: classifyDeliveryError });
   const sendFile = vi.fn(async (_path: string): Promise<'sent' | 'missing'> => 'sent');
-  const sender = createOutbound({
+  const handle = createOutbound(logger);
+  handle.wire({
     chat: createPlatformPort(bot, { owner: 'u1', limit }),
-    logger,
     outbox,
     sendFile: (path) => sendFile(path),
     sendImage: async () => {},
-  }).control;
-  return { sender, calls, outbox, sendFile };
+  });
+  return { sender: handle.control, calls, outbox, sendFile };
 }
 
 const KEYBOARD = { content: { rows: [] } } as never;

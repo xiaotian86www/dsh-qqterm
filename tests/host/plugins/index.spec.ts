@@ -7,11 +7,21 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../../src/types.ts';
-import { createPluginInstaller } from '../../../src/host/plugins/index.ts';
+import { createPluginInstaller as createPluginInstallerRaw } from '../../../src/host/plugins/index.ts';
 import { HostStateStore } from '../../../src/persistence/index.ts';
 import type { ChangeResultLike, PluginManagerLike } from '../../../src/host/plugins/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+
+function createPluginInstaller(
+  ctx: Context,
+  log: Logger,
+  options: Parameters<ReturnType<typeof createPluginInstallerRaw>['wire']>[0],
+): ReturnType<typeof createPluginInstallerRaw> {
+  const installer = createPluginInstallerRaw(ctx, log);
+  installer.wire(options);
+  return installer;
+}
 
 /** loader 桩：entry uid 可以被测试改动，模拟 reconcile 换掉 fiber */
 function fakeLoader(): { loader: { entries(): unknown[] }; uid: { value: number } } {
