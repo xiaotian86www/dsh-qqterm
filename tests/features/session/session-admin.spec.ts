@@ -94,6 +94,7 @@ function createRegistry() {
   const live = new Map<string, DshAgent>();
   const registry = {
     get: vi.fn((id: string) => live.get(id)),
+    list: vi.fn(() => [...new Set(live.values())]),
     resume: vi.fn(async ({ resumeSessionId }: { resumeSessionId: string }) => {
       const handle = fakeHandle(resumeSessionId);
       handles.push(handle);
@@ -324,6 +325,15 @@ describe('listWorkspaceGroups', () => {
     await registry.resume({ resumeSessionId: child });
     await registry.resume({ resumeSessionId: grandchild });
     await registry.resume({ resumeSessionId: fork });
+    (registry.get(child)!.session as { header?: unknown }).header = {
+      id: child, parentSession: parent, origin: 'subagent',
+    };
+    (registry.get(grandchild)!.session as { header?: unknown }).header = {
+      id: grandchild, parentSession: child, origin: 'subagent',
+    };
+    (registry.get(fork)!.session as { header?: unknown }).header = {
+      id: fork, parentSession: parent,
+    };
     registry.get(child)!.status = 'idle';
     registry.get(grandchild)!.status = 'running';
     registry.get(fork)!.status = 'running';
