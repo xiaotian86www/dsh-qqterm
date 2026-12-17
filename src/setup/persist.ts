@@ -16,7 +16,7 @@ import { resolve } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { parseDocument, isMap, isSeq, isScalar, YAMLMap, type Document, type YAMLSeq } from 'yaml';
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 
 /** 凭据结果 */
 export interface SetupCredentials {

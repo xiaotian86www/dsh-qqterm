@@ -1,9 +1,12 @@
 /** 网关装配：只把各层的公开入口接起来，并持有生命周期。 */
 import type { Context } from '@deepseek-ai/cordis';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import { createPlatformRuntime } from '../platform/index.ts';
+import { createPlatformRuntime, REPLY_WINDOW_MS } from '../platform/index.ts';
+import { HostStateStore, ReplyIdsStore, SessionPrefsStore } from '../persistence/index.ts';
 import {
   attachHostLifecycle,
   createHostAdapter,
@@ -13,7 +16,7 @@ import {
 } from '../host/index.ts';
 import { ModelResolver } from '../model/index.ts';
 import { createShellPort } from '../shell/index.ts';
-import { startMediaCleanup } from '../media/index.ts';
+import { startMediaCleanup } from '../platform/index.ts';
 import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
 import {
   createFeatureRuntime,
@@ -28,6 +31,8 @@ import { createGatewaySupervisor } from './supervisor.ts';
 export interface BootstrapOptions {
   /** 命令表就绪（setupMiddlewares 返回后立即调用；设置页据此列出命令） */
   onCommandsReady?: (commands: readonly SlashCommand[]) => void;
+  /** 装配根解析一次的 profile 目录；状态文件按它隔离 */
+  profileDir?: string;
 }
 
 export async function bootstrapGateway(
@@ -37,9 +42,26 @@ export async function bootstrapGateway(
   logger: Logger,
   options: BootstrapOptions = {},
 ): Promise<void> {
+  const pluginHome = resolve(homedir(), '.dsh-qqterm');
+  const mediaRoot = resolve(pluginHome, 'media');
   const hostPort = createHostAdapter(ctx, logger);
   const modelResolver = new ModelResolver(hostPort, logger);
-  const platform = createPlatformRuntime(config, logger);
+  const replyPersistence = new ReplyIdsStore({
+    appId: config.appId,
+    logger,
+    ttlMs: REPLY_WINDOW_MS,
+    file: resolve(pluginHome, 'reply-ids.json'),
+  });
+  const platform = createPlatformRuntime(config, logger, replyPersistence, {
+    gatewayDir: resolve(pluginHome, 'gateway'),
+    mediaRoot,
+  });
+  const hostState = new HostStateStore({ profileDir: options.profileDir ?? '', homeDir: pluginHome, logger });
+  const sessionPrefs = new SessionPrefsStore({
+    path: resolve(pluginHome, 'model-prefs.json'),
+    logger,
+    debug: config.debug,
+  });
   const supervisor = createGatewaySupervisor({
     start: (signal) => platform.start(signal),
     logger,
@@ -76,8 +98,8 @@ export async function bootstrapGateway(
   };
   platform.setButtonHandler((raw, clicker) => sender.handleButton(raw, clicker));
 
-  const reloader = createReloader(ctx, logger, { notify: sendText });
-  const installer = createPluginInstaller(ctx, logger, { notify: sendText });
+  const reloader = createReloader(ctx, logger, { store: hostState, notify: sendText });
+  const installer = createPluginInstaller(ctx, logger, { store: hostState, notify: sendText });
   const features = createFeatureRuntime({
     agents,
     host: hostPort,
@@ -88,6 +110,8 @@ export async function bootstrapGateway(
     shell: createShellPort(config),
     reloader,
     installer,
+    prefs: sessionPrefs,
+    fallbackWorkspacePath: resolve(pluginHome, 'workspace'),
   });
   featuresRef.current = features;
   options.onCommandsReady?.(features.commands);
@@ -118,7 +142,7 @@ export async function bootstrapGateway(
     features.releaseAll('gateway');
   });
 
-  startMediaCleanup(ctx, config.media.ttlHours, logger);
+  startMediaCleanup(ctx, mediaRoot, config.media.ttlHours, logger);
   startUpdateCheck(ctx, installer, logger);
 
   attachHostLifecycle(ctx, {

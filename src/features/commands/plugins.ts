@@ -7,12 +7,12 @@
  */
 import type { SlashCommand, CommandDeps } from './types.ts';
 import type { OutboundPort } from '../ports.ts';
-import { errorText } from '../shared/index.ts';
+import { errorText } from '../../errors.ts';
 import { renderPluginCheck, renderPluginList } from './plugin-format.ts';
 import type { PluginInstaller } from './plugin-admin.ts';
 import type { BusySession } from '../session/index.ts';
 import { ArgError, optionValue, parseArgs, usageHint } from './args.ts';
-import { commandLink } from '../shared/inline.ts';
+import { commandLink } from '../format/inline.ts';
 
 /** 用法页：没有 hmr 服务时 `reload` 整条不出现，免得用户看到一条注定回「不支持」的子命令 */
 function usageFor(reloadable: boolean): string {

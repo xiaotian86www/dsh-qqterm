@@ -6,7 +6,7 @@ import type { Keyboard } from './content.ts';
 import type { PlatformPort } from './platform-port.ts';
 import { createDelivery } from './delivery.ts';
 import type { Outbox } from './outbox.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 import { createAsk } from './ask.ts';
 import type { DropReason, OutboundPort } from '../features/ports.ts';
 

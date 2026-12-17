@@ -28,10 +28,11 @@ export interface MiddlewareSetupOptions {
   config: QQTermConfig;
   logger: Logger;
   replyStore: ReplyStore;
+  mediaRoot: string;
 }
 
 export function setupMiddlewares(options: MiddlewareSetupOptions): void {
-  const { bot, config, logger, replyStore } = options;
+  const { bot, config, logger, replyStore, mediaRoot } = options;
   // 1. 错误兜底（最外层洋葱皮）
   bot.use(errorHandler());
 
@@ -80,7 +81,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): void {
   }));
 
   // 5.6. 附件下载（当前消息与引用附件）：进入功能层前附件都已落盘，功能层只读 localPath。
-  bot.use(attachmentProcessor(config, logger));
+  bot.use(attachmentProcessor(config, logger, mediaRoot));
 
   // 6. C2C 输入状态指示
   bot.use(typingIndicator());

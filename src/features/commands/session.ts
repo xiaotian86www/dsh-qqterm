@@ -26,7 +26,7 @@ import {
   sessionStatusLink,
   sessionStopLink,
 } from '../session-source.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 
 /** `--dir` 后面没跟工作区 */
 const DIR_MISSING = `⚠️ --dir 后要跟工作区${usageHint('new')}`;

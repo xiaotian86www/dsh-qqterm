@@ -34,8 +34,8 @@ import {
   type RawSessionEvent,
   type RetryEvent,
 } from './events.ts';
-import { errorMessage } from './shared/utils.ts';
-import { closeOpenFence } from './shared/markdown-chunk.ts';
+import { errorMessage } from '../errors.ts';
+import { closeOpenFence } from './text/markdown-chunk.ts';
 import type { HostPort } from './host-port.ts';
 
 export interface OutboundFeature {

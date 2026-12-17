@@ -13,7 +13,7 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { commandLinkRaw } from '../shared/inline.ts';
+import { commandLinkRaw } from '../format/inline.ts';
 import type { PermissionPresetEntry } from '../session/index.ts';
 
 /** 宿主权限预设的中文名（宿主只给 id，Web 端的文案在客户端 locale 里） */

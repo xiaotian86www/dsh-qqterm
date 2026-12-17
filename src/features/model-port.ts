@@ -3,9 +3,12 @@
  *
  * 由模型层实现；功能层只认这里的类型与方法，不依赖具体解析实现。
  */
-import type { EffortOption } from './shared/effort.ts';
-
-export type { EffortOption } from './shared/effort.ts';
+/** 思考强度档位（宿主 adapter 提供的元数据） */
+export interface EffortOption {
+  id: string;
+  name: string;
+  description?: string;
+}
 
 /** 模型路由 */
 export interface ModelRoute {

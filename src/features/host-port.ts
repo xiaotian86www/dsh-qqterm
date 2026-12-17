@@ -4,7 +4,7 @@
  * 功能层只认这里的中性类型；宿主层负责把 SDK 对象、事件与错误翻译成这些形状，
  * 这样功能层可以脱离具体 agent 运行时迁移。
  */
-import type { EffortOption } from './shared/effort.ts';
+import type { EffortOption } from './model-port.ts';
 
 export interface AdapterLogger {
   info(msg: string): void;

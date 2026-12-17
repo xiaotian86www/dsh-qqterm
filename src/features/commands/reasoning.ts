@@ -7,9 +7,9 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { commandLinkRaw } from '../shared/inline.ts';
-import { effortLabel } from '../shared/effort-label.ts';
-import type { EffortOption } from '../shared/effort.ts';
+import { commandLinkRaw } from '../format/inline.ts';
+import { effortLabel } from '../format/effort-label.ts';
+import type { EffortOption } from '../model-port.ts';
 
 /** 不支持思考强度时的原因（只报原因，不给下一步） */
 const UNSUPPORTED_REASON = '⚠️ 当前模型不支持思考强度';

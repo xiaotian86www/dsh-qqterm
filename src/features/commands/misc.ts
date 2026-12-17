@@ -9,7 +9,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 
-import { shortSessionId } from '../shared/utils.ts';
+import { shortSessionId } from '../session/session-id.ts';
 import {
   sourceTitle,
   steeredPromptReceipt,

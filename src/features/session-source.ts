@@ -1,7 +1,7 @@
 /** 非当前会话的署名与行内入口；只拼链接，不判断会话状态。 */
-import { shortSessionId } from './shared/utils.ts';
-import { commandLink } from './shared/inline.ts';
-import { sessionReferenceToken } from './shared/session-reference.ts';
+import { shortSessionId } from './session/session-id.ts';
+import { commandLink } from './format/inline.ts';
+import { sessionReferenceToken } from './session/session-reference.ts';
 
 const TITLE_MAX = 20;
 

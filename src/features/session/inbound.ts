@@ -8,7 +8,7 @@
  */
 import type { SessionManager } from './index.ts';
 import { WorktreeError, worktreeErrorText, worktreeReceipt } from './index.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
 import type { InboundMessage, InboundPort, OutboundPort } from '../ports.ts';
 import { handleInbound, inboundBody } from '../inbound.ts';

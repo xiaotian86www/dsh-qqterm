@@ -23,7 +23,7 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import type { Logger } from '../../types.ts';
 import { ArgError, optionValue, parseArgs, parseRest, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 import { ShellRunError, type ShellRunResult } from '../shell-port.ts';
 
 /** 默认超时：够跑构建与测试，又不至于让一句命令挂到说不出话 */

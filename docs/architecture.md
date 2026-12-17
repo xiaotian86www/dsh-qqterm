@@ -25,7 +25,9 @@
 
 ## 3. 端口与抽象
 
-功能层是核心，包含会话归属、入站路由、命令、共享工具与全部端口契约（`src/features/`）。宿主、模型、投递、平台与装配层都依赖功能层，功能层不反向依赖任何兄弟层，也不 import 宿主 SDK、cordis 或第三方包——只允许自身相对引用与 `node:*` 内置模块。
+功能层是核心，包含会话归属、入站路由、命令、功能层工具与全部端口契约（`src/features/`）。宿主、模型、投递、平台与装配层都依赖功能层，功能层不反向依赖任何兄弟层，也不 import 宿主 SDK、cordis 或第三方包——只允许自身相对引用与 `node:*` 内置模块；持久化层实现各层定义的存储接口，只反向依赖这些业务层。
+
+跨层共享只允许两类内容放在 `src/` 根级：独立于实现的基础原语（`types.ts`、`config.ts`、`errors.ts`）与跨层线协议（`bind-protocol.ts`、`panel-protocol.ts`）。其余工具按使用方的归属放对应层，不再设共享目录；用户目录由装配根解析一次，传给 setup 与 host。
 
 这条边界由 `scripts/check-layering.mjs` 按 §6 的方向矩阵守着：它扫描 `src/**` 的跨层相对引用与功能层的裸模块导入，不在矩阵里的方向会被 CI 拦下。
 
@@ -50,7 +52,7 @@
 
 ### 3.2 ModelPort：模型端口
 
-模型发现与思考强度解析由 `src/features/model-port.ts` 的 `ModelPort` 定义，`src/model/model-resolver.ts` 实现。会话偏好（会话模型、落点、工作区置顶）归功能层的 `PrefsStore`，不经 `ModelPort`。功能层只读端口，不认识宿主模型服务；模型层实现端口并依赖功能层。
+模型发现与思考强度解析由 `src/features/model-port.ts` 的 `ModelPort` 定义，`src/model/model-resolver.ts` 实现。会话偏好（会话模型、落点、工作区置顶）由功能层在 `src/features/session/prefs.ts` 定义 `SessionPrefs`，由持久化层实现，不经 `ModelPort`。功能层只读端口，不认识宿主模型服务；模型层实现端口并依赖功能层。
 
 ### 3.3 入站契约：功能层入口
 
@@ -131,6 +133,14 @@ export interface AskHandle {
 
 `ttlMs` 不填表示卡片不过期；填了就是卡片有效期，也是回答截止时间，到点按 `timeout` 结束。请求 id 由投递层生成并写进按钮数据；`dispose` 只在装配处收尾时结束全部待答。
 
+### 3.6 持久化：业务定义接口，持久层实现
+
+持久化的记录形状与恢复策略按业务定义，不由文件格式决定。功能层定义 `SessionPrefs`（会话指针、下一条消息落点、回复目标、工作区置顶），平台层定义 `ReplyPersistence`（被动回复 id 与用量、目标范围的存活查询与清除），宿主层定义 `HostStatePersistence`（插件操作状态、更新缓存、重载状态）。接口只给业务事实的读写，不暴露路径、文件结构、版本号、合并与防抖。
+
+`src/persistence/` 实现这些接口：用户目录、原子写、损坏兜底、写前合并、删除墓碑与防抖都归这里。业务层只 import 自己定义的类型，不 import `src/persistence/`；装配处构造三个实现并注入。依赖方向是 persistence → features/host/platform，而不是反向。
+
+profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、凭证与插件配置的原地编辑），媒体缓存由平台层持有（附件写入与 TTL 清理）；两者不属于持久化层。
+
 ## 4. 依赖方向
 
 ```
@@ -138,6 +148,7 @@ export interface AskHandle {
 模型层     ──实现 ModelPort─► 功能层
 平台层（QQ）──实现 PlatformPort► 投递层 ──► 功能层 ──► QQ
 网关适配器 ──调用 InboundPort──► 功能层
+持久化层   ──实现 SessionPrefs / HostStatePersistence / ReplyPersistence──► 功能层 / 宿主适配层 / 平台层
 ```
 
 - 投递层实现 `OutboundPort`，向上只暴露这一个出站接口；生命周期（订阅断线、卸载交还）由装配处持有。
@@ -148,6 +159,7 @@ export interface AskHandle {
 - 命令全部归功能层（`src/features/commands/`），依赖只经功能层端口注入；命令表由功能层的 `buildCommandList` 生成，同时供入站解析、帮助、指令面板与菜单初始化使用。通道自己的扩展命令 `/diff`、`/get`、`/ls`、`/run` 也在这层：工作目录与起进程经功能层的 `ShellPort` 注入，由 shell 层实现；文件发送经 `OutboundPort`。
 - 平台层实现 `PlatformPort`（`src/platform/platform-port.ts`）：只发帧、绑定目标、翻译平台异常与告知，并把 QQ 的按钮键盘、附件下载、被动回复凭证、SDK 中间件链编排与入站中间件收在一层；投递层通过端口取得错误分类与告知，不 import QQ SDK。
 - 宿主适配层与模型层只实现功能层端口；宿主 SDK 类型、事件与错误只在适配层出现。
+- 功能层、平台层与宿主适配层各自定义自己需要的持久化接口；`src/persistence/` 依赖它们并实现，装配处注入；业务层不 import 持久化层。
 
 每层不知道什么：
 
@@ -159,6 +171,7 @@ export interface AskHandle {
 | ModelPort | QQ、队列、宿主服务对象 |
 | 平台端口 | markdown 结构、重试、队列、署名、内容语义 |
 | HostPort | QQ、卡片、分片、队列 |
+| 持久化层 | QQ、会话语义、协议与展示、宿主服务对象 |
 
 ## 5. 判定规则
 
@@ -171,18 +184,20 @@ export interface AskHandle {
 7. `ask` 的请求 id 由投递层生成，功能层不持有、不用它撤卡；放弃只经本题的 `abandon`，不存在跨题撤销。
 8. 通道扩展命令 `/diff`、`/get`、`/ls`、`/run` 与通用命令同在功能层：本地执行（含 git）经 `ShellPort` 取得，不 import shell 实现；`/get` 只把路径交给 `OutboundPort` 的文件发送，不自己判断发送成败。
 9. 宿主能力只转发；插件不判宿主私有状态。
+10. 持久化记录由业务层定义接口、`src/persistence/` 实现；业务层不 import 持久化层，装配处注入。profile 的 `cordis.patch.yml` 与媒体缓存不归持久化层。
 
 ## 6. 分层门禁
 
-`scripts/check-layering.mjs` 按方向矩阵扫描 `src/**` 的跨层相对引用：同层与根级 `src/types.ts` / `src/config.ts` 对所有层开放；功能层额外只允许 `node:*` 裸模块导入，投递层额外禁止 `@tencent-connect/*`。装配根 `src/index.ts` 不参与检查。
+`scripts/check-layering.mjs` 按方向矩阵扫描 `src/**` 的跨层相对引用：同层与已登记的根级文件对所有层开放；功能层额外只允许 `node:*` 裸模块导入，投递层额外禁止 `@tencent-connect/*`。根级只收跨层协议与基础原语（`types.ts`、`config.ts`、`errors.ts`、`bind-protocol.ts`、`panel-protocol.ts`），新增根级文件必须先评审并登记到 `ROOT_FILES`；装配入口 `src/index.ts` 与类型增强 `types-augment.d.ts` 不参与检查。
 
 | 层 | 可依赖 |
 |---|---|
 | features | —（只允许自身相对引用与 `node:*` 内置模块） |
 | shell | features |
-| host、media、model、setup、client | features |
-| platform | features、transport、media |
+| host、model、setup、client | features |
+| platform | features、transport |
 | transport | features |
-| gateway | features、host、media、model、platform、shell、transport |
+| persistence | features、host、platform |
+| gateway | features、host、model、platform、persistence、shell、transport |
 
-新增目录必须先在 `LAYERS` 登记；未登记的层只能引用自己与共享，否则门禁报错。功能层不依赖任何兄弟层，其它层可以依赖它——方向只有从外向内。`gateway` 只做装配：跨层 import 只能指向该层公开入口 `src/<layer>/index.ts`，不能直接取层内模块。
+新增目录必须先在 `LAYERS` 登记；未登记的层只能引用自己与共享，否则门禁报错。功能层不依赖任何兄弟层，其它层可以依赖它；持久化层是例外，它实现业务层定义的接口，依赖 features、host、platform，业务层不反向依赖它。`gateway` 只做装配：跨层 import 只能指向该层公开入口 `src/<layer>/index.ts`，不能直接取层内模块。

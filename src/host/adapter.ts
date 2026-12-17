@@ -8,8 +8,10 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { basename } from 'node:path';
 import type { RawSessionEvent } from '../features/events.ts';
 import { createEventImagePreparer, type AttachmentReaderLike } from './image-source.ts';
-import { optionalService, errorMessage, shortSessionId } from '../features/shared/utils.ts';
-import { applySessionMentions, collectSessionRefIds } from '../features/shared/session-reference.ts';
+import { optionalService } from './optional-service.ts';
+import { errorMessage } from '../errors.ts';
+import { shortSessionId } from '../features/session/session-id.ts';
+import { applySessionMentions, collectSessionRefIds } from '../features/session/session-reference.ts';
 import type {
   AdapterLogger,
   AgentDefaultModelLike,

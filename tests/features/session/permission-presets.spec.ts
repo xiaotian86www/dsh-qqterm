@@ -15,14 +15,10 @@ import type { DshAgent, DshAgentRegistry, PermissionPresetsLike } from '../../..
 
 const env = vi.hoisted(() => ({ home: '' }));
 
-vi.mock('../../../src/features/shared/dirs.ts', () => ({
-  get PLUGIN_HOME() { return env.home; },
-  resolveAgentCwd: (cwd: string | undefined) => cwd || `${env.home}/workspace`,
-}));
-
 const { SessionManager } = await import('../../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../../src/host/adapter.ts');
 const { ModelResolver } = await import('../../../src/model/model-resolver.ts');
+const { SessionPrefsStore } = await import('../../../src/persistence/session-prefs-store.ts');
 
 const APP_ID = 'app1';
 
@@ -133,7 +129,8 @@ function createManager(
     model: 'm',
   } as QQTermConfig);
   const host = createHostAdapter(createCtx(permissions, settings, registry), logger);
-  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as unknown as DshAgentRegistry, config, logger);
+  const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
+  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as unknown as DshAgentRegistry, config, logger, prefs, `${env.home}/workspace`);
   managers.push(manager);
   return manager;
 }

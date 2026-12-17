@@ -10,7 +10,7 @@
  * 「放弃」会清掉待重发状态。按钮由投递层配对，这里只做重发与回执。
  */
 import type { Logger } from '../types.ts';
-import { errorMessage } from './shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 import type { AskHandle, OutboundPort } from './ports.ts';
 import { buildRetryOptions, formatRetryOffer, formatTurnFailure, type TurnFailureInfo } from './retry-renderer.ts';
 import type { SessionPresenter } from './session-source.ts';

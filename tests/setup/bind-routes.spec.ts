@@ -25,12 +25,8 @@ import {
 import type { BindingService } from '../../src/setup/binding-service.ts';
 import { DEFAULT_PANEL_COMMANDS } from '../../src/config.ts';
 
-/** 默认 unbind/persist 实现依赖 getProfileDir：用可控 mock 替换（其余导出保留） */
+/** 装配处解析好的 profile 目录：默认 unbind/persist 处理器按注入值生效 */
 const profileDirState = vi.hoisted(() => ({ dir: undefined as string | undefined }));
-vi.mock('../../src/features/shared/index.ts', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, getProfileDir: () => profileDirState.dir };
-});
 
 /** 假 req：EventEmitter + headers/method + 可读 body */
 function fakeReq(method: string, headers: Record<string, string | undefined> = {}, body?: string): IncomingMessage {
@@ -90,6 +86,7 @@ function createHarness(options: BindRoutesOptions = {}): {
   const manualSubmits: unknown[] = [];
   const wrappedOptions: BindRoutesOptions = {
     ...options,
+    profileDir: options.profileDir ?? profileDirState.dir,
     onManualCredentials: (credentials) => {
       manualSubmits.push(credentials);
       return options.onManualCredentials?.(credentials) ?? { persisted: true };

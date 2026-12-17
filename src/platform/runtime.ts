@@ -6,8 +6,9 @@ import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import type { InboundMessage } from '../features/ports.ts';
 import type { SlashCommand } from '../features/commands/types.ts';
-import { createMediaSender, type MediaSenderLike } from '../media/index.ts';
+import { createMediaSender, type MediaSenderLike } from './send-media.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from './reply-store.ts';
+import type { ReplyPersistence } from './reply-persistence.ts';
 import { createReplyAwareBot } from './reply-bot.ts';
 import { createPlatformPort, type QQBotSender } from './platform-port.ts';
 import { OutboundImages, type ImageSenderLike } from './outbound-images.ts';
@@ -17,7 +18,7 @@ import { toInboundMessage } from './inbound-adapter.ts';
 import { formatPanelSummary, syncCommandPanels } from './command-panel.ts';
 import { commandPanelCatalog } from './panel-catalog.ts';
 import { syncCommandMenu } from './command-menu.ts';
-import { buildUserAgent } from '../features/shared/utils.ts';
+import { buildUserAgent } from './user-agent.ts';
 
 export interface PlatformRuntime {
   readonly chat: ReturnType<typeof createPlatformPort>;
@@ -44,9 +45,14 @@ export function onGatewayConnected(
   bot.on('resumed', () => handler('resumed'));
 }
 
-export function createPlatformRuntime(config: QQTermConfig, logger: Logger): PlatformRuntime {
-  const replyStore = new ReplyStore({ appId: config.appId, logger });
-  const gatewaySession = createGatewaySession(config.appId);
+export function createPlatformRuntime(
+  config: QQTermConfig,
+  logger: Logger,
+  replyPersistence: ReplyPersistence,
+  paths: { gatewayDir: string; mediaRoot: string },
+): PlatformRuntime {
+  const replyStore = new ReplyStore({ persistence: replyPersistence, logger });
+  const gatewaySession = createGatewaySession(config.appId, paths.gatewayDir);
   const userAgent = buildUserAgent();
   const bot = new QQBot({
     appId: config.appId,
@@ -64,7 +70,7 @@ export function createPlatformRuntime(config: QQTermConfig, logger: Logger): Pla
   const chat = createPlatformPort(bot as unknown as QQBotSender, { owner: config.access.owner });
   const mediaSender = createMediaSender(bot as unknown as MediaSenderLike, config.access.owner);
   const outboundImages = new OutboundImages(bot as unknown as ImageSenderLike, config.access.owner);
-  setupMiddlewares({ bot, config, logger, replyStore });
+  setupMiddlewares({ bot, config, logger, replyStore, mediaRoot: paths.mediaRoot });
 
   let buttonHandler: ((raw: string, clicker: string | undefined) => boolean) | undefined;
   let inboundHandler: ((message: InboundMessage) => Promise<void> | void) | undefined;

@@ -19,7 +19,7 @@
  * （`/run` 只收一条命令，`/new` 只收一段提示词，`/to` 只收一段正文）。
  */
 
-import { commandLink } from '../shared/inline.ts';
+import { commandLink } from '../format/inline.ts';
 
 /** 引号没有闭合 */
 export type TokenizeError = 'quote-open';

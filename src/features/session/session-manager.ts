@@ -21,7 +21,7 @@
  * 挂载 preset（工具集、prompt sections 等），实现场景化配置。
  */
 import { matchSessionTarget, mintSessionId, targetIdCandidate } from './session-id.ts';
-import { PrefsStore } from './prefs-store.ts';
+import type { SessionPrefs } from './prefs.ts';
 import {
   mainRepositoryRoot,
   WORKTREE_NOT_REPO_REASON,
@@ -42,12 +42,11 @@ import type {
 } from '../host-port.ts';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
-import { resolveAgentCwd } from '../shared/dirs.ts';
 import { sessionTitleOf } from '../session-source.ts';
 import type { Logger } from '../../types.ts';
 import type { QQTermConfig } from '../../config.ts';
 import type { ModelPort, ModelRoute, ModelEntry, ReasoningInfo } from '../model-port.ts';
-import type { EffortOption } from '../shared/effort.ts';
+import type { EffortOption } from '../model-port.ts';
 import type { SessionConfirmAction } from '../session-confirm.ts';
 import type {
   SessionEventLike,
@@ -105,7 +104,7 @@ import type {
   StopAllActivityOutcome,
 } from './types.ts';
 import type { PullSnapshot } from './pull.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 
 /** 没有活跃会话时，部署默认选择用的串行化键 */
 const DEFAULT_SELECTION_KEY = '@default';
@@ -284,7 +283,7 @@ export class SessionManager {
    */
   private pendingSession: PendingSession = { worktree: false, team: false };
   private readonly modelResolver: ModelPort;
-  private readonly prefs: PrefsStore;
+  private readonly prefs: SessionPrefs;
   private readonly host: HostPort;
   private readonly agents: DshAgentRegistry;
   private readonly config: QQTermConfig;
@@ -302,6 +301,8 @@ export class SessionManager {
     agents: DshAgentRegistry,
     config: QQTermConfig,
     logger: Logger,
+    prefs: SessionPrefs,
+    fallbackWorkspacePath: string,
     interactions?: SessionInteractions,
   ) {
     this.interactions = interactions;
@@ -310,11 +311,8 @@ export class SessionManager {
     this.logger = logger;
     this.host = host;
     this.modelResolver = modelResolver;
-    this.prefs = new PrefsStore(
-      config.debug ? (msg) => this.logger.debug(msg) : undefined,
-      { onError: (msg) => this.logger.warn(`qqterm: ${msg}`) },
-    );
-    this.chatDir = this.host.defaultWorkspacePath() ?? resolveAgentCwd(undefined);
+    this.prefs = prefs;
+    this.chatDir = this.host.defaultWorkspacePath() ?? fallbackWorkspacePath;
     this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
     // 启动时优先用上次记下的工作目录；目录已不存在才退回默认值。
     // 读回时归一到主仓库根（工作树路径也按同一规则处理）

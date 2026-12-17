@@ -13,13 +13,13 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionContextUsage, SessionManager, SessionTurnProgress } from '../session/index.ts';
-import { num } from '../shared/index.ts';
+import { num } from '../format/num.ts';
 import {
   sessionLinkRow,
   sessionTargetLabel,
   sessionTitleOf,
 } from '../session-source.ts';
-import { effortLabel } from '../shared/effort-label.ts';
+import { effortLabel } from '../format/effort-label.ts';
 import { presetLabel } from './permission.ts';
 import {
   openTargetSession,
@@ -28,7 +28,7 @@ import {
   sessionActivity,
 } from './sessions.ts';
 import { ArgError, parseArgs, usageHint } from './args.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 
 /** 上下文占用：占用 / 窗口 / 剩余（窗口没上报时只给占用量） */
 function renderContext(ctx: SessionContextUsage): string | undefined {

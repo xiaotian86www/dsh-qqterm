@@ -10,28 +10,17 @@
  *      直接提交会被判成嵌套事务，必须先 `exit()`（见 `outsideHmrTransaction`）。
  */
 import type { Context } from '@deepseek-ai/cordis';
-import {
-  entryReplaced,
-  entryUids,
-  errorText,
-  resolveProfileDir,
-  type LoaderLike,
-} from '../../features/shared/index.ts';
+import { entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
+import { errorText } from '../../errors.ts';
 import { outsideHmrTransaction } from '../lifecycle.ts';
 import type { Logger } from '../../types.ts';
 import type { OutboundPort } from '../../features/ports.ts';
 import {
-  describePluginOpState,
-  pluginOpStatePath,
-  pluginUpdateCachePath,
-  readPluginOpState,
-  readPluginUpdateCache,
-  writePluginOpState,
-  writePluginUpdateCache,
   type PluginOpState,
   type PluginUpdateCache,
   type PluginUpdateCheck,
 } from './state.ts';
+import type { HostStatePersistence } from '../persistence.ts';
 import { pickLatestVersion, renderPluginResult } from '../../features/commands/plugin-format.ts';
 import type { PluginInstaller, PluginOpRequest } from '../../features/commands/plugin-admin.ts';
 import { createDeferredNotice, NOTICE_STALE_MS } from './shared.ts';
@@ -51,12 +40,10 @@ const ENTRY_ID = 'qqterm';
 const OP_DELAY_MS = 200;
 
 export interface PluginInstallerOptions {
-  /** 状态文件路径（单测注入临时目录，避免读写真实的 ~/.dsh-qqterm） */
-  statePath?: string;
+  /** 状态存取：装配处注入持久层实现，单测用内存替身 */
+  store: HostStatePersistence;
   /** 发结果通知：装配处注入一体的发送（只发这一句），不在能力模块里现建发送器 */
   notify: OutboundPort['text'];
-  /** 更新检查结果的路径（默认与状态文件同目录） */
-  updatesPath?: string;
 }
 
 /** 带原因码的拒绝：宿主的 listVersions 用返回值表达，这里统一成异常便于收口 */
@@ -122,17 +109,16 @@ export function createPluginInstaller(
   // 软依赖使用点现查：组合包注册服务可能晚于插件创建
   const managerOf = (): PluginManagerLike | undefined => services.get?.('pluginManager') as PluginManagerLike | undefined;
   const loaderOf = (): LoaderLike | undefined => services.get?.('loader') as LoaderLike | undefined;
-  const statePath = options?.statePath ?? pluginOpStatePath(resolveProfileDir(ctx));
   const notify = options.notify;
-  const updatesPath = options?.updatesPath ?? pluginUpdateCachePath(resolveProfileDir(ctx));
+  const store = options.store;
 
   /**
    * 后台等结果：reconcile 在 install 返回前完成，新 fiber 的 ready 常早于落盘，
    * 所以看到「还在跑」不能直接放弃。只等自己这一轮（startedAt 变了就让位）。
    */
   const deferred = createDeferredNotice<PluginOpState>({
-    read: () => readPluginOpState(statePath, logger),
-    write: (state) => writePluginOpState(statePath, state, logger),
+    read: () => store.readPluginOp(),
+    write: (state) => store.writePluginOp(state),
     expire: (state) => ({ ...state, phase: 'failed', code: 'timeout' }),
     render: renderPluginResult,
     notify,
@@ -157,11 +143,11 @@ export function createPluginInstaller(
 
   /** 装到新版本后把该包从「可更新」缓存里划掉，等下一轮检查重新判断 */
   const forgetUpdate = (name: string): void => {
-    const cache = readPluginUpdateCache(updatesPath, logger);
+    const cache = store.readUpdateCache();
     if (cache === undefined || cache.versions[name] === undefined) return;
     const versions = { ...cache.versions };
     delete versions[name];
-    writePluginUpdateCache(updatesPath, { checkedAt: cache.checkedAt, versions }, logger);
+    store.writeUpdateCache({ checkedAt: cache.checkedAt, versions });
   };
 
   /** 真正干活：先落状态，再决定由谁补发结果 */
@@ -181,7 +167,7 @@ export function createPluginInstaller(
         code: 'operation-error',
         error: '当前 profile 没有插件管理能力',
       };
-      writePluginOpState(statePath, failed, logger);
+      store.writePluginOp(failed);
       await deferred.deliver(failed);
       return;
     }
@@ -212,7 +198,7 @@ export function createPluginInstaller(
       ...(request.notify === undefined ? {} : { notify: request.notify }),
       ...extra,
     };
-    writePluginOpState(statePath, state, logger);
+    store.writePluginOp(state);
     // 启 / 停用不改变装了哪个版本：更新缓存要留着，列表还得显示新版本箭头
     if (state.phase === 'done' && request.action !== 'enable' && request.action !== 'disable') {
       forgetUpdate(state.name ?? request.target);
@@ -239,7 +225,7 @@ export function createPluginInstaller(
     },
 
     pending(): PluginOpState | undefined {
-      const state = readPluginOpState(statePath, logger);
+      const state = store.readPluginOp();
       if (state === undefined || state.phase !== undefined) return undefined;
       if (Date.now() - state.startedAt > NOTICE_STALE_MS) return undefined;
       return state;
@@ -251,12 +237,12 @@ export function createPluginInstaller(
       const loader = loaderOf();
       const before = entryUids(loader);
       // 先只记「在装什么、往哪回」：结论要等宿主返回才知道，写在这里的是待补发记录
-      writePluginOpState(statePath, {
+      store.writePluginOp({
         startedAt,
         action: request.action,
         target: request.target,
         ...(request.notify === undefined ? {} : { notify: request.notify }),
-      }, logger);
+      });
 
       // 脱离当前 fiber：命令处理器返回后这个 fiber 可能被 reconcile 掉
       const timer = setTimeout(() => {
@@ -267,12 +253,12 @@ export function createPluginInstaller(
       timer.unref?.();
     },
 
-    describe(): string | undefined {
-      return describePluginOpState(readPluginOpState(statePath, logger));
+    state(): PluginOpState | undefined {
+      return store.readPluginOp();
     },
 
     updates(): PluginUpdateCache | undefined {
-      return readPluginUpdateCache(updatesPath, logger);
+      return store.readUpdateCache();
     },
 
     async checkUpdates(): Promise<PluginUpdateCheck> {
@@ -280,7 +266,7 @@ export function createPluginInstaller(
       if (manager === undefined) return { checked: 0, versions: {}, failed: [] };
       const bundles = await manager.listBundles();
       // 旧结果只用来兜单个包的查询失败，不能整体沿用：退装的包要消失
-      const previous = readPluginUpdateCache(updatesPath, logger)?.versions ?? {};
+      const previous = store.readUpdateCache()?.versions ?? {};
       const versions: Record<string, string> = {};
       const failed: string[] = [];
       let checked = 0;
@@ -309,7 +295,7 @@ export function createPluginInstaller(
         }
       }
 
-      writePluginUpdateCache(updatesPath, { checkedAt: Date.now(), versions }, logger);
+      store.writeUpdateCache({ checkedAt: Date.now(), versions });
       return { checked, versions, failed };
     },
 

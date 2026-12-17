@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getProfileDir, resolveProfileDir } from '../../src/features/shared/utils.ts';
+import { getProfileDir, resolveProfileDir } from '../../src/host/profile.ts';
 import { persistCredentialsToProfile } from '../../src/setup/persist.ts';
 
 const log = { info: vi.fn(), warn: vi.fn() };

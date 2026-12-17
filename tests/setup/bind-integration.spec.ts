@@ -15,14 +15,10 @@ import type { QrConnectCallbacks, QrConnectOptions } from '@tencent-connect/qqbo
 import { registerBindRoutes, type WebRoute } from '../../src/setup/bind-routes.ts';
 import { BindingService } from '../../src/setup/binding-service.ts';
 import { persistCredentialsToProfile } from '../../src/setup/persist.ts';
-import { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH } from '../../src/features/shared/bind-protocol.ts';
+import { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH } from '../../src/bind-protocol.ts';
 
-/** 默认 persist 依赖 getProfileDir：用可控 mock 替换（其余导出保留） */
-const profileDirState = vi.hoisted(() => ({ dir: undefined as string | undefined }));
-vi.mock('../../src/features/shared/index.ts', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, getProfileDir: () => profileDirState.dir };
-});
+/** 装配处解析好的 profile 目录：真实 persist 链路按注入值生效 */
+const profileDirState: { dir: string | undefined } = { dir: undefined };
 
 /** 多插件共享的 profile patch（其他插件条目 + insert 行 + 注释，必须跨全部链路保留） */
 const SHARED_PATCH = [
@@ -82,7 +78,7 @@ function registerRealRoutes(boundAppId: () => string | null): Map<string, WebRou
     },
     service as never,
     { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    { boundAppId },
+    { boundAppId, profileDir: profileDirState.dir },
   );
   return routes;
 }

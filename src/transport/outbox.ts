@@ -1,7 +1,7 @@
 // Outbox：同一聊天只有一条发送 FIFO；顺序、有效期与补发都归队列。
 // 补发遇到仍 transient 就停在这条上；内容类或过期单条丢弃、不挡后面的。队列在内存里，不落盘。
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 import type { ChannelFault } from './platform-port.ts';
 import type { DropReason } from '../features/ports.ts';
 

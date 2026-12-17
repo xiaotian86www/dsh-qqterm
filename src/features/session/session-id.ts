@@ -3,12 +3,16 @@
  * 社区插件按该前缀识别正常会话，裸 UUID 会被误判为子代理会话。
  */
 import { randomUUID } from 'node:crypto';
-import { cleanInline, clip } from '../shared/inline.ts';
-import { shortSessionId } from '../shared/utils.ts';
+import { cleanInline, clip } from '../format/inline.ts';
 
 /** 铸造新会话 id（随机全局唯一，避免多进程并发撞出重复 id） */
 export function mintSessionId(): string {
   return `session-${randomUUID()}`;
+}
+
+/** 会话 id 的展示短形式：去掉统一的 `session-` 前缀，取前 8 位。 */
+export function shortSessionId(id: string): string {
+  return id.replace(/^session-/, '').slice(0, 8);
 }
 const PRINT_MAX = 28;
 

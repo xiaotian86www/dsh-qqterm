@@ -8,7 +8,7 @@
 import type { Logger } from '../../types.ts';
 import type { InboundMessage, OutboundPort } from '../ports.ts';
 import type { SessionManager } from '../session/index.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 import { visibleCommands } from './availability.ts';
 import {
   COMMAND_PREFIXES,

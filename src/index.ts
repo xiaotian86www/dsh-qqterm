@@ -9,14 +9,21 @@ import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type QQTermConfig } from './config.ts';
 import { bootstrapGateway } from './gateway/index.ts';
 import type { DshAgentRegistry } from './features/session/index.ts';
-import { getProfileDir, resolveEnv } from './features/shared/index.ts';
-import { outsideHmrTransaction } from './host/index.ts';
+import { outsideHmrTransaction, resolveProfileDir } from './host/index.ts';
 import { ensureCredentials, persistCredentialsToProfile, registerBoundCredentialRoutes } from './setup/index.ts';
 import type { Logger } from './types.ts';
 import { listPanelCommands, commandPanelCatalog } from './platform/index.ts';
-import type { PanelCommandWire } from './features/shared/bind-protocol.ts';
+import type { PanelCommandWire } from './panel-protocol.ts';
 import type { SlashCommand } from './features/commands/types.ts';
-import { errorMessage } from './features/shared/utils.ts';
+import { errorMessage } from './errors.ts';
+
+/** 解析环境变量占位配置：显式配置优先，空值或占位符回退到环境变量。 */
+function resolveEnv(configValue: string, envKey: string): string {
+  if (configValue && configValue !== '__FROM_ENV__' && !configValue.startsWith('process.env')) {
+    return configValue;
+  }
+  return process.env[envKey] ?? '';
+}
 
 // ── Cordis 插件元数据 ──
 export const name = 'qqterm';
@@ -61,6 +68,7 @@ const HMR_GRACE_MS = 2000;
 export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   const agents = (ctx as unknown as Record<string, unknown>).agents as DshAgentRegistry;
   const logger = (ctx as unknown as Record<string, unknown>).logger as Logger;
+  const profileDir = resolveProfileDir(ctx);
 
   let appId = resolveEnv(config.appId, 'QQBOT_APPID');
   let appSecret = resolveEnv(config.appSecret, 'QQBOT_SECRET');
@@ -89,6 +97,7 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
       config: { ...config },
       boundAppId: () => boundAppId,
       panelCommands: currentPanelCommands,
+      profileDir,
     })
       .then((credentials): void => {
         if (!credentials) {
@@ -102,7 +111,7 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
         // 注意：不写入 process.env——resolveEnv 的 env 回退属于用户显式
         // export 的配置语义，运行时写入会与解绑清理不对齐（解绑后 HMR
         // 重载的新 fiber 仍从 env 读到旧凭据，状态停留 bound）
-        const persisted = persistCredentialsToProfile(credentials, getProfileDir() ?? undefined, logger);
+        const persisted = persistCredentialsToProfile(credentials, profileDir, logger);
         if (!persisted) {
           logger.warn('凭据未能持久化，本次进程将使用扫码凭据启动（重启后需重新绑定）');
         }
@@ -115,7 +124,7 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
             ...config,
             appId: credentials.appId,
             appSecret: credentials.appSecret,
-          }, logger, { onCommandsReady })).catch((err: unknown) => {
+          }, logger, { onCommandsReady, profileDir })).catch((err: unknown) => {
             boundAppId = null;
             logger.error(`网关启动失败: ${errorMessage(err)}`);
           });
@@ -144,9 +153,9 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   }
 
   // 已绑定：注册常驻路由（状态回显 + 手动编辑/更换凭据 + 配置编辑）
-  registerBoundCredentialRoutes(ctx, logger, appId, { ...config }, currentPanelCommands);
+  registerBoundCredentialRoutes(ctx, logger, appId, { ...config }, currentPanelCommands, profileDir);
 
   const resolvedConfig: QQTermConfig = { ...config, appId, appSecret };
 
-  await outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, agents, resolvedConfig, logger, { onCommandsReady }));
+  await outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, agents, resolvedConfig, logger, { onCommandsReady, profileDir }));
 }

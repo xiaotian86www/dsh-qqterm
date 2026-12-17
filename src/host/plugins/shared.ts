@@ -7,8 +7,8 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { OutboundPort } from '../../features/ports.ts';
-import { createSettledWatch, type SettledState } from '../../features/shared/state-watch.ts';
-import { errorText } from '../../features/shared/utils.ts';
+import { createSettledWatch, type SettledState } from '../state-watch.ts';
+import { errorText } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
 
 /** 结果轮询间隔（reconcile 通常在一秒内落盘） */

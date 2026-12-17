@@ -14,14 +14,14 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
-import { shortSessionId } from '../shared/index.ts';
+import { shortSessionId } from '../session/session-id.ts';
 import {
   queuedPromptReceipt,
   sessionLinkRow,
   sessionTargetLabel,
   steeredPromptReceipt,
 } from '../session-source.ts';
-import { RECEIPT_TTL_MS } from '../shared/receipt.ts';
+import { RECEIPT_TTL_MS } from './receipt.ts';
 import { buildPromptBody } from '../prompt-body.ts';
 import { takeQuote } from './quote.ts';
 

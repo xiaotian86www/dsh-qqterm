@@ -1,28 +1,12 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ReplyStore } from '../../src/platform/reply-store.ts';
 import type { Logger } from '../../src/types.ts';
+import { makeReplyStore, MemoryReplyPersistence } from '../fixtures/reply.ts';
 
 const logger: Logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 
-function tempStore(options: {
-  file?: string;
-  appId?: string;
-  now?: () => number;
-  limit?: number;
-} = {}): { store: ReplyStore; file: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'reply-store-'));
-  const file = options.file ?? join(dir, 'reply-ids.json');
-  const store = new ReplyStore({
-    appId: options.appId ?? 'app1',
-    logger,
-    file,
-    ...(options.now === undefined ? {} : { now: options.now }),
-    ...(options.limit === undefined ? {} : { limit: options.limit }),
-  });
-  return { store, file };
+function tempStore(options: { now?: () => number; limit?: number } = {}): ReturnType<typeof makeReplyStore> {
+  return makeReplyStore(logger, options);
 }
 
 describe('ReplyStore', () => {
@@ -54,16 +38,6 @@ describe('ReplyStore', () => {
     expect(store.resolve({ scope: 'c2c', targetId: 'u1' }, true).msgId).toBeUndefined();
   });
 
-  it('用量按需合并落盘，flush 之后才可见', () => {
-    const { store, file } = tempStore();
-    store.recordMessage('c2c', 'u1', 'm1');
-    // 合并窗口内不落盘：消息路径上不做同步全量读写
-    expect(() => readFileSync(file, 'utf8')).toThrow();
-    store.flush();
-    const disk = JSON.parse(readFileSync(file, 'utf8')) as { targets: Record<string, { ids: { id: string }[] }> };
-    expect(Object.values(disk.targets)[0]!.ids.map((item) => item.id)).toEqual(['m1']);
-  });
-
   it('超过平台窗口的候选不再参与（并回退到更新的候选）', () => {
     let now = 1_000_000;
     const { store } = tempStore({ now: () => now });
@@ -85,10 +59,10 @@ describe('ReplyStore', () => {
     expect(seen).toEqual(['m4', 'm3', 'm2']);
   });
 
-  it('event 只在 allowEvent 时参与，且不落盘', () => {
+  it('event 只在 allowEvent 时参与，且不进入持久层', () => {
     let now = 1_000_000;
     // limit=1：先用掉唯一一条 msg 用量，才能验证「只剩 event 时只有 allowEvent 能用它」
-    const { store, file } = tempStore({ now: () => now, limit: 1 });
+    const { store, persistence } = tempStore({ now: () => now, limit: 1 });
     store.recordMessage('c2c', 'u1', 'm1');
     now += 1_000;
     store.recordEvent('c2c', 'u1', 'evt-1');
@@ -101,10 +75,8 @@ describe('ReplyStore', () => {
     expect(withEvent.eventId).toBe('INTERACTION_CREATE:evt-1');
     expect(withEvent.msgId).toBeUndefined();
     expect(withEvent.msgSeq).toBe(1);
-    // 内存里只有 event，落盘文件不会出现它
     store.flush();
-    const disk = JSON.parse(readFileSync(file, 'utf8')) as { targets: Record<string, unknown> };
-    expect(JSON.stringify(disk)).not.toContain('evt-1');
+    expect(JSON.stringify(persistence.snapshot())).not.toContain('evt-1');
   });
 
   it('同一次互动连回多条时 msg_seq 递增', () => {
@@ -115,22 +87,17 @@ describe('ReplyStore', () => {
     expect(store.resolve({ scope: 'c2c', targetId: 'u1' }, true).msgSeq).toBe(2);
   });
 
-  it('msgId 与用量一起落盘，重启后继续生效', () => {
+  it('msgId 与用量从持久层恢复，重启后继续生效', () => {
     let now = 2_000_000;
-    const first = tempStore({ now: () => now });
+    const persistence = new MemoryReplyPersistence();
+    const first = tempStore({ now: () => now, persistence });
     first.store.recordMessage('c2c', 'u1', 'm1');
     for (let i = 0; i < 2; i += 1) first.store.resolve({ scope: 'c2c', targetId: 'u1' }, true);
     first.store.flush();
 
     now += 60_000;
-    const second = new ReplyStore({
-      appId: 'app1',
-      logger,
-      file: first.file,
-      limit: 4,
-      now: () => now,
-    });
-    // 用量 2 已从磁盘恢复：还能用 2 次
+    const second = new ReplyStore({ persistence, logger, limit: 4, now: () => now });
+    // 用量 2 已从持久层恢复：还能用 2 次
     expect(second.resolve({ scope: 'c2c', targetId: 'u1' }, true).msgId).toBe('m1');
     expect(second.resolve({ scope: 'c2c', targetId: 'u1' }, true).msgId).toBe('m1');
     expect(second.resolve({ scope: 'c2c', targetId: 'u1' }, true).msgId).toBeUndefined();
@@ -138,35 +105,14 @@ describe('ReplyStore', () => {
 
   it('载入时丢弃过期条目', () => {
     let now = 3_000_000;
-    const first = tempStore({ now: () => now });
+    const persistence = new MemoryReplyPersistence();
+    const first = tempStore({ now: () => now, persistence });
     first.store.recordMessage('c2c', 'u1', 'm1');
     first.store.flush();
 
     now += 31 * 60 * 1000;
-    const second = new ReplyStore({ appId: 'app1', logger, file: first.file, now: () => now });
+    const second = new ReplyStore({ persistence, logger, now: () => now });
     expect(second.resolve({ scope: 'c2c', targetId: 'u1' }, true).msgId).toBeUndefined();
-  });
-
-  it('不同 appId 互不串用', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'reply-store-'));
-    const file = join(dir, 'reply-ids.json');
-    const a = new ReplyStore({ appId: 'appA', logger, file });
-    a.recordMessage('c2c', 'u1', 'm1');
-    a.flush();
-    const b = new ReplyStore({ appId: 'appB', logger, file });
-    expect(b.resolve({ scope: 'c2c', targetId: 'u1' }, true).msgId).toBeUndefined();
-    expect(a.resolve({ scope: 'c2c', targetId: 'u1' }, true).msgId).toBe('m1');
-  });
-
-  it('文件损坏时按空处理，不影响启动', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'reply-store-'));
-    const file = join(dir, 'reply-ids.json');
-    writeFileSync(file, '{not json', 'utf8');
-    const store = new ReplyStore({ appId: 'app1', logger, file });
-    expect(store.resolve({ scope: 'c2c', targetId: 'u1' }, true).msgId).toBeUndefined();
-    store.recordMessage('c2c', 'u1', 'm1');
-    store.flush();
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ version: 1 });
   });
 
   it('重复记录同一条消息不重置用量', () => {
