@@ -143,6 +143,7 @@ function createRegistry(resumeImpl: ResumeImpl) {
   const live = new Map<string, DshAgent>();
   const registry = {
     get: vi.fn((id: string) => live.get(id)),
+    list: vi.fn(() => [...new Set(live.values())]),
     resume: vi.fn(async (options: { resumeSessionId: string }) => {
       const handle = await resumeImpl(options);
       // 宿主按 sessionId 取 live agent；测试替身可能返回固定 id，两个键都登记
@@ -2409,4 +2410,3 @@ describe('getOrCreate — 新会话取待定开关', () => {
     expect(options.meta?.cwd).toBe(repo);
   });
 });
-
