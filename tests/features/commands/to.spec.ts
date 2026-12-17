@@ -10,6 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { toCommand } from '../../../src/features/commands/to.ts';
+import { usageHint } from '../../../src/features/commands/args.ts';
 import { matchSessionTarget, targetIdCandidate } from '../../../src/features/session/session-id.ts';
 import type { InboundQuoteState } from '../../../src/platform/inbound-state.ts';
 import type { Quote } from '../../../src/features/inbound.ts';
@@ -140,7 +141,7 @@ describe('/to', () => {
 
     const text = await run(manager, '#3f2a9b1c 旧 写法正文');
 
-    expect(text).toBe('⚠️ 正文只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help to');
+    expect(text).toBe(`⚠️ 正文只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('to')}`);
     expect(manager.sendTo).not.toHaveBeenCalled();
   });
 
@@ -167,7 +168,7 @@ describe('/to', () => {
   it('引号没闭合时回引号提示', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '#3f2a9b1c "hello')).toBe('⚠️ 引号没有闭合 · 用法: /help to');
+    expect(await run(manager, '#3f2a9b1c "hello')).toBe(`⚠️ 引号没有闭合${usageHint('to')}`);
     expect(manager.sendTo).not.toHaveBeenCalled();
   });
 
@@ -215,13 +216,13 @@ describe('/to', () => {
   it('--foo 是认不出的参数，按未知参数回绝', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '#3f2a9b1c --foo')).toBe('⚠️ 未知参数: --foo · 用法: /help to');
+    expect(await run(manager, '#3f2a9b1c --foo')).toBe(`⚠️ 未知参数: --foo${usageHint('to')}`);
     expect(manager.sendTo).not.toHaveBeenCalled();
   });
 
   it('以 - 开头的正文要包引号，包住后原样发', async () => {
     const manager = makeManager();
-    expect(await run(manager, '#3f2a9b1c -x')).toBe('⚠️ 未知参数: -x · 用法: /help to');
+    expect(await run(manager, '#3f2a9b1c -x')).toBe(`⚠️ 未知参数: -x${usageHint('to')}`);
 
     await run(manager, '#3f2a9b1c "-x"');
 

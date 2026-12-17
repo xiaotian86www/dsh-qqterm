@@ -15,6 +15,7 @@ import type { SessionManager } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { buildCommandList } from '../../../src/features/commands/index.ts';
 import { displayArg, parseRunArgs, runCommand } from '../../../src/features/commands/run.ts';
+import { usageHint } from '../../../src/features/commands/args.ts';
 import { createShellPort } from '../../../src/shell/local-shell.ts';
 import {
   buildShellArgv,
@@ -150,7 +151,7 @@ describe('/run 执行', () => {
     const { text } = await run('echo hello');
 
     expect(text).toContain('只能给一条命令');
-    expect(text).toContain('用法: /help run');
+    expect(text).toContain(usageHint('run'));
     expect(spawn).not.toHaveBeenCalled();
   });
 
@@ -319,7 +320,7 @@ describe('parseRunArgs', () => {
   });
 
   it('-- 之前再给词是写错，不静默丢弃', () => {
-    expect(rejectText('echo hi -- echo there')).toBe('⚠️ 只能给一条命令 · 有空格就用引号包起来，或写到 -- 之后 · 用法: /help run');
+    expect(rejectText('echo hi -- echo there')).toBe(`⚠️ 只能给一条命令 · 有空格就用引号包起来，或写到 -- 之后${usageHint('run')}`);
   });
 
   it('-- 之后为空回缺命令', () => {

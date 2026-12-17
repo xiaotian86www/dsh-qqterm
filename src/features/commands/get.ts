@@ -13,7 +13,7 @@
  */
 import { statSync } from 'node:fs';
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { parseRest } from './args.ts';
+import { parseRest, usageHint } from './args.ts';
 import { resolveLsTarget } from './ls.ts';
 
 const USAGE = [
@@ -34,7 +34,7 @@ export function getCommand({ sendFile, shell }: CommandDeps): SlashCommand {
     handler: async (cmdCtx) => {
       // 整行都是路径：带空格的路径不用引号也对，写了引号就去掉
       const raw = parseRest(cmdCtx.raw ?? '');
-      if (raw === '') return '⚠️ 缺少文件路径 · 用法: /help get';
+      if (raw === '') return `⚠️ 缺少文件路径${usageHint('get')}`;
 
       if (sendFile === undefined) return '⚠️ 发送通道不可用';
 
