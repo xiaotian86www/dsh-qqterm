@@ -8,6 +8,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- The usage link in argument errors is now a clickable command that fills in `/help <command>`.
+
 - When a session is idle while child sessions are still generating, `/status` and `/sessions` now show waiting (`⏳`) instead of idle; `/status` names the N child sessions, alongside background jobs when both are running.
 
 - Button cards (questions, approvals, confirmations, resend prompts) no longer fall back to plain text when sending fails: network failures are queued for retry, content failures are reported as not delivered.

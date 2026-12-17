@@ -10,6 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, SessionRecord } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { unqueueCommand } from '../../../src/features/commands/misc.ts';
+import { usageHint } from '../../../src/features/commands/args.ts';
 import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 import { buildCommandList } from '../../../src/features/commands/index.ts';
 import { visibleCommands } from '../../../src/features/commands/availability.ts';
@@ -285,7 +286,7 @@ describe('/unqueue 参数', () => {
   it('参数过多时给用法', async () => {
     const manager = makeManager({ current: record(CURRENT) });
 
-    expect(await run(manager, 'a b c')).toBe('⚠️ 参数过多 · 用法: /help unqueue');
+    expect(await run(manager, 'a b c')).toBe(`⚠️ 参数过多${usageHint('unqueue')}`);
   });
 
   it('认不出的参数交给统一解析器，不静默忽略', async () => {

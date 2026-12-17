@@ -27,7 +27,7 @@ import {
   WAITING_MARK,
   sessionActivity,
 } from './sessions.ts';
-import { ArgError, parseArgs } from './args.ts';
+import { ArgError, parseArgs, usageHint } from './args.ts';
 import { errorMessage } from '../shared/utils.ts';
 
 /** 上下文占用：占用 / 窗口 / 剩余（窗口没上报时只给占用量） */
@@ -222,7 +222,7 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
         return;
       }
       if (parsed.words.length > 1) {
-        sendText('⚠️ 只能看一个会话 · 用法: /help status');
+        sendText(`⚠️ 只能看一个会话${usageHint('status')}`);
         return;
       }
 

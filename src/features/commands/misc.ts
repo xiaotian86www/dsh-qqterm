@@ -15,7 +15,7 @@ import {
   steeredPromptReceipt,
   unqueuedPromptReceipt,
 } from '../session-source.ts';
-import { ArgError, parseArgs, parseRest } from './args.ts';
+import { ArgError, parseArgs, parseRest, usageHint } from './args.ts';
 import { openTargetSession } from './sessions.ts';
 import { unavailableCommandReply } from './availability.ts';
 
@@ -169,7 +169,7 @@ export function steerCommand({ manager, sendText }: CommandDeps): SlashCommand {
         throw error;
       }
       const words = parsed.words;
-      if (words.length > 2) return '⚠️ 参数过多 · 用法: /help steer';
+      if (words.length > 2) return `⚠️ 参数过多${usageHint('steer')}`;
 
       const target = await resolveQueuedTarget(manager, words, '插话');
       if (!target.ok) return target.text;
@@ -253,7 +253,7 @@ export function unqueueCommand({ manager, sendText }: CommandDeps): SlashCommand
         throw error;
       }
       const words = parsed.words;
-      if (words.length > 2) return '⚠️ 参数过多 · 用法: /help unqueue';
+      if (words.length > 2) return `⚠️ 参数过多${usageHint('unqueue')}`;
 
       const target = await resolveQueuedTarget(manager, words, '取消');
       if (!target.ok) return target.text;

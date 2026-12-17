@@ -11,7 +11,7 @@ import { errorText } from '../shared/index.ts';
 import { renderPluginCheck, renderPluginList } from './plugin-format.ts';
 import type { PluginInstaller } from './plugin-admin.ts';
 import type { BusySession } from '../session/index.ts';
-import { ArgError, optionValue, parseArgs } from './args.ts';
+import { ArgError, optionValue, parseArgs, usageHint } from './args.ts';
 import { commandLink } from '../shared/inline.ts';
 
 /** 用法页：没有 hmr 服务时 `reload` 整条不出现，免得用户看到一条注定回「不支持」的子命令 */
@@ -30,7 +30,7 @@ function usageFor(reloadable: boolean): string {
 }
 
 /** `--allow-builds` 没给包名 */
-const ALLOW_BUILDS_MISSING = '⚠️ --allow-builds 后要跟包名 · 用法: /help plugins';
+const ALLOW_BUILDS_MISSING = `⚠️ --allow-builds 后要跟包名${usageHint('plugins')}`;
 
 /** /plugins — 插件安装 / 更新 / 列表 / 热重载 */
 export function pluginsCommand({ installer, reloader, manager, sendText }: CommandDeps): SlashCommand {
@@ -73,7 +73,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
 
         if (sub === 'check') {
           if (installer === undefined) return '⚠️ 当前 profile 没有插件管理能力';
-          if (words[1] !== undefined) return `⚠️ 未知参数: ${words[1]} · 用法: /help plugins`;
+          if (words[1] !== undefined) return `⚠️ 未知参数: ${words[1]}${usageHint('plugins')}`;
           // 检查只读 registry、写更新缓存，不碰 profile：可以就地等结果，不必脱离 fiber
           let text: string;
           try {
@@ -91,13 +91,13 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           if (installer === undefined) return '⚠️ 当前 profile 没有插件管理能力';
 
           const target = words[1];
-          if (target === undefined) return '⚠️ 缺少包名 · 用法: /help plugins';
+          if (target === undefined) return `⚠️ 缺少包名${usageHint('plugins')}`;
 
           // 参数先校验再动手：多给的位置参数回绝，不静默丢掉（拼错的 --allow-builds
           // 已在 parseArgs 里当未知参数挡掉）
           const version = sub === 'update' ? words[2] : undefined;
           const extra = sub === 'install' ? words[2] : words[3];
-          if (extra !== undefined) return `⚠️ 未知参数: ${extra} · 用法: /help plugins`;
+          if (extra !== undefined) return `⚠️ 未知参数: ${extra}${usageHint('plugins')}`;
           const approved = sub === 'install' ? optionValue<string[]>(parsed, 'allow-builds') : undefined;
 
           if (sub === 'update') {
@@ -134,8 +134,8 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           if (installer === undefined) return '⚠️ 当前 profile 没有插件管理能力';
 
           const target = words[1];
-          if (target === undefined) return '⚠️ 缺少包名 · 用法: /help plugins';
-          if (words[2] !== undefined) return `⚠️ 未知参数: ${words[2]} · 用法: /help plugins`;
+          if (target === undefined) return `⚠️ 缺少包名${usageHint('plugins')}`;
+          if (words[2] !== undefined) return `⚠️ 未知参数: ${words[2]}${usageHint('plugins')}`;
 
           const enabled = sub === 'enable';
           const info = await installer.find(target);
@@ -156,7 +156,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
 
         if (sub === 'reload') {
           if (reloader === undefined || !reloader.available) {
-            return `⚠️ 不支持的子命令: \`${sub}\` · 用法: /help plugins`;
+            return `⚠️ 不支持的子命令: \`${sub}\`${usageHint('plugins')}`;
           }
 
           // 重载会 dispose 整个 fiber：正在生成或有后台任务的会话会被一起打断。
@@ -179,7 +179,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           return;
         }
 
-        return `⚠️ 不支持的子命令: \`${sub}\` · 用法: /help plugins`;
+        return `⚠️ 不支持的子命令: \`${sub}\`${usageHint('plugins')}`;
       } catch (err) {
         return `❌ 插件操作启动失败: ${errorText(err)}`;
       }

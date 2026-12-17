@@ -21,7 +21,7 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { Logger } from '../../types.ts';
-import { ArgError, optionValue, parseArgs, parseRest } from './args.ts';
+import { ArgError, optionValue, parseArgs, parseRest, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
 import { errorMessage } from '../shared/utils.ts';
 import { ShellRunError, type ShellRunResult } from '../shell-port.ts';
@@ -59,10 +59,10 @@ export type RunParse =
   | { ok: false; text: string };
 
 /** 缺命令 / 缺秒数 / 秒数越界 / 多给词的回执 */
-const MISSING_COMMAND = '⚠️ 缺少要执行的命令 · 用法: /help run';
-const TIMEOUT_MISSING = '⚠️ --timeout 后要跟秒数 · 用法: /help run';
-const EXTRA_WORDS = '⚠️ 只能给一条命令 · 有空格就用引号包起来，或写到 -- 之后 · 用法: /help run';
-const TIMEOUT_RANGE = '⚠️ 超时秒数要在 1–600 之间 · 用法: /help run';
+const MISSING_COMMAND = `⚠️ 缺少要执行的命令${usageHint('run')}`;
+const TIMEOUT_MISSING = `⚠️ --timeout 后要跟秒数${usageHint('run')}`;
+const EXTRA_WORDS = `⚠️ 只能给一条命令 · 有空格就用引号包起来，或写到 -- 之后${usageHint('run')}`;
+const TIMEOUT_RANGE = `⚠️ 超时秒数要在 1–600 之间${usageHint('run')}`;
 
 /** 只认 `--timeout`（`-t`）；`--` 之后整段是命令，原样交给 shell */
 const RUN_SPEC: CommandSpec = {
