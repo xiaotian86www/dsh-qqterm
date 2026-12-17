@@ -112,6 +112,7 @@ export function fakeAgents(): FakeAgents {
       live.set(agent.id, agent);
     },
     get: (sessionId: string): DshAgent | undefined => live.get(sessionId),
+    list: (): readonly DshAgent[] => [...live.values()],
     resume: async ({ resumeSessionId }: { resumeSessionId: string }): Promise<DshAgentHandle> => {
       const agent = live.get(resumeSessionId);
       if (agent === undefined) {

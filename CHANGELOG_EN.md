@@ -124,6 +124,11 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `/sessions workspace` and `ws` no longer answer "removed": the old spellings list every workspace exactly like `/sessions workspaces`, including page numbers.
 
+### Fixed
+
+- `/status` no longer re-lists every persisted session to count running child sessions; it only reads live agents, so the receipt no longer slows down noticeably with many sessions.
+- `/to`, `/status`, `/pull`, and `/diff` no longer read every session's title and worktree record when resolving an id — only the target's; receipts no longer slow down noticeably with many sessions.
+
 ## [0.0.2] - 2026-11-24
 
 ### Fixed
