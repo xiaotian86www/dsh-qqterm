@@ -10,6 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, SessionTurnProgress } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { sessionStatusCommand } from '../../../src/features/commands/session-status.ts';
+import { usageHint } from '../../../src/features/commands/args.ts';
 import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
@@ -590,7 +591,7 @@ describe('/status <会话 id>', () => {
 
   it('多给一个目标按参数错误回绝', async () => {
     expect(await run(makeManager(), config, '#9d2c4410 #deadbeef'))
-      .toBe('⚠️ 只能看一个会话 · 用法: /help status');
+      .toBe(`⚠️ 只能看一个会话${usageHint('status')}`);
   });
 });
 

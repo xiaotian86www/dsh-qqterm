@@ -12,7 +12,7 @@
  * 没包引号又有多段、或以 `-` 开头的词，按参数错误回绝。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { ArgError, parseArgs } from './args.ts';
+import { ArgError, parseArgs, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
 import { shortSessionId } from '../session/session-id.ts';
 import {
@@ -38,7 +38,7 @@ const USAGE = [
 ].join('\n');
 
 /** 正文被切成多段时回绝：要么包引号，要么写在 `--` 之后 */
-const BODY_FORMAT = '⚠️ 正文只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help to';
+const BODY_FORMAT = `⚠️ 正文只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('to')}`;
 
 /** 展示用 id：`#` + 8 位短 id */
 function displayId(id: string): string {
@@ -49,7 +49,7 @@ function displayId(id: string): string {
 const TO_SPEC: CommandSpec = { command: 'to', terminator: true };
 
 /** 目标缺失 */
-const MISSING_TARGET = '⚠️ 缺少会话 · 用法: /help to';
+const MISSING_TARGET = `⚠️ 缺少会话${usageHint('to')}`;
 
 type ToParse = { ok: true; target: string; text: string } | { ok: false; error: string };
 

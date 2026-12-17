@@ -38,7 +38,7 @@
  */
 import { isAbsolute } from 'node:path';
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { ArgError, parseArgs, quoteArg } from './args.ts';
+import { ArgError, parseArgs, quoteArg, usageHint } from './args.ts';
 import type { CommandArgs } from './args.ts';
 import { matchSessionTarget, type SessionIdMatch } from '../session/session-id.ts';
 import { formatRelativeTime } from '../format/time.ts';
@@ -254,7 +254,7 @@ async function resolveTargets(
   return { picks, errors };
 }
 
-const TARGET_FORMAT = '⚠️ 目标只能一段：多个会话用逗号写在一个词里，或写到 -- 之后 · 用法: /help sessions';
+const TARGET_FORMAT = `⚠️ 目标只能一段：多个会话用逗号写在一个词里，或写到 -- 之后${usageHint('sessions')}`;
 
 /**
  * 目标只收一段：多个会话用逗号写在一个词里，或整段写到 `--` 之后。
@@ -272,7 +272,7 @@ function targetTextOf(
 /** 拆 token 并做数量校验；返回字符串表示要直接回给用户 */
 function parseTargetsOrError(raw: string): { tokens: string[] } | { message: string } {
   const tokens = parseTargetTokens(raw);
-  if (tokens.length === 0) return { message: '⚠️ 缺少目标 · 用法: /help sessions' };
+  if (tokens.length === 0) return { message: `⚠️ 缺少目标${usageHint('sessions')}` };
   if (tokens.length > MAX_TARGETS) {
     return { message: `⚠️ 一次最多处理 ${MAX_TARGETS} 个会话，分两次执行` };
   }
@@ -540,7 +540,7 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
         // 没有 registry 时归档子命令按未知子命令处理，与其它拼错的子命令同一句话
         if (!archivable && (sub === 'archive' || sub === 'a'
           || sub === 'archived' || sub === 'unarchive' || sub === 'u' || sub === 'restore')) {
-          return `⚠️ 未知子命令: ${safeArg(sub)} · 用法: /help sessions`;
+          return `⚠️ 未知子命令: ${safeArg(sub)}${usageHint('sessions')}`;
         }
         switch (sub) {
           case '':
@@ -607,14 +607,14 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
               ? (rest.length > 1 ? undefined : parsed.rest)
               : (rest.length > 2 ? undefined : rest[1] ?? '');
             if (arg.trim() === '') {
-              return '⚠️ 缺少目标 · 用法: /help sessions';
+              return `⚠️ 缺少目标${usageHint('sessions')}`;
             }
             if (rawTitle === undefined) {
-              return '⚠️ 标题只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help sessions';
+              return `⚠️ 标题只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('sessions')}`;
             }
             const title = rawTitle.trim();
             if (title === '') {
-              return '⚠️ 缺少新标题 · 用法: /help sessions';
+              return `⚠️ 缺少新标题${usageHint('sessions')}`;
             }
 
             const target = await resolveOne(arg);
@@ -653,10 +653,10 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
               ? (rest.length > 1 ? undefined : parsed.rest)
               : (rest.length > 1 ? undefined : rest[0] ?? '');
             if (rawTarget === undefined) {
-              return '⚠️ 工作区只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help sessions';
+              return `⚠️ 工作区只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('sessions')}`;
             }
             if (rawTarget.trim() === '') {
-              return '⚠️ 缺少工作区 · 用法: /help sessions';
+              return `⚠️ 缺少工作区${usageHint('sessions')}`;
             }
 
             const groups = await loadGroups();
@@ -758,7 +758,7 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
             return usageFor(archivable);
 
           default:
-            return `⚠️ 未知子命令: ${safeArg(sub)} · 用法: /help sessions`;
+            return `⚠️ 未知子命令: ${safeArg(sub)}${usageHint('sessions')}`;
         }
       };
 

@@ -10,6 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { pullCommand } from '../../../src/features/commands/pull.ts';
+import { usageHint } from '../../../src/features/commands/args.ts';
 import { matchSessionTarget, targetIdCandidate } from '../../../src/features/session/session-id.ts';
 import type { PullSnapshot } from '../../../src/features/session/pull.ts';
 import type { OutboundFeature } from '../../../src/features/outbound.ts';
@@ -129,14 +130,14 @@ describe('/pull', () => {
   it('没有当前会话也没给目标时提示', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '')).toBe('⚠️ 当前没有会话 · 用法: /help pull');
+    expect(await run(manager, '')).toBe(`⚠️ 当前没有会话${usageHint('pull')}`);
     expect(manager.pullSnapshot).not.toHaveBeenCalled();
   });
 
   it('只收一个会话', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '#3f2a9b1c #9d2c4410')).toBe('⚠️ 只能指定一个会话 · 用法: /help pull');
+    expect(await run(manager, '#3f2a9b1c #9d2c4410')).toBe(`⚠️ 只能指定一个会话${usageHint('pull')}`);
   });
 
   it('短到不可能是 id 的目标回没有匹配', async () => {
@@ -229,11 +230,11 @@ describe('/pull', () => {
   it('条数写错时回用法，不读日志也不回放', async () => {
     const manager = makeManager({ current: CURRENT, record: record() });
 
-    expect(await run(manager, '--count 0')).toBe('⚠️ 回放条数要在 1–20 之间 · 用法: /help pull');
-    expect(await run(manager, '--count 21')).toBe('⚠️ 回放条数要在 1–20 之间 · 用法: /help pull');
-    expect(await run(manager, '-n abc')).toBe('⚠️ 回放条数要在 1–20 之间 · 用法: /help pull');
-    expect(await run(manager, '--count')).toBe('⚠️ --count 后要跟条数 · 用法: /help pull');
-    expect(await run(manager, '--last 2')).toBe('⚠️ 未知参数: --last · 用法: /help pull');
+    expect(await run(manager, '--count 0')).toBe(`⚠️ 回放条数要在 1–20 之间${usageHint('pull')}`);
+    expect(await run(manager, '--count 21')).toBe(`⚠️ 回放条数要在 1–20 之间${usageHint('pull')}`);
+    expect(await run(manager, '-n abc')).toBe(`⚠️ 回放条数要在 1–20 之间${usageHint('pull')}`);
+    expect(await run(manager, '--count')).toBe(`⚠️ --count 后要跟条数${usageHint('pull')}`);
+    expect(await run(manager, '--last 2')).toBe(`⚠️ 未知参数: --last${usageHint('pull')}`);
     expect(manager.pullSnapshot).not.toHaveBeenCalled();
   });
 

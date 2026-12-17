@@ -11,6 +11,7 @@ import {
   parseRest,
   quoteArg,
   tokenize,
+  usageHint,
 } from '../../../src/features/commands/args.ts';
 import type { CommandSpec } from '../../../src/features/commands/args.ts';
 
@@ -107,6 +108,12 @@ describe('parseRest', () => {
   });
 });
 
+describe('usageHint', () => {
+  it('把 /help <命令> 做成可点击指令', () => {
+    expect(usageHint('to')).toBe(' · 用法: <qqbot-cmd-input text="/help to" show="/help to"/>');
+  });
+});
+
 describe('parseArgs', () => {
   it('开关进具名 options，其余是位置参数', () => {
     const parsed = parseArgs('修一下 -w 再跑', spec);
@@ -129,11 +136,11 @@ describe('parseArgs', () => {
     expect(optionValue<boolean>(parsed, 'worktree')).toBe(true);
     expect(optionValue<boolean>(parsed, 'background')).toBe(true);
     expect(optionValue<string>(parsed, 'dir')).toBe('repo');
-    expect(errorOf('-dw repo')).toBe('⚠️ 未知参数: -dw · 用法: /help demo');
+    expect(errorOf('-dw repo')).toBe(`⚠️ 未知参数: -dw${usageHint('demo')}`);
   });
 
   it('合写里有认不出的短名时整词回未知参数', () => {
-    expect(errorOf('-wx')).toBe('⚠️ 未知参数: -wx · 用法: /help demo');
+    expect(errorOf('-wx')).toBe(`⚠️ 未知参数: -wx${usageHint('demo')}`);
   });
 
   it('引号里的合写不拆，也不当参数', () => {
@@ -143,7 +150,7 @@ describe('parseArgs', () => {
   });
 
   it('没声明 terminator 时 `--` 回未知参数，不静默吞掉', () => {
-    expect(errorOf('-- -wb')).toBe('⚠️ 未知参数: -- · 用法: /help demo');
+    expect(errorOf('-- -wb')).toBe(`⚠️ 未知参数: --${usageHint('demo')}`);
   });
 
   it('带值参数 `--dir 值` 与 `--dir=值` 等价，重复给取最后一次', () => {
@@ -167,12 +174,12 @@ describe('parseArgs', () => {
   });
 
   it('没声明 missing 时用通用文案', () => {
-    expect(errorOf('--dir')).toBe('⚠️ --dir 后要跟值 · 用法: /help demo');
+    expect(errorOf('--dir')).toBe(`⚠️ --dir 后要跟值${usageHint('demo')}`);
   });
 
   it('认不出的参数与开关带值都回未知参数', () => {
-    expect(errorOf('--nope x')).toBe('⚠️ 未知参数: --nope · 用法: /help demo');
-    expect(errorOf('--worktree=1')).toBe('⚠️ 未知参数: --worktree=1 · 用法: /help demo');
+    expect(errorOf('--nope x')).toBe(`⚠️ 未知参数: --nope${usageHint('demo')}`);
+    expect(errorOf('--worktree=1')).toBe(`⚠️ 未知参数: --worktree=1${usageHint('demo')}`);
   });
 
   it('引号包着的参数名是位置参数', () => {
@@ -213,13 +220,13 @@ describe('parseArgs', () => {
         name: 'timeout',
         kind: 'value',
         convert: (raw) => {
-          if (!/^\d+$/.test(raw)) throw new ArgError('⚠️ 超时秒数要在 1–600 之间 · 用法: /help run');
+          if (!/^\d+$/.test(raw)) throw new ArgError(`⚠️ 超时秒数要在 1–600 之间${usageHint('run')}`);
           return Number(raw) * 1_000;
         },
       }],
     };
     expect(optionValue<number>(parseArgs('--timeout 30', timed), 'timeout')).toBe(30_000);
-    expect(errorOf('--timeout abc', timed)).toBe('⚠️ 超时秒数要在 1–600 之间 · 用法: /help run');
+    expect(errorOf('--timeout abc', timed)).toBe(`⚠️ 超时秒数要在 1–600 之间${usageHint('run')}`);
   });
 
   it('`--` 之后的原文整段原样进 rest，不再切词', () => {
@@ -241,7 +248,7 @@ describe('parseArgs', () => {
   });
 
   it('引号没闭合时回命令名对应的用法', () => {
-    expect(errorOf('--dir "D:\\My Repo')).toBe('⚠️ 引号没有闭合 · 用法: /help demo');
+    expect(errorOf('--dir "D:\\My Repo')).toBe(`⚠️ 引号没有闭合${usageHint('demo')}`);
   });
 });
 

@@ -11,6 +11,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, WorkspaceGroup, WorkspaceSession } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { resolveSessionTarget, sessionsCommand } from '../../../src/features/commands/sessions.ts';
+import { usageHint } from '../../../src/features/commands/args.ts';
 import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
@@ -1158,7 +1159,7 @@ describe('/sessions rename', () => {
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 'session-held01' }))),
     });
 
-    expect(await run(manager, 'rename #held01 新的 会话名')).toBe('⚠️ 标题只能一段：有空格就用引号包起来，或写到 -- 之后 · 用法: /help sessions');
+    expect(await run(manager, 'rename #held01 新的 会话名')).toBe(`⚠️ 标题只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('sessions')}`);
     expect(manager.renameSessionWithOpen).not.toHaveBeenCalled();
   });
 
@@ -1174,7 +1175,7 @@ describe('/sessions rename', () => {
 
   it('认不出的参数回绝，不当目标也不当标题', async () => {
     const manager = makeManager();
-    expect(await run(manager, 'rename #held01 --title 新名字')).toBe('⚠️ 未知参数: --title · 用法: /help sessions');
+    expect(await run(manager, 'rename #held01 --title 新名字')).toBe(`⚠️ 未知参数: --title${usageHint('sessions')}`);
     expect(manager.renameSessionWithOpen).not.toHaveBeenCalled();
   });
 
@@ -1267,7 +1268,7 @@ describe('/sessions archive', () => {
     const manager = makeManager();
     const text = await run(manager, 'archive');
 
-    expect(text).toBe('⚠️ 缺少目标 · 用法: /help sessions');
+    expect(text).toBe(`⚠️ 缺少目标${usageHint('sessions')}`);
     expect(manager.archiveSession).not.toHaveBeenCalled();
   });
 
@@ -1576,7 +1577,7 @@ describe('其它入口', () => {
   it('all / groups 不再是别名，按未知子命令回绝', async () => {
     for (const raw of ['all', 'groups']) {
       const text = await run(makeManager(), raw);
-      expect(text).toBe(`⚠️ 未知子命令: ${raw} · 用法: /help sessions`);
+      expect(text).toBe(`⚠️ 未知子命令: ${raw}${usageHint('sessions')}`);
     }
   });
 

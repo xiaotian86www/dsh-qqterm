@@ -19,11 +19,22 @@
  * （`/run` 只收一条命令，`/new` 只收一段提示词，`/to` 只收一段正文）。
  */
 
+import { commandLink } from '../format/inline.ts';
+
 /** 引号没有闭合 */
 export type TokenizeError = 'quote-open';
 
-/** 回执里给用户看的原文；后面接 ` · 用法: /help <命令>` */
+/** 回执里给用户看的原文；后面接 `usageHint(命令)` */
 export const QUOTE_OPEN_TEXT = '⚠️ 引号没有闭合';
+
+/**
+ * 回执末尾的用法入口：`/help <命令>` 做成可点击指令，点一下填进输入框。
+ *
+ * 用法入口全走这里，命令不再各自拼纯文本的 `/help <命令>`。
+ */
+export function usageHint(command: string): string {
+  return ` · 用法: ${commandLink(`/help ${command}`, `/help ${command}`)}`;
+}
 
 /** 切出来的一个词；`quoted` 表示它整个被引号包着，不参与参数识别 */
 export interface RawToken {
@@ -240,7 +251,7 @@ export function parseArgs(raw: string, spec: CommandSpec): CommandArgs {
   const flags = new Set<string>();
   const values = new Map<string, string>();
   const lists = new Map<string, string[]>();
-  const usage = ` · 用法: /help ${spec.command}`;
+  const usage = usageHint(spec.command);
   const fail = (message: string): never => {
     throw new ArgError(message + usage);
   };

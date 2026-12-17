@@ -11,6 +11,7 @@ import type { Reloader } from '../../../src/host/reload/index.ts';
 import type { BusySession, SessionManager } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { pluginsCommand } from '../../../src/features/commands/plugins.ts';
+import { usageHint } from '../../../src/features/commands/args.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
@@ -193,9 +194,9 @@ describe('/plugins install', () => {
   it('--allow-builds 没给包名时回缺值', async () => {
     const h = harness();
     expect(String(await h.command.handler(makeCtx('install dsh-x --allow-builds', h.bot))))
-      .toBe('⚠️ --allow-builds 后要跟包名 · 用法: /help plugins');
+      .toBe(`⚠️ --allow-builds 后要跟包名${usageHint('plugins')}`);
     expect(String(await h.command.handler(makeCtx('install dsh-x --allow-builds=', h.bot))))
-      .toBe('⚠️ --allow-builds 后要跟包名 · 用法: /help plugins');
+      .toBe(`⚠️ --allow-builds 后要跟包名${usageHint('plugins')}`);
     expect(h.run).not.toHaveBeenCalled();
   });
 
@@ -343,7 +344,7 @@ describe('/plugins check', () => {
 
   it('多给参数时回未知参数，不查 registry', async () => {
     const h = harness();
-    expect(await h.command.handler(makeCtx('check now'))).toBe('⚠️ 未知参数: now · 用法: /help plugins');
+    expect(await h.command.handler(makeCtx('check now'))).toBe(`⚠️ 未知参数: now${usageHint('plugins')}`);
     expect(h.checkUpdates).not.toHaveBeenCalled();
   });
 
@@ -378,7 +379,7 @@ describe('/plugins reload', () => {
     const h = harness({ reloadAvailable: false });
     const result = await h.command.handler(makeCtx('reload', h.bot));
 
-    expect(result).toBe('⚠️ 不支持的子命令: `reload` · 用法: /help plugins');
+    expect(result).toBe(`⚠️ 不支持的子命令: \`reload\`${usageHint('plugins')}`);
     expect(h.reloadAnnounce).not.toHaveBeenCalled();
     expect(h.reloadRun).not.toHaveBeenCalled();
   });
@@ -434,7 +435,7 @@ describe('/plugins 用法', () => {
   it('不认识的子命令给出用法', async () => {
     const h = harness();
     const result = await h.command.handler(makeCtx('remove dsh-x', h.bot));
-    expect(result).toBe('⚠️ 不支持的子命令: `remove` · 用法: /help plugins');
+    expect(result).toBe(`⚠️ 不支持的子命令: \`remove\`${usageHint('plugins')}`);
   });
 
   it('用法页列出 check，只在有 hmr 时列 reload', () => {
