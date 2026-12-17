@@ -414,7 +414,6 @@ src/
 │   └── session-id.ts            # Session ids and short ids
 ├── model/                       # Model / reasoning effort / preset
 │   ├── model-resolver.ts        # Resolution order
-│   ├── prefs-store.ts           # Preference persistence
 │   └── settings-reader.ts       # settings.yaml read-only
 ├── features/                    # Interaction features
 │   ├── question-channel.ts      # Question channel
@@ -422,12 +421,12 @@ src/
 │   ├── retry-channel.ts         # Failed-turn retry
 │   ├── command-panel.ts         # Command panel
 │   └── command-menu.ts          # Custom menu
+├── persistence/                 # Persistence: implements ports defined by features, host, and platform
 ├── middleware/                  # Inbound middleware
 │   ├── question-answer.ts       # Answer handling
 │   ├── unknown-command.ts       # Misspelled command interception
 │   ├── multiline-command.ts     # Multiline commands
 │   └── attachment.ts            # Attachments
-├── media/                       # Media sending and TTL cleanup
 ├── shared/                      # Shared utilities (paging, inline commands, data dir)
 ├── reload/                      # /plugins reload
 ├── plugins/                     # /plugins install and update

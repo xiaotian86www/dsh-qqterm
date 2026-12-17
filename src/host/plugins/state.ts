@@ -8,12 +8,7 @@
  * 路径按 profile 隔离（`~/.dsh-qqterm/plugin-ops/<sha1(profileDir)>.json`）：
  * web 与开发 profile 常同时开着，共用一份文件会互相覆盖通知与结果。
  */
-import { resolve } from 'node:path';
-import { PLUGIN_HOME } from '../../features/shared/dirs.ts';
-import { readJsonFile, writeJsonFile } from '../../features/shared/json-file.ts';
-import { profileScopedPath } from './shared.ts';
 import { formatRelativeTime } from '../../features/shared/utils.ts';
-import type { Logger } from '../../types.ts';
 
 import type {
   PluginAction,
@@ -32,21 +27,8 @@ export type {
   PluginUpdateCheck,
 };
 
-const STATE_DIR = resolve(PLUGIN_HOME, 'plugin-ops');
-
-/** 状态文件路径（profile 维度，避免多 profile 同时运行时互相覆盖） */
-export function pluginOpStatePath(profileDir?: string | null): string {
-  return profileScopedPath(STATE_DIR, '', profileDir);
-}
-
-/** 检查结果路径：与操作状态同目录，多 profile 各自一份 */
-export function pluginUpdateCachePath(profileDir?: string | null): string {
-  return profileScopedPath(STATE_DIR, 'updates', profileDir);
-}
-
-/** 读检查结果：文件不存在或损坏当作「还没查过」，列表不显示版本箭头 */
-export function readPluginUpdateCache(path: string, logger?: Logger): PluginUpdateCache | undefined {
-  const parsed = readJsonFile(path, '插件更新检查结果', logger);
+/** 校验检查结果：形状不对当作「还没查过」，列表不显示版本箭头 */
+export function parsePluginUpdateCache(parsed: unknown): PluginUpdateCache | undefined {
   if (parsed === undefined) return undefined;
   if (parsed === null || typeof parsed !== 'object') return undefined;
   const raw = (parsed as { versions?: unknown }).versions;
@@ -59,29 +41,20 @@ export function readPluginUpdateCache(path: string, logger?: Logger): PluginUpda
   return { checkedAt: typeof checkedAt === 'number' ? checkedAt : 0, versions };
 }
 
-export function writePluginUpdateCache(path: string, cache: PluginUpdateCache, logger?: Logger): void {
-  writeJsonFile(path, cache, { label: '插件更新检查结果', logger });
-}
-
-/** 读状态：文件不存在或损坏一律当「没有记录」，不让排障信息挡住主流程 */
-export function readPluginOpState(path: string, logger?: Logger): PluginOpState | undefined {
-  const parsed = readJsonFile(path, '插件操作状态', logger) as Partial<PluginOpState> | null | undefined;
+/** 校验操作状态：形状不对当作没有记录，不让排障信息挡住主流程 */
+export function parsePluginOpState(parsed: unknown): PluginOpState | undefined {
   if (parsed === null || typeof parsed !== 'object') return undefined;
-  const action = parsed.action;
+  const raw = parsed as Partial<PluginOpState>;
+  const action = raw.action;
   if (action !== 'install' && action !== 'update' && action !== 'enable' && action !== 'disable') return undefined;
-  if (parsed.phase !== undefined && parsed.phase !== 'done' && parsed.phase !== 'failed') return undefined;
+  if (raw.phase !== undefined && raw.phase !== 'done' && raw.phase !== 'failed') return undefined;
   return {
-    ...parsed,
+    ...raw,
     action,
-    target: typeof parsed.target === 'string' ? parsed.target : '',
-    phase: parsed.phase,
-    startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : 0,
+    target: typeof raw.target === 'string' ? raw.target : '',
+    phase: raw.phase,
+    startedAt: typeof raw.startedAt === 'number' ? raw.startedAt : 0,
   };
-}
-
-/** 写状态：原子写，失败只 warn（结果通知丢了也不该挡住命令本身） */
-export function writePluginOpState(path: string, state: PluginOpState, logger?: Logger): void {
-  writeJsonFile(path, state, { label: '插件操作状态', logger });
 }
 
 /** 状态的一句话描述（`/status` 用）；无记录时返回 undefined */

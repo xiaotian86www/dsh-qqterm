@@ -1,10 +1,8 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { MsgType, type QQBot } from '@tencent-connect/qqbot-nodejs';
 import { describe, expect, it } from 'vitest';
 import { createReplyAwareBot } from '../../src/platform/reply-bot.ts';
-import { ReplyStore } from '../../src/platform/reply-store.ts';
+import type { ReplyStore } from '../../src/platform/reply-store.ts';
+import { makeReplyStore } from '../fixtures/reply.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
 
 const logger: Logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
@@ -35,8 +33,7 @@ function makeBot(): { bot: QQBot; calls: Call[] } {
 }
 
 function makeStore(): ReplyStore {
-  const dir = mkdtempSync(join(tmpdir(), 'reply-bot-'));
-  return new ReplyStore({ appId: 'app1', logger, file: join(dir, 'reply-ids.json') });
+  return makeReplyStore(logger).store;
 }
 
 const target: ReplyTarget = { scope: 'c2c', targetId: 'u1' };

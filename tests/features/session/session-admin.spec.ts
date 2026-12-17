@@ -25,7 +25,7 @@ vi.mock('../../../src/features/shared/dirs.ts', () => ({
 const { SessionManager } = await import('../../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../../src/host/adapter.ts');
 const { ModelResolver } = await import('../../../src/model/model-resolver.ts');
-const { PrefsStore } = await import('../../../src/features/session/prefs-store.ts');
+const { SessionPrefsStore } = await import('../../../src/persistence/session-prefs-store.ts');
 
 const APP_ID = 'app1';
 /** 聊天会话只有一个 */
@@ -247,7 +247,7 @@ function createManager(ctx: Context, registry = createRegistry().registry, logge
   const hostCtx = Object.create(ctx) as Context & { get(name: string): unknown };
   hostCtx.get = (name: string) => name === 'agents' ? registry : (ctx as unknown as { get(name: string): unknown }).get(name);
   const host = createHostAdapter(hostCtx, logger);
-  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as DshAgentRegistry, config, logger, interactions);
+  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as DshAgentRegistry, config, logger, new SessionPrefsStore(), interactions);
   managers.push(manager);
   return { manager, registry, logger };
 }
@@ -271,7 +271,7 @@ const managers: Array<InstanceType<typeof SessionManager>> = [];
 
 /** 造一个磁盘上的会话目录 */
 function persistedId(key = KEY): string | undefined {
-  return new PrefsStore().getSessionId(key);
+  return new SessionPrefsStore().getSessionId(key);
 }
 
 beforeEach(() => {
@@ -586,7 +586,7 @@ describe('switchSession', () => {
 
   it('取消归档失败时拒绝恢复，映射保持原样', async () => {
     const target = 'session-archived';
-    new PrefsStore().setSessionId(KEY, 'session-original');
+    new SessionPrefsStore().setSessionId(KEY, 'session-original');
     const ctx = createCtx({ sessions: [{ id: target, cwd: WORKSPACE() }], archived: [target] });
     (registryStub?.['unarchiveSession'] as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('EIO'));
     const { manager } = createManager(ctx);
@@ -613,7 +613,7 @@ describe('switchSession', () => {
 
   it('恢复失败：映射保持原样，也不留下半成品记录', async () => {
     const target = 'session-target';
-    new PrefsStore().setSessionId(KEY, 'session-original');
+    new SessionPrefsStore().setSessionId(KEY, 'session-original');
     // 目标会话在盘上（存在性求证为 true），但 resume 被别的进程占用
     const ctx = createCtx({ sessions: [{ id: 'session-original', cwd: WORKSPACE() }, { id: target, cwd: WORKSPACE() }] });
     const { manager, registry } = createManager(ctx);
@@ -631,21 +631,21 @@ describe('switchSession', () => {
   });
 
   it('归档不是当前的会话：不动当前映射', async () => {
-    new PrefsStore().setSessionId(KEY, 'session-current');
+    new SessionPrefsStore().setSessionId(KEY, 'session-current');
     const ctx = createCtx({ sessions: [{ id: 'session-other', cwd: WORKSPACE() }] });
     const { manager } = createManager(ctx);
 
     const outcome = await manager.archiveSession('session-other');
 
     expect(outcome.ok).toBe(true);
-    expect(new PrefsStore().getSessionId(KEY)).toBe('session-current');
+    expect(new SessionPrefsStore().getSessionId(KEY)).toBe('session-current');
   });
 });
 
 describe('archiveSession', () => {
   it('归档当前会话：释放记录、写归档集、清空映射', async () => {
     const id = 'session-doomed';
-    new PrefsStore().setSessionId(KEY, id);
+    new SessionPrefsStore().setSessionId(KEY, id);
     const ctx = createCtx({ sessions: [{ id, cwd: WORKSPACE() }] });
     const { registry, handles } = createRegistry();
     const { manager } = createManager(ctx, registry);
@@ -666,14 +666,14 @@ describe('archiveSession', () => {
 
   it('归档别的会话：映射不指向它就保持不变', async () => {
     const id = 'session-shared';
-    new PrefsStore().setSessionId(KEY, 'session-current');
+    new SessionPrefsStore().setSessionId(KEY, 'session-current');
     const ctx = createCtx({ sessions: [{ id, cwd: WORKSPACE() }] });
     const { manager } = createManager(ctx);
 
     const outcome = await manager.archiveSession(id);
 
     expect(outcome.ok).toBe(true);
-    expect(new PrefsStore().getSessionId(KEY)).toBe('session-current');
+    expect(new SessionPrefsStore().getSessionId(KEY)).toBe('session-current');
   });
 
   it('重复归档是幂等的：仍返回成功并标记 alreadyArchived', async () => {
@@ -703,7 +703,7 @@ describe('archiveSession', () => {
 
   it('宿主报会话仍活跃时归一成 busy，且不动映射', async () => {
     const id = 'session-busy';
-    new PrefsStore().setSessionId(KEY, id);
+    new SessionPrefsStore().setSessionId(KEY, id);
     const ctx = createCtx({
       sessions: [{ id, cwd: WORKSPACE() }],
       archiveThrows: 'WorkspaceActiveSessionError',
@@ -802,7 +802,7 @@ describe('工作区跟随会话', () => {
     });
     const { manager } = createManager(ctx);
     await manager.getOrCreate();
-    const landed = new PrefsStore().getDirectory(KEY);
+    const landed = new SessionPrefsStore().getDirectory(KEY);
 
     // 宿主把会话的 working-directory/change 写进日志，这里直接翻它的实时值
     live = moved;
@@ -811,7 +811,7 @@ describe('工作区跟随会话', () => {
     expect((await manager.currentWorkspaceInfo())?.path).toBe(moved);
     // /status 的工作区与落点仍是会话的工作区，cd 不写 prefs
     expect((await manager.chatWorkspaceInfo())?.path).toBe(WORKSPACE());
-    expect(new PrefsStore().getDirectory(KEY)).toBe(landed);
+    expect(new SessionPrefsStore().getDirectory(KEY)).toBe(landed);
   });
 });
 
@@ -828,7 +828,7 @@ describe('changeChatWorkspace（换工作区）', () => {
     expect(outcome).toMatchObject({ ok: true, title: 'other-ws', path: OTHER(), isNew: false });
     expect((await manager.currentWorkspaceInfo())?.path).toBe(OTHER());
     // 落盘：重启后靠它优先读回
-    expect(new PrefsStore().getDirectory(KEY)).toBe(OTHER());
+    expect(new SessionPrefsStore().getDirectory(KEY)).toBe(OTHER());
   });
 
   it('重启后优先加载上次记下的工作目录', async () => {
@@ -843,7 +843,7 @@ describe('changeChatWorkspace（换工作区）', () => {
   });
 
   it('上次记下的目录已不存在时退回宿主默认工作区', async () => {
-    new PrefsStore().setDirectory(KEY, join(env.home, 'gone'));
+    new SessionPrefsStore().setDirectory(KEY, join(env.home, 'gone'));
     const ctx = createCtx({ sessions: [] });
     const { manager } = createManager(ctx);
 
@@ -940,7 +940,7 @@ describe('changeChatWorkspace（换工作区）', () => {
   it('已有会话时也能改：当前会话不动，下一个会话落到新目录', async () => {
     const other = OTHER();
     mkdirSync(other, { recursive: true });
-    new PrefsStore().setSessionId(KEY, 'session-a');
+    new SessionPrefsStore().setSessionId(KEY, 'session-a');
     const ctx = createCtx({
       withQuery: true,
       sessions: [{ id: 'session-a', cwd: WORKSPACE() }],
@@ -971,7 +971,7 @@ describe('changeChatWorkspace（换工作区）', () => {
   it('/new 之后改工作区，下一个会话真的落在新目录', async () => {
     const other = OTHER();
     mkdirSync(other, { recursive: true });
-    new PrefsStore().setSessionId(KEY, 'session-a');
+    new SessionPrefsStore().setSessionId(KEY, 'session-a');
     const ctx = createCtx({
       withQuery: true,
       sessions: [{ id: 'session-a', cwd: WORKSPACE() }],
@@ -1321,7 +1321,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
   });
 
   it('resetCurrentSession 对借来的当前会话只 cancel，不 dispose', async () => {
-    new PrefsStore().setSessionId(KEY, TARGET);
+    new SessionPrefsStore().setSessionId(KEY, TARGET);
     const { agent, registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
     const { manager } = createManager(ctx, registry);

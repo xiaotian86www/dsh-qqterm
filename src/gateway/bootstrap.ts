@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import { createPlatformRuntime } from '../platform/index.ts';
+import { createPlatformRuntime, REPLY_WINDOW_MS } from '../platform/index.ts';
+import { HostStateStore, ReplyIdsStore, SessionPrefsStore } from '../persistence/index.ts';
 import {
   attachHostLifecycle,
   createHostAdapter,
@@ -13,10 +14,11 @@ import {
 } from '../host/index.ts';
 import { ModelResolver } from '../model/index.ts';
 import { createShellPort } from '../shell/index.ts';
-import { startMediaCleanup } from '../media/index.ts';
+import { startMediaCleanup } from '../platform/index.ts';
 import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
 import {
   createFeatureRuntime,
+  resolveProfileDir,
   type DshAgentRegistry,
   type FeatureRuntime,
   type OutboundPort,
@@ -39,7 +41,10 @@ export async function bootstrapGateway(
 ): Promise<void> {
   const hostPort = createHostAdapter(ctx, logger);
   const modelResolver = new ModelResolver(hostPort, logger);
-  const platform = createPlatformRuntime(config, logger);
+  const replyPersistence = new ReplyIdsStore({ appId: config.appId, logger, ttlMs: REPLY_WINDOW_MS });
+  const platform = createPlatformRuntime(config, logger, replyPersistence);
+  const hostState = new HostStateStore({ profileDir: resolveProfileDir(ctx) ?? '', logger });
+  const sessionPrefs = new SessionPrefsStore({ logger, debug: config.debug });
   const supervisor = createGatewaySupervisor({
     start: (signal) => platform.start(signal),
     logger,
@@ -76,8 +81,8 @@ export async function bootstrapGateway(
   };
   platform.setButtonHandler((raw, clicker) => sender.handleButton(raw, clicker));
 
-  const reloader = createReloader(ctx, logger, { notify: sendText });
-  const installer = createPluginInstaller(ctx, logger, { notify: sendText });
+  const reloader = createReloader(ctx, logger, { store: hostState, notify: sendText });
+  const installer = createPluginInstaller(ctx, logger, { store: hostState, notify: sendText });
   const features = createFeatureRuntime({
     agents,
     host: hostPort,
@@ -88,6 +93,7 @@ export async function bootstrapGateway(
     shell: createShellPort(config),
     reloader,
     installer,
+    prefs: sessionPrefs,
   });
   featuresRef.current = features;
   options.onCommandsReady?.(features.commands);

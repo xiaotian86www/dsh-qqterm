@@ -5,8 +5,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readJsonFile, writeJsonAtomic, writeJsonFile } from '../../../src/features/shared/json-file.ts';
-import type { Logger } from '../../../src/types.ts';
+import { readJsonFile, writeJsonAtomic, writeJsonFile } from '../../src/persistence/atomic-json.ts';
+import type { Logger } from '../../src/types.ts';
 
 const dirs: string[] = [];
 

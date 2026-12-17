@@ -22,6 +22,7 @@ import { RetryChannel } from './retry-channel.ts';
 import { SessionConfirmChannel } from './session-confirm.ts';
 import { commandLink } from './shared/inline.ts';
 import { shortSessionId } from './shared/utils.ts';
+import type { SessionPrefs } from './session/prefs.ts';
 
 export interface FeatureRuntimeDeps {
   agents: DshAgentRegistry;
@@ -33,6 +34,7 @@ export interface FeatureRuntimeDeps {
   shell: ShellPort;
   reloader: Reloader;
   installer: PluginInstaller;
+  prefs: SessionPrefs;
 }
 
 export interface FeatureRuntime {
@@ -45,7 +47,7 @@ export interface FeatureRuntime {
 }
 
 export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
-  const { agents, host, model, config, logger, outbound: outboundPort, shell, reloader, installer } = deps;
+  const { agents, host, model, config, logger, outbound: outboundPort, shell, reloader, installer, prefs } = deps;
   let manager!: SessionManager;
   let present!: SessionPresenter;
   const channelPresent: SessionPresenter = (sessionId, markdown, withFooter) =>
@@ -94,7 +96,7 @@ export function createFeatureRuntime(deps: FeatureRuntimeDeps): FeatureRuntime {
       sessionConfirmChannel.cancelPending();
     },
   };
-  manager = new SessionManager(host, model, agents, config, logger, interactions);
+  manager = new SessionManager(host, model, agents, config, logger, prefs, interactions);
   present = createSessionPresenter(sessionViewOf(manager));
   const deliverables = new DeliverablesDeliverer(outboundPort, config, logger, present);
   const replay = createOutboundRouter(manager, outboundPort, config, logger, deliverables, present);

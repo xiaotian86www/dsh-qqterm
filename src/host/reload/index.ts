@@ -33,7 +33,6 @@ import {
   entryReplaced,
   entryUids,
   errorText,
-  resolveProfileDir,
   type LoaderLike,
 } from '../../features/shared/index.ts';
 import type { Logger } from '../../types.ts';
@@ -41,12 +40,10 @@ import type { Reloader } from '../../features/commands/plugin-admin.ts';
 export type { Reloader };
 import {
   describeReloadState,
-  readReloadState,
-  reloadStatePath,
-  writeReloadState,
   type ReloadNotice,
   type ReloadState,
 } from './state.ts';
+import type { HostStatePersistence } from '../persistence.ts';
 import { outsideTransactionOf } from '../lifecycle.ts';
 import { createDeferredNotice } from '../plugins/shared.ts';
 
@@ -68,8 +65,8 @@ interface ExecutingLike {
 
 /** 构造参数 */
 export interface ReloaderOptions {
-  /** 状态文件路径（单测注入临时目录，避免读写真实的 ~/.dsh-qqterm） */
-  statePath?: string;
+  /** 状态存取：装配处注入持久层实现，单测用内存替身 */
+  store: HostStatePersistence;
   /** 发结果通知：装配处注入一体的发送（只发这一句），不在能力模块里现建发送器 */
   notify: OutboundPort['text'];
 }
@@ -110,12 +107,12 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
    * 本插件被换掉之后旧 ctx 不可再访问，所以 run() 入口处取一次并持有到调度结束。
    */
   const service = <T>(name: string): T | undefined => services.get?.(name) as T | undefined;
-  const statePath = options?.statePath ?? reloadStatePath(resolveProfileDir(ctx));
   const notify = options.notify;
+  const store = options.store;
 
   const deferred = createDeferredNotice<ReloadState>({
-    read: () => readReloadState(statePath, logger),
-    write: (state) => writeReloadState(statePath, state, logger),
+    read: () => store.readReloadState(),
+    write: (state) => store.writeReloadState(state),
     expire: (state) => ({ ...state, phase: 'failed', error: '重载超时' }),
     render: resultText,
     notify,
@@ -140,15 +137,15 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
           ...(notice === undefined ? {} : { notify: notice }),
           error: '当前 profile 没有热重载能力',
         };
-        writeReloadState(statePath, failed, logger);
+        store.writeReloadState(failed);
         void deferred.deliver(failed);
         return;
       }
       // 先只记「往哪回」：结论要等 reconcile 跑完才知道，写在这里的就是待补发记录
-      writeReloadState(statePath, {
+      store.writeReloadState({
         startedAt,
         ...(notice === undefined ? {} : { notify: notice }),
-      }, logger);
+      });
 
       // 脱离当前 fiber：命令处理器返回后这个 fiber 就会被 dispose
       const timer = setTimeout(() => {
@@ -163,7 +160,7 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
               ...(replaced === undefined ? {} : { replaced }),
               ...(result.restartReason === undefined ? {} : { restartReason: result.restartReason }),
             };
-            writeReloadState(statePath, done, logger);
+            store.writeReloadState(done);
             // 自己没被换掉就没有新的 ready，只能由当前实例补发
             if (entryReplaced(before, after, ENTRY_ID) !== true) await deferred.deliver(done);
           })
@@ -177,7 +174,7 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
               ...(replaced === undefined ? {} : { replaced }),
               error: errorText(err),
             };
-            writeReloadState(statePath, failed, logger);
+            store.writeReloadState(failed);
             logger.warn(`插件热重载失败: ${errorText(err)}`);
             if (entryReplaced(before, after, ENTRY_ID) !== true) void deferred.deliver(failed);
           });
@@ -186,7 +183,7 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
     },
 
     describe(): string | undefined {
-      return describeReloadState(readReloadState(statePath, logger));
+      return describeReloadState(store.readReloadState());
     },
 
     async announce(): Promise<void> {

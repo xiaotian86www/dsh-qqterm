@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PrefsStore } from '../../../src/features/session/prefs-store.ts';
+import { SessionPrefsStore } from '../../src/persistence/session-prefs-store.ts';
 
 let dir: string;
 let path: string;
@@ -16,9 +16,9 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const store = (): PrefsStore => new PrefsStore(undefined, { path });
+const store = (): SessionPrefsStore => new SessionPrefsStore({ path });
 
-describe('PrefsStore 并发安全（E3）', () => {
+describe('SessionPrefsStore 并发安全（E3）', () => {
   it('写前合并：后写实例保留磁盘上其他写者的条目（多实例共存）', () => {
     const a = store();
     a.setSessionId('botA:peer1', 'session-a1');
@@ -95,7 +95,7 @@ describe('PrefsStore 并发安全（E3）', () => {
     writeFileSync(path, corrupted, 'utf8');
     const onError = vi.fn();
 
-    const a = new PrefsStore(undefined, { path, onError });
+    const a = new SessionPrefsStore({ path, onError });
     expect(onError).toHaveBeenCalledWith(expect.stringContaining('loadPrefs failed'));
     expect(a.getSessionId('k1')).toBeUndefined(); // 解析失败，内存为空
 
@@ -110,7 +110,7 @@ describe('PrefsStore 并发安全（E3）', () => {
 
   it('损坏文件只备份一次（多次写入不堆积备份）', () => {
     writeFileSync(path, '{broken', 'utf8');
-    const a = new PrefsStore(undefined, { path });
+    const a = new SessionPrefsStore({ path });
     a.setSessionId('a', '1');
     a.setSessionId('b', '2');
     a.setSessionId('c', '3');
@@ -118,7 +118,7 @@ describe('PrefsStore 并发安全（E3）', () => {
   });
 });
 
-describe('PrefsStore 回复目标', () => {
+describe('SessionPrefsStore 回复目标', () => {
   it('写入后重启可读回（启动恢复用）', () => {
     store().setTarget('qqterm:app:chat', 'openid-1');
     expect(store().getTarget('qqterm:app:chat')).toBe('openid-1');
@@ -127,7 +127,7 @@ describe('PrefsStore 回复目标', () => {
   it('值不变不写盘（每条消息都调 touch，只有换人时才该写）', () => {
     const a = store();
     a.setTarget('k', 'openid-1');
-    const writes = vi.spyOn(PrefsStore.prototype as unknown as { write: () => void }, 'write');
+    const writes = vi.spyOn(SessionPrefsStore.prototype as unknown as { write: () => void }, 'write');
     a.setTarget('k', 'openid-1');
     expect(writes).not.toHaveBeenCalled();
     writes.mockRestore();
@@ -148,7 +148,7 @@ describe('PrefsStore 回复目标', () => {
   });
 });
 
-describe('PrefsStore 聊天工作目录', () => {
+describe('SessionPrefsStore 聊天工作目录', () => {
   it('写入后重启可读回（启动时优先用它当初值）', () => {
     store().setDirectory('qqterm:app:chat', 'D:/work');
     expect(store().getDirectory('qqterm:app:chat')).toBe('D:/work');
@@ -157,14 +157,14 @@ describe('PrefsStore 聊天工作目录', () => {
   it('值不变不写盘', () => {
     const a = store();
     a.setDirectory('k', 'D:/work');
-    const writes = vi.spyOn(PrefsStore.prototype as unknown as { write: () => void }, 'write');
+    const writes = vi.spyOn(SessionPrefsStore.prototype as unknown as { write: () => void }, 'write');
     a.setDirectory('k', 'D:/work');
     expect(writes).not.toHaveBeenCalled();
     writes.mockRestore();
   });
 });
 
-describe('PrefsStore 工作区置顶', () => {
+describe('SessionPrefsStore 工作区置顶', () => {
   it('最近置顶在前，重启后顺序不变', () => {
     const a = store();
     a.setWorkspacePinned('ws-1', true);
@@ -193,7 +193,7 @@ describe('PrefsStore 工作区置顶', () => {
     const a = store();
     a.setWorkspacePinned('ws-1', true);
 
-    const writes = vi.spyOn(PrefsStore.prototype as unknown as { write: () => void }, 'write');
+    const writes = vi.spyOn(SessionPrefsStore.prototype as unknown as { write: () => void }, 'write');
     a.setWorkspacePinned('ws-1', true);
     expect(writes).not.toHaveBeenCalled();
 
@@ -207,7 +207,7 @@ describe('PrefsStore 工作区置顶', () => {
   });
 });
 
-describe('PrefsStore 会话名册', () => {
+describe('SessionPrefsStore 会话名册', () => {
   it('盘上的 held 段不读，下一次写盘后消失', () => {
     writeFileSync(path, JSON.stringify({
       held: { 'qqterm:app:chat': ['s1'] },

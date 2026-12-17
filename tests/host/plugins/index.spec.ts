@@ -8,12 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../../src/types.ts';
 import { createPluginInstaller } from '../../../src/host/plugins/index.ts';
-import {
-  readPluginOpState,
-  readPluginUpdateCache,
-  writePluginOpState,
-  writePluginUpdateCache,
-} from '../../../src/host/plugins/state.ts';
+import { HostStateStore } from '../../../src/persistence/index.ts';
 import type { ChangeResultLike, PluginManagerLike } from '../../../src/host/plugins/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -44,12 +39,12 @@ function change(over: Partial<ChangeResultLike>): ChangeResultLike {
 
 describe('createPluginInstaller', () => {
   let dir: string;
-  let statePath: string;
+  let store: HostStateStore;
 
   beforeEach(() => {
     vi.useFakeTimers();
     dir = mkdtempSync(join(tmpdir(), 'dsh-qqterm-plugin-op-'));
-    statePath = join(dir, 'state.json');
+    store = new HostStateStore({ profileDir: '/profiles/test', homeDir: dir });
   });
 
   afterEach(() => {
@@ -57,7 +52,7 @@ describe('createPluginInstaller', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function setup(result: ChangeResultLike, options?: { updatesPath?: string }) {
+  function setup(result: ChangeResultLike) {
     const installBundle = vi.fn(async () => result);
     const setBundleEnabled = vi.fn(async () => result);
     const manager = {
@@ -73,9 +68,8 @@ describe('createPluginInstaller', () => {
       sent.push(text);
     });
     const installer = createPluginInstaller(fakeCtx(manager, loader), logger, {
-      statePath,
+      store,
       notify,
-      ...(options?.updatesPath === undefined ? {} : { updatesPath: options.updatesPath }),
     });
     return { manager, installBundle, setBundleEnabled, installer, uid, sent };
   }
@@ -86,7 +80,7 @@ describe('createPluginInstaller', () => {
     installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', notify: true });
 
     // 还没到调度时间：只有 running 记录，不能先把结果发出去
-    expect(readPluginOpState(statePath)?.phase).toBeUndefined();
+    expect(store.readPluginOp()?.phase).toBeUndefined();
     expect(installBundle).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(200);
@@ -95,7 +89,7 @@ describe('createPluginInstaller', () => {
     expect(uid.value).toBe(1);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toBe('✅ 已安装 dsh-x@1.2.0');
-    expect(readPluginOpState(statePath)?.notify).toBeUndefined();
+    expect(store.readPluginOp()?.notify).toBeUndefined();
   });
 
   it('自己被 reconcile 换掉时不投递，结果留给新 fiber 的 ready', async () => {
@@ -106,7 +100,7 @@ describe('createPluginInstaller', () => {
     await vi.advanceTimersByTimeAsync(200);
 
     expect(sent).toHaveLength(0);
-    const state = readPluginOpState(statePath);
+    const state = store.readPluginOp();
     expect(state?.phase).toBe('done');
     expect(state?.notify).toBe(true);
   });
@@ -157,7 +151,7 @@ describe('createPluginInstaller', () => {
   it('ready 补发：有结果和通知时发一条并清掉通知', async () => {
     const { installer, sent } = setup(change({}));
 
-    writePluginOpState(statePath, {
+    store.writePluginOp( {
       startedAt: Date.now() - 1_000,
       phase: 'done',
       action: 'install',
@@ -170,7 +164,7 @@ describe('createPluginInstaller', () => {
     await installer.announce();
 
     expect(sent).toHaveLength(1);
-    expect(readPluginOpState(statePath)?.notify).toBeUndefined();
+    expect(store.readPluginOp()?.notify).toBeUndefined();
 
     // 再补发一次不重复投递
     await installer.announce();
@@ -179,7 +173,7 @@ describe('createPluginInstaller', () => {
 
   it('后台轮询到期记失败并通知一次', async () => {
     const { installer, sent } = setup(change({}));
-    writePluginOpState(statePath, {
+    store.writePluginOp( {
       startedAt: Date.now(),
       action: 'install',
       target: 'dsh-x',
@@ -191,20 +185,20 @@ describe('createPluginInstaller', () => {
 
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain('❌');
-    expect(readPluginOpState(statePath)?.code).toBe('timeout');
-    expect(readPluginOpState(statePath)?.notify).toBeUndefined();
+    expect(store.readPluginOp()?.code).toBe('timeout');
+    expect(store.readPluginOp()?.notify).toBeUndefined();
   });
 
   it('pending：进行中才算占用，完成与超时的记录不挡下一次操作', () => {
     const { installer, sent } = setup(change({}));
 
-    writePluginOpState(statePath, { startedAt: Date.now(), action: 'install', target: 'dsh-x' });
+    store.writePluginOp( { startedAt: Date.now(), action: 'install', target: 'dsh-x' });
     expect(installer.pending()?.target).toBe('dsh-x');
 
-    writePluginOpState(statePath, { startedAt: Date.now(), phase: 'done', action: 'install', target: 'dsh-x' });
+    store.writePluginOp( { startedAt: Date.now(), phase: 'done', action: 'install', target: 'dsh-x' });
     expect(installer.pending()).toBeUndefined();
 
-    writePluginOpState(statePath, { startedAt: Date.now() - 700_000, action: 'install', target: 'dsh-x' });
+    store.writePluginOp( { startedAt: Date.now() - 700_000, action: 'install', target: 'dsh-x' });
     expect(installer.pending()).toBeUndefined();
   });
 
@@ -244,18 +238,17 @@ describe('createPluginInstaller', () => {
     await vi.advanceTimersByTimeAsync(200);
 
     expect(sent[0]).toBe('❌ 启用失败: 这个包不是 dsh 插件');
-    expect(readPluginOpState(statePath)?.code).toBe('not-bundle');
+    expect(store.readPluginOp()?.code).toBe('not-bundle');
   });
 
   it('启停不清掉更新缓存，列表还能显示新版本箭头', async () => {
-    const updatesPath = join(dir, 'updates.json');
-    const { installer, sent } = setup(change({}), { updatesPath });
-    writePluginUpdateCache(updatesPath, { checkedAt: 1, versions: { 'dsh-x': '2.0.0' } });
+    const { installer, sent } = setup(change({}));
+    store.writeUpdateCache( { checkedAt: 1, versions: { 'dsh-x': '2.0.0' } });
 
     installer.run({ action: 'enable', target: 'dsh-x', notify: true });
     await vi.advanceTimersByTimeAsync(200);
 
-    expect(readPluginUpdateCache(updatesPath)?.versions).toEqual({ 'dsh-x': '2.0.0' });
+    expect(store.readUpdateCache()?.versions).toEqual({ 'dsh-x': '2.0.0' });
   });
 
   it('宿主拒绝时把原因码与诊断写进状态', async () => {
@@ -268,7 +261,7 @@ describe('createPluginInstaller', () => {
     await vi.advanceTimersByTimeAsync(200);
 
     expect(sent[0]).toBe('❌ 安装失败: 这个包不是 dsh 插件');
-    expect(readPluginOpState(statePath)?.code).toBe('not-bundle');
+    expect(store.readPluginOp()?.code).toBe('not-bundle');
   });
 });
 
@@ -294,9 +287,9 @@ describe('checkUpdates', () => {
       updateBundle: vi.fn(),
       listVersions,
     } as unknown as PluginManagerLike;
+    const store = new HostStateStore({ profileDir: '/profiles/check', homeDir: dir });
     const installer = createPluginInstaller(fakeCtx(manager, fakeLoader().loader), logger, {
-      statePath: join(dir, 'state.json'),
-      updatesPath: join(dir, 'updates.json'),
+      store,
       notify: vi.fn(() => {}),
     });
     return { installer, listVersions };

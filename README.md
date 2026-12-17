@@ -444,17 +444,16 @@ src/
 │   ├── command-menu.ts          # 自定义菜单
 │   ├── session/                 # 会话归属、当前会话与已获取集合
 │   │   ├── session-manager.ts   # 当前会话、已获取集合
-│   │   ├── prefs-store.ts       # 会话偏好持久化
 │   │   ├── inbound.ts           # 入站：建会话、归属与补告警
 │   │   ├── worktree.ts          # 工作树创建与恢复
 │   │   └── session-id.ts        # 会话 id 与短 id
 │   └── shared/                  # 共享工具（分页、内联指令、数据目录、分片）
+├── persistence/                 # 持久化：实现各层定义的存储接口（会话偏好、回复凭证、宿主状态）
 ├── middleware/                  # 入站中间件
 │   ├── question-answer.ts       # 答案处理
 │   ├── unknown-command.ts       # 拼错指令拦截
 │   ├── multiline-command.ts     # 多行指令
 │   └── attachment.ts            # 附件
-├── media/                       # 媒体发送与 TTL 清理
 ├── reload/                      # /plugins reload
 ├── plugins/                     # /plugins 安装与更新
 └── shell/                       # 本地执行（实现 ShellPort）

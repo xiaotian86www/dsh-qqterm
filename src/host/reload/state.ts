@@ -8,12 +8,7 @@
  * 路径按 profile 隔离（`~/.dsh-qqterm/reload/<sha1(profileDir)>.json`）：web 与
  * 开发 profile 经常同时开着，共用一份文件会互相覆盖 notify 与结果。
  */
-import { resolve } from 'node:path';
-import { PLUGIN_HOME } from '../../features/shared/dirs.ts';
-import { readJsonFile, writeJsonFile } from '../../features/shared/json-file.ts';
-import { profileScopedPath } from '../plugins/shared.ts';
 import { errorText, formatRelativeTime } from '../../features/shared/utils.ts';
-import type { Logger } from '../../types.ts';
 import type { ReloadNotice } from '../../features/commands/plugin-admin.ts';
 export type { ReloadNotice };
 
@@ -35,30 +30,18 @@ export interface ReloadState {
   error?: string;
 }
 
-const STATE_DIR = resolve(PLUGIN_HOME, 'reload');
-
-/** 状态文件路径（profile 维度，避免多 profile 同时运行时互相覆盖） */
-export function reloadStatePath(profileDir?: string | null): string {
-  return profileScopedPath(STATE_DIR, '', profileDir);
-}
-
-/** 读状态：文件不存在或损坏一律当「没有记录」，不让排障信息挡住重载主流程 */
-export function readReloadState(path: string, logger?: Logger): ReloadState | undefined {
-  const parsed = readJsonFile(path, '热重载状态', logger) as Partial<ReloadState> | null | undefined;
+/** 校验状态：形状不对当作没有记录，不让排障信息挡住重载主流程 */
+export function parseReloadState(parsed: unknown): ReloadState | undefined {
   if (parsed === null || typeof parsed !== 'object') return undefined;
-  if (parsed.phase !== undefined && parsed.phase !== 'done' && parsed.phase !== 'failed') {
+  const raw = parsed as Partial<ReloadState>;
+  if (raw.phase !== undefined && raw.phase !== 'done' && raw.phase !== 'failed') {
     return undefined;
   }
   return {
-    ...parsed,
-    phase: parsed.phase,
-    startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : 0,
+    ...raw,
+    phase: raw.phase,
+    startedAt: typeof raw.startedAt === 'number' ? raw.startedAt : 0,
   };
-}
-
-/** 写状态：原子写，失败只 warn（结果通知丢了也不该挡住重载本身） */
-export function writeReloadState(path: string, state: ReloadState, logger?: Logger): void {
-  writeJsonFile(path, state, { label: '热重载状态', logger });
 }
 
 /** 状态的一句话描述（`/status` 用）；无记录时返回 undefined */

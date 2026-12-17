@@ -21,7 +21,7 @@
  * 挂载 preset（工具集、prompt sections 等），实现场景化配置。
  */
 import { matchSessionTarget, mintSessionId, targetIdCandidate } from './session-id.ts';
-import { PrefsStore } from './prefs-store.ts';
+import type { SessionPrefs } from './prefs.ts';
 import {
   mainRepositoryRoot,
   WORKTREE_NOT_REPO_REASON,
@@ -290,7 +290,7 @@ export class SessionManager {
    */
   private pendingSession: PendingSession = { worktree: false, team: false };
   private readonly modelResolver: ModelPort;
-  private readonly prefs: PrefsStore;
+  private readonly prefs: SessionPrefs;
   private readonly host: HostPort;
   private readonly agents: DshAgentRegistry;
   private readonly config: QQTermConfig;
@@ -308,6 +308,7 @@ export class SessionManager {
     agents: DshAgentRegistry,
     config: QQTermConfig,
     logger: Logger,
+    prefs: SessionPrefs,
     interactions?: SessionInteractions,
   ) {
     this.interactions = interactions;
@@ -316,10 +317,7 @@ export class SessionManager {
     this.logger = logger;
     this.host = host;
     this.modelResolver = modelResolver;
-    this.prefs = new PrefsStore(
-      config.debug ? (msg) => this.logger.debug(msg) : undefined,
-      { onError: (msg) => this.logger.warn(`qqterm: ${msg}`) },
-    );
+    this.prefs = prefs;
     this.chatDir = this.host.defaultWorkspacePath() ?? resolveAgentCwd(undefined);
     this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
     // 启动时优先用上次记下的工作目录；目录已不存在才退回默认值。

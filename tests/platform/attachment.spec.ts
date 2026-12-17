@@ -2,11 +2,11 @@ import { afterAll, afterEach, beforeEach, describe, it, expect, vi } from 'vites
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import * as dns from 'node:dns';
-import { MEDIA_ROOT } from '../../src/media/media-cleaner.ts';
+import { MEDIA_ROOT } from '../../src/platform/media-cleaner.ts';
 import { downloadMediaAttachments, downloadQuoteAttachments, imageExtension, correctImageExt } from '../../src/platform/attachment.ts';
 import type { Logger } from '../../src/types.ts';
 
-vi.mock('../../src/media/media-cleaner.ts', async () => {
+vi.mock('../../src/platform/media-cleaner.ts', async () => {
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');

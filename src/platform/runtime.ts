@@ -6,8 +6,9 @@ import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import type { InboundMessage } from '../features/ports.ts';
 import type { SlashCommand } from '../features/commands/types.ts';
-import { createMediaSender, type MediaSenderLike } from '../media/index.ts';
+import { createMediaSender, type MediaSenderLike } from './send-media.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from './reply-store.ts';
+import type { ReplyPersistence } from './reply-persistence.ts';
 import { createReplyAwareBot } from './reply-bot.ts';
 import { createPlatformPort, type QQBotSender } from './platform-port.ts';
 import { OutboundImages, type ImageSenderLike } from './outbound-images.ts';
@@ -44,8 +45,12 @@ export function onGatewayConnected(
   bot.on('resumed', () => handler('resumed'));
 }
 
-export function createPlatformRuntime(config: QQTermConfig, logger: Logger): PlatformRuntime {
-  const replyStore = new ReplyStore({ appId: config.appId, logger });
+export function createPlatformRuntime(
+  config: QQTermConfig,
+  logger: Logger,
+  replyPersistence: ReplyPersistence,
+): PlatformRuntime {
+  const replyStore = new ReplyStore({ persistence: replyPersistence, logger });
   const gatewaySession = createGatewaySession(config.appId);
   const userAgent = buildUserAgent();
   const bot = new QQBot({

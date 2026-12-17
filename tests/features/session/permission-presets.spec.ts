@@ -23,6 +23,7 @@ vi.mock('../../../src/features/shared/dirs.ts', () => ({
 const { SessionManager } = await import('../../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../../src/host/adapter.ts');
 const { ModelResolver } = await import('../../../src/model/model-resolver.ts');
+const { SessionPrefsStore } = await import('../../../src/persistence/session-prefs-store.ts');
 
 const APP_ID = 'app1';
 
@@ -132,7 +133,7 @@ function createManager(
     model: 'm',
   } as QQTermConfig);
   const host = createHostAdapter(createCtx(permissions, settings, registry), logger);
-  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as unknown as DshAgentRegistry, config, logger);
+  const manager = new SessionManager(host, new ModelResolver(host, logger), registry as unknown as DshAgentRegistry, config, logger, new SessionPrefsStore());
   managers.push(manager);
   return manager;
 }
