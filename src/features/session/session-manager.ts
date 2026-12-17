@@ -3212,18 +3212,13 @@ export class SessionManager {
     const sessions = (await this.listVisibleSessions())
       .sort((a, b) => (b.updatedAt - a.updatedAt) || (a.id < b.id ? -1 : 1));
 
-    // 一次快照把展示要用的标题 / 工作树 / 后台任务数补齐，命令直接渲染，不再逐会话惰性补全
+    // 标题与工作树要读会话日志，命令算定当前页后按页补全；列表本身只带不读日志的字段
     const ids = sessions.map((session) => session.id);
-    const titles = await this.loadSessionTitles(ids);
-    const worktrees = await this.loadSessionWorktrees(ids);
     const liveJobs = await this.loadLiveJobCounts(ids.filter((id) => this.records.has(id)));
     const asEntry = (session: HostSessionInfo, workspace: string): WorkspaceSession => {
       const record = this.records.get(session.id);
-      const title = titles.get(session.id);
-      const worktree = worktrees.get(session.id);
       return {
         id: session.id,
-        ...(title === undefined ? {} : { title }),
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
         current: session.id === currentId,
@@ -3233,7 +3228,6 @@ export class SessionManager {
         runningChildren: runningDescendantCount(session.id, this.agents),
         isSeeded: session.isSeeded,
         archived: archived.has(session.id),
-        ...(worktree === undefined ? {} : { worktree }),
         workspace,
       };
     };
@@ -3318,6 +3312,23 @@ export class SessionManager {
     for (const entry of missing) {
       const title = titles.get(entry.id);
       if (title !== undefined) entry.title = title;
+    }
+  }
+
+  /** 给当前页的列表条目补标题与工作树标记；标题要读日志，只为会展示的行付代价 */
+  async fillSessionDetails(entries: readonly { id: string; title?: string; worktree?: boolean }[]): Promise<void> {
+    const titleIds = entries.filter((entry) => entry.title === undefined).map((entry) => entry.id);
+    const worktreeIds = entries.filter((entry) => entry.worktree === undefined).map((entry) => entry.id);
+    if (titleIds.length === 0 && worktreeIds.length === 0) return;
+    const [titles, worktrees] = await Promise.all([
+      titleIds.length === 0 ? new Map<string, string>() : this.loadSessionTitles(titleIds),
+      worktreeIds.length === 0 ? new Map<string, boolean>() : this.loadSessionWorktrees(worktreeIds),
+    ]);
+    for (const entry of entries) {
+      const title = titles.get(entry.id);
+      if (entry.title === undefined && title !== undefined) entry.title = title;
+      const worktree = worktrees.get(entry.id);
+      if (entry.worktree === undefined && worktree !== undefined) entry.worktree = worktree;
     }
   }
 
