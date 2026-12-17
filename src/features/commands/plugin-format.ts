@@ -5,9 +5,10 @@
  * 用户看到的都必须是同一句话。
  */
 import type { BundleInfoLike, PluginVersionLike } from './plugin-admin.ts';
-import type { PluginOpState, PluginUpdateCheck } from './plugin-admin.ts';
+import type { PluginOpState, PluginUpdateCheck, ReloadState } from './plugin-admin.ts';
 import { quoteArg } from './args.ts';
 import { cleanInline, clip, commandLink } from '../format/inline.ts';
+import { formatRelativeTime } from '../format/time.ts';
 import { pageLinks, pageSlice } from './paging.ts';
 
 /** 失败原因码 → 一句话（能直说的不摆原始 code） */
@@ -193,4 +194,27 @@ export function renderPluginResult(state: PluginOpState): string | undefined {
     return `✅ 已更新 ${cleanInline(state.target)}: ${cleanInline(state.from)} → ${cleanInline(state.to)}`;
   }
   return `✅ 已更新 ${cleanInline(state.target)}`;
+}
+
+/** 上次插件操作的状态行（/status 用）；无记录时返回 undefined */
+export function renderPluginOpStatus(state: PluginOpState | undefined): string | undefined {
+  if (state === undefined) return undefined;
+  const when = formatRelativeTime(state.startedAt);
+  const label = state.action === 'install' ? '安装'
+    : state.action === 'update' ? '更新'
+    : state.action === 'enable' ? '启用' : '停用';
+  if (state.phase === undefined) return `🔄 ${label}中 · ${when}`;
+  if (state.phase === 'failed') return `❌ ${label}失败 · ${when}`;
+  return `✅ 已${label} · ${when}`;
+}
+
+/** 上次热重载的状态行（/status 用）；无记录时返回 undefined */
+export function renderReloadStatus(state: ReloadState | undefined): string | undefined {
+  if (state === undefined) return undefined;
+  const when = formatRelativeTime(state.startedAt);
+  if (state.phase === undefined) return `🔄 进行中 · ${when}`;
+  if (state.phase === 'failed') return `❌ 失败 · ${when}`;
+  return state.restartReason === undefined
+    ? `✅ 已应用 · ${when}`
+    : `⚠️ 已应用，部分改动需重启 · ${when}`;
 }

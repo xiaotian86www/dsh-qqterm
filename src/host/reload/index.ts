@@ -34,7 +34,6 @@ import type { Logger } from '../../types.ts';
 import type { Reloader } from '../../features/commands/plugin-admin.ts';
 export type { Reloader };
 import {
-  describeReloadState,
   type ReloadNotice,
   type ReloadState,
 } from './state.ts';
@@ -177,8 +176,8 @@ export function createReloader(ctx: Context, logger: Logger, options: ReloaderOp
       timer.unref?.();
     },
 
-    describe(): string | undefined {
-      return describeReloadState(store.readReloadState());
+    state(): ReloadState | undefined {
+      return store.readReloadState();
     },
 
     async announce(): Promise<void> {

@@ -78,7 +78,7 @@ function harness(options?: {
       pending,
       run,
       announce,
-      describe: vi.fn(),
+      state: vi.fn(),
       // 列表直接读后台检查的缓存：这里给空结果，渲染不出现版本箭头
       updates: vi.fn(() => undefined),
       checkUpdates,
@@ -87,7 +87,7 @@ function harness(options?: {
     available: options?.reloadAvailable ?? true,
     announce: reloadAnnounce,
     run: reloadRun,
-    describe: vi.fn(),
+    state: vi.fn(),
   } as unknown as Reloader;
   return {
     command: pluginsCommand({

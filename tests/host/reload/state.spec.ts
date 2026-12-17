@@ -1,32 +1,9 @@
 /**
- * 热重载状态描述与错误文案单测（文件读写见 tests/persistence/host-state-store.spec.ts）
+ * 热重载状态错误文案单测（文件读写见 tests/persistence/host-state-store.spec.ts；
+ * 状态文案渲染见 tests/features/commands/plugin-format.spec.ts）
  */
 import { describe, expect, it } from 'vitest';
-import { describeReloadState, errorText } from '../../../src/host/reload/state.ts';
-
-describe('describeReloadState', () => {
-  const startedAt = Date.now() - 60_000;
-
-  it('无记录返回 undefined', () => {
-    expect(describeReloadState(undefined)).toBeUndefined();
-  });
-
-  it('成功且无需重启', () => {
-    expect(describeReloadState({ phase: 'done', startedAt })).toContain('✅');
-  });
-
-  it('成功但需要重启', () => {
-    expect(describeReloadState({ phase: 'done', startedAt, restartReason: 'package-moved' })).toContain('⚠️');
-  });
-
-  it('失败', () => {
-    expect(describeReloadState({ phase: 'failed', startedAt, error: 'boom' })).toContain('❌');
-  });
-
-  it('进行中（还没有结论）', () => {
-    expect(describeReloadState({ startedAt })).toContain('🔄');
-  });
-});
+import { errorText } from '../../../src/host/reload/state.ts';
 
 describe('errorText', () => {
   it('截断超长错误消息', () => {

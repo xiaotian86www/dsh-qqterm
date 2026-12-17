@@ -16,7 +16,6 @@ import { outsideHmrTransaction } from '../lifecycle.ts';
 import type { Logger } from '../../types.ts';
 import type { OutboundPort } from '../../features/ports.ts';
 import {
-  describePluginOpState,
   type PluginOpState,
   type PluginUpdateCache,
   type PluginUpdateCheck,
@@ -254,8 +253,8 @@ export function createPluginInstaller(
       timer.unref?.();
     },
 
-    describe(): string | undefined {
-      return describePluginOpState(store.readPluginOp());
+    state(): PluginOpState | undefined {
+      return store.readPluginOp();
     },
 
     updates(): PluginUpdateCache | undefined {

@@ -2,7 +2,14 @@
  * 插件命令渲染单测：列表分页 / 更新入口 / 结果文案 / 版本挑选
  */
 import { describe, expect, it } from 'vitest';
-import { pickLatestVersion, renderPluginCheck, renderPluginList, renderPluginResult } from '../../../src/features/commands/plugin-format.ts';
+import {
+  pickLatestVersion,
+  renderPluginCheck,
+  renderPluginList,
+  renderPluginOpStatus,
+  renderPluginResult,
+  renderReloadStatus,
+} from '../../../src/features/commands/plugin-format.ts';
 import type { BundleInfoLike, PluginVersionLike } from '../../../src/host/plugins/types.ts';
 
 function bundle(over: Partial<BundleInfoLike> & { name: string }): BundleInfoLike {
@@ -252,5 +259,60 @@ describe('renderPluginResult', () => {
       to: '1.1.0',
       rolledBack: true,
     })).toBe('❌ 更新失败: pnpm failed\n已回到 1.0.0');
+  });
+});
+
+describe('renderPluginOpStatus', () => {
+  const startedAt = Date.now() - 60_000;
+
+  it('无记录返回 undefined', () => {
+    expect(renderPluginOpStatus(undefined)).toBeUndefined();
+  });
+
+  it('进行中', () => {
+    expect(renderPluginOpStatus({ startedAt, action: 'install', target: 'x' })).toContain('🔄');
+  });
+
+  it('安装成功', () => {
+    const text = renderPluginOpStatus({ startedAt, phase: 'done', action: 'install', target: 'x' });
+    expect(text).toContain('✅');
+    expect(text).toContain('已安装');
+  });
+
+  it('启用 / 停用的状态描述带方向', () => {
+    expect(renderPluginOpStatus({ startedAt, action: 'enable', target: 'x' })).toContain('启用中');
+    expect(renderPluginOpStatus({ startedAt, action: 'disable', target: 'x' })).toContain('停用中');
+    expect(renderPluginOpStatus({ startedAt, phase: 'done', action: 'enable', target: 'x' })).toContain('已启用');
+    expect(renderPluginOpStatus({ startedAt, phase: 'done', action: 'disable', target: 'x' })).toContain('已停用');
+  });
+
+  it('更新失败', () => {
+    const text = renderPluginOpStatus({ startedAt, phase: 'failed', action: 'update', target: 'x' });
+    expect(text).toContain('❌');
+    expect(text).toContain('更新失败');
+  });
+});
+
+describe('renderReloadStatus', () => {
+  const startedAt = Date.now() - 60_000;
+
+  it('无记录返回 undefined', () => {
+    expect(renderReloadStatus(undefined)).toBeUndefined();
+  });
+
+  it('成功且无需重启', () => {
+    expect(renderReloadStatus({ phase: 'done', startedAt })).toContain('✅');
+  });
+
+  it('成功但需要重启', () => {
+    expect(renderReloadStatus({ phase: 'done', startedAt, restartReason: 'package-moved' })).toContain('⚠️');
+  });
+
+  it('失败', () => {
+    expect(renderReloadStatus({ phase: 'failed', startedAt, error: 'boom' })).toContain('❌');
+  });
+
+  it('进行中（还没有结论）', () => {
+    expect(renderReloadStatus({ startedAt })).toContain('🔄');
   });
 });

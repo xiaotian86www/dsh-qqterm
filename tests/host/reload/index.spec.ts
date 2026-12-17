@@ -138,7 +138,7 @@ describe('createReloader', () => {
     await vi.advanceTimersByTimeAsync(300);
 
     expect(readReloadState(path)?.restartReason).toBe('package-moved');
-    expect(reloader.describe()).toContain('⚠️');
+    expect(reloader.state()).toMatchObject({ phase: 'done', restartReason: 'package-moved' });
   });
 
   it('上一轮重载装进来的实例也能再重载一次（上下文残留 executing=true）', async () => {
@@ -205,9 +205,9 @@ describe('createReloader', () => {
     expect(logger.warn).toHaveBeenCalled();
   });
 
-  it('describe 无记录时返回 undefined', () => {
+  it('state 无记录时返回 undefined', () => {
     const reloader = createReloader(fakeContext({}), logger, { store: statePath(), notify });
-    expect(reloader.describe()).toBeUndefined();
+    expect(reloader.state()).toBeUndefined();
   });
 
   it('本插件没被替换时，当前实例自己补发结果，并说明没有任何变更', async () => {

@@ -8,8 +8,6 @@
  * 路径按 profile 隔离（`~/.dsh-qqterm/plugin-ops/<sha1(profileDir)>.json`）：
  * web 与开发 profile 常同时开着，共用一份文件会互相覆盖通知与结果。
  */
-import { formatRelativeTime } from '../../features/format/time.ts';
-
 import type {
   PluginAction,
   PluginOpNotice,
@@ -55,16 +53,4 @@ export function parsePluginOpState(parsed: unknown): PluginOpState | undefined {
     phase: raw.phase,
     startedAt: typeof raw.startedAt === 'number' ? raw.startedAt : 0,
   };
-}
-
-/** 状态的一句话描述（`/status` 用）；无记录时返回 undefined */
-export function describePluginOpState(state: PluginOpState | undefined): string | undefined {
-  if (state === undefined) return undefined;
-  const when = formatRelativeTime(state.startedAt);
-  const label = state.action === 'install' ? '安装'
-    : state.action === 'update' ? '更新'
-    : state.action === 'enable' ? '启用' : '停用';
-  if (state.phase === undefined) return `🔄 ${label}中 · ${when}`;
-  if (state.phase === 'failed') return `❌ ${label}失败 · ${when}`;
-  return `✅ 已${label} · ${when}`;
 }
