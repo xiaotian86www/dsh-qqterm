@@ -385,51 +385,26 @@ Notes:
 
 ```
 src/
-├── index.ts                     # Cordis plugin entry: inject, command registration, event wiring
+├── index.ts                     # Cordis plugin entry: inject, command registration, event wiring, profile dir resolution
+├── bind-protocol.ts             # Binding page route, payload, and cookie protocol
+├── panel-protocol.ts            # Command panel protocol
+├── errors.ts                    # Shared error text extraction
 ├── config.ts                    # Config schema
-├── host/adapter.ts              # Host service adapter: required services and optional soft reads
-├── setup/                       # Credential binding
-│   ├── binding-service.ts       # QR binding state machine
-│   ├── bind-routes.ts           # In-app binding page routes
-│   └── persist.ts               # Credentials written back to the profile
-├── client/                      # Browser half
-│   ├── config-panel.ts          # Settings section (bind / change credentials / unbind / config editing)
-│   └── bind-page.ts             # In-app QR page
+├── types.ts                     # Cross-layer shared types
+├── host/                        # Host adapter (implements HostPort)
+├── model/                       # Model discovery and reasoning effort (implements ModelPort)
+├── features/                    # Feature layer: sessions, inbound, interaction, and port contracts (depends only on itself and node)
+│   ├── commands/                # QQ commands and host command forwarding
+│   ├── format/                  # Inline commands, numbers, time, and reasoning effort formatting
+│   ├── session/                 # Session ownership, current session, acquired set, and worktrees
+│   ├── text/                    # Markdown-aware splitting
+│   └── paths.ts                 # Plugin data directory and workspace directory resolution
+├── persistence/                 # Persistence: implements stores defined by features, host, and platform (session prefs, reply credentials, host state)
+├── platform/                    # QQ platform layer (implements PlatformPort): adapter, attachments, media, and passive replies
+├── transport/                   # Outbound delivery
 ├── gateway/                     # Gateway assembly
-│   ├── bootstrap.ts             # Startup and reconnect
-│   ├── gateway-session.ts       # Single connection lifecycle
-│   └── middleware-setup.ts      # Middleware chain
-├── transport/                   # Inbound and outbound
-│   ├── inbound.ts               # Inbound messages
-│   ├── outbound.ts              # Replies and pushes
-│   ├── send.ts                  # Unified send path (split → enqueue → retry)
-│   ├── outbox.ts                # Pending send queue
-│   ├── chunker.ts               # Markdown-aware splitting
-│   ├── deliverables.ts          # present deliverables
-│   └── file-links.ts            # Local file link rewriting
-├── session/                     # Sessions
-│   ├── session-manager.ts       # Current session, acquired set
-│   ├── inbound.ts               # Inbound before session creation
-│   ├── worktree.ts              # Worktree creation and recovery
-│   └── session-id.ts            # Session ids and short ids
-├── model/                       # Model / reasoning effort / preset
-│   ├── model-resolver.ts        # Resolution order
-│   └── settings-reader.ts       # settings.yaml read-only
-├── features/                    # Interaction features
-│   ├── question-channel.ts      # Question channel
-│   ├── approval-channel.ts      # Approval channel
-│   ├── retry-channel.ts         # Failed-turn retry
-│   ├── command-panel.ts         # Command panel
-│   └── command-menu.ts          # Custom menu
-├── persistence/                 # Persistence: implements ports defined by features, host, and platform
-├── middleware/                  # Inbound middleware
-│   ├── question-answer.ts       # Answer handling
-│   ├── unknown-command.ts       # Misspelled command interception
-│   ├── multiline-command.ts     # Multiline commands
-│   └── attachment.ts            # Attachments
-├── shared/                      # Shared utilities (paging, inline commands, data dir)
-├── reload/                      # /plugins reload
-├── plugins/                     # /plugins install and update
+├── setup/                       # Credential binding
+├── client/                      # Browser half
 └── shell/                       # Local execution (implements ShellPort)
 ```
 

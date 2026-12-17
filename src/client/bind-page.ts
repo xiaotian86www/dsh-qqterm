@@ -15,13 +15,7 @@
  * Desktop 下由壳的 IPC 桥自动附加 Host 认证转发。
  */
 import { createElement, useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
-import {
-  BIND_MANUAL_PATH,
-  BIND_REFRESH_PATH,
-  BIND_STATE_PATH,
-  BIND_UNBIND_PATH,
-  type BindStateWire,
-} from '../features/shared/bind-protocol.ts';
+import { BIND_MANUAL_PATH, BIND_REFRESH_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH, type BindStateWire } from '../bind-protocol.ts';
 
 /** 轮询间隔（毫秒）：活跃轮询 / 失败退避 */
 const ACTIVE_POLL_MS = 2000;

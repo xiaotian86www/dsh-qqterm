@@ -4,7 +4,7 @@
  * 宿主 adapter 给出的 name 是英文（Off / Low / High / Max），QQ 侧统一用中文短名；
  * 未知 id 沿用 adapter 的 name，不猜。
  */
-import type { EffortOption } from './effort.ts';
+import type { EffortOption } from '../model-port.ts';
 
 /** 常见档位 id → 中文短名（对齐 DeepSeek adapter 的 off/low/high/max） */
 const EFFORT_LABELS: Record<string, string> = {

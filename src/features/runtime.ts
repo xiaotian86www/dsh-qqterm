@@ -20,8 +20,8 @@ import { QuestionChannel } from './question-channel.ts';
 import { ApprovalChannel } from './approval-channel.ts';
 import { RetryChannel } from './retry-channel.ts';
 import { SessionConfirmChannel } from './session-confirm.ts';
-import { commandLink } from './shared/inline.ts';
-import { shortSessionId } from './shared/utils.ts';
+import { commandLink } from './format/inline.ts';
+import { shortSessionId } from './session/session-id.ts';
 import type { SessionPrefs } from './session/prefs.ts';
 
 export interface FeatureRuntimeDeps {

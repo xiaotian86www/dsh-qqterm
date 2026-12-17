@@ -1,8 +1,8 @@
 /** 被动回复凭证文件：~/.dsh-qqterm/reply-ids.json，按 appId 隔离，多 profile 共用时用量取最大。 */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PLUGIN_HOME } from '../features/shared/dirs.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { PLUGIN_HOME } from '../features/paths.ts';
+import { errorMessage } from '../errors.ts';
 import type { ReplyTarget, Logger } from '../types.ts';
 import type { ReplyPersistence, StoredReplyId } from '../platform/reply-persistence.ts';
 import { writeJsonAtomic } from './atomic-json.ts';

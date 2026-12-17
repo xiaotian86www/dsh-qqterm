@@ -1,11 +1,11 @@
 /**
  * 会话管理层类型定义
  */
-import type { EffortOption } from '../shared/effort.ts';
+import type { EffortOption } from '../model-port.ts';
 import type { ModelRoute } from '../model-port.ts';
 import type { WorktreeReceiptFacts } from './worktree.ts';
 
-export type { EffortOption } from '../shared/effort.ts';
+export type { EffortOption } from '../model-port.ts';
 export type {
   AgentPresetsLike,
   PermissionPresetsLike,

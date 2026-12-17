@@ -4,7 +4,7 @@
  * 只要消息以命令前缀开头且没匹配到已注册命令，就是未知指令；这里负责提取候选、
  * 建议与回执文案。分发顺序在 commands/dispatch.ts。
  */
-import { commandLink } from '../shared/inline.ts';
+import { commandLink } from '../format/inline.ts';
 
 /** 指令前缀：半角 `/` 与中文输入法下很容易打出的全角 `／` */
 export const COMMAND_PREFIXES = ['/', '／'] as const;

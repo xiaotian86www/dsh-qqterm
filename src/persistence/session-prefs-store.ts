@@ -6,8 +6,8 @@
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PLUGIN_HOME } from '../features/shared/dirs.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { PLUGIN_HOME } from '../features/paths.ts';
+import { errorMessage } from '../errors.ts';
 import type { SessionPrefs } from '../features/session/prefs.ts';
 import { writeJsonAtomic } from './atomic-json.ts';
 import type { Logger } from '../types.ts';

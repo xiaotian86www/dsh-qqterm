@@ -42,12 +42,12 @@ import type {
 } from '../host-port.ts';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
-import { resolveAgentCwd } from '../shared/dirs.ts';
+import { resolveAgentCwd } from '../paths.ts';
 import { sessionTitleOf } from '../session-source.ts';
 import type { Logger } from '../../types.ts';
 import type { QQTermConfig } from '../../config.ts';
 import type { ModelPort, ModelRoute, ModelEntry, ReasoningInfo } from '../model-port.ts';
-import type { EffortOption } from '../shared/effort.ts';
+import type { EffortOption } from '../model-port.ts';
 import type { SessionConfirmAction } from '../session-confirm.ts';
 import type {
   SessionEventLike,
@@ -105,7 +105,7 @@ import type {
   StopAllActivityOutcome,
 } from './types.ts';
 import type { PullSnapshot } from './pull.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 
 /** 没有活跃会话时，部署默认选择用的串行化键 */
 const DEFAULT_SELECTION_KEY = '@default';

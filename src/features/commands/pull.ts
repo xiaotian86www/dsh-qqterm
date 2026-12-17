@@ -17,7 +17,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, optionValue, parseArgs } from './args.ts';
 import type { CommandSpec } from './args.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 import { pickPullUnits } from '../session/pull.ts';
 import { sessionTargetLabel, UNNAMED_SESSION_TITLE } from '../session-source.ts';
 

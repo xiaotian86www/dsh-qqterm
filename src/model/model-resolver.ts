@@ -12,7 +12,7 @@
  */
 import type { Logger } from '../types.ts';
 import type { ModelPort, ModelRoute, ModelEntry, EffortOption, ReasoningInfo } from '../features/model-port.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 import type { AgentDefaultModelLike, HostPort, LlmServiceLike } from '../features/host-port.ts';
 
 export class ModelResolver implements ModelPort {

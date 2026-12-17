@@ -9,7 +9,7 @@
  * name 最多 14 字符（约 7 个汉字）、desc 最多 30 字符（约 15 个汉字）。
  */
 import type { Logger, OpenApiLike } from '../types.ts';
-import { PANEL_MAX_ITEMS, type PanelCommandWire } from '../features/shared/bind-protocol.ts';
+import { PANEL_MAX_ITEMS, type PanelCommandWire } from '../panel-protocol.ts';
 
 /** 面板归属标记：列表里靠它认出「这个面板是本插件建的」 */
 export const PANEL_REMARK = 'qqterm:commands';

@@ -1,5 +1,4 @@
 export { createFeatureRuntime } from './runtime.ts';
-export { resolveProfileDir } from './shared/index.ts';
 export type { SessionPrefs } from './session/prefs.ts';
 export type { FeatureRuntime, FeatureRuntimeDeps } from './runtime.ts';
 export type { DshAgentRegistry } from './session/index.ts';

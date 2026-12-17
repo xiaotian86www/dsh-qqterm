@@ -18,7 +18,6 @@ import { startMediaCleanup } from '../platform/index.ts';
 import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
 import {
   createFeatureRuntime,
-  resolveProfileDir,
   type DshAgentRegistry,
   type FeatureRuntime,
   type OutboundPort,
@@ -30,6 +29,8 @@ import { createGatewaySupervisor } from './supervisor.ts';
 export interface BootstrapOptions {
   /** 命令表就绪（setupMiddlewares 返回后立即调用；设置页据此列出命令） */
   onCommandsReady?: (commands: readonly SlashCommand[]) => void;
+  /** 装配根解析一次的 profile 目录；状态文件按它隔离 */
+  profileDir?: string;
 }
 
 export async function bootstrapGateway(
@@ -43,7 +44,7 @@ export async function bootstrapGateway(
   const modelResolver = new ModelResolver(hostPort, logger);
   const replyPersistence = new ReplyIdsStore({ appId: config.appId, logger, ttlMs: REPLY_WINDOW_MS });
   const platform = createPlatformRuntime(config, logger, replyPersistence);
-  const hostState = new HostStateStore({ profileDir: resolveProfileDir(ctx) ?? '', logger });
+  const hostState = new HostStateStore({ profileDir: options.profileDir ?? '', logger });
   const sessionPrefs = new SessionPrefsStore({ logger, debug: config.debug });
   const supervisor = createGatewaySupervisor({
     start: (signal) => platform.start(signal),

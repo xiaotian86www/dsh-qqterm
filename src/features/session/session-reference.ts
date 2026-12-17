@@ -7,7 +7,7 @@
  * `@` 前面不能紧跟字母、数字或 `@`，邮箱那样的 `a@session:#x` 因此不会被误认；
  * `session` 是命名空间，以后加别的引用种类不必改语法。
  */
-import { shortSessionId } from './utils.ts';
+import { shortSessionId } from './session-id.ts';
 
 const SESSION_REFERENCE = /(?<![\w@])@session:#([\w-]{4,64})/g;
 

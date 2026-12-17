@@ -5,7 +5,7 @@ import { renderPrompt, renderText, type Frame, type Keyboard } from './content.t
 import type { ChannelFault, PlatformPort } from './platform-port.ts';
 import type { DeliveryOutcome, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 import type { DropReason } from '../features/ports.ts';
 
 export type { DropReason } from '../features/ports.ts';

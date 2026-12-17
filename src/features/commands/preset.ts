@@ -7,7 +7,7 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { commandLinkRaw } from '../shared/inline.ts';
+import { commandLinkRaw } from '../format/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
 
 const PRESET_SPEC = {

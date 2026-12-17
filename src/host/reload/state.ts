@@ -8,7 +8,8 @@
  * 路径按 profile 隔离（`~/.dsh-qqterm/reload/<sha1(profileDir)>.json`）：web 与
  * 开发 profile 经常同时开着，共用一份文件会互相覆盖 notify 与结果。
  */
-import { errorText, formatRelativeTime } from '../../features/shared/utils.ts';
+import { errorText } from '../../errors.ts';
+import { formatRelativeTime } from '../../features/format/time.ts';
 import type { ReloadNotice } from '../../features/commands/plugin-admin.ts';
 export type { ReloadNotice };
 

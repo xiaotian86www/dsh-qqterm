@@ -8,7 +8,7 @@
  * 路径按 profile 隔离（`~/.dsh-qqterm/plugin-ops/<sha1(profileDir)>.json`）：
  * web 与开发 profile 常同时开着，共用一份文件会互相覆盖通知与结果。
  */
-import { formatRelativeTime } from '../../features/shared/utils.ts';
+import { formatRelativeTime } from '../../features/format/time.ts';
 
 import type {
   PluginAction,

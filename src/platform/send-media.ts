@@ -2,7 +2,7 @@
 import { stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import type { ReplyTarget } from '../types.ts';
-import { resolveAgentCwd } from '../features/shared/dirs.ts';
+import { resolveAgentCwd } from '../features/paths.ts';
 
 export { resolveAgentCwd };
 

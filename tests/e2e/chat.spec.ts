@@ -15,7 +15,7 @@ import { join } from 'node:path';
 /** 插件数据目录（隔离会话偏好写盘） */
 const env = vi.hoisted(() => ({ home: '' }));
 
-vi.mock('../../src/features/shared/dirs.ts', () => ({
+vi.mock('../../src/features/paths.ts', () => ({
   get PLUGIN_HOME() { return env.home; },
   resolveAgentCwd: (cwd: string | undefined) => cwd || `${env.home}/workspace`,
 }));

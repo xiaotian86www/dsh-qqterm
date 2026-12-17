@@ -18,7 +18,7 @@ import { toInboundMessage } from './inbound-adapter.ts';
 import { formatPanelSummary, syncCommandPanels } from './command-panel.ts';
 import { commandPanelCatalog } from './panel-catalog.ts';
 import { syncCommandMenu } from './command-menu.ts';
-import { buildUserAgent } from '../features/shared/utils.ts';
+import { buildUserAgent } from './user-agent.ts';
 
 export interface PlatformRuntime {
   readonly chat: ReturnType<typeof createPlatformPort>;

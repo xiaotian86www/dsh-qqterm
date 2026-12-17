@@ -7,7 +7,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 
 /** 建树 / 重建的超时：宿主每条 Git 命令默认等 5 分钟，会话开局不该挂那么久 */
 export const WORKTREE_TIMEOUT_MS = 120_000;

@@ -20,7 +20,7 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
-import { commandLinkRaw } from '../shared/inline.ts';
+import { commandLinkRaw } from '../format/inline.ts';
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';

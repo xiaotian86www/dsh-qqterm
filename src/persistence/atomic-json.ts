@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
-import { errorText } from '../features/shared/utils.ts';
+import { errorText } from '../errors.ts';
 import type { Logger } from '../types.ts';
 
 export function readJsonFile(path: string, label: string, logger?: Logger): unknown {

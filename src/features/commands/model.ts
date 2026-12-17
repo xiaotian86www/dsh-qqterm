@@ -6,8 +6,8 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { commandLinkRaw } from '../shared/inline.ts';
-import { effortLabel } from '../shared/effort-label.ts';
+import { commandLinkRaw } from '../format/inline.ts';
+import { effortLabel } from '../format/effort-label.ts';
 import type { ModelRoute } from '../model-port.ts';
 
 const MODEL_SPEC = {

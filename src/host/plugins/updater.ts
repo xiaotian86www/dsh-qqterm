@@ -8,7 +8,7 @@
  * `/plugins` 列表从缓存里读，行尾标 `→ 新版本` 并带更新入口，由用户决定何时点。
  */
 import type { Context } from '@deepseek-ai/cordis';
-import { errorText } from '../../features/shared/index.ts';
+import { errorText } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
 import { outsideHmrTransaction } from '../lifecycle.ts';
 import type { PluginInstaller } from './index.ts';

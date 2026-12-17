@@ -4,8 +4,8 @@ import { readdir, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
-import { PLUGIN_HOME } from '../features/shared/dirs.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { PLUGIN_HOME } from '../features/paths.ts';
+import { errorMessage } from '../errors.ts';
 
 export const MEDIA_ROOT = resolve(PLUGIN_HOME, 'media');
 

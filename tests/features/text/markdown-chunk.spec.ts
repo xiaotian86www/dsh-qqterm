@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chunkMarkdownText, closeOpenFence, splitForLimit } from '../../../src/features/shared/markdown-chunk.ts';
+import { chunkMarkdownText, closeOpenFence, splitForLimit } from '../../../src/features/text/markdown-chunk.ts';
 
 describe('chunkMarkdownText', () => {
   it('不超过上限时原样返回一片', () => {

@@ -19,20 +19,12 @@ import {
   updateProfileConfig,
   type SetupCredentials,
 } from './persist.ts';
-import { getProfileDir } from '../features/shared/index.ts';
 import { AccessControlSchema, PanelConfigSchema } from '../config.ts';
-import {
-  BIND_CONFIG_PATH,
-  BIND_MANUAL_PATH,
-  BIND_REFRESH_PATH,
-  BIND_STATE_PATH,
-  BIND_UNBIND_PATH,
-  type BindStateWire,
-  type PanelCommandWire,
-} from '../features/shared/bind-protocol.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_REFRESH_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH, type BindStateWire } from '../bind-protocol.ts';
+import { type PanelCommandWire } from '../panel-protocol.ts';
+import { errorMessage } from '../errors.ts';
 
-// 协议单一来源：shared/bind-protocol.ts（类型 + 路径常量，客户端共用）
+// 协议单一来源：根级 bind-protocol.ts（类型 + 路径常量，客户端共用）
 export { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_REFRESH_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH };
 export type { BindStateWire };
 
@@ -64,6 +56,8 @@ export interface UnbindResult {
 
 /** 路由行为注入 */
 export interface BindRoutesOptions {
+  /** 装配根解析一次的 profile 目录；由网关注入，不在路由里重新探测 */
+  profileDir?: string;
   /**
    * 已绑定态：返回脱敏的 appId（可回显，非机密），null 表示未绑定。
    * 已绑定 fiber 注册路由时提供；待绑定流程不提供。
@@ -138,7 +132,7 @@ export function registerBindRoutes(
   options: BindRoutesOptions = {},
 ): () => void {
   const defaultManual = (credentials: SetupCredentials): ManualSubmitResult => {
-    const persisted = persistCredentialsToProfile(credentials, getProfileDir() ?? undefined, logger);
+    const persisted = persistCredentialsToProfile(credentials, options.profileDir, logger);
     return persisted ? { persisted: true } : { persisted: false, error: '无法定位 profile 目录或写入失败，请改用环境变量配置' };
   };
   const handleManualSubmit = options.onManualCredentials ?? defaultManual;
@@ -340,7 +334,7 @@ function handleUnbind(req: IncomingMessage, res: ServerResponse, options: BindRo
   }
   const result: UnbindResult = options.onUnbind === undefined
     ? (() => {
-        const removed = removeCredentialsFromProfile(getProfileDir() ?? undefined, logger);
+        const removed = removeCredentialsFromProfile(options.profileDir, logger);
         if (removed) {
           // 清除进程内的环境变量凭据：凭据可能来自 QQBOT_APPID / QQBOT_SECRET，
           // 不清则重载后的新 fiber 仍从 env 读到凭据，解绑不生效
@@ -422,7 +416,7 @@ async function handleConfig(req: IncomingMessage, res: ServerResponse, options: 
   }
 
   const persisted = options.onUpdateConfig === undefined
-    ? updateProfileConfig(validated, getProfileDir() ?? undefined, logger)
+    ? updateProfileConfig(validated, options.profileDir, logger)
     : options.onUpdateConfig(validated);
   if (!persisted) {
     sendJson(res, 500, { ok: false, error: '无法定位 profile 目录或写入失败' });

@@ -20,7 +20,7 @@ import {
 import { fileDiff } from './file-diff.ts';
 import { renderChangeLine, renderGitSummary } from './git-summary.ts';
 import { sessionTargetLabel } from '../session-source.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 import type { SessionManager } from '../session/index.ts';
 import type { Logger } from '../../types.ts';
 

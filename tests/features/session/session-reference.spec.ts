@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  applySessionMentions,
-  collectSessionRefIds,
-  sessionReferenceToken,
-} from '../../../src/features/shared/session-reference.ts';
+import { applySessionMentions, collectSessionRefIds, sessionReferenceToken } from '../../../src/features/session/session-reference.ts';
 
 const SID = 'session-abcdef12-3456-7890-abcd-ef1234567890';
 const MENTION = '@[目标会话](dsh-session:eyJpZCI6IngifQ)';

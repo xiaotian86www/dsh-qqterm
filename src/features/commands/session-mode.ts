@@ -8,7 +8,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager } from '../session/index.ts';
 import { ArgError, parseArgs } from './args.ts';
-import { commandLinkRaw } from '../shared/inline.ts';
+import { commandLinkRaw } from '../format/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
 
 /** 一个开关命令的差异面：查看与设置的结构完全一样 */

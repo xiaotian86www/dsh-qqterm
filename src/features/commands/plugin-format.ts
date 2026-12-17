@@ -7,8 +7,8 @@
 import type { BundleInfoLike, PluginVersionLike } from './plugin-admin.ts';
 import type { PluginOpState, PluginUpdateCheck } from './plugin-admin.ts';
 import { quoteArg } from './args.ts';
-import { cleanInline, clip, commandLink } from '../shared/inline.ts';
-import { pageLinks, pageSlice } from '../shared/paging.ts';
+import { cleanInline, clip, commandLink } from '../format/inline.ts';
+import { pageLinks, pageSlice } from './paging.ts';
 
 /** 失败原因码 → 一句话（能直说的不摆原始 code） */
 const ERROR_REASON: Record<string, string> = {

@@ -1,41 +1,12 @@
-/**
- * 通用工具函数
- *
- * 纯函数与常量，供插件入口与其他模块复用。
- */
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+/** 宿主侧的 profile 目录解析：优先 profileContext，缺失时按安装布局探测。 */
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, resolve } from 'node:path';
-import { errorMessage } from '../../errors.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const PLUGIN_ROOT = resolve(__dirname, '../..');
-
-/**
- * 插件版本号（从 package.json 现读，供 help/version 等展示真实版本）
- *
- * 不做模块级缓存：热重载时本模块可能未被驱逐，常量会停在重载前的值。
- */
-export function pluginVersion(): string {
-  try {
-    const pkgPath = resolve(PLUGIN_ROOT, 'package.json');
-    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return pkg.version ?? '0.0.0';
-  } catch {
-    return '0.0.0';
-  }
-}
-
-/**
- * 构造 User-Agent 头
- *
- * 格式: dsh-qqterm/{version} (Node/{nodeVersion}; {platform})
- */
-export function buildUserAgent(): string {
-  return `dsh-qqterm/${pluginVersion()} (Node/${process.versions.node}; ${os.platform()})`;
-}
 
 /**
  * 从插件安装路径推导 profile 目录
@@ -172,72 +143,3 @@ export function resolveProfileDir(ctxLike?: unknown): string | undefined {
   }
   return getProfileDir() ?? undefined;
 }
-
-/** 千分位（固定 en-US，避免不同环境的本地化分隔符不一致） */
-export function num(n: number): string {
-  return n.toLocaleString('en-US');
-}
-
-/** 错误消息：日志与用户文案用完整消息，需要限长再用 errorText */
-export { errorMessage };
-
-/** 错误消息截断：状态文件只留够排障的一行，不落整个堆栈 */
-export function errorText(err: unknown, limit = 300): string {
-  const text = errorMessage(err);
-  return text.length <= limit ? text : `${text.slice(0, limit)}…`;
-}
-
-/**
- * 解析环境变量占位配置
- */
-export function resolveEnv(configValue: string, envKey: string): string {
-  if (configValue && configValue !== '__FROM_ENV__' && !configValue.startsWith('process.env')) {
-    return configValue;
-  }
-  return process.env[envKey] ?? '';
-}
-
-/**
- * 会话 id 的展示短形式：去掉统一的 `session-` 前缀，取前 8 位。
- *
- * 列表、消息标记、`/to` 链接共用同一套短 id，保证「看到的」和「能打出来的」一致。
- */
-export function shortSessionId(id: string): string {
-  return id.replace(/^session-/, '').slice(0, 8);
-}
-
-/**
- * 格式化相对时间
- */
-export function formatRelativeTime(ts?: number): string {
-  if (!ts) return '—';
-  const diff = Date.now() - ts;
-  if (diff < 60_000) return `${Math.floor(diff / 1000)}s 前`;
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m 前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h 前`;
-  return `${Math.floor(diff / 86_400_000)}d 前`;
-}
-
-/**
- * 读可选服务（不在 `inject` 里的那些）
- *
- * 唯一入口是 `ctx.get(name)`：它不需要 inject，未提供时返回 `undefined`，也不会抛错。
- * 属性访问不行——Cordis 代理在服务未注入时直接抛 `cannot get property "x" without inject`。
- * 每次使用点现查，不要把返回值存成常量：服务可能稍后才注册，也可能中途卸载。
- */
-export function optionalService<T>(ctxLike: unknown, name: string): T | undefined {
-  return (ctxLike as { get(serviceName: string): unknown }).get(name) as T | undefined;
-}
-
-/**
- * 唯一白名单用户判定
- *
- * 所有入站入口共用同一条 fail-closed 规则：owner 去空白后必须非空，
- * 请求里的身份必须与它完全一致。owner 未配置、只填空格、身份缺失或
- * 不匹配，一律不是 owner。
- */
-export function isOwner(owner: string, openid: string | undefined): boolean {
-  const trimmed = owner.trim();
-  return trimmed !== '' && openid === trimmed;
-}
-

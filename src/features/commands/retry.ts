@@ -6,7 +6,7 @@
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { queuedPromptReceipt, steeredPromptReceipt } from '../session-source.ts';
-import { RECEIPT_TTL_MS } from '../shared/receipt.ts';
+import { RECEIPT_TTL_MS } from './receipt.ts';
 
 /** 新会话没有上一条可重发 */
 const NO_PROMPT = '⚠️ 没有可重发的消息';

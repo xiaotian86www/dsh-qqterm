@@ -11,8 +11,8 @@
  *   2. 同时只有一条轮询链：多次 ready / 补发不能各起一条。
  *   3. 定时器 unref：不拖住进程退出。
  */
-import type { Logger } from '../../types.ts';
-import { errorText } from './utils.ts';
+import type { Logger } from '../types.ts';
+import { errorText } from '../errors.ts';
 
 /** 轮询等待的最小状态形状 */
 export interface SettledState {

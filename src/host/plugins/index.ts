@@ -10,12 +10,8 @@
  *      直接提交会被判成嵌套事务，必须先 `exit()`（见 `outsideHmrTransaction`）。
  */
 import type { Context } from '@deepseek-ai/cordis';
-import {
-  entryReplaced,
-  entryUids,
-  errorText,
-  type LoaderLike,
-} from '../../features/shared/index.ts';
+import { entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
+import { errorText } from '../../errors.ts';
 import { outsideHmrTransaction } from '../lifecycle.ts';
 import type { Logger } from '../../types.ts';
 import type { OutboundPort } from '../../features/ports.ts';

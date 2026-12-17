@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  attrValue,
-  cleanInline,
-  clip,
-  commandLink,
-  commandLinkRaw,
-} from '../../../src/features/shared/inline.ts';
+import { attrValue, cleanInline, clip, commandLink, commandLinkRaw } from '../../../src/features/format/inline.ts';
 
 describe('cleanInline', () => {
   it('把换行与连续空白压成单个空格并去掉首尾空白', () => {

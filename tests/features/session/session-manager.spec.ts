@@ -19,7 +19,7 @@ import { WorktreeError, worktreeErrorText } from '../../../src/features/session/
 
 const env = vi.hoisted(() => ({ home: '' }));
 
-vi.mock('../../../src/features/shared/dirs.ts', () => ({
+vi.mock('../../../src/features/paths.ts', () => ({
   get PLUGIN_HOME() { return env.home; },
   resolveAgentCwd: (cwd: string | undefined) => cwd || `${env.home}/workspace`,
 }));

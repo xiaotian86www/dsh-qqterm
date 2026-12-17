@@ -14,7 +14,7 @@
  */
 import { join } from 'node:path';
 import { FileKVStore, kvSessionPersistence } from '@tencent-connect/qqbot-nodejs';
-import { PLUGIN_HOME } from '../features/shared/index.ts';
+import { PLUGIN_HOME } from '../features/paths.ts';
 
 export interface GatewaySession {
   /** 传给 `new QQBot({ sessionPersistence })` 的端口 */

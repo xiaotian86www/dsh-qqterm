@@ -28,13 +28,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { OutboundPort } from '../../features/ports.ts';
-import {
-  changedEntries,
-  entryReplaced,
-  entryUids,
-  errorText,
-  type LoaderLike,
-} from '../../features/shared/index.ts';
+import { changedEntries, entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
+import { errorText } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
 import type { Reloader } from '../../features/commands/plugin-admin.ts';
 export type { Reloader };

@@ -4,7 +4,7 @@
  * 三处细节必须一致，否则同一套页码在不同列表里表现不同：
  * 空列表也算 1 页、页码越界先给提示再渲染、多页时页脚两侧缺哪边省略哪边。
  */
-import { commandLink } from './inline.ts';
+import { commandLink } from '../format/inline.ts';
 
 /** 每页条数（§4.3：分页一页 10 条） */
 export const PAGE_SIZE = 10;

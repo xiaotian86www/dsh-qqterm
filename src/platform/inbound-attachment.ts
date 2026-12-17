@@ -10,7 +10,7 @@ import { downloadMediaAttachments, downloadQuoteAttachments } from './attachment
 import type { QQTermConfig } from '../config.ts';
 import type { Logger, RawAttachment } from '../types.ts';
 import { quoteAttachmentsOf } from './inbound-state.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 
 export function attachmentProcessor(config: QQTermConfig, logger: Logger) {
   return async (ctx: MiddlewareContext, next: () => Promise<void>): Promise<void> => {

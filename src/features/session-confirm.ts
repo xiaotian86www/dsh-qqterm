@@ -7,7 +7,7 @@
  * 发新命令 / 会话被释放都会作废旧卡片。卡片投递与点击配对在投递层。
  */
 import type { Logger } from '../types.ts';
-import { errorMessage } from './shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 import type { AskHandle, AskOption, OutboundPort } from './ports.ts';
 
 export type SessionConfirmAction = 'reset' | 'reset-all';

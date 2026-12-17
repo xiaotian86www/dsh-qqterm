@@ -6,7 +6,7 @@
  */
 import { resolve } from 'node:path';
 import type { ShellPort } from '../shell-port.ts';
-import { errorMessage } from '../shared/utils.ts';
+import { errorMessage } from '../../errors.ts';
 
 /** 一次 git 调用的结果；进程起不来或被杀时 code 为 null */
 export interface GitResult {

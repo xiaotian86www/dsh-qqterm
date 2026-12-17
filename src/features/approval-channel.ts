@@ -10,7 +10,7 @@
  * 卡片投递、点击配对、超时与取消都在投递层，这里只维护「交还宿主」所需的挂起项。
  */
 import type { Logger } from '../types.ts';
-import { errorMessage } from './shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 import { buildApprovalOptions, buildApprovalText } from './approval-renderer.ts';
 import type { AskHandle, AskResponse, OutboundPort } from './ports.ts';
 import type { SessionPresenter } from './session-source.ts';

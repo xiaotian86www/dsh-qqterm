@@ -8,7 +8,7 @@
  *   assistant/message.data.usage.inputTokens/outputTokens/cacheReadTokens/cacheWriteTokens
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { num } from '../shared/index.ts';
+import { num } from '../format/num.ts';
 
 /** 新会话与零调用是同一件事：都还没有模型调用 */
 const NO_USAGE = '⚠️ 本会话还没有模型调用';

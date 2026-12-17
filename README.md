@@ -398,64 +398,26 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
 
 ```
 src/
-├── index.ts                     # Cordis 插件入口：inject、命令注册、事件接线
+├── index.ts                     # Cordis 插件入口：inject、命令注册、事件接线、解析用户目录
+├── bind-protocol.ts             # 绑定页路由、载荷与 Cookie 协议
+├── panel-protocol.ts            # 指令面板协议
+├── errors.ts                    # 统一的错误文案提取
 ├── config.ts                    # 配置 Schema
-├── host/adapter.ts              # 实现 HostPort：宿主会话、生成、配置、命令与事件
-├── setup/                       # 凭据绑定
-│   ├── binding-service.ts       # 扫码绑定状态机
-│   ├── bind-routes.ts           # 端内绑定页路由
-│   └── persist.ts               # 凭据写回 profile
-├── client/                      # 浏览器半边
-│   ├── config-panel.ts          # 设置页（绑定 / 换凭据 / 解绑 / 配置编辑）
-│   └── bind-page.ts             # 端内扫码页
-├── gateway/                     # 网关装配
-│   ├── bootstrap.ts             # 启动与重连
-│   ├── inbound-adapter.ts       # SDK 事件 → 入站帧
-│   ├── gateway-session.ts       # 单连接生命周期
-│   └── middleware-setup.ts      # 中间件链
-├── transport/                   # 出站投递
-│   ├── send.ts                  # 发送门面：成形内容交给投递层
-│   ├── delivery.ts              # 投递：成形 → 排队 → 超长告警 → 重试 → 告知
-│   ├── ask.ts                   # 交互请求：请求 id、点击配对、超时与终态
-│   ├── platform-port.ts         # QQ 出站帧、容量、owner 校验与故障分类
-│   ├── outbox.ts                # 待发队列
-│   ├── outbound-images.ts       # 绑定聊天目标的图片发送
-│   └── chunker.ts               # Markdown 感知切分
+├── types.ts                     # 跨层共享类型
+├── host/                        # 宿主适配层（实现 HostPort）
 ├── model/                       # 模型发现与思考强度（实现 ModelPort）
-│   └── model-resolver.ts        # 模型发现与思考强度解析
 ├── features/                    # 功能层：会话、入站、交互与端口契约（只依赖自身与 node）
-│   ├── ports.ts                 # 端口契约：OutboundPort / InboundPort 与共享类型
-│   ├── host-port.ts             # HostPort 契约
-│   ├── model-port.ts            # ModelPort 契约
-│   ├── session-source.ts        # 非当前会话署名与行内入口
-│   ├── prompt-body.ts           # 提示词正文拼装
-│   ├── tool-presenter.ts        # 工具结果排版
-│   ├── events.ts                # 宿主事件 → 强类型事件
-│   ├── outbound-images.ts       # 助手消息内容段
-│   ├── file-links.ts            # 本地文件链接改写
-│   ├── deliverables.ts          # present 交付文件
-│   ├── inbound.ts               # 入站消息
-│   ├── outbound.ts              # 回复与推送（session/event 路由）
-│   ├── question-channel.ts      # 问答通道
-│   ├── approval-channel.ts      # 审批通道
-│   ├── retry-channel.ts         # 失败重发
-│   ├── session-confirm.ts       # 重置会话确认（/clear）
-│   ├── command-panel.ts         # 指令面板
-│   ├── command-menu.ts          # 自定义菜单
-│   ├── session/                 # 会话归属、当前会话与已获取集合
-│   │   ├── session-manager.ts   # 当前会话、已获取集合
-│   │   ├── inbound.ts           # 入站：建会话、归属与补告警
-│   │   ├── worktree.ts          # 工作树创建与恢复
-│   │   └── session-id.ts        # 会话 id 与短 id
-│   └── shared/                  # 共享工具（分页、内联指令、数据目录、分片）
+│   ├── commands/                # QQ 命令与宿主命令转发
+│   ├── format/                  # 内联指令、数字、时间与思考强度排版
+│   ├── session/                 # 会话归属、当前会话、已获取集合与工作树
+│   ├── text/                    # Markdown 感知切分
+│   └── paths.ts                 # 插件数据目录与工作目录解析
 ├── persistence/                 # 持久化：实现各层定义的存储接口（会话偏好、回复凭证、宿主状态）
-├── middleware/                  # 入站中间件
-│   ├── question-answer.ts       # 答案处理
-│   ├── unknown-command.ts       # 拼错指令拦截
-│   ├── multiline-command.ts     # 多行指令
-│   └── attachment.ts            # 附件
-├── reload/                      # /plugins reload
-├── plugins/                     # /plugins 安装与更新
+├── platform/                    # 平台层（实现 PlatformPort）：QQ 适配、附件、媒体与被动回复
+├── transport/                   # 出站投递
+├── gateway/                     # 网关装配
+├── setup/                       # 凭据绑定
+├── client/                      # 浏览器半边
 └── shell/                       # 本地执行（实现 ShellPort）
 ```
 

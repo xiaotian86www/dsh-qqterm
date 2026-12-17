@@ -1,7 +1,7 @@
 // 提问门面：卡片的注册、配对、文本解析、超时与终态都在投递层；功能层只拿按题的句柄。
 // 请求 id 由这里生成并塞进按钮 data，点击事件按 id 找回提问——不由每个通道各解析一遍。
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../features/shared/utils.ts';
+import { errorMessage } from '../errors.ts';
 import type { AskAnswer, AskHandle, AskOption, AskRequest, AskResponse, DropReason } from '../features/ports.ts';
 import { dropText } from './delivery.ts';
 

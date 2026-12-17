@@ -15,12 +15,11 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
-import type { PanelCommandWire } from '../features/shared/bind-protocol.ts';
+import type { PanelCommandWire } from '../panel-protocol.ts';
 import { BindingService } from './binding-service.ts';
 import { mountBindRoutes } from './bind-routes.ts';
 import { createBrowserPresenter, createTerminalPresenter, isDesktopHost } from './presenters.ts';
 import { persistCredentialsToProfile, type SetupCredentials } from './persist.ts';
-import { getProfileDir } from '../features/shared/index.ts';
 
 export type { SetupCredentials } from './persist.ts';
 export { persistCredentialsToProfile } from './persist.ts';
@@ -32,6 +31,8 @@ let activeService: BindingService | null = null;
 /** ensureCredentials 参数 */
 export interface EnsureCredentialsOptions {
   logger: Logger;
+  /** 装配根解析一次的 profile 目录 */
+  profileDir?: string;
   /** 二维码 URL 的 source 标识 */
   source?: string;
   /** 当前生效配置（apply 时 loader 合并值；config 路由 GET 回显用） */
@@ -95,10 +96,11 @@ export async function ensureCredentials(
     // 未绑定流程中的手动提交：终止扫码轮询，走同一持久化路径
     onManualCredentials: (credentials) => {
       service.dispose();
-      return persistCredentials(credentials, logger);
+      return persistCredentials(credentials, logger, options.profileDir);
     },
     currentConfig: () => options.config,
     ...(options.panelCommands === undefined ? {} : { panelCommands: options.panelCommands }),
+    profileDir: options.profileDir,
   });
 
   return service.start();
@@ -116,18 +118,20 @@ export function registerBoundCredentialRoutes(
   appId: string,
   config: Record<string, unknown>,
   panelCommands?: () => PanelCommandWire[],
+  profileDir?: string,
 ): void {
   mountBindRoutes(ctx, null, logger, {
     boundAppId: () => appId,
-    onManualCredentials: (credentials) => persistCredentials(credentials, logger),
+    onManualCredentials: (credentials) => persistCredentials(credentials, logger, profileDir),
     currentConfig: () => config,
     ...(panelCommands === undefined ? {} : { panelCommands }),
+    profileDir,
   });
 }
 
 /** 手动凭据持久化（失败时返回可展示的错误） */
-function persistCredentials(credentials: SetupCredentials, logger: Logger): { persisted: boolean; error?: string } {
-  const persisted = persistCredentialsToProfile(credentials, getProfileDir() ?? undefined, logger);
+function persistCredentials(credentials: SetupCredentials, logger: Logger, profileDir?: string): { persisted: boolean; error?: string } {
+  const persisted = persistCredentialsToProfile(credentials, profileDir, logger);
   return persisted
     ? { persisted: true }
     : { persisted: false, error: '无法定位 profile 目录或写入失败，请改用环境变量配置' };

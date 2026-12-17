@@ -25,7 +25,9 @@
 
 ## 3. 端口与抽象
 
-功能层是核心，包含会话归属、入站路由、命令、共享工具与全部端口契约（`src/features/`）。宿主、模型、投递、平台与装配层都依赖功能层，功能层不反向依赖任何兄弟层，也不 import 宿主 SDK、cordis 或第三方包——只允许自身相对引用与 `node:*` 内置模块；持久化层实现各层定义的存储接口，只反向依赖这些业务层。
+功能层是核心，包含会话归属、入站路由、命令、功能层工具与全部端口契约（`src/features/`）。宿主、模型、投递、平台与装配层都依赖功能层，功能层不反向依赖任何兄弟层，也不 import 宿主 SDK、cordis 或第三方包——只允许自身相对引用与 `node:*` 内置模块；持久化层实现各层定义的存储接口，只反向依赖这些业务层。
+
+跨层共享只允许两类内容放在 `src/` 根级：独立于实现的基础原语（`types.ts`、`config.ts`、`errors.ts`）与跨层线协议（`bind-protocol.ts`、`panel-protocol.ts`）。其余工具按使用方的归属放对应层，不再设共享目录；用户目录由装配根解析一次，传给 setup 与 host。
 
 这条边界由 `scripts/check-layering.mjs` 按 §6 的方向矩阵守着：它扫描 `src/**` 的跨层相对引用与功能层的裸模块导入，不在矩阵里的方向会被 CI 拦下。
 
@@ -186,7 +188,7 @@ profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、�
 
 ## 6. 分层门禁
 
-`scripts/check-layering.mjs` 按方向矩阵扫描 `src/**` 的跨层相对引用：同层与根级 `src/types.ts` / `src/config.ts` 对所有层开放；功能层额外只允许 `node:*` 裸模块导入，投递层额外禁止 `@tencent-connect/*`。装配根 `src/index.ts` 不参与检查。
+`scripts/check-layering.mjs` 按方向矩阵扫描 `src/**` 的跨层相对引用：同层与已登记的根级文件对所有层开放；功能层额外只允许 `node:*` 裸模块导入，投递层额外禁止 `@tencent-connect/*`。根级只收跨层协议与基础原语（`types.ts`、`config.ts`、`errors.ts`、`bind-protocol.ts`、`panel-protocol.ts`），新增根级文件必须先评审并登记到 `ROOT_FILES`；装配入口 `src/index.ts` 与类型增强 `types-augment.d.ts` 不参与检查。
 
 | 层 | 可依赖 |
 |---|---|

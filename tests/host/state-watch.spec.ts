@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSettledWatch } from '../../../src/features/shared/state-watch.ts';
+import { createSettledWatch } from '../../src/host/state-watch.ts';
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
 
