@@ -57,7 +57,7 @@ const MODES: Record<'worktree' | 'team', FlagMode> = {
 };
 
 function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
-  const { manager, sendText } = deps;
+  const { manager } = deps;
   return {
     name: mode.name,
     group: '会话',
@@ -102,8 +102,7 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
           commandLinkRaw(`/${mode.name} on`, `/${mode.name} 开${view.current ? ' ✅' : ''}`),
           commandLinkRaw(`/${mode.name} off`, `/${mode.name} 关${view.current ? '' : ' ✅'}`),
         );
-        sendText(lines.join('\n'));
-        return;
+        return lines.join('\n');
       }
 
       if (parsed.words.length > 1 || (parsed.words[0] !== 'on' && parsed.words[0] !== 'off')) {

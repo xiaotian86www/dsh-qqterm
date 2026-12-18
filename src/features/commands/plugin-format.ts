@@ -6,7 +6,7 @@
  */
 import type { BundleInfoLike, PluginOpState, PluginUpdateCheck, ReloadState } from './plugin-admin.ts';
 import { quoteArg } from './args.ts';
-import { cleanInline, clip, commandLink } from '../format/inline.ts';
+import { actionRow, cleanInline, clip, commandLink } from '../format/inline.ts';
 import { formatRelativeTime } from '../format/time.ts';
 import { pageLinks, pageSlice } from './paging.ts';
 
@@ -67,7 +67,7 @@ function bundleLine(bundle: BundleInfoLike, latest: Readonly<Record<string, stri
   parts.push(bundle.enabled
     ? commandLink(`/plugins disable ${bundle.name}`, '停用')
     : commandLink(`/plugins enable ${bundle.name}`, '启用'));
-  return parts.join(' · ');
+  return actionRow(...parts);
 }
 
 /** 已安装插件列表（按页切片；页码越界时夹到有效范围） */
@@ -83,19 +83,19 @@ export function renderPluginList(
   for (const bundle of shown) lines.push(bundleLine(bundle, latest));
 
   lines.push('');
-  if (pages > 1) lines.push(pageLinks(current, pages, (next) => `/plugins ${next}`).join(' · '), '');
+  if (pages > 1) lines.push(actionRow(...pageLinks(current, pages, (next) => `/plugins ${next}`)), '');
   lines.push(footerLinks());
   return lines.join('\n');
 }
 
 /** 列表页脚：其它子命令都写成同一种可点链接，不单独给某条命令加说明 */
 function footerLinks(): string {
-  return [
+  return actionRow(
     commandLink('/plugins install', '安装插件'),
     commandLink('/plugins update', '更新插件'),
     commandLink('/plugins check', '检查更新'),
     commandLink('/plugins reload', '热重载'),
-  ].join(' · ');
+  );
 }
 
 /** 手工检查更新的回执：先说查了多少、有几个可更新，再给列表 / 重试入口 */
@@ -116,7 +116,7 @@ export function renderPluginCheck(check: PluginUpdateCheck): string {
   if (count > 0) actions.push(commandLink('/plugins', '查看列表'));
   // 没查通的包结论不完整，给重试入口而不是让用户自己再发一遍
   if (failed > 0) actions.push(commandLink('/plugins check', '重试'));
-  if (actions.length > 0) lines.push(actions.join(' · '));
+  if (actions.length > 0) lines.push(actionRow(...actions));
   return lines.join('\n');
 }
 

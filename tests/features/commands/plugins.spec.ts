@@ -90,8 +90,7 @@ function harness(options?: {
     run: reloadRun,
     state: vi.fn(),
   } as unknown as Reloader;
-  return {
-    command: pluginsCommand({
+  const command = pluginsCommand({
       manager: { busySessions } as unknown as SessionManager,
       config,
       logger,
@@ -100,7 +99,9 @@ function harness(options?: {
       sendText: async (content) => {
         await bot.sendMarkdown({ scope: 'c2c', targetId: 'user1' }, String(content));
       },
-    }),
+    });
+  return {
+    command,
     announce,
     run,
     list,
@@ -132,22 +133,20 @@ describe('/plugins 列表', () => {
     const result = await h.command.handler(makeCtx('', h.bot));
 
     expect(h.list).toHaveBeenCalledTimes(1);
-    expect(h.bot.sendMarkdown).toHaveBeenCalledTimes(1);
-    const text = h.bot.sendMarkdown.mock.calls[0]?.[1] as string;
-    expect(text).toContain('已安装插件（1 个）');
-    expect(result).toBeUndefined();
+    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
+    expect(result).toContain('已安装插件（1 个）');
   });
 
   it('list 也可以带页码', async () => {
     const h = harness();
-    await h.command.handler(makeCtx('list 2', h.bot));
-    expect(h.bot.sendMarkdown).toHaveBeenCalledTimes(1);
+    expect(await h.command.handler(makeCtx('list 2', h.bot))).toBeTypeOf('string');
+    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
   });
 
   it('数字参数当作页码', async () => {
     const h = harness();
-    await h.command.handler(makeCtx('3', h.bot));
-    expect(h.bot.sendMarkdown).toHaveBeenCalledTimes(1);
+    expect(await h.command.handler(makeCtx('3', h.bot))).toBeTypeOf('string');
+    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
   });
 
   it('读取失败时给出原因，不静默', async () => {
@@ -320,25 +319,24 @@ describe('/plugins check', () => {
     const result = await h.command.handler(makeCtx('check', h.bot));
 
     expect(h.checkUpdates).toHaveBeenCalledTimes(1);
-    // 链接必须走 markdown 发送：SDK 会把 handler 返回值当纯文本发，标签就成了裸文本
-    expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe(
+    expect(result).toBe(
       '✅ 已检查 2 个插件，1 个可更新\n<qqbot-cmd-input text="/plugins" show="查看列表"/>',
     );
-    expect(result).toBeUndefined();
+    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
   });
 
-  it('没有可自动更新的插件时也走 markdown 发送', async () => {
+  it('没有可自动更新的插件时也交给统一出口', async () => {
     const h = harness();
-    expect(await h.command.handler(makeCtx('check', h.bot))).toBeUndefined();
-    expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe('✅ 没有可自动更新的插件');
+    expect(await h.command.handler(makeCtx('check', h.bot))).toBe('✅ 没有可自动更新的插件');
+    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
   });
 
   it('查询失败时标警告并给重试入口', async () => {
     const h = harness({ check: async () => ({ checked: 2, versions: {}, failed: ['dsh-a'] }) });
-    expect(await h.command.handler(makeCtx('check', h.bot))).toBeUndefined();
-    expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe(
+    expect(await h.command.handler(makeCtx('check', h.bot))).toBe(
       '⚠️ 已检查 2 个插件，1 个查询失败\n<qqbot-cmd-input text="/plugins check" show="重试"/>',
     );
+    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
   });
 
   it('多给参数时回未知参数，不查 registry', async () => {
@@ -393,13 +391,13 @@ describe('/plugins reload', () => {
     const h = harness({ busy: [{ sessionId: 'session-a', running: true, liveJobs: 0 }] });
     const result = await h.command.handler(makeCtx('reload', h.bot));
 
-    expect(h.order).toEqual(['ack']);
+    expect(h.order).toEqual([]);
     expect(h.reloadAnnounce).not.toHaveBeenCalled();
     expect(h.reloadRun).not.toHaveBeenCalled();
-    expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe(
+    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
+    expect(result).toBe(
       '⚠️ 现在不能重载: 1 个会话正在生成\n\n<qqbot-cmd-input text="/plugins reload --force" show="强制执行"/>',
     );
-    expect(result).toBeUndefined();
   });
 
   it('只剩后台任务的会话也算在跑，回执分项说明', async () => {
@@ -409,10 +407,11 @@ describe('/plugins reload', () => {
         { sessionId: 'session-b', running: false, liveJobs: 1 },
       ],
     });
-    await h.command.handler(makeCtx('reload', h.bot));
+    const result = await h.command.handler(makeCtx('reload', h.bot));
 
     expect(h.reloadRun).not.toHaveBeenCalled();
-    expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toContain(
+    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
+    expect(result).toContain(
       '⚠️ 现在不能重载: 1 个会话正在生成，1 个会话有后台任务在跑',
     );
   });

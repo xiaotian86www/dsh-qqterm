@@ -50,7 +50,7 @@ async function run(raw = '', senderId = 'user1', manager?: SessionManager): Prom
     ...(manager === undefined ? {} : { manager }),
   } as Parameters<typeof lsCommand>[0]);
   const result = await command.handler(makeCtx(raw, senderId));
-  expect(result).toBeUndefined();
+  if (typeof result === 'string') return result;
   return state.sent.at(-1) ?? '';
 }
 

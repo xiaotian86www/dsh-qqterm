@@ -165,8 +165,8 @@ async function run(git: GitRunner, raw: string, manager = noSessionManager()): P
       sent.push(String(content));
     },
   });
-  await command.handler(ctx(raw));
-  return sent.join('');
+  const result = await command.handler(ctx(raw));
+  return typeof result === 'string' ? result : sent.join('');
 }
 
 beforeEach(() => {

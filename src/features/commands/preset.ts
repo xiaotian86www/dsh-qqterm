@@ -9,13 +9,14 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
+import { defaultActionLink } from './receipt.ts';
 
 const PRESET_SPEC = {
   command: 'preset',
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-export function presetCommand({ manager, sendText }: CommandDeps): SlashCommand {
+export function presetCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'preset',
     group: '模型与权限',
@@ -64,8 +65,7 @@ export function presetCommand({ manager, sendText }: CommandDeps): SlashCommand 
           lines.push(commandLinkRaw(command, `/preset ${display}${checked ? ' ✅' : ''}`));
         }
 
-        sendText(lines.join('\n'));
-        return;
+        return lines.join('\n');
       }
 
       if (parsed.words.length > 1) {
@@ -115,7 +115,7 @@ export function presetCommand({ manager, sendText }: CommandDeps): SlashCommand 
         }
         // 只改了当前值时，给一条能直接补写默认值的链接
         if (!writeDefault && resolved !== view.default) {
-          lines.push('', commandLinkRaw(`/preset ${resolved} --default`, '设为默认'));
+          lines.push('', defaultActionLink(`/preset ${resolved} --default`));
         }
         return lines.join('\n');
       }

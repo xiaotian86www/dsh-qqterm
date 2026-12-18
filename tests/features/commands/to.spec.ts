@@ -191,8 +191,8 @@ describe('/to', () => {
       '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
         + TARGET_LINKS,
     );
-    // 带链接的回执必须走 markdown：命令的纯文本回复不渲染标签
-    expect(state.sent).toHaveLength(1);
+    // 带链接的回执交给统一出口走 markdown
+    expect(state.sent).toHaveLength(0);
     expect(manager.sendTo).toHaveBeenCalledWith(TARGET, '继续修登录');
   });
 
@@ -264,7 +264,7 @@ describe('/to', () => {
         + '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/> · '
         + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
     );
-    expect(state.sent).toHaveLength(1);
+    expect(state.sent).toHaveLength(0);
   });
 
   it('有跨会话引用服务时，当前会话的回执也给引用入口', async () => {
@@ -311,7 +311,7 @@ describe('/to', () => {
       '✅ 已回答「目标会话」 · `#3f2a9b1c`\n\n'
         + TARGET_LINKS,
     );
-    expect(state.sent).toHaveLength(1);
+    expect(state.sent).toHaveLength(0);
   });
 
   it('空文本 + 有待答问题时进入回答模式', async () => {

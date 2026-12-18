@@ -9,13 +9,14 @@ import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
 import { effortLabel } from '../format/effort-label.ts';
 import type { ModelRoute } from '../model-port.ts';
+import { defaultActionLink } from './receipt.ts';
 
 const MODEL_SPEC = {
   command: 'model',
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-export function modelCommand({ manager, sendText }: CommandDeps): SlashCommand {
+export function modelCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'model',
     group: '模型与权限',
@@ -80,8 +81,7 @@ export function modelCommand({ manager, sendText }: CommandDeps): SlashCommand {
 
         lines.push('', '手动指定: `/model provider/model`');
 
-        sendText(lines.join('\n'));
-        return;
+        return lines.join('\n');
       }
 
       if (parsed.words.length > 1) {
@@ -138,7 +138,7 @@ export function modelCommand({ manager, sendText }: CommandDeps): SlashCommand {
 
       // 只改了当前值时，给一条能直接补写默认值的链接
       if (!writeDefault && !sameRoute(view.default)) {
-        lines.push('', commandLinkRaw(`/model ${target} --default`, '设为默认'));
+        lines.push('', defaultActionLink(`/model ${target} --default`));
       }
 
       return lines.join('\n');

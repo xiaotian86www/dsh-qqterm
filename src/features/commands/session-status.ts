@@ -191,21 +191,22 @@ async function renderStatus(
   }
 
   // 底部动作行统一由 session-source 拼：当前会话不给「切换」「归档」，非当前给切换；
-  // 状态卡始终带「状态」入口，无会话时只剩这一个入口。停止入口恒定给：点开时
+  // 状态卡始终带「状态」入口，有会话时另给「回放」，无会话时只剩「状态」。停止入口恒定给：点开时
   // 是否在生成已经变了，由 /stop 自己回答。
   const current = sessionId === undefined || manager.isCurrentSession(sessionId);
   const referenceable = displaySessionId !== undefined && manager.sessionReferencesAvailable();
   lines.push('', sessionLinkRow(displaySessionId, {
-    current,
     inspectable: true,
     referenceable,
+    pull: true,
+    resumable: !current,
   }));
 
   return lines.join('\n');
 }
 
 /** /status — 查看当前或指定会话的完整状态 */
-export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
+export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCommand {
   return {
     name: 'status',
     group: '会话',
@@ -218,12 +219,10 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
         parsed = parseArgs((cmdCtx.raw ?? '').trim(), { command: 'status' });
       } catch (error) {
         if (!(error instanceof ArgError)) throw error;
-        sendText(error.message);
-        return;
+        return error.message;
       }
       if (parsed.words.length > 1) {
-        sendText(`⚠️ 只能看一个会话${usageHint('status')}`);
-        return;
+        return `⚠️ 只能看一个会话${usageHint('status')}`;
       }
 
       // 目标按 /sessions 的同一份清单解析：列表里看得到的会话都能看状态，不只已获取的那些
@@ -232,10 +231,7 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
       if (targetArg !== undefined) {
         // 状态卡读的是会话记录：冷会话先接回已获取集合，读到的才是它的现场
         const opened = await openTargetSession(manager, targetArg, '读取会话状态');
-        if (!opened.ok) {
-          sendText(opened.text);
-          return;
-        }
+        if (!opened.ok) return opened.text;
         sessionId = opened.record.sessionId;
       }
 
@@ -248,9 +244,7 @@ export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps)
         text = `⚠️ 读取会话状态失败: ${message}`;
       }
 
-      // 统一走 markdown 通道：否则 `###` 与 `**` 会成为字面文本
-      sendText(text);
-      return;
+      return text;
     },
   };
 }
