@@ -10,8 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { PresetEntry, SessionManager } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { presetCommand } from '../../../src/features/commands/preset.ts';
-import { buildCommandList } from '../../../src/features/commands/index.ts';
-import { visibleCommands } from '../../../src/features/commands/availability.ts';
+import { buildCommandRegistry } from '../../../src/features/commands/index.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -212,14 +211,14 @@ describe('/preset 注册与能力门控', () => {
     let available = false;
     const manager = makeManager();
     (manager.presetsAvailable as ReturnType<typeof vi.fn>).mockImplementation(() => available);
-    const commands = buildCommandList({ manager, config, logger });
-    const namesOf = (list: typeof commands): string[] =>
+    const commands = buildCommandRegistry({ manager, config, logger });
+    const namesOf = (list: readonly { name: string | readonly string[] }[]): string[] =>
       list.flatMap((command) => (Array.isArray(command.name) ? command.name : [command.name]));
 
-    expect(namesOf(commands)).toContain('preset');
-    expect(namesOf(visibleCommands(commands))).not.toContain('preset');
+    expect(namesOf(commands.all)).toContain('preset');
+    expect(namesOf(commands.visible())).not.toContain('preset');
     available = true;
-    expect(namesOf(visibleCommands(commands))).toContain('preset');
+    expect(namesOf(commands.visible())).toContain('preset');
   });
 
   it('能力不可用时按未知指令回绝，不查 preset', async () => {

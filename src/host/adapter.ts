@@ -11,8 +11,6 @@ import { createEventImagePreparer, type AttachmentReaderLike } from './image-sou
 import { optionalService } from './optional-service.ts';
 import { createHostModelPort } from './model.ts';
 import { errorMessage } from '../errors.ts';
-import { shortSessionId } from '../features/session/session-id.ts';
-import { applySessionMentions, collectSessionRefIds } from '../features/session/session-reference.ts';
 import type {
   AdapterLogger,
   AgentPresetsLike,
@@ -31,7 +29,6 @@ import type {
   QueueMutationLike,
   SessionArchiveOutcome,
   SessionHeaderLike,
-  SessionMentionCandidate,
   SessionProjectionsLike,
   SessionReferenceResolverLike,
   SessionReferencesLike,
@@ -55,23 +52,6 @@ function sessionReferenceResolverOf(ctx: Context): SessionReferenceResolverLike 
   return resolver !== undefined && typeof resolver.remoteExportCandidates === 'function'
     ? resolver
     : undefined;
-}
-
-/** 候选表按这次要引用的 id 收窄；短 id 与完整 id 都进表 */
-function mentionMapFor(
-  candidates: readonly SessionMentionCandidate[],
-  refIds: readonly string[],
-): Map<string, string> {
-  const wanted = new Set(refIds);
-  const map = new Map<string, string>();
-  for (const candidate of candidates) {
-    if (typeof candidate.mention !== 'string' || candidate.mention === '') continue;
-    const short = shortSessionId(candidate.sessionId);
-    if (!wanted.has(candidate.sessionId) && !wanted.has(short)) continue;
-    map.set(candidate.sessionId, candidate.mention);
-    map.set(short, candidate.mention);
-  }
-  return map;
 }
 
 
@@ -985,19 +965,17 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     sessionReferences(): SessionReferencesLike | undefined {
       if (sessionReferenceResolverOf(ctx) === undefined) return undefined;
       return {
-        async translate(sessionId, text) {
-          const refIds = collectSessionRefIds(text);
-          if (refIds.length === 0) return text;
+        async candidates(sessionId) {
           const resolver = sessionReferenceResolverOf(ctx);
-          if (resolver === undefined) return text;
+          if (resolver === undefined) return [];
           const agent = liveAgent(sessionId);
-          if (agent === undefined) return text;
+          if (agent === undefined) return [];
           try {
             const candidates = await resolver.remoteExportCandidates(agent, '', new AbortController().signal);
-            return applySessionMentions(text, mentionMapFor(candidates ?? [], refIds));
+            return candidates ?? [];
           } catch (err) {
             logger?.warn?.(`host adapter: 会话引用翻译失败: ${errorMessage(err)}`);
-            return text;
+            return [];
           }
         },
       };

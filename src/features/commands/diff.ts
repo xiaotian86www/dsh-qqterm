@@ -129,8 +129,8 @@ export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger, sendTe
   const runner: GitRunner = createGitRunner(shell);
   return {
     name: 'diff',
+    group: '文件与执行',
     // 看代码改动 = 暴露这台电脑上的文件内容：与 /get、/ls 同一权限面
-    scope: 'c2c',
     description: '查看改动',
     usage: USAGE,
     handler: async (cmdCtx) => {

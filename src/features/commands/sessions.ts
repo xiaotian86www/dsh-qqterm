@@ -465,8 +465,8 @@ function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable:
 export function sessionsCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: ['sessions', 'session'],
+    group: '会话',
     // 会话里可能含其它 chat 的历史标题，归档会影响所有人的列表：只允许私聊 + 唯一绑定用户
-    scope: 'c2c',
     description: '管理会话',
     menu: { label: '会话列表', order: 1 },
     // getter：命令列表构建时不读服务（可选服务可能还没就绪），/help 取用时才判断

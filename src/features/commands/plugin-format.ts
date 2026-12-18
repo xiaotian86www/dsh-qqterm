@@ -4,8 +4,7 @@
  * 列表、即时结果、ready 补发共用同一套文案：同一次操作不管从哪条路送达，
  * 用户看到的都必须是同一句话。
  */
-import type { BundleInfoLike, PluginVersionLike } from './plugin-admin.ts';
-import type { PluginOpState, PluginUpdateCheck, ReloadState } from './plugin-admin.ts';
+import type { BundleInfoLike, PluginOpState, PluginUpdateCheck, ReloadState } from './plugin-admin.ts';
 import { quoteArg } from './args.ts';
 import { cleanInline, clip, commandLink } from '../format/inline.ts';
 import { formatRelativeTime } from '../format/time.ts';
@@ -40,21 +39,6 @@ export function errorReason(code: string | undefined, detail?: string): string {
   }
   if (mapped !== undefined) return mapped;
   return text === undefined || text === '' ? '操作失败' : clip(text, 120);
-}
-
-/**
- * 选一个可升级的版本。
- *
- * 宿主的 `versions` 只列比已安装版本更新的版本，按新到旧排列；优先 `latest`
- * 标签，其次最新正式版，最后才退到预发布。不兼容、已废弃、不带 bundle 的跳过。
- */
-export function pickLatestVersion(versions: readonly PluginVersionLike[]): PluginVersionLike | undefined {
-  const usable = versions.filter(
-    (item) => item.bundle && item.incompatible === undefined && item.deprecated === undefined,
-  );
-  return usable.find((item) => item.tags.includes('latest'))
-    ?? usable.find((item) => !item.prerelease)
-    ?? usable[0];
 }
 
 /** 已安装的第三方插件（官方 bundle 由宿主自己管，这里不列） */
@@ -194,6 +178,32 @@ export function renderPluginResult(state: PluginOpState): string | undefined {
     return `✅ 已更新 ${cleanInline(state.target)}: ${cleanInline(state.from)} → ${cleanInline(state.to)}`;
   }
   return `✅ 已更新 ${cleanInline(state.target)}`;
+}
+
+/**
+ * 热重载结果：一行结论；失败时只加原因，不给下一步建议。
+ *
+ * 三种结论分别对应「换掉了谁」「什么都没换」「判不出来」，别把它们合成一句话：
+ * 用户要靠这个区分「命令跑了但白跑」和「真的有新代码生效」。
+ */
+export function renderReloadResult(state: ReloadState): string | undefined {
+  if (state.phase === 'failed') {
+    return state.error === undefined ? '❌ 重载失败' : `❌ 重载失败: ${state.error}`;
+  }
+  if (state.phase !== 'done') return undefined;
+  const applied = describeApplied(state.replaced);
+  if (state.restartReason === undefined) return applied;
+  return `${applied}\n⚠️ 部分改动需重启 dsh 才生效`;
+}
+
+/** 「应用了什么」：区分「有替换」与「没有任何变化」 */
+function describeApplied(replaced: string[] | undefined): string {
+  if (replaced === undefined) return '✅ 已应用变更';
+  if (replaced.length === 0) return '✅ 没有需要应用的变更';
+  const names = replaced.slice(0, 3).join(' · ');
+  return replaced.length > 3
+    ? `✅ 已应用变更: ${names} 等 ${replaced.length} 个`
+    : `✅ 已应用变更: ${names}`;
 }
 
 /** 上次插件操作的状态行（/status 用）；无记录时返回 undefined */

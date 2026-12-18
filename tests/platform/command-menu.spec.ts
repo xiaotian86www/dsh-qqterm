@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OpenApiLike } from '../../src/types.ts';
-import { buildCommandList } from '../../src/features/commands/index.ts';
+import { buildCommandRegistry } from '../../src/features/commands/index.ts';
 import type { CommandDeps } from '../../src/features/commands/types.ts';
 import type { ShellPort } from '../../src/features/shell-port.ts';
 import type { SessionManager } from '../../src/features/session/index.ts';
@@ -19,7 +19,7 @@ function commandList() {
     root: () => '',
     async run() { throw new Error('shell not used'); },
   };
-  return buildCommandList({ manager, shell, sendText: () => {}, gitSummaryMaxFiles: 20 } as unknown as CommandDeps);
+  return buildCommandRegistry({ manager, shell, sendText: () => {}, gitSummaryMaxFiles: 20 } as unknown as CommandDeps).all;
 }
 
 const COMMANDS = commandList();

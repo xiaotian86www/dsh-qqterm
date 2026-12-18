@@ -76,7 +76,6 @@ describe('/permission 命令声明', () => {
   it('不限作用域，命令不再二次鉴权', () => {
     const command = permissionCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toBe('permission');
-    expect(command.scope).toBe('all');
     expect(command.authorized).toBeUndefined();
   });
 });

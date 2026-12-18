@@ -60,8 +60,8 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
   const { manager, sendText } = deps;
   return {
     name: mode.name,
+    group: '会话',
     // 管理类指令：只允许唯一绑定用户
-    scope: 'all',
     // 服务可能晚于插件挂载：每次现查，缺了按未知指令回绝
     available: () => mode.available(manager),
     description: mode.description,

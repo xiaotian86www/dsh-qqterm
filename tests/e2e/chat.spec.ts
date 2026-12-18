@@ -18,6 +18,7 @@ const env = vi.hoisted(() => ({ home: '' }));
 const { SessionManager } = await import('../../src/features/session/session-manager.ts');
 const { createHostAdapter } = await import('../../src/host/adapter.ts');
 const { createSessionInbound } = await import('../../src/features/session/inbound.ts');
+const { createCommandRegistry } = await import('../../src/features/commands/availability.ts');
 const { toInboundMessage } = await import('../../src/platform/inbound-adapter.ts');
 const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
@@ -77,7 +78,7 @@ async function inbound(host: Host, manager: Manager, bot: Bot, text: string): Pr
   const sendText = async (body: string): Promise<void> => {
     await bot.sendMarkdown({ scope: 'c2c', targetId: OWNER } as never, body);
   };
-  const port = createSessionInbound({ manager, logger: host.logger, sendText, commands: [], maxQueue: 20 });
+  const port = createSessionInbound({ manager, logger: host.logger, sendText, commands: createCommandRegistry([]), maxQueue: 20 });
   await port.message(toInboundMessage(mCtx));
 }
 

@@ -26,6 +26,7 @@ import { SessionWorktrees } from './session-worktrees.ts';
 import { SessionPermissions } from './session-permissions.ts';
 import { SessionModelSettings } from './session-model-settings.ts';
 import { SessionListing } from './session-listing.ts';
+import { translateSessionReferences } from './session-reference.ts';
 import type { SessionPrefs } from './prefs.ts';
 import {
   WORKTREE_NOT_REPO_REASON,
@@ -1674,8 +1675,11 @@ export class SessionManager {
    */
   public async submitPrompt(record: SessionRecord, text: string): Promise<PromptSubmission> {
     // 手打的 `@session:#短id` 由宿主层换成它认的 mention；翻不动就按原文发
-    const refs = this.host.sessionReferences();
-    const body = refs === undefined ? text.trim() : await refs.translate(record.sessionId, text.trim());
+    const body = await translateSessionReferences(
+      text.trim(),
+      this.host.sessionReferences(),
+      record.sessionId,
+    );
     // 原文留档：轮次失败后「重发」要用（宿主没有重跑已结束一轮的 API）
     record.lastPrompt = body;
     const message = this.host.createUserMessage(body);

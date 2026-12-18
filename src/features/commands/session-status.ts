@@ -208,7 +208,7 @@ async function renderStatus(
 export function sessionStatusCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'status',
-    scope: 'all',
+    group: '会话',
     description: '查看会话状态',
     menu: { label: '会话状态', order: 0 },
     usage: '### 📖 /status 用法\n\n`/status` 查看当前会话状态\n`/status <id>` 查看指定会话状态',

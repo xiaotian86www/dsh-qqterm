@@ -1,15 +1,13 @@
 /**
  * /help — 指令索引与用法页
  *
- * 不带参数：按指令目录分组列出全部指令（一行一条，只有名字与短语）。
+ * 不带参数：按命令声明的分组列出全部指令（一行一条，只有名字与短语）。
  * 带参数：把该命令声明的 `usage` 原样发出——参数写法只有这一处来源，
  * 命令缺参时也只指向 `/help <命令>`，不再各自拼用法。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { commandLink } from '../format/inline.ts';
-import { visibleCommands } from './availability.ts';
-import { COMMAND_GROUPS } from './catalog.ts';
 import {
   buildUnknownCommandReply,
   collectCommandNames,
@@ -60,14 +58,14 @@ function indexLine(cmd: SlashCommand): string {
   return `· ${commandLink(`/help ${name}`, `/${name}`)} ${cmd.description ?? ''}${suffix}`.trimEnd();
 }
 
-/** /help — 按指令目录查看所有指令 */
+/** /help — 按命令分组查看所有指令 */
 export function helpCommand(
   { sendText }: CommandDeps,
-  allCommands: () => SlashCommand[],
+  visibleCommands: () => readonly SlashCommand[],
 ): SlashCommand {
   return {
     name: 'help',
-    scope: 'all',
+    group: '插件与帮助',
     description: '查看指令',
     usage: [
       '### 📖 /help 用法',
@@ -85,7 +83,7 @@ export function helpCommand(
         throw error;
       }
       // 能力门控在每次查看时现算：晚挂载的服务立刻出现在用法页
-      const commands = visibleCommands(allCommands());
+      const commands = visibleCommands();
       const [name] = parsed.words;
 
       if (name !== undefined) {
@@ -106,18 +104,16 @@ export function helpCommand(
       const byName = new Map<string, SlashCommand>();
       for (const cmd of commands) byName.set(primaryName(cmd), cmd);
 
-      // 组间、组内都按目录顺序；目录里没有的命令排在最后，不显示组名
-      const listed = new Set<string>();
-      for (const group of COMMAND_GROUPS) {
-        const entries = group.names
-          .map((entry) => byName.get(entry))
-          .filter((entry): entry is SlashCommand => entry !== undefined);
-        if (entries.length === 0) continue;
-        lines.push('', `**${group.label}**`, ...entries.map(indexLine));
-        for (const entry of entries) listed.add(primaryName(entry));
+      // 组间按首次出现的顺序，组内按命令表顺序
+      const grouped = new Map<string, SlashCommand[]>();
+      for (const cmd of commands) {
+        const entries = grouped.get(cmd.group);
+        if (entries === undefined) grouped.set(cmd.group, [cmd]);
+        else entries.push(cmd);
       }
-      const rest = commands.filter((cmd) => !listed.has(primaryName(cmd)));
-      if (rest.length > 0) lines.push('', ...rest.map(indexLine));
+      for (const [label, entries] of grouped) {
+        lines.push('', `**${label}**`, ...entries.map(indexLine));
+      }
 
       sendText(lines.join('\n'));
       return;

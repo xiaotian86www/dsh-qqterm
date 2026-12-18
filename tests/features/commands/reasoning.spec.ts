@@ -78,7 +78,6 @@ describe('/reasoning 命令声明', () => {
   it('带 think 别名，不限作用域', () => {
     const command = reasoningCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toEqual(['reasoning', 'think']);
-    expect(command.scope).toBe('all');
     expect(command.authorized).toBeUndefined();
   });
 });

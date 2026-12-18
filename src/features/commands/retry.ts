@@ -14,7 +14,7 @@ const NO_PROMPT = '⚠️ 没有可重发的消息';
 export function retryCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'retry',
-    scope: 'all',
+    group: '生成控制',
     description: '重发上一条消息',
     handler: async () => {
       const outcome = await manager.retryLastPrompt();

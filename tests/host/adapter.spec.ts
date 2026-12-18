@@ -726,13 +726,12 @@ describe('jobs（可选服务）', () => {
       expect(adapter.agentPresets()).toBe(presets);
     });
 
-    it('sessionReferenceResolver 缺失即不支持，翻译原样返回；注册后短 id 与完整 id 都换成 mention', async () => {
+    it('sessionReferenceResolver 缺失即不支持；注册后原样给出候选，不判断引用语法', async () => {
       const agent = { id: 'agent-a' };
       const services: Record<string, unknown> = { agents: { get: () => agent } };
       const adapter = createHostAdapter(makeCtx(services));
       const SID = 'session-abcdef12-3456-7890-abcd-ef1234567890';
       const MENTION = '@[目标](dsh-session:eyJpZCI6IngifQ)';
-      const text = `看 @session:#abcdef12 和 @session:#${SID}`;
 
       expect(adapter.sessionReferences()).toBeUndefined();
 
@@ -747,23 +746,30 @@ describe('jobs（可选服务）', () => {
 
       const refs = adapter.sessionReferences();
       expect(refs).toBeDefined();
-      expect(await refs!.translate('session-abcdef12-3456-7890-abcd-ef1234567890', text)).toBe(`看 ${MENTION} 和 ${MENTION}`);
+      expect(await refs!.candidates(SID)).toEqual([
+        { sessionId: SID, mention: MENTION },
+        { sessionId: 'session-99999999-3456-7890-abcd-ef1234567890', mention: '@[别的](dsh-session:eyJpZCI6IngifQ)' },
+      ]);
       expect(remoteExportCandidates).toHaveBeenCalledWith(agent, '', expect.any(AbortSignal));
     });
 
-    it('没有引用时不问宿主服务；翻译失败保留原文并记日志', async () => {
+    it('会话不在线时不问宿主服务；候选读取失败返回空数组并记日志', async () => {
       const remoteExportCandidates = vi.fn(async () => { throw new Error('boom'); });
       const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
-      const adapter = createHostAdapter(makeCtx({
+      const services: Record<string, unknown> = {
         sessionReferenceResolver: { remoteExportCandidates },
-        agents: { get: () => ({ id: 'agent-a' }) },
+        agents: { get: () => undefined },
+      };
+      const adapter = createHostAdapter(makeCtx({
+        get: (name: string) => services[name],
       }), logger);
       const refs = adapter.sessionReferences()!;
 
-      expect(await refs.translate('session-abcdef12-3456-7890-abcd-ef1234567890', '普通消息')).toBe('普通消息');
+      expect(await refs.candidates('session-abcdef12-3456-7890-abcd-ef1234567890')).toEqual([]);
       expect(remoteExportCandidates).not.toHaveBeenCalled();
 
-      expect(await refs.translate('session-abcdef12-3456-7890-abcd-ef1234567890', '@session:#abcdef12')).toBe('@session:#abcdef12');
+      services.agents = { get: () => ({ id: 'agent-a' }) };
+      expect(await refs.candidates('session-abcdef12-3456-7890-abcd-ef1234567890')).toEqual([]);
       expect(logger.warn).toHaveBeenCalled();
     });
 

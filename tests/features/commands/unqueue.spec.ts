@@ -12,8 +12,7 @@ import type { Logger } from '../../../src/types.ts';
 import { unqueueCommand } from '../../../src/features/commands/misc.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
 import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
-import { buildCommandList } from '../../../src/features/commands/index.ts';
-import { visibleCommands } from '../../../src/features/commands/availability.ts';
+import { buildCommandRegistry } from '../../../src/features/commands/index.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -128,7 +127,6 @@ describe('/unqueue 命令声明', () => {
   it('可见、不限作用域，帮助里能查到', () => {
     const command = unqueueCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toBe('unqueue');
-    expect(command.scope).toBe('all');
     expect(command.usage).toContain('/unqueue <id> <消息id>');
   });
 
@@ -141,14 +139,14 @@ describe('/unqueue 命令声明', () => {
       teamsAvailable: vi.fn(() => true),
       workspaceRegistryAvailable: vi.fn(() => true),
     } as unknown as SessionManager;
-    const commands = buildCommandList({ manager, config, logger });
-    const namesOf = (list: typeof commands): string[] =>
+    const commands = buildCommandRegistry({ manager, config, logger });
+    const namesOf = (list: readonly { name: string | readonly string[] }[]): string[] =>
       list.flatMap((command) => (Array.isArray(command.name) ? command.name : [command.name]));
 
-    expect(namesOf(commands)).toContain('unqueue');
-    expect(namesOf(visibleCommands(commands))).not.toContain('unqueue');
+    expect(namesOf(commands.all)).toContain('unqueue');
+    expect(namesOf(commands.visible())).not.toContain('unqueue');
     canMutateQueue = true;
-    expect(namesOf(visibleCommands(commands))).toContain('unqueue');
+    expect(namesOf(commands.visible())).toContain('unqueue');
   });
 
   it('能力翻转为不可用后按未知指令回绝，不调用宿主', async () => {

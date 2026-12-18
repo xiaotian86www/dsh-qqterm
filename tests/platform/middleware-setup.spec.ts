@@ -29,7 +29,7 @@ vi.mock('../../src/platform/inbound-attachment.ts', () => ({
 }));
 
 import { setupMiddlewares } from '../../src/platform/middleware-setup.ts';
-import { QUOTE_CONTENT_LIMIT } from '../../src/features/prompt-body.ts';
+import { QUOTE_CONTENT_LIMIT } from '../../src/platform/inbound-state.ts';
 
 describe('setupMiddlewares', () => {
   it('命令解析、回答拦截与并发排队不留在网关中间件链，附件在消息入口前下载', () => {

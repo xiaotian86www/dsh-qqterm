@@ -115,10 +115,9 @@ function harness(options?: {
 }
 
 describe('/plugins 命令声明', () => {
-  it('是插件特有命令，私聊可用', () => {
+  it('是插件特有命令', () => {
     const h = harness();
     expect(h.command.name).toBe('plugins');
-    expect(h.command.scope).toBe('all');
   });
 
   it('宿主没有 pluginManager 时明确提示', async () => {

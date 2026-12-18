@@ -27,16 +27,16 @@ import { createShellPort } from '../shell/index.ts';
 import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
 import {
   createFeatureRuntime,
+  createPluginResultPresenter,
   type DshAgentRegistry,
   type FeatureRuntime,
-  type OutboundPort,
   type SlashCommand,
 } from '../features/index.ts';
 
 /** 网关组装期间可注入的回调 */
 export interface BootstrapOptions {
   /** 命令表就绪（wire 注入完成、处理器就位后立即调用；设置页据此列出命令） */
-  onCommandsReady?: (commands: readonly SlashCommand[]) => void;
+  onCommandsReady?: (visibleCommands: () => readonly SlashCommand[]) => void;
   /** 装配根解析一次的 profile 目录；状态文件按它隔离 */
   profileDir?: string;
 }
@@ -118,11 +118,9 @@ export class GatewayRoot {
       sendImage: connection.sendImage,
       isOwner: connection.chat.isOwner,
     });
-    const sendText: OutboundPort['text'] = (body, ttlMs = connection.defaultTextTtlMs) => {
-      sender.port.text(body, ttlMs);
-    };
-    reloader.wire({ store: this.hostState, notify: sendText });
-    installer.wire({ store: this.hostState, notify: sendText });
+    const presenter = createPluginResultPresenter(sender.port);
+    reloader.wire({ store: this.hostState, present: presenter.reload });
+    installer.wire({ store: this.hostState, present: presenter.pluginOp });
     features.wire({
       agents: this.agents,
       host: this.host,
@@ -134,7 +132,8 @@ export class GatewayRoot {
       fallbackWorkspacePath: this.fallbackWorkspacePath,
     });
     features.install();
-    this.options.onCommandsReady?.(features.commands);
+    const visibleCommands = (): readonly SlashCommand[] => this.features.visibleCommands();
+    this.options.onCommandsReady?.(visibleCommands);
 
     // 处理器在连接启动前一次交给平台根；装配完成后不再回填。
     this.platform = connection.attach({
@@ -153,8 +152,8 @@ export class GatewayRoot {
         void installer.announce().catch((err: unknown) => {
           logger.warn(`插件操作结果播报失败: ${errorMessage(err)}`);
         });
-        this.platform.syncPanels(features.commands);
-        this.platform.syncMenu(features.commands);
+        this.platform.syncPanels(visibleCommands);
+        this.platform.syncMenu(visibleCommands);
       },
       disconnected: () => {
         sender.control.drop();

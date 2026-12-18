@@ -25,7 +25,7 @@ const REASONING_SPEC = {
 export function reasoningCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: ['reasoning', 'think'],
-    scope: 'all',
+    group: '模型与权限',
     // 管理类指令：与 /model 同一权限面
     description: '查看或切换思考强度',
     menu: {

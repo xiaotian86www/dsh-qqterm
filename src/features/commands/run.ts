@@ -88,8 +88,8 @@ const RUN_SPEC: CommandSpec = {
 export function runCommand({ shell, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'run',
+    group: '文件与执行',
     // 执行本地命令 = 目标机上的一切：与 /ls、/get 同一权限面
-    scope: 'c2c',
     description: '执行本地命令',
     usage: USAGE,
     handler: async (cmdCtx) => {

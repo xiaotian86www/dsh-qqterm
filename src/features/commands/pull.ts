@@ -83,7 +83,7 @@ function openFailure(outcome: { reason?: string; message?: string }): string {
 export function pullCommand({ manager, replay, logger }: CommandDeps): SlashCommand {
   return {
     name: 'pull',
-    scope: 'c2c',
+    group: '会话',
     description: '回放最近内容',
     usage: USAGE,
     handler: async (cmdCtx) => {

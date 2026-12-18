@@ -82,7 +82,7 @@ function parseToArgs(raw: string): ToParse {
 export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'to',
-    scope: 'c2c',
+    group: '会话',
     description: '向会话发消息',
     acceptsQuote: true,
     usage: USAGE,

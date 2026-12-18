@@ -39,8 +39,9 @@ const mocks = vi.hoisted(() => {
   const reloader = { wire: vi.fn(), announce: vi.fn(() => Promise.resolve()) };
   const installer = { wire: vi.fn(), announce: vi.fn(() => Promise.resolve()) };
   const shell = { kind: 'shell' };
+  const presenter = { pluginOp: vi.fn(), reload: vi.fn() };
   const feature = {
-    commands: ['/help'],
+    visibleCommands: vi.fn(() => ['/help']),
     inbound: { message: vi.fn() },
     wire: vi.fn(),
     install: vi.fn(),
@@ -68,6 +69,7 @@ const mocks = vi.hoisted(() => {
     reloader,
     installer,
     shell,
+    presenter,
     feature,
     stopUpdateCheck,
     startUpdateCheck,
@@ -77,12 +79,16 @@ const mocks = vi.hoisted(() => {
     createPluginInstaller: vi.fn(() => installer),
     createShellPort: vi.fn(() => shell),
     createFeatureRuntime: vi.fn(() => feature),
+    createPluginResultPresenter: vi.fn(() => presenter),
     createPlatformConnection: vi.fn(() => connection),
     createOutbound: vi.fn(() => sender),
   };
 });
 
-vi.mock('../../src/features/index.ts', () => ({ createFeatureRuntime: mocks.createFeatureRuntime }));
+vi.mock('../../src/features/index.ts', () => ({
+  createFeatureRuntime: mocks.createFeatureRuntime,
+  createPluginResultPresenter: mocks.createPluginResultPresenter,
+}));
 vi.mock('../../src/platform/index.ts', () => ({
   createPlatformConnection: mocks.createPlatformConnection,
   REPLY_WINDOW_MS: 30_000,
@@ -175,12 +181,13 @@ describe('GatewayRoot 装配顺序', () => {
     });
     expect(mocks.reloader.wire).toHaveBeenCalledWith({
       store: expect.any(mocks.HostStateStore),
-      notify: expect.any(Function),
+      present: expect.any(Function),
     });
     expect(mocks.installer.wire).toHaveBeenCalledWith({
       store: expect.any(mocks.HostStateStore),
-      notify: expect.any(Function),
+      present: expect.any(Function),
     });
+    expect(mocks.createPluginResultPresenter).toHaveBeenCalledWith(mocks.senderPort);
     expect(mocks.feature.wire).toHaveBeenCalledWith({
       agents,
       host: mocks.host,
@@ -191,11 +198,18 @@ describe('GatewayRoot 装配顺序', () => {
       prefs: expect.any(mocks.SessionPrefsStore),
       fallbackWorkspacePath: expect.any(String),
     });
-    const reloaderNotify = mocks.reloader.wire.mock.calls[0]![0].notify as (text: string) => void;
-    reloaderNotify('通知');
-    expect(mocks.senderPort.text).toHaveBeenCalledWith('通知', 4321);
+    const reloadState = { phase: 'done', startedAt: 1 };
+    const pluginState = { phase: 'done', action: 'enable', target: 'dsh-x', startedAt: 2 };
+    const reloadPresent = mocks.reloader.wire.mock.calls[0]![0].present as (state: unknown) => void;
+    const installerPresent = mocks.installer.wire.mock.calls[0]![0].present as (state: unknown) => void;
+    reloadPresent(reloadState);
+    installerPresent(pluginState);
+    expect(mocks.presenter.reload).toHaveBeenCalledWith(reloadState);
+    expect(mocks.presenter.pluginOp).toHaveBeenCalledWith(pluginState);
     expect(mocks.feature.install).toHaveBeenCalledTimes(1);
-    expect(onCommandsReady).toHaveBeenCalledWith(mocks.feature.commands);
+    expect(onCommandsReady).toHaveBeenCalledWith(expect.any(Function));
+    const readyCommands = (onCommandsReady.mock.calls[0]![0] as () => readonly string[])();
+    expect(readyCommands).toEqual(mocks.feature.visibleCommands());
     expect(mocks.connection.attach).toHaveBeenCalledTimes(1);
     expect(mocks.outboxOnChannelBroken).toHaveBeenCalledTimes(1);
     expect(mocks.startUpdateCheck).not.toHaveBeenCalled();
@@ -221,8 +235,12 @@ describe('GatewayRoot 装配顺序', () => {
     expect(mocks.feature.restoreCurrentSession).toHaveBeenCalledTimes(1);
     expect(mocks.reloader.announce).toHaveBeenCalledTimes(1);
     expect(mocks.installer.announce).toHaveBeenCalledTimes(1);
-    expect(mocks.platformRuntime.syncPanels).toHaveBeenCalledWith(mocks.feature.commands);
-    expect(mocks.platformRuntime.syncMenu).toHaveBeenCalledWith(mocks.feature.commands);
+    expect(mocks.platformRuntime.syncPanels).toHaveBeenCalledWith(expect.any(Function));
+    expect(mocks.platformRuntime.syncMenu).toHaveBeenCalledWith(expect.any(Function));
+    const panelCommands = (mocks.platformRuntime.syncPanels.mock.calls[0]![0] as () => readonly string[])();
+    const menuCommands = (mocks.platformRuntime.syncMenu.mock.calls[0]![0] as () => readonly string[])();
+    expect(panelCommands).toEqual(mocks.feature.visibleCommands());
+    expect(menuCommands).toEqual(mocks.feature.visibleCommands());
 
     handlers.disconnected('offline');
     expect(mocks.senderControl.drop).toHaveBeenCalledTimes(1);

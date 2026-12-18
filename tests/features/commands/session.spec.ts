@@ -117,7 +117,6 @@ describe('/new 命令声明', () => {
   it('只有 new 一个名字，且不限作用域', () => {
     const command = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
     expect(command.name).toBe('new');
-    expect(command.scope).toBe('all');
   });
 });
 
@@ -125,7 +124,6 @@ describe('/reset /clear 命令声明', () => {
   it('clear 是主名，reset 是别名，且不限作用域', () => {
     const command = resetCommand({ manager: makeResetManager() as unknown as SessionManager });
     expect(command.name).toEqual(['clear', 'reset']);
-    expect(command.scope).toBe('all');
   });
 });
 

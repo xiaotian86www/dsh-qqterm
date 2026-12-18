@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fitInlineTags, longestInlineTag, splitForLimit } from '../../src/transport/chunker.ts';
+import { fitInlineTags, longestInlineTag } from '../../src/transport/chunker.ts';
+import { splitForLimit } from '../../src/transport/markdown-chunk.ts';
 import { decorateSessionMessage } from '../../src/features/session-source.ts';
 
 describe('splitForLimit（带署名头尾的整条消息）', () => {

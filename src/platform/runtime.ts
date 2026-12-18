@@ -51,8 +51,9 @@ export interface PlatformRuntime {
   start(): void;
   stop(): Promise<void>;
   status(): GatewayStatus;
-  syncPanels(commands: readonly SlashCommand[]): void;
-  syncMenu(commands: readonly SlashCommand[]): void;
+  /** 传入功能层的可见命令获取函数，同步时再取，不缓存结果 */
+  syncPanels(visibleCommands: () => readonly SlashCommand[]): void;
+  syncMenu(visibleCommands: () => readonly SlashCommand[]): void;
   dispose(): void;
 }
 
@@ -174,10 +175,10 @@ export function createPlatformConnection(
           await supervisor.stop();
         },
         status: () => supervisor.status(),
-        syncPanels(commands) {
+        syncPanels(visibleCommands) {
           void (async () => {
             try {
-              const results = await syncCommandPanels(bot.api, commandPanelCatalog(commands), {
+              const results = await syncCommandPanels(bot.api, commandPanelCatalog(visibleCommands), {
                 enabled: config.panel.enabled,
                 shown: config.panel.commands,
                 logger,
@@ -188,11 +189,11 @@ export function createPlatformConnection(
             }
           })();
         },
-        syncMenu(commands) {
+        syncMenu(visibleCommands) {
           if (!config.menu.autoSync) return;
           void (async () => {
             try {
-              const result = await syncCommandMenu(bot.api, commands, logger);
+              const result = await syncCommandMenu(bot.api, visibleCommands(), logger);
               logger.info(`自定义菜单已同步: ${result.count} 项`);
             } catch (err) {
               logger.warn(`qqterm: 自定义菜单同步失败: ${errorMessage(err)}`);

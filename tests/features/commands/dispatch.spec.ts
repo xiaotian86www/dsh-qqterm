@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createCommandRouter, findCommandInvocation } from '../../../src/features/commands/dispatch.ts';
+import { createCommandRegistry } from '../../../src/features/commands/availability.ts';
 import type { CommandContext, SlashCommand } from '../../../src/features/commands/types.ts';
 import type { InboundMessage } from '../../../src/features/ports.ts';
 import type { SessionManager } from '../../../src/features/session/index.ts';
 
 function command(name: string | string[], handler: (ctx: CommandContext) => void | Promise<void> = () => {}): SlashCommand {
-  return { name, handler };
+  return { name, group: '测试', handler };
 }
 
 function message(text: string, extra: Partial<InboundMessage> = {}): InboundMessage {
@@ -44,7 +45,7 @@ describe('createCommandRouter', () => {
     const contexts: CommandContext[] = [];
     const tryAnswer = vi.fn(() => true);
     const quote = { text: '被引用', truncated: false, attachments: [] };
-    const router = createCommandRouter([command(['reasoning', 'think'], (ctx) => { contexts.push(ctx); })], {
+    const router = createCommandRouter(createCommandRegistry([command(['reasoning', 'think'], (ctx) => { contexts.push(ctx); })]), {
       manager: managerOf(tryAnswer),
       sendText: () => {},
     });
@@ -56,7 +57,7 @@ describe('createCommandRouter', () => {
 
   it('没有命中命令时，待答回答优先于未知指令', async () => {
     const tryAnswer = vi.fn(() => true);
-    const router = createCommandRouter([], { manager: managerOf(tryAnswer), sendText: () => {} });
+    const router = createCommandRouter(createCommandRegistry([]), { manager: managerOf(tryAnswer), sendText: () => {} });
 
     expect(await router.handle(message(' 1 '))).toBe(true);
     expect(tryAnswer).toHaveBeenCalledWith('1');
@@ -64,7 +65,7 @@ describe('createCommandRouter', () => {
 
   it('未知指令回复建议并消费消息', async () => {
     const sent: string[] = [];
-    const router = createCommandRouter([command('model')], {
+    const router = createCommandRouter(createCommandRegistry([command('model')]), {
       manager: managerOf(),
       sendText: (body) => { sent.push(body); },
     });
@@ -75,7 +76,7 @@ describe('createCommandRouter', () => {
   });
 
   it('普通文本交给提示词路径', async () => {
-    const router = createCommandRouter([command('model')], { manager: managerOf(), sendText: () => {} });
+    const router = createCommandRouter(createCommandRegistry([command('model')]), { manager: managerOf(), sendText: () => {} });
     for (const text of ['hello', '帮我看看 /etc/hosts', 'hello /model']) {
       expect(await router.handle(message(text)), text).toBe(false);
     }
@@ -83,7 +84,7 @@ describe('createCommandRouter', () => {
 
   it('斜杠开头但未匹配命令的任何文本都按未知指令处理', async () => {
     const sent: string[] = [];
-    const router = createCommandRouter([command('model')], {
+    const router = createCommandRouter(createCommandRegistry([command('model')]), {
       manager: managerOf(),
       sendText: (body) => { sent.push(body); },
     });
@@ -97,7 +98,7 @@ describe('createCommandRouter', () => {
   it('handler 抛错时记日志并给出失败提示', async () => {
     const sent: string[] = [];
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const router = createCommandRouter([command('boom', () => { throw new Error('bad'); })], {
+    const router = createCommandRouter(createCommandRegistry([command('boom', () => { throw new Error('bad'); })]), {
       manager: managerOf(),
       sendText: (body) => { sent.push(body); },
       logger,

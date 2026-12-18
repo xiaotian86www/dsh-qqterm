@@ -72,7 +72,6 @@ describe('/worktree 与 /team 声明与鉴权', () => {
   it('两个命令都私聊可用，鉴权只认唯一绑定用户', () => {
     const manager = makeManager();
     for (const command of [worktreeCommand({ manager, config, logger, sendText }), teamCommand({ manager, config, logger, sendText })]) {
-      expect(command.scope).toBe('all');
       expect(command.authorized).toBeUndefined();
     }
     expect(worktreeCommand({ manager, config, logger, sendText }).name).toBe('worktree');

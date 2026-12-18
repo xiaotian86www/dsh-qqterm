@@ -64,9 +64,10 @@ export interface CommandMenu {
 
 export interface SlashCommand {
   name: string | string[];
+  /** 展示分组 */
+  group: string;
   description?: string;
   usage?: string;
-  scope?: 'c2c' | 'group' | 'all';
   /** QQ 菜单入口（菜单按钮只从这里生成） */
   menu?: CommandMenu;
   /**

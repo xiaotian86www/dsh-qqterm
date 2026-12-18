@@ -62,7 +62,7 @@ function stoppedTargetReceipt(
 export function stopCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'stop',
-    scope: 'all',
+    group: '生成控制',
     description: '中止生成与后台任务',
     usage: [
       '### 📖 /stop 用法',
@@ -145,7 +145,7 @@ async function resolveQueuedTarget(
 export function steerCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'steer',
-    scope: 'all',
+    group: '生成控制',
     // sessionController 可能晚于插件挂载；每次现查，不在构造期固化缺失
     available: () => manager.canMutateQueue(),
     description: '插话排队消息',
@@ -229,7 +229,7 @@ export function steerCommand({ manager, sendText }: CommandDeps): SlashCommand {
 export function unqueueCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'unqueue',
-    scope: 'all',
+    group: '生成控制',
     // sessionController 可能晚于插件挂载；每次现查，不在构造期固化缺失
     available: () => manager.canMutateQueue(),
     description: '取消排队消息',

@@ -32,24 +32,17 @@ export type PanelScope = (typeof PANEL_SCOPES)[number];
 export interface PanelCommandLike {
   readonly name: string | readonly string[];
   readonly description?: string;
-  readonly scope?: string;
+  readonly group: string;
   readonly available?: () => boolean;
 }
 
-export interface PanelGroupLike {
-  readonly label: string;
-  readonly names: readonly string[];
-}
-
 /**
- * 指令目录快照：分组、归组与可见性由命令维护，装配处把命令表包成它再传进来。
+ * 指令目录快照：分组与可见性由命令维护，装配处把命令表包成它再传进来。
  * 功能层不认识命令注册表，只按这份快照排面板。
  */
 export interface PanelCatalogLike {
-  readonly groups: readonly PanelGroupLike[];
-  /** 当前可见命令：可用性现查，不能在构造期缓存 */
+  /** 当前可见命令：可用性现查，不能在构造期缓存；顺序就是命令表顺序 */
   visible(): readonly PanelCommandLike[];
-  groupOf(name: string): string | undefined;
 }
 
 /** 宽字符区间：CJK、假名、全角符号、emoji */
@@ -136,33 +129,27 @@ function shortPanelDesc(text: string): string {
 /**
  * 面板命令目录：按分组顺序列出私聊可见命令（不带斜杠）。
  *
- * 组内按指令目录顺序；设置页按 group 聚合成卡片，QQ 指令面板也按这个顺序展示。
+ * 组间按首次出现的顺序，组内按命令表顺序；设置页按 group 聚合成卡片，QQ
+ * 指令面板也按这个顺序展示。
  * 命令可用性在请求时现查。
  */
 export function listPanelCommands(catalog: PanelCatalogLike): PanelCommandWire[] {
-  const infos: PanelCommandWire[] = [];
+  const grouped = new Map<string, PanelCommandWire[]>();
   // 同步发生在连接后：能力可能晚于命令表挂载，这里现取可见命令。
   for (const cmd of catalog.visible()) {
-    // SDK 的 scope 还可能有其它场景值，非私聊可见的一律不同步
-    if (cmd.scope !== undefined && cmd.scope !== 'c2c' && cmd.scope !== 'all') continue;
-
     const name = typeof cmd.name === 'string' ? cmd.name : cmd.name[0];
     if (!name) continue;
-    const group = catalog.groupOf(name);
-    infos.push({
+    const info: PanelCommandWire = {
       name,
       ...(cmd.description ? { description: cmd.description } : {}),
-      ...(group === undefined ? {} : { group }),
-    });
+      group: cmd.group,
+    };
+    const entries = grouped.get(cmd.group);
+    if (entries === undefined) grouped.set(cmd.group, [info]);
+    else entries.push(info);
   }
 
-  // 按指令目录重排：组间、组内都跟 /help 索引一致，未归类的排最后
-  return [
-    ...catalog.groups.flatMap((group) =>
-      group.names.flatMap((name) => infos.filter((info) => info.name === name)),
-    ),
-    ...infos.filter((info) => catalog.groupOf(info.name) === undefined),
-  ];
+  return [...grouped.values()].flat();
 }
 
 /** 按私聊可见性筛选命令，只保留 shown 中的主名后拼成面板元素；空名单就是空面板 */

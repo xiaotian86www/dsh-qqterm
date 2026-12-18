@@ -44,8 +44,8 @@ export function presetLabel(id: string, entry?: PermissionPresetEntry): string {
 export function permissionCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'permission',
+    group: '模型与权限',
     // 管理类指令：只允许唯一绑定用户
-    scope: 'all',
     description: '查看或切换权限预设',
     menu: {
       label: '权限预设',

@@ -27,8 +27,8 @@ const USAGE = [
 export function getCommand({ sendFile, shell }: CommandDeps): SlashCommand {
   return {
     name: 'get',
+    group: '文件与执行',
     // 发文件等于让人取走这台电脑上的文件：与 /ls 同一权限面
-    scope: 'c2c',
     description: '发送本地文件',
     usage: USAGE,
     handler: async (cmdCtx) => {

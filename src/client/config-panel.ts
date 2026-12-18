@@ -202,17 +202,16 @@ function FieldRow({ label, help, value, placeholder, onChange }: {
 
 /** 设置页的命令分组（服务端已按分组顺序下发，这里只做聚合） */
 interface CommandGroup {
-  /** 未归类的命令没有组名，直接排在最后 */
   label?: string;
   items: PanelCommandWire[];
 }
 
-/** 把扁平目录聚合成分组卡片；未归类的合成一组且不显示组名，保持首次出现的先后 */
+/** 把扁平目录聚合成分组卡片，保持分组首次出现的先后 */
 function groupPanelCommands(commands: readonly PanelCommandWire[]): CommandGroup[] {
   const groups: CommandGroup[] = [];
   const index = new Map<string, CommandGroup>();
   for (const cmd of commands) {
-    const key = cmd.group ?? '';
+    const key = cmd.group;
     let group = index.get(key);
     if (group === undefined) {
       group = { label: cmd.group, items: [] };

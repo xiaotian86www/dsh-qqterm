@@ -1,16 +1,10 @@
 /**
- * 把命令注册表包成面板快照 — 功能层只认 PanelCatalogLike，分组、归组与当前
- * 可见命令由命令在这里交出，可见性每次同步时现查。
+ * 把功能层交出的可见命令函数包成面板快照；功能性现查由功能层完成，这里不碰命令表。
  */
-import type { PanelCatalogLike } from './command-panel.ts';
-import { visibleCommands } from '../features/commands/availability.ts';
-import { COMMAND_GROUPS, commandGroupOf } from '../features/commands/catalog.ts';
-import type { SlashCommand } from '../features/commands/types.ts';
+import type { PanelCatalogLike, PanelCommandLike } from './command-panel.ts';
 
-export function commandPanelCatalog(commands: readonly SlashCommand[]): PanelCatalogLike {
-  return {
-    groups: COMMAND_GROUPS,
-    groupOf: commandGroupOf,
-    visible: () => visibleCommands(commands),
-  };
+export function commandPanelCatalog(
+  visibleCommands: () => readonly PanelCommandLike[],
+): PanelCatalogLike {
+  return { visible: visibleCommands };
 }

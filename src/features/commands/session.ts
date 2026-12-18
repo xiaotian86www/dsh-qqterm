@@ -186,7 +186,7 @@ export function parseNewArgs(raw: string): {
 export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'new',
-    scope: 'all',
+    group: '会话',
     description: '新建会话',
     acceptsQuote: true,
     // 用法页只在有 workspaceRegistry 时列名字写法：没有该服务就只认绝对路径，
@@ -360,7 +360,7 @@ function describeChangeFailure(outcome: ChangeWorkspaceOutcome): string {
 export function resetCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: ['clear', 'reset'],
-    scope: 'all',
+    group: '会话',
     description: '停止并新建会话',
     menu: { label: '重置会话', order: 2, command: 'reset' },
     usage: [
@@ -398,7 +398,7 @@ export function resetCommand({ manager }: CommandDeps): SlashCommand {
 export function compactCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'compact',
-    scope: 'all',
+    group: '会话',
     description: '压缩会话历史',
     menu: { label: '压缩会话', order: 3 },
     handler: async () => {

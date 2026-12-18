@@ -13,7 +13,7 @@ import type { CommandDeps, CommandContext } from '../../../src/features/commands
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
-import { buildCommandList } from '../../../src/features/commands/index.ts';
+import { buildCommandRegistry } from '../../../src/features/commands/index.ts';
 import { displayArg, parseRunArgs, runCommand } from '../../../src/features/commands/run.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
 import { createShellPort } from '../../../src/shell/local-shell.ts';
@@ -104,7 +104,6 @@ describe('/run 命令声明', () => {
   it('只允许私聊，且要求白名单', () => {
     const command = runCommand({ shell: createShellPort(makeConfig()), logger, sendText });
     expect(command.name).toBe('run');
-    expect(command.scope).toBe('c2c');
     expect(command.authorized).toBeUndefined();
   });
 });
@@ -114,7 +113,7 @@ describe('/run 注册条件', () => {
     /** 只要属性够读，不关心真实行为 */
     const stubManager = new Proxy({}, { get: () => vi.fn() }) as unknown as SessionManager;
     const deps: CommandDeps = { manager: stubManager, shell: createShellPort(makeConfig()), gitSummaryMaxFiles: 20, logger };
-    expect(buildCommandList(deps).map((command) => command.name)).toContain('run');
+    expect(buildCommandRegistry(deps).all.map((command) => command.name)).toContain('run');
   });
 });
 
