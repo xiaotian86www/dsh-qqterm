@@ -11,7 +11,7 @@ import { basename, extname, join, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import * as dns from 'node:dns';
 import type { Logger, RawAttachment } from '../types.ts';
-import type { Attachment, AttachmentKind } from '../features/inbound.ts';
+import type { Attachment, AttachmentKind } from '../features/index.ts';
 import type { MediaConfig } from '../config.ts';
 import { errorMessage } from '../errors.ts';
 

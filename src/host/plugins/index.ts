@@ -16,12 +16,13 @@ import { outsideHmrTransaction } from '../lifecycle.ts';
 import type { Logger } from '../../types.ts';
 import {
   type PluginOpState,
+  type PluginInstaller,
+  type PluginOpRequest,
   type PluginUpdateCache,
   type PluginUpdateCheck,
-} from './state.ts';
+} from '../../features/index.ts';
 import type { HostStatePersistence } from '../persistence.ts';
 import { pickLatestVersion } from './version.ts';
-import type { PluginInstaller, PluginOpRequest } from '../../features/commands/plugin-admin.ts';
 import { createDeferredNotice, NOTICE_STALE_MS } from './shared.ts';
 export type { PluginInstaller, PluginOpRequest };
 export { startUpdateCheck } from './updater.ts';

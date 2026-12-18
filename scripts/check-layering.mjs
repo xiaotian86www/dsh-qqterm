@@ -5,7 +5,7 @@
  * 允许的方向只写「A 能依赖谁」；同层与已登记的跨层协议 / 基础原语对相关层开放。
  * 功能层（features）是核心：只允许自身相对引用与 node 内置模块，不得依赖任何
  * 宿主 SDK、第三方包或兄弟层。根级只收跨层协议与基础原语（ROOT_FILES），
- * 新增根级文件必须评审并登记；装配入口与类型增强文件不参与检查。
+ * 新增根级文件必须评审并登记；跨层引用一律走目标层的 index.ts，gateway 只校验入口。
  * 新目录没有登记就是只能引用自己：先补矩阵，再使用。
  *
  *   node scripts/check-layering.mjs
@@ -38,7 +38,6 @@ const ROOT_FILES = new Set([
 ]);
 const ROOT_EXEMPT = new Set(['index.ts', 'types-augment.d.ts']);
 // gateway 是装配根而不是层：只构造、注入、持有生命周期，不限制依赖方向。
-const ASSEMBLY_DIRS = new Set(['gateway']);
 
 const PATTERNS = [
   /\bfrom\s+['"]([^'"]+)['"]/g,
@@ -75,7 +74,7 @@ const violations = [];
 const allFiles = sourceFiles(srcDir);
 const files = allFiles.filter((file) => {
   const parts = relative(srcDir, file).split(sep);
-  return parts.length > 1 && !ASSEMBLY_DIRS.has(parts[0]);
+  return parts.length > 1;
 });
 
 for (const file of allFiles) {
@@ -101,25 +100,36 @@ for (const file of files) {
         const resolved = resolve(dirname(file), spec);
         const targetLayer = layerOf(resolved);
         if (targetLayer === null || targetLayer === source) continue;
+        const relTarget = relative(root, resolved).split(sep).join('/');
+        const publicEntry = `src/${targetLayer}/index.ts`;
         if (source === 'gateway') {
-          const relTarget = relative(root, resolved).split(sep).join('/');
-          if (relTarget !== `src/${targetLayer}/index.ts`) {
+          if (relTarget !== publicEntry) {
             violations.push({
               file: relative(root, file).split(sep).join('/'),
               line: lineAt(text, match.index),
               spec,
-              why: `gateway 只能依赖层的公开入口 src/${targetLayer}/index.ts`,
+              why: `gateway 只能依赖层的公开入口 ${publicEntry}`,
             });
-            continue;
           }
+          continue;
         }
-        if (allowed.includes(targetLayer)) continue;
-        violations.push({
-          file: relative(root, file).split(sep).join('/'),
-          line: lineAt(text, match.index),
-          spec,
-          why: `${source} 不得依赖 ${targetLayer}`,
-        });
+        if (!allowed.includes(targetLayer)) {
+          violations.push({
+            file: relative(root, file).split(sep).join('/'),
+            line: lineAt(text, match.index),
+            spec,
+            why: `${source} 不得依赖 ${targetLayer}`,
+          });
+          continue;
+        }
+        if (relTarget !== publicEntry) {
+          violations.push({
+            file: relative(root, file).split(sep).join('/'),
+            line: lineAt(text, match.index),
+            spec,
+            why: `${source} 只能依赖 ${targetLayer} 的公开入口 ${publicEntry}`,
+          });
+        }
         continue;
       }
       // 平台 SDK 只归平台层与装配处；投递层不认识 QQ SDK。

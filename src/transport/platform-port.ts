@@ -1,6 +1,6 @@
 // 平台端口契约：投递层只认这组接口；QQ 专属实现与错误分类在平台层。
 import type { Frame } from './content.ts';
-import type { DropReason } from '../features/ports.ts';
+import type { DropReason } from '../features/index.ts';
 
 // 通道语言：transient 还能再试；blocked / oversize 重发没有意义；unavailable 整条通道不可用。
 export type ChannelFault = Exclude<DropReason, 'expired' | 'overflow'>;

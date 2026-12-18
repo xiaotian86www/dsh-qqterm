@@ -6,9 +6,9 @@ import type { ChannelFault, PlatformPort } from './platform-port.ts';
 import type { DeliveryOutcome, DiscardReason, Outbox } from './outbox.ts';
 import { longestInlineTag } from './chunker.ts';
 import { errorMessage } from '../errors.ts';
-import type { DropReason } from '../features/ports.ts';
+import type { DropReason } from '../features/index.ts';
 
-export type { DropReason } from '../features/ports.ts';
+export type { DropReason } from '../features/index.ts';
 
 interface RequestBase {
   readonly ttlMs?: number;

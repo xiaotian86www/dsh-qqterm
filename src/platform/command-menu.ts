@@ -9,7 +9,7 @@
  * 5 项，子项名最多 14 字符。
  */
 import type { Logger, OpenApiLike } from '../types.ts';
-import type { SlashCommand } from '../features/commands/types.ts';
+import type { SlashCommand } from '../features/index.ts';
 
 /** 顶层菜单最多 10 项 */
 export const MENU_MAX_ITEMS = 10;

@@ -4,8 +4,7 @@ import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@te
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import type { InboundMessage } from '../features/ports.ts';
-import type { SlashCommand } from '../features/commands/types.ts';
+import type { InboundMessage, SlashCommand } from '../features/index.ts';
 import { createMediaSender, type MediaSenderLike } from './send-media.ts';
 import { ReplyStore, REPLY_WINDOW_MS } from './reply-store.ts';
 import type { ReplyPersistence } from './reply-persistence.ts';

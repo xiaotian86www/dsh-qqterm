@@ -15,7 +15,6 @@ import { persistCredentialsToProfile, type SetupCredentials } from './persist.ts
 
 export type { SetupCredentials } from './persist.ts';
 export { persistCredentialsToProfile } from './persist.ts';
-export { isDesktopHost } from './presenters.ts';
 
 /** ensureCredentials 参数 */
 export interface EnsureCredentialsOptions {

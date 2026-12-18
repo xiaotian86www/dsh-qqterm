@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import type { DshAgent, SessionRecord, WorktreeInfo } from './types.ts';
 import type { CreatedWorktreeLike, HostPort, SessionProjectionsLike } from '../host-port.ts';
 import type { Logger } from '../../types.ts';
+import { errorMessage } from '../../errors.ts';
 import {
   mainRepositoryRoot,
   WORKTREE_TIMEOUT_MS,
@@ -145,8 +146,4 @@ export class SessionWorktrees {
       return message;
     }
   }
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

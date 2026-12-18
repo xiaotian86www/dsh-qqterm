@@ -5,8 +5,7 @@
  * 命令解析也交给功能层。SDK 类型只出现在这个文件与 gateway 的装配处。
  */
 import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
-import type { InboundMessage } from '../features/ports.ts';
-import type { Attachment, Quote } from '../features/inbound.ts';
+import type { Attachment, InboundMessage, Quote } from '../features/index.ts';
 import { downloadedFileAt, isQuoteTruncated, quoteAttachmentsOf, type InboundState } from './inbound-state.ts';
 import { classifyContentType } from './attachment.ts';
 /** 平台把没有正文的引用标成这个字符串 */

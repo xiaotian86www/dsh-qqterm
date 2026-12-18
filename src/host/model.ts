@@ -13,8 +13,8 @@ import type {
   ModelRoute,
   ModelSelection,
   ReasoningInfo,
-} from '../features/model-port.ts';
-import type { AdapterLogger } from '../features/host-port.ts';
+  AdapterLogger,
+} from '../features/index.ts';
 import { errorMessage } from '../errors.ts';
 import { optionalService } from './optional-service.ts';
 

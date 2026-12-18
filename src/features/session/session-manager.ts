@@ -341,7 +341,7 @@ export class SessionManager {
   private registerSessionArchived(): void {
     this.host.onSessionArchived((sessionId) => {
       void this.handleSessionArchived(sessionId).catch((err: unknown) => {
-        this.logger.warn(`session archive follow-up failed: id=${sessionId} ${errorText(err)}`);
+        this.logger.warn(`session archive follow-up failed: id=${sessionId} ${errorMessage(err)}`);
       });
     });
   }
@@ -375,7 +375,7 @@ export class SessionManager {
     try {
       return this.getPresetsService()?.defaultId;
     } catch (err) {
-      this.logger.debug(`default preset unavailable: ${errorText(err)}`);
+      this.logger.debug(`default preset unavailable: ${errorMessage(err)}`);
       return undefined;
     }
   }
@@ -519,7 +519,7 @@ export class SessionManager {
           });
           this.logger.info(`pending model applied: key=${key} → ${base.provider}/${base.model}${effort !== undefined ? ` effort=${effort}` : ''}`);
         } catch (err) {
-          warnings.push(`模型 ${base.provider}/${base.model} 没写成: ${errorText(err)}`);
+          warnings.push(`模型 ${base.provider}/${base.model} 没写成: ${errorMessage(err)}`);
         }
       }
     }
@@ -533,7 +533,7 @@ export class SessionManager {
           this.permissions.setForSession(agent.id, permission);
           this.logger.info(`pending permission applied: key=${key} preset=${permission}`);
         } catch (err) {
-          warnings.push(`权限预设 ${permission} 没写成: ${errorText(err)}`);
+          warnings.push(`权限预设 ${permission} 没写成: ${errorMessage(err)}`);
         }
       }
     }
@@ -1427,13 +1427,13 @@ export class SessionManager {
    * @returns 允许创建返回 true；拒绝时已记录 warn，调用方应抛出原 resume 错误。
    */
   private async mayCreateAfterResumeFailure(key: string, sessionId: string, resumeError: unknown): Promise<boolean> {
-    const context = `key=${key} sessionId=${sessionId} resumeErr=${errorText(resumeError)}`;
+    const context = `key=${key} sessionId=${sessionId} resumeErr=${errorMessage(resumeError)}`;
     let exists: boolean | undefined;
     try {
       exists = await this.host.sessionExists(sessionId);
     } catch (probeError) {
       // 求证本身失败（持久化后端故障）：无法断言不在盘上，按存在处理
-      this.logger.warn(`refusing to recreate session, existence unknown: ${context} probeErr=${errorText(probeError)}`);
+      this.logger.warn(`refusing to recreate session, existence unknown: ${context} probeErr=${errorMessage(probeError)}`);
       return false;
     }
     if (exists === true) {
@@ -1699,7 +1699,7 @@ export class SessionManager {
         .find((entry) => entry.ns === BUSY_ENTER_SETTINGS_NS);
       return descriptor?.value?.[BUSY_ENTER_FIELD] === 'steer' ? 'steer' : 'queue';
     } catch (err) {
-      this.logger.debug(`busyEnter unavailable: ${errorText(err)}`);
+      this.logger.debug(`busyEnter unavailable: ${errorMessage(err)}`);
       return 'queue';
     }
   }
@@ -1874,7 +1874,7 @@ export class SessionManager {
     try {
       submitted = await this.submitPrompt(record, body);
     } catch (err) {
-      const message = errorText(err);
+      const message = errorMessage(err);
       this.logger.warn(`/to prompt failed: sessionId=${sessionId} err=${message}`);
       return { ok: false, reason: 'failed', sessionId, message };
     }
@@ -1899,7 +1899,7 @@ export class SessionManager {
     try {
       submitted = await this.submitPrompt(record, prompt);
     } catch (err) {
-      const message = errorText(err);
+      const message = errorMessage(err);
       this.logger.warn(`/retry prompt failed: sessionId=${record.sessionId} err=${message}`);
       return { ok: false, reason: 'failed', message };
     }
@@ -1922,7 +1922,7 @@ export class SessionManager {
     try {
       await this.submitPrompt(record, prompt);
     } catch (err) {
-      promptError = errorText(err);
+      promptError = errorMessage(err);
       this.logger.warn(`prompt with /new failed: sessionId=${record.sessionId} err=${promptError}`);
     }
     this.logger.info(`prompt sent with /new: sessionId=${record.sessionId}`);
@@ -2056,7 +2056,7 @@ export class SessionManager {
     try {
       await this.submitPrompt(record, input.prompt);
     } catch (err) {
-      promptError = errorText(err);
+      promptError = errorMessage(err);
       this.logger.warn(`background prompt failed: sessionId=${sessionId} err=${promptError}`);
     }
     this.logger.info(
@@ -2275,7 +2275,7 @@ export class SessionManager {
     try {
       await this.getOrCreate();
     } catch (err) {
-      const message = errorText(err);
+      const message = errorMessage(err);
       const locked = (err as { name?: string } | null)?.name === 'SessionAlreadyOwnedError'
         || /already ?owned|ownership|write handle/i.test(message);
       this.logger.warn(`启动恢复会话失败: sessionId=${sessionId} err=${message}`);
@@ -2371,10 +2371,10 @@ export class SessionManager {
           await this.restoreWorktree(agent, this.host.sessionDirectory(sessionId) ?? this.chatDirectory());
         } catch (err) {
           await handle.dispose().catch(() => {});
-          return { ok: false, reason: 'failed', message: errorText(err) };
+          return { ok: false, reason: 'failed', message: errorMessage(err) };
         }
       } catch (err) {
-        const raw = errorText(err);
+        const raw = errorMessage(err);
         const locked = (err as { name?: string } | null)?.name === 'SessionAlreadyOwnedError'
           || /already ?owned|ownership|write handle/i.test(raw);
         this.logger.warn(`session switch failed: key=${key} target=${sessionId} err=${raw}`);
@@ -2617,11 +2617,6 @@ export class SessionManager {
   get size(): number {
     return this.records.size;
   }
-}
-
-/** 错误文案（日志用） */
-function errorText(err: unknown): string {
-  return errorMessage(err);
 }
 
 /** 从消息对象中提取纯文本（用于导出/统计） */

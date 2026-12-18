@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
-import { ShellRunError } from '../features/shell-port.ts';
+import { ShellRunError } from '../features/index.ts';
 import { errorMessage } from '../errors.ts';
 
 /** 每路输出最多收集多少字节：头尾各留一段，中间扣掉（几万字符在手机上翻不完） */

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { errorMessage } from '../errors.ts';
 import type { ReplyTarget, Logger } from '../types.ts';
-import type { ReplyPersistence, StoredReplyId } from '../platform/reply-persistence.ts';
+import type { ReplyPersistence, StoredReplyId } from '../platform/index.ts';
 import { writeJsonAtomic } from './atomic-json.ts';
 
 interface ReplyEntry {

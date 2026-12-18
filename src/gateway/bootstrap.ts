@@ -21,8 +21,6 @@ import {
   type PluginInstallerHandle,
   type ReloaderHandle,
 } from '../host/index.ts';
-import type { HostPort } from '../features/host-port.ts';
-import type { ShellPort } from '../features/shell-port.ts';
 import { createShellPort } from '../shell/index.ts';
 import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
 import {
@@ -30,6 +28,8 @@ import {
   createPluginResultPresenter,
   type DshAgentRegistry,
   type FeatureRuntime,
+  type HostPort,
+  type ShellPort,
   type SlashCommand,
 } from '../features/index.ts';
 

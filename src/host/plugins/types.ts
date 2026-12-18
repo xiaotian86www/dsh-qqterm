@@ -5,7 +5,7 @@
  * 命令真正用到的形状，避免为了几个类型新增 peerDependency。字段含义见宿主
  * 的 `lib/types/types.d.ts`。
  */
-import type { BundleInfoLike, PluginVersionLike } from '../../features/commands/plugin-admin.ts';
+import type { BundleInfoLike, PluginVersionLike } from '../../features/index.ts';
 export type { BundleInfoLike, PluginVersionLike };
 
 /** 操作失败原因（宿主的 ManagementError.code） */

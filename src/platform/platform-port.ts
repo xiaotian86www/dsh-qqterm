@@ -4,7 +4,7 @@ import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { ReplyTarget } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import { isOwner } from './access.ts';
-import type { ChannelFault, PlatformPort } from '../transport/platform-port.ts';
+import type { ChannelFault, PlatformPort } from '../transport/index.ts';
 
 export interface QQBotSender {
   sendMarkdown(target: ReplyTarget, content: string, opts?: { keyboard?: InlineKeyboard }): Promise<unknown>;
