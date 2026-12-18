@@ -43,12 +43,8 @@ export function resolveLocalFile(rawTarget: string, cwd: string | undefined): st
   return absolute;
 }
 
-/** `/get` 的命令文本：指定会话且目录已知时一律用 `#<会话> <相对路径>`；无会话或路径无法安全相对化时用绝对路径 */
-export function getCommandFor(absolute: string, cwd: string | undefined, sessionId: string | undefined): string {
-  const plain = `/get ${absolute}`;
-  if (sessionId === undefined || cwd === undefined) return plain;
-  const short = shortSessionId(sessionId);
-  if (short.length < 4) return plain;
+/** 路径相对会话目录且能安全拼回命令时给相对路径；无法安全相对化返回 undefined */
+export function sessionRelativePath(absolute: string, cwd: string): string | undefined {
   const rel = relative(cwd, absolute);
   const unsafe = rel === ''
     || rel === '.'
@@ -57,8 +53,27 @@ export function getCommandFor(absolute: string, cwd: string | undefined, session
     || /^["']/.test(rel)
     || rel === '~'
     || rel.startsWith('~/') || rel.startsWith('~\\');
-  if (unsafe) return plain;
-  return `/get #${short} ${rel}`;
+  return unsafe ? undefined : rel;
+}
+
+/** `/get` 的命令文本：指定会话且目录已知时一律带会话，优先相对路径；无会话、目录未知或短 id 太短时用绝对路径 */
+export function getCommandFor(absolute: string, cwd: string | undefined, sessionId: string | undefined): string {
+  const plain = `/get ${absolute}`;
+  if (sessionId === undefined || cwd === undefined) return plain;
+  const short = shortSessionId(sessionId);
+  if (short.length < 4) return plain;
+  const rel = sessionRelativePath(absolute, cwd);
+  return `/get #${short} ${rel ?? absolute}`;
+}
+
+/** `/diff` 的命令文本：指定会话时带上会话，文件按该会话的工作目录取相对路径 */
+export function diffCommandFor(absolute: string, cwd: string | undefined, sessionId: string | undefined): string {
+  const plain = `/diff ${absolute}`;
+  if (sessionId === undefined || cwd === undefined) return plain;
+  const short = shortSessionId(sessionId);
+  if (short.length < 4) return plain;
+  const rel = sessionRelativePath(absolute, cwd);
+  return `/diff #${short} ${rel ?? absolute}`;
 }
 
 function rewriteText(part: string, cwd: string | undefined, sessionId: string | undefined): string {

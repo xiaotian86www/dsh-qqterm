@@ -22,11 +22,12 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
+import { sessionRelativePath } from '../file-links.ts';
 import { shortSessionId } from '../session/session-id.ts';
 import { resolveSessionDirectory, takeSessionPrefix } from './session-cwd.ts';
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 
 /** 一次最多列多少个子目录（够逛，又不至于刷屏） */
 const MAX_ENTRIES = 40;
@@ -138,18 +139,11 @@ function isDirectoryLink(parent: string, name: string): boolean {
   }
 }
 
-/** 条目点开后的命令：指定会话时用 `#<会话>` 加相对路径，路径无法安全拼回命令时退回绝对路径 */
+/** 条目点开后的命令：指定会话时一律带 `#<会话>`，优先相对路径，无法安全相对化时用绝对路径 */
 function entryCommand(kind: 'ls' | 'get', path: string, scope: ListingScope | undefined): string {
   if (scope === undefined) return `/${kind} ${path}`;
-  const rel = relative(scope.base, path);
-  const unsafe = rel === ''
-    || isAbsolute(rel)
-    || /[\r\n]/.test(rel)
-    || /^\s|\s$/.test(rel)
-    || /^["']/.test(rel)
-    || rel === '~'
-    || rel.startsWith('~/') || rel.startsWith('~\\');
-  return unsafe ? `/${kind} ${path}` : `/${kind} ${scope.session} ${rel}`;
+  const rel = sessionRelativePath(path, scope.base);
+  return `/${kind} ${scope.session} ${rel ?? path}`;
 }
 
 /** 渲染 `/ls` 的输出 */

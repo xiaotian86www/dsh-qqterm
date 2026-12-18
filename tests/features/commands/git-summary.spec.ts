@@ -68,7 +68,7 @@ describe('renderGitSummary', () => {
     expect(text).not.toContain('完整文件');
   });
 
-  it('指定会话时完整文件用 #短id 加相对路径，路径链接仍用绝对路径', () => {
+  it('指定会话时 /diff 与完整文件都用 #短id 加相对路径', () => {
     const sessionId = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
     const repo = 'D:/workspace/projects/dsh-qqbot';
     const text = renderGitSummary({ root: repo, files: [file('src/transport/outbound.ts')] }, {
@@ -76,7 +76,7 @@ describe('renderGitSummary', () => {
       isFile: () => true,
       session: { id: sessionId, directory: repo },
     }) ?? '';
-    expect(text).toContain(`text="/diff ${join(repo, 'src/transport/outbound.ts')}"`);
+    expect(text).toContain(`text="/diff #04de1556 ${join('src', 'transport', 'outbound.ts')}"`);
     expect(text).toContain(`text="/get #04de1556 ${join('src', 'transport', 'outbound.ts')}"`);
   });
 });

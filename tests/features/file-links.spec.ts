@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSessionLinkRewriter, getCommandFor, rewriteLocalFileLinks } from '../../src/features/file-links.ts';
+import { createSessionLinkRewriter, diffCommandFor, getCommandFor, rewriteLocalFileLinks } from '../../src/features/file-links.ts';
 
 let root = '';
 let file = '';
@@ -122,6 +122,14 @@ describe('rewriteLocalFileLinks', () => {
     expect(rewriteLocalFileLinks('[report.txt](report.txt)', root, 'abc'))
       .toBe(button(file, 'report.txt'));
   });
+
+  it('路径无法安全相对化时仍用带会话的绝对路径', () => {
+    const quoted = join(root, "'report.txt");
+    writeFileSync(quoted, 'x');
+    const sessionId = 'session-04de1556-abcd';
+    expect(rewriteLocalFileLinks(`[report.txt](<${quoted}>)`, root, sessionId))
+      .toBe(`<qqbot-cmd-input text="/get #04de1556 ${quoted}" show="report.txt"/>`);
+  });
 });
 
 describe('createSessionLinkRewriter', () => {
@@ -138,5 +146,22 @@ describe('createSessionLinkRewriter', () => {
       .toBe('[report.txt](report.txt)');
     expect(rewrite(undefined, '[report.txt](report.txt)'))
       .toBe('[report.txt](report.txt)');
+  });
+});
+
+describe('diffCommandFor', () => {
+  it('指定会话时用 #短id 加相对路径，无会话或缺目录、短 id 太短时保留绝对路径', () => {
+    const sessionId = 'session-04de1556-abcd';
+    const absolute = join(root, 'report.txt');
+    expect(diffCommandFor(absolute, root, sessionId)).toBe('/diff #04de1556 report.txt');
+    expect(diffCommandFor(absolute, undefined, sessionId)).toBe(`/diff ${absolute}`);
+    expect(diffCommandFor(absolute, root, undefined)).toBe(`/diff ${absolute}`);
+    expect(diffCommandFor(absolute, root, 'abc')).toBe(`/diff ${absolute}`);
+  });
+
+  it('路径无法安全相对化时仍用带会话的绝对路径', () => {
+    const sessionId = 'session-04de1556-abcd';
+    const absolute = join(root, '"quoted".txt');
+    expect(diffCommandFor(absolute, root, sessionId)).toBe(`/diff #04de1556 ${absolute}`);
   });
 });

@@ -323,7 +323,7 @@ describe('/diff #会话 / 当前会话', () => {
     expect(text).toContain('📝 「修登录」 · `#04de1556` · 1 个文件有改动');
   });
 
-  it('单文件回执的完整文件链接也按当前会话改成短 get，路径链接仍可点开 /diff', async () => {
+  it('单文件回执的路径与完整文件链接都按当前会话带短 id 与相对路径', async () => {
     writeFileSync(join(root, 'app.ts'), 'b\n');
     const git = fakeGit({
       root,
@@ -331,19 +331,37 @@ describe('/diff #会话 / 当前会话', () => {
       diff: 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-a\n+b',
     });
     const text = await run(git, 'app.ts', sessionRepoManager(id, root));
-    expect(text).toContain(`text="/diff ${join(root, 'app.ts')}"`);
+    expect(text).toContain('text="/diff #04de1556 app.ts"');
     expect(text).toContain('text="/get #04de1556 app.ts"');
   });
 
-  it('列出指定会话工作区的全部改动，路径仍可点开 /diff 与 /get', async () => {
+  it('列出指定会话工作区的全部改动，路径与完整文件链接都带该会话', async () => {
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'src', 'a.ts'), 'a\n');
     writeFileSync(join(root, 'src', 'b.ts'), 'b\n');
     const text = await run(fakeGit({ root, status: ' M src/a.ts\0 M src/b.ts\0' }), '#04de1556', sessionRepoManager(id, root));
 
     expect(text).toContain('📝 「修登录」 · `#04de1556` · 2 个文件有改动');
-    expect(text).toContain('/diff ' + join(root, 'src', 'a.ts'));
+    expect(text).toContain(`text="/diff #04de1556 ${join('src', 'a.ts')}"`);
     expect(text).toContain(`text="/get #04de1556 ${join('src', 'a.ts')}"`);
+  });
+
+  it('带会话看单个文件时按该会话工作目录解析相对路径，链接也带会话', async () => {
+    mkdirSync(join(other, 'src'));
+    writeFileSync(join(other, 'src', 'a.ts'), 'b\n');
+    const text = await run(
+      fakeGit({
+        root: other,
+        status: ' M src/a.ts\0',
+        diff: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b',
+      }),
+      '#04de1556 src/a.ts',
+      sessionRepoManager(id, other),
+    );
+    expect(text).toContain('📝 1 个文件有改动');
+    expect(text).toContain(`text="/diff #04de1556 ${join('src', 'a.ts')}"`);
+    expect(text).toContain(`text="/get #04de1556 ${join('src', 'a.ts')}"`);
+    expect(text).toContain('+b');
   });
 
   it('会话工作区没有改动时如实说没有', async () => {
