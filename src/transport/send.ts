@@ -8,9 +8,9 @@ import { createDelivery } from './delivery.ts';
 import type { Outbox } from './outbox.ts';
 import { errorMessage } from '../errors.ts';
 import { createAsk } from './ask.ts';
-import type { DropReason, OutboundPort } from '../features/ports.ts';
+import type { DropReason, OutboundPort } from '../features/index.ts';
 
-export type { DropReason } from '../features/ports.ts';
+export type { DropReason } from '../features/index.ts';
 
 /** 投递层的控制面：只由装配根持有，功能层看不到。 */
 export interface OutboundControl {

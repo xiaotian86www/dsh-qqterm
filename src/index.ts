@@ -8,13 +8,12 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type QQTermConfig } from './config.ts';
 import { bootstrapGateway } from './gateway/index.ts';
-import type { DshAgentRegistry } from './features/session/index.ts';
+import type { DshAgentRegistry, SlashCommand } from './features/index.ts';
 import { outsideHmrTransaction, resolveProfileDir } from './host/index.ts';
 import { createSetupRuntime, persistCredentialsToProfile } from './setup/index.ts';
 import type { Logger } from './types.ts';
-import { listPanelCommands, commandPanelCatalog } from './platform/index.ts';
+import { listPanelCommands } from './platform/index.ts';
 import type { PanelCommandWire } from './panel-protocol.ts';
-import type { SlashCommand } from './features/commands/types.ts';
 import { errorMessage } from './errors.ts';
 
 /** 解析环境变量占位配置：显式配置优先，空值或占位符回退到环境变量。 */
@@ -84,7 +83,7 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   let panelCommands: (() => PanelCommandWire[]) | null = null;
   const currentPanelCommands = (): PanelCommandWire[] => panelCommands?.() ?? [];
   const onCommandsReady = (visibleCommands: () => readonly SlashCommand[]): void => {
-    panelCommands = () => listPanelCommands(commandPanelCatalog(visibleCommands));
+    panelCommands = () => listPanelCommands({ visible: visibleCommands });
   };
 
   // ── 凭据缺失时唤起扫码绑定 ──

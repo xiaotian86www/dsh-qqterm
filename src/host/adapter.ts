@@ -6,7 +6,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { basename } from 'node:path';
-import type { RawSessionEvent } from '../features/events.ts';
+import type { RawSessionEvent } from '../features/index.ts';
 import { createEventImagePreparer, type AttachmentReaderLike } from './image-source.ts';
 import { optionalService } from './optional-service.ts';
 import { createHostModelPort } from './model.ts';
@@ -38,8 +38,7 @@ import type {
   WorkspaceInfo,
   WorkspaceRegistryLike,
   WorktreeServiceLike,
-} from '../features/host-port.ts';
-export type * from '../features/host-port.ts';
+} from '../features/index.ts';
 
 /** agents 服务最小契约：只按会话 id 取进程内 agent，宿主服务要用 agent/session 对象 */
 interface AgentLookupLike {

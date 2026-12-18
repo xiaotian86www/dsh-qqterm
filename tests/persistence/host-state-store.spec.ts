@@ -127,10 +127,10 @@ describe('HostStateStore 更新缓存', () => {
     expect(store(root).readUpdateCache()).toBeUndefined();
   });
 
-  it('versions 里的非字符串值丢掉，不污染列表', () => {
+  it('versions 里有坏版本号时整份缓存不交给列表', () => {
     const root = home();
     putFile(updatePath(root, '/profiles/web'), JSON.stringify({ checkedAt: 1, versions: { ok: '1.2.0', bad: 3 } }), 'utf8');
-    expect(store(root).readUpdateCache()?.versions).toEqual({ ok: '1.2.0' });
+    expect(store(root).readUpdateCache()).toBeUndefined();
   });
 });
 

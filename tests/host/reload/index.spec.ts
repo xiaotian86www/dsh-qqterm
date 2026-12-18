@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createReloader as createReloaderRaw } from '../../../src/host/reload/index.ts';
-import type { ReloadState } from '../../../src/host/reload/state.ts';
+import type { ReloadState } from '../../../src/features/index.ts';
 import type { OutboundPort } from '../../../src/features/ports.ts';
 import { createPluginResultPresenter } from '../../../src/features/commands/plugin-announcer.ts';
 import { HostStateStore } from '../../../src/persistence/index.ts';

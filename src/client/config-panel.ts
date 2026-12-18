@@ -17,6 +17,7 @@
 import { createElement, useCallback, useEffect, useState, type ChangeEvent, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import { BIND_CONFIG_PATH } from '../bind-protocol.ts';
 import { PANEL_MAX_ITEMS, type PanelCommandWire } from '../panel-protocol.ts';
+import { errorMessage } from '../errors.ts';
 
 /** 访问控制配置（与 src/config.ts 的 AccessControlConfig 对应的局部投影） */
 interface AccessControlWire {
@@ -303,7 +304,7 @@ export function ConfigPanel(props: { bindPhase?: string } = {}): ReactElement {
         setCommands(body.panelCommands ?? []);
       })
       .catch((err: unknown) => {
-        if (!stopped) setLoadError(err instanceof Error ? err.message : String(err));
+        if (!stopped) setLoadError(errorMessage(err));
       });
     return () => { stopped = true; };
   }, [bindPhase]);
@@ -340,7 +341,7 @@ export function ConfigPanel(props: { bindPhase?: string } = {}): ReactElement {
         setResult({ ok: false, message: body.error ?? `保存失败（HTTP ${res.status}）` });
       })
       .catch((err: unknown) => {
-        setResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
+        setResult({ ok: false, message: errorMessage(err) });
       })
       .finally(() => { setBusy(false); });
   }, [busy, form, initial]);

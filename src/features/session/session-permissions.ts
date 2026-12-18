@@ -1,5 +1,6 @@
 import type { HostPort, SettingsLike } from '../host-port.ts';
 import type { Logger } from '../../types.ts';
+import { errorMessage } from '../../errors.ts';
 import type { SessionRecord } from './types.ts';
 import type {
   PermissionPresetEntry,
@@ -21,10 +22,6 @@ export interface PermissionContext {
 }
 
 const PERMISSION_SETTINGS_NS = 'permission';
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 /** 权限预设（沙箱模式 + 审批策略）的读写与投影；不持有会话生命周期 */
 export class SessionPermissions {
@@ -59,7 +56,7 @@ export class SessionPermissions {
       const options = presets.catalog?.().defaultOptions;
       if (options) return options.map((option) => option.value);
     } catch (err) {
-      this.logger.debug(`permission catalog unavailable: ${errorText(err)}`);
+      this.logger.debug(`permission catalog unavailable: ${errorMessage(err)}`);
     }
     return this.namesOf(presets).filter((name) => name !== 'auto' && name !== 'custom');
   }
@@ -100,7 +97,7 @@ export class SessionPermissions {
       try {
         return presets.current(record.sessionId);
       } catch (err) {
-        this.logger.debug(`permission state unavailable: key=${record.sessionKey} ${errorText(err)}`);
+        this.logger.debug(`permission state unavailable: key=${record.sessionKey} ${errorMessage(err)}`);
       }
       return undefined;
     }
@@ -118,7 +115,7 @@ export class SessionPermissions {
     try {
       return presets.defaultPreset;
     } catch (err) {
-      this.logger.debug(`default permission preset unreadable: ${errorText(err)}`);
+      this.logger.debug(`default permission preset unreadable: ${errorMessage(err)}`);
       return this.deploymentDefaultNames(presets)[0];
     }
   }
@@ -129,7 +126,7 @@ export class SessionPermissions {
     try {
       presets = this.service();
     } catch (err) {
-      this.logger.debug(`permission presets unavailable: ${errorText(err)}`);
+      this.logger.debug(`permission presets unavailable: ${errorMessage(err)}`);
       return;
     }
     try {
@@ -137,7 +134,7 @@ export class SessionPermissions {
     } catch (err) {
       const fallback = this.deploymentDefaultNames(presets)[0];
       if (!fallback) return;
-      this.logger.warn(`default permission preset unreadable, restoring ${fallback}: ${errorText(err)}`);
+      this.logger.warn(`default permission preset unreadable, restoring ${fallback}: ${errorMessage(err)}`);
       this.restoreDefault(fallback);
     }
   }
@@ -154,10 +151,10 @@ export class SessionPermissions {
         .settings()
         .update(PERMISSION_SETTINGS_NS, { defaultPreset: preset })
         .catch((err: unknown) => {
-          this.logger.warn(`default permission restore failed: preset=${preset} ${errorText(err)}`);
+          this.logger.warn(`default permission restore failed: preset=${preset} ${errorMessage(err)}`);
         });
     } catch (err) {
-      this.logger.warn(`default permission restore failed: preset=${preset} ${errorText(err)}`);
+      this.logger.warn(`default permission restore failed: preset=${preset} ${errorMessage(err)}`);
     }
   }
 
@@ -170,7 +167,7 @@ export class SessionPermissions {
         return { id: name, name: option?.name, description: option?.description };
       });
     } catch (err) {
-      this.logger.warn(`list permission presets failed: ${errorText(err)}`);
+      this.logger.warn(`list permission presets failed: ${errorMessage(err)}`);
       return [];
     }
   }
@@ -232,7 +229,7 @@ export class SessionPermissions {
         try {
           presets.set(record.sessionId, preset);
         } catch (err) {
-          const message = errorText(err);
+          const message = errorMessage(err);
           this.logger.warn(`permission switch failed: key=${key} preset=${preset} err=${message}`);
           return { ok: false, reason: 'failed', message };
         }
@@ -246,7 +243,7 @@ export class SessionPermissions {
         await this.context.settings().update(PERMISSION_SETTINGS_NS, { defaultPreset: preset });
         defaultChanged = true;
       } catch (err) {
-        defaultError = errorText(err);
+        defaultError = errorMessage(err);
         this.logger.warn(`default permission switch failed: key=${key} preset=${preset} err=${defaultError}`);
       }
     }

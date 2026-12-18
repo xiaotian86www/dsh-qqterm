@@ -16,6 +16,7 @@
  */
 import { createElement, useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import { BIND_MANUAL_PATH, BIND_REFRESH_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH, type BindStateWire } from '../bind-protocol.ts';
+import { errorMessage } from '../errors.ts';
 
 /** 轮询间隔（毫秒）：活跃轮询 / 失败退避 */
 const ACTIVE_POLL_MS = 2000;
@@ -235,7 +236,7 @@ async function submitManualCredentials(appId: string, appSecret: string, owner: 
     if (res.ok && body.ok) return { ok: true, message: body.message };
     return { ok: false, error: body.error ?? `保存失败（HTTP ${res.status}）` };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: errorMessage(err) };
   }
 }
 
@@ -348,7 +349,7 @@ function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): 
         setUnbindResult({ ok: false, message: body.error ?? `解绑失败（HTTP ${res.status}）` });
       })
       .catch((err: unknown) => {
-        setUnbindResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
+        setUnbindResult({ ok: false, message: errorMessage(err) });
       });
   }, [recheck]);
 

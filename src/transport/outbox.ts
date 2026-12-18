@@ -3,7 +3,7 @@
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import type { ChannelFault } from './platform-port.ts';
-import type { DropReason } from '../features/ports.ts';
+import type { DropReason } from '../features/index.ts';
 
 export type { ChannelFault } from './platform-port.ts';
 
@@ -40,10 +40,6 @@ export interface OutboxOptions {
 /** 平台故障分类；装配处注入，队列本身不摸平台错误形状。 */
 export interface OutboxDeps {
   classify: (err: unknown) => ChannelFault;
-}
-
-function errorText(err: unknown): string {
-  return errorMessage(err);
 }
 
 function isExpired(item: QueuedSend, now: number): boolean {
@@ -141,7 +137,7 @@ export class Outbox {
       let failure = this.fault(err);
       if (failure === 'transient') {
         // 首次失败只给一次即时重试；之后仍失败就入队等恢复信号，补发阶段不再重试。
-        this.logger.warn(`qqterm: ${item.label} failed, retrying once: ${errorText(err)}`);
+        this.logger.warn(`qqterm: ${item.label} failed, retrying once: ${errorMessage(err)}`);
         try {
           await item.run();
           return 'sent';
@@ -152,10 +148,10 @@ export class Outbox {
       }
       if (failure === 'unavailable') return this.breakChannel(err);
       if (failure !== 'transient') {
-        this.logger.warn(`qqterm: ${item.label} not delivered (${failure}): ${errorText(err)}`);
+        this.logger.warn(`qqterm: ${item.label} not delivered (${failure}): ${errorMessage(err)}`);
         return failure;
       }
-      this.logger.error(`qqterm: ${item.label} failed, queued until the channel recovers: ${errorText(err)}`);
+      this.logger.error(`qqterm: ${item.label} failed, queued until the channel recovers: ${errorMessage(err)}`);
       await this.enqueue(item);
       return 'queued';
     }
@@ -204,12 +200,12 @@ export class Outbox {
         }
         if (failure === 'oversize' || failure === 'blocked') {
           this.queue.shift();
-          this.logger.error(`qqterm: ${item.label} dropped after recovery (${failure}): ${errorText(err)}`);
+          this.logger.error(`qqterm: ${item.label} dropped after recovery (${failure}): ${errorMessage(err)}`);
           await item.onDiscard?.(failure);
           continue;
         }
         this.logger.warn(
-          `qqterm: ${item.label} still failing (${this.queue.length} message(s) waiting): ${errorText(err)}`,
+          `qqterm: ${item.label} still failing (${this.queue.length} message(s) waiting): ${errorMessage(err)}`,
         );
         break;
       }
@@ -221,7 +217,7 @@ export class Outbox {
   }
 
   private breakChannel(err: unknown): 'unavailable' {
-    const reason = errorText(err);
+    const reason = errorMessage(err);
     this.logger.error(`qqterm: QQ channel is no longer usable (${reason})`);
     this.queue = [];
     for (const handler of this.brokenHandlers) handler(reason);

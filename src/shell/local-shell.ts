@@ -5,7 +5,7 @@
  * 不跟会话工作区走。`run` 返回实际执行的命令行，供回执如实说明跑了什么。
  */
 import type { QQTermConfig } from '../config.ts';
-import type { ShellPort } from '../features/shell-port.ts';
+import type { ShellPort } from '../features/index.ts';
 import { buildShellArgv, execRoot, runLocalCommand, shellSpecOf } from './local-exec.ts';
 
 export function createShellPort(config: QQTermConfig): ShellPort {

@@ -5,7 +5,7 @@
  * 集中声明一次：写的一方 cast 成 InboundState，读的一方不用再猜字段名。
  */
 import { classifyContentType, type DownloadedFile } from './attachment.ts';
-import type { Attachment } from '../features/inbound.ts';
+import type { Attachment } from '../features/index.ts';
 import type { QuotedAttachment } from '../types.ts';
 
 /** 引用正文的平台侧取用上限：store 命中且正文达到该长度时视为截断副本 */

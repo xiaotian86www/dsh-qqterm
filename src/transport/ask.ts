@@ -2,10 +2,10 @@
 // 请求 id 由这里生成并塞进按钮 data，点击事件按 id 找回提问——不由每个通道各解析一遍。
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
-import type { AskAnswer, AskHandle, AskOption, AskRequest, AskResponse, DropReason } from '../features/ports.ts';
+import type { AskAnswer, AskHandle, AskOption, AskRequest, AskResponse, DropReason } from '../features/index.ts';
 import { dropText } from './delivery.ts';
 
-export type { AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/ports.ts';
+export type { AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/index.ts';
 
 /** 卡片发送能力：投递层内部共用，公共 OutboundPort 里没有 keyboard。 */
 export type SendCard = (

@@ -30,12 +30,8 @@ import type { Context } from '@deepseek-ai/cordis';
 import { changedEntries, entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
 import { errorText } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
-import type { Reloader } from '../../features/commands/plugin-admin.ts';
+import type { Reloader, ReloadNotice, ReloadState } from '../../features/index.ts';
 export type { Reloader };
-import {
-  type ReloadNotice,
-  type ReloadState,
-} from './state.ts';
 import type { HostStatePersistence } from '../persistence.ts';
 import { outsideTransactionOf } from '../lifecycle.ts';
 import { createDeferredNotice } from '../plugins/shared.ts';

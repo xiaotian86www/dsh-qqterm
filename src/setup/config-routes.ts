@@ -102,7 +102,7 @@ async function handleConfig(
       return [key, check(value)];
     }));
   } catch (err) {
-    sendJson(res, 400, { ok: false, error: err instanceof TypeError ? err.message : String(err) });
+    sendJson(res, 400, { ok: false, error: errorMessage(err) });
     return;
   }
   const persisted = options.onUpdateConfig === undefined

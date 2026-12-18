@@ -6,7 +6,7 @@
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { errorMessage } from '../errors.ts';
-import type { SessionPrefs } from '../features/session/prefs.ts';
+import type { SessionPrefs } from '../features/index.ts';
 import { writeJsonAtomic } from './atomic-json.ts';
 import type { Logger } from '../types.ts';
 

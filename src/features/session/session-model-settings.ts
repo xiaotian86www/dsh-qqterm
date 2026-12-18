@@ -21,11 +21,6 @@ import type {
   SettingsLike,
 } from './types.ts';
 
-/** 错误文案（日志用） */
-function errorText(err: unknown): string {
-  return errorMessage(err);
-}
-
 const DEFAULT_SELECTION_KEY = '@default';
 const PRESET_SETTINGS_NS = 'agent-preset-registry';
 
@@ -652,7 +647,7 @@ export class SessionModelSettings {
     try {
       resolved = await presets.resolve(presetId);
     } catch (err) {
-      return { ok: false, reason: 'unknown-preset', message: errorText(err) };
+      return { ok: false, reason: 'unknown-preset', message: errorMessage(err) };
     }
     if (resolved.broken !== undefined) {
       return { ok: false, reason: 'broken', message: resolved.broken };
@@ -691,7 +686,7 @@ export class SessionModelSettings {
         await this.getSettingsService().update(PRESET_SETTINGS_NS, { selectedDefault: targetId });
         defaultChanged = true;
       } catch (err) {
-        defaultError = errorText(err);
+        defaultError = errorMessage(err);
         this.logger.warn(`preset switch failed: key=${key} → ${targetId} err=${defaultError}`);
       }
     }

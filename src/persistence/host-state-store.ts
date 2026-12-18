@@ -2,10 +2,9 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { Logger } from '../types.ts';
-import type { HostStatePersistence } from '../host/persistence.ts';
-import type { PluginOpState, PluginUpdateCache } from '../features/commands/plugin-admin.ts';
-import { parsePluginOpState, parsePluginUpdateCache } from '../host/plugins/state.ts';
-import { parseReloadState, type ReloadState } from '../host/reload/state.ts';
+import type { HostStatePersistence } from '../host/index.ts';
+import type { PluginOpState, PluginUpdateCache, ReloadState } from '../features/index.ts';
+import { parsePluginOpState, parsePluginUpdateCache, parseReloadState } from './host-state.ts';
 import { readJsonFile, writeJsonFile } from './atomic-json.ts';
 
 export interface HostStateStoreOptions {
