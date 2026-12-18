@@ -6,7 +6,6 @@
  * 补发，见 src/host/plugins/index.ts。
  */
 import type { SlashCommand, CommandDeps } from './types.ts';
-import type { OutboundPort } from '../ports.ts';
 import { errorText } from '../../errors.ts';
 import { renderPluginCheck, renderPluginList } from './plugin-format.ts';
 import type { PluginInstaller } from './plugin-admin.ts';
@@ -68,7 +67,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           if (installer === undefined) return '⚠️ 当前 profile 没有插件管理能力';
           const raw = sub === 'list' ? (words[1] ?? '1') : sub === '' ? '1' : sub;
           const page = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : 1;
-          return await listPage(installer, page, sendText);
+          return await listPage(installer, page);
         }
 
         if (sub === 'check') {
@@ -81,10 +80,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           } catch (err) {
             return `❌ 检查插件更新失败: ${errorText(err)}`;
           }
-          // SDK 只把 handler 的返回值按纯文本发；命令链接必须走 markdown 发送路径，
-          // 否则会退化成裸标签（与列表视图同一条路）
-          sendText(text);
-          return;
+          return text;
         }
 
         if (sub === 'install' || sub === 'update') {
@@ -164,8 +160,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           if (optionValue<boolean>(parsed, 'force') !== true) {
             const busy = manager.busySessions();
             if (busy.length > 0) {
-              sendText(busyReloadText(busy));
-              return;
+              return busyReloadText(busy);
             }
           }
 
@@ -205,12 +200,10 @@ function busyReloadText(busy: readonly BusySession[]): string {
 async function listPage(
   installer: PluginInstaller,
   page: number,
-  sendText: OutboundPort['text'],
-): Promise<void> {
+): Promise<string> {
   const bundles = await installer.list();
   // 版本箭头来自后台检查的缓存，这里不为了列表去查 registry
   const cached = installer.updates();
   // 页码越界由渲染层夹到有效范围，这里不做二次判断
-  sendText(renderPluginList(bundles, page, cached?.versions));
-  return;
+  return renderPluginList(bundles, page, cached?.versions);
 }

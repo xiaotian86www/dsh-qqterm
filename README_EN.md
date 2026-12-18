@@ -47,9 +47,12 @@ Rows are **never numbered**: after paging and grouping, "the third row" is bound
 
 ### Quick actions: tapping fills in the command
 
-- Every `/sessions` row ends with its actions: Reply / Stop (while generating or holding background jobs) / Archive; every archived row offers Unarchive; a workspace group header taps into `/new --dir <path> -- `, with the prompt added after `--`.
-- Every reply, question, approval, and failure card from a non-current session ends with Reply and Switch; Stop is added while it generates, Archive when the deployment can archive.
-- A successful `/to` receipt (sent or answered) ends with the target session's Reply / Switch / Stop links; when the target is the current session, only Stop is offered.
+- Session action rows share one order: Reply / Reference / Replay / Status / Diff / Switch / Stop / Archive; a surface omits actions that do not apply, but never reorders them.
+- Every `/sessions` row ends with Reply / Reference (when a cross-session reference service is available) / Replay / Status (prefixed with `⚡` or `⏳` while busy) / Diff / Stop / Archive (when the deployment can archive), without Switch; every archived row offers Unarchive; a workspace group header taps into `/new --dir <path> -- `, with the prompt added after `--`.
+- A successful `/to` receipt (sent or answered) ends with the target session's Reply / Reference (when available) / Status / Diff / Switch / Stop links; when the target is the current session, Status and Switch are omitted.
+- Replies and failure text from a non-current session end with Reply, Reference (when available), Status, Diff, Switch, Stop, and Archive (when the deployment can archive). Each assistant message in the current session gets only Diff at the end of its last text segment. Question, approval, and retry cards do not use this action row: questions carry a reply entry inside the card, while approvals and retries use their keyboard.
+- A `/status` card ends with Reply / Reference (when available) / Replay / Status / Diff / Switch (only for another session) / Stop; with no session it offers only Status.
+- A `/new` receipt carrying a prompt or `--background` ends with Reply / Status / Diff / Stop, plus Switch on the background receipt. A successful `/sessions unarchive` receipt offers Reply / Reference (when available) / Replay / Diff / Switch, without the Stop and Archive actions used in the session list.
 - A tap fills the smallest command (`/to #a1b2c3d4 -- `, `/stop #a1b2c3d4`, `/sessions archive #a1b2c3d4`) into the input box and **never executes it for you**: a stray tap changes nothing, and `/to` and the workspace header end with `--` and a space so the cursor lands at the start of the message body or prompt: whatever follows `--` is used verbatim, and words with spaces or a leading `-` need no quoting.
 - Tapping and typing take the same command path, so authorization, copy, and logs exist once; the equivalent command is always visible next to the action.
 

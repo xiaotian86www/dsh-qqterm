@@ -116,10 +116,10 @@ describe('来源行与尾部动作', () => {
         + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });
 
-  it('当前会话不给切换与归档，其余入口照给', () => {
+  it('不给切换与归档时省略这两个入口，其余照给', () => {
     expect(sessionLinkRow('session-04de1556', {
-      current: true,
-      archivable: true,
+      resumable: false,
+      archivable: false,
       inspectable: true,
       referenceable: true,
     }))
@@ -131,8 +131,25 @@ describe('来源行与尾部动作', () => {
   });
 
   it('没有会话时只剩状态入口', () => {
-    expect(sessionLinkRow(undefined, { current: true, inspectable: true }))
+    expect(sessionLinkRow(undefined, { inspectable: true }))
       .toBe('<qqbot-cmd-input text="/status" show="状态"/>');
+  });
+
+  it('完整入口固定为回复、引用、回放、状态、差异、切换、停止、归档', () => {
+    expect(sessionLinkRow('session-04de1556', {
+      referenceable: true,
+      pull: true,
+      inspectable: true,
+      archivable: true,
+    }))
+      .toBe('<qqbot-cmd-input text="/to #04de1556 -- " show="回复"/>'
+        + ' · <qqbot-cmd-input text="@session:#04de1556 " show="引用"/>'
+        + ' · <qqbot-cmd-input text="/pull #04de1556" show="回放"/>'
+        + ' · <qqbot-cmd-input text="/status #04de1556" show="状态"/>'
+        + ' · <qqbot-cmd-input text="/diff #04de1556" show="差异"/>'
+        + ' · <qqbot-cmd-input text="/sessions resume #04de1556" show="切换"/>'
+        + ' · <qqbot-cmd-input text="/stop #04de1556" show="停止"/>'
+        + ' · <qqbot-cmd-input text="/sessions archive #04de1556" show="归档"/>');
   });
 
   it('整段装饰：来源头 + 正文 + 链接行（含停止与归档）', () => {

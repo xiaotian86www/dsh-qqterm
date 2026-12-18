@@ -80,9 +80,8 @@ async function run(
     ...(manager === undefined ? {} : { manager }),
   } as Parameters<typeof runCommand>[0]);
   const result = await command.handler(makeCtx(raw));
-  expect(result).toBeUndefined();
   return {
-    text: state.sent.at(-1) ?? '',
+    text: typeof result === 'string' ? result : (state.sent.at(-1) ?? ''),
     request: spawn.mock.calls.at(-1)?.[1] as Record<string, unknown> | undefined,
   };
 }
@@ -261,8 +260,8 @@ describe('/run 执行', () => {
     const config = makeConfig();
     state.sent.length = 0;
     const command = runCommand({ shell: createShellPort(config), logger, sendText });
-    await command.handler(makeCtx('"true"'));
-    const text = state.sent.at(-1) ?? '';
+    const result = await command.handler(makeCtx('"true"'));
+    const text = typeof result === 'string' ? result : state.sent.at(-1) ?? '';
     expect(text).toContain(invokedOf('true'));
     expect(text).not.toContain('**沙箱**');
   });

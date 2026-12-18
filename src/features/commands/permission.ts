@@ -15,6 +15,7 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
 import type { PermissionPresetEntry } from '../session/index.ts';
+import { defaultActionLink } from './receipt.ts';
 
 /** 宿主权限预设的中文名（宿主只给 id，Web 端的文案在客户端 locale 里） */
 const PRESET_LABELS: Record<string, string> = {
@@ -41,7 +42,7 @@ export function presetLabel(id: string, entry?: PermissionPresetEntry): string {
   return label === id ? id : `${label} (${id})`;
 }
 
-export function permissionCommand({ manager, sendText }: CommandDeps): SlashCommand {
+export function permissionCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'permission',
     group: '模型与权限',
@@ -99,8 +100,7 @@ export function permissionCommand({ manager, sendText }: CommandDeps): SlashComm
           lines.push(commandLinkRaw(`/permission ${entry.id}`, `/permission ${label}${suffix}`));
         }
 
-        sendText(lines.join('\n'));
-        return;
+        return lines.join('\n');
       }
 
       if (parsed.words.length > 1) {
@@ -152,7 +152,7 @@ export function permissionCommand({ manager, sendText }: CommandDeps): SlashComm
 
       // 只改了当前值、且这个预设可以设为默认时，给一条补写默认值的链接
       if (!writeDefault && target !== 'auto' && target !== view.default) {
-        lines.push('', commandLinkRaw(`/permission ${target} --default`, '设为默认'));
+        lines.push('', defaultActionLink(`/permission ${target} --default`));
       }
 
       return lines.join('\n');

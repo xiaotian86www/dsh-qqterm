@@ -1,6 +1,6 @@
 /** 非当前会话的署名与行内入口；只拼链接，不判断会话状态。 */
 import { shortSessionId } from './session/session-id.ts';
-import { commandLink } from './format/inline.ts';
+import { actionRow, commandLink } from './format/inline.ts';
 import { sessionReferenceToken } from './session/session-reference.ts';
 
 const TITLE_MAX = 20;
@@ -46,6 +46,10 @@ export function sessionStatusLink(sessionId: string, label = '状态'): string {
   return commandLink(`/status #${shortSessionId(sessionId)}`, label);
 }
 
+export function sessionPullLink(sessionId: string, label = '回放'): string {
+  return commandLink(`/pull #${shortSessionId(sessionId)}`, label);
+}
+
 export function sessionDiffLink(sessionId: string, label = '差异'): string {
   return commandLink(`/diff #${shortSessionId(sessionId)}`, label);
 }
@@ -78,7 +82,7 @@ export function queuedPromptReceipt(
     ? '✅ 正在排队'
     : `✅ 正在排队 · ${sessionTargetLabel(sessionId, title)}`;
   if (!canMutate) return first;
-  return `${first}\n\n${sessionSteerLink(sessionId, messageId)} · ${sessionUnqueueLink(sessionId, messageId)}`;
+  return `${first}\n\n${actionRow(sessionSteerLink(sessionId, messageId), sessionUnqueueLink(sessionId, messageId))}`;
 }
 
 export function steeredPromptReceipt(
@@ -104,25 +108,32 @@ export function unqueuedPromptReceipt(
 export function sessionLinkRow(
   sessionId: string | undefined,
   options: {
-    current?: boolean;
+    /** 给出归档入口；调用方按“非当前且有归档能力”决定是否传 */
     archivable?: boolean;
     inspectable?: boolean;
     referenceable?: boolean;
+    pull?: boolean;
+    /** 给出切换入口；默认给，调用方按场景省略 */
+    resumable?: boolean;
+    /** 给出停止入口；默认给，只有取消归档这种不可停的回执省略 */
+    stoppable?: boolean;
+    /** 状态入口展示文本；列表用运行标记前缀 */
+    statusLabel?: string;
   } = {},
 ): string {
-  // 当前会话不给「切换」与「归档」；没有会话时只剩「状态」入口。
+  // 没有会话时只剩「状态」入口。
   if (sessionId === undefined) {
-    return options.inspectable ? commandLink('/status', '状态') : '';
+    return options.inspectable ? commandLink('/status', options.statusLabel ?? '状态') : '';
   }
-  const current = options.current ?? false;
   const links = [sessionReplyLink(sessionId)];
   if (options.referenceable) links.push(sessionReferenceLink(sessionId));
-  if (options.inspectable) links.push(sessionStatusLink(sessionId));
+  if (options.pull) links.push(sessionPullLink(sessionId));
+  if (options.inspectable) links.push(sessionStatusLink(sessionId, options.statusLabel ?? '状态'));
   links.push(sessionDiffLink(sessionId));
-  if (!current) links.push(sessionResumeLink(sessionId));
-  links.push(sessionStopLink(sessionId));
-  if (!current && options.archivable) links.push(sessionArchiveLink(sessionId));
-  return links.join(' · ');
+  if (options.resumable ?? true) links.push(sessionResumeLink(sessionId));
+  if (options.stoppable ?? true) links.push(sessionStopLink(sessionId));
+  if (options.archivable) links.push(sessionArchiveLink(sessionId));
+  return actionRow(...links);
 }
 
 export function sessionTargetLabel(sessionId: string, title?: string): string {
@@ -227,4 +238,3 @@ export function createSessionPresenter(view: SessionView): SessionPresenter {
     );
   };
 }
-

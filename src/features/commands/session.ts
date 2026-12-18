@@ -19,13 +19,7 @@ import {
 } from '../session/index.ts';
 import { buildPromptBody } from '../prompt-body.ts';
 import { takeQuote } from './quote.ts';
-import {
-  sessionDiffLink,
-  sessionReplyLink,
-  sessionResumeLink,
-  sessionStatusLink,
-  sessionStopLink,
-} from '../session-source.ts';
+import { sessionLinkRow } from '../session-source.ts';
 import { errorMessage } from '../../errors.ts';
 
 /** `--dir` 后面没跟工作区 */
@@ -71,37 +65,6 @@ function withPromptFailure(head: string, promptError: string | undefined): strin
  */
 function withSettingFailure(head: string, settingWarning: string | undefined): string {
   return settingWarning === undefined ? head : `${head}\n⚠️ 设置没生效: ${settingWarning}`;
-}
-
-/*
- * 回执底部的可点入口。带标签的文本必须走 markdown 通道（sendText）：
- * handler 返回字符串时 SDK 按纯文本发出，`<qqbot-cmd-input>` 会原样露出来。
- */
-
-/**
- * 前台回执：新会话已经接上，给回复、状态、差异与停止。
- *
- * 两个入口都带这个新会话的短 id：回执说的就是它，之后指针换到别的会话，点开旧回执
- * 仍然作用于这里，不会变成看 / 停当前那个。
- */
-function foregroundNewLinks(sessionId: string): string {
-  return [
-    sessionReplyLink(sessionId),
-    sessionStatusLink(sessionId),
-    sessionDiffLink(sessionId),
-    sessionStopLink(sessionId),
-  ].join(' · ');
-}
-
-/** 后台回执：会话不切走当前指针，给回复、状态、差异、切换与停止 */
-function backgroundNewLinks(sessionId: string): string {
-  return [
-    sessionReplyLink(sessionId),
-    sessionStatusLink(sessionId),
-    sessionDiffLink(sessionId),
-    sessionResumeLink(sessionId),
-    sessionStopLink(sessionId),
-  ].join(' · ');
 }
 
 /**
@@ -183,7 +146,7 @@ export function parseNewArgs(raw: string): {
  *
  * 两条路径都不做二次确认：旧会话继续跑，没有可误伤的东西。
  */
-export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
+export function newCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'new',
     group: '会话',
@@ -267,9 +230,10 @@ export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
           withSettingFailure(withTeamFailure(head, started.teamError), started.settingWarning),
           started.promptError,
         );
-        const links = backgroundNewLinks(started.sessionId);
-        sendText(`${receipt}\n\n${links}`);
-        return;
+        const links = sessionLinkRow(started.sessionId, {
+          inspectable: true,
+        });
+        return `${receipt}\n\n${links}`;
       }
 
       // 受理前台新会话：解析目标、建树预检、清指针/落点、旗标都在 manager 一次完成；
@@ -315,9 +279,11 @@ export function newCommand({ manager, sendText }: CommandDeps): SlashCommand {
           withSettingFailure(withTeamFailure(head, started.teamError), started.settingWarning),
           started.promptError,
         );
-        const links = foregroundNewLinks(started.sessionId);
-        sendText(`${receipt}\n\n${links}`);
-        return;
+        const links = sessionLinkRow(started.sessionId, {
+          inspectable: true,
+          resumable: false,
+        });
+        return `${receipt}\n\n${links}`;
       }
 
       // 这里只报会话与落点：建没建树、从哪拉出由建树回执交代；没指定工作区时不说工作区

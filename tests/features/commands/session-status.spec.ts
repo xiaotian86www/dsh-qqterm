@@ -163,7 +163,7 @@ function makeCtx(raw = ''): CommandContext {
   return { name: '', raw, text: '' };
 }
 
-/** 跑一次命令，返回实际发送的 markdown 文本 */
+/** 跑一次命令，返回回执文本 */
 async function run(
   manager: SessionManager,
   cfg: QQTermConfig = config,
@@ -172,7 +172,7 @@ async function run(
   state.sent.length = 0;
   const command = sessionStatusCommand({ manager, config: cfg, logger, sendText });
   const result = await command.handler(makeCtx(raw));
-  expect(result).toBeUndefined();
+  if (typeof result === 'string') return result;
   return state.sent.at(-1) ?? '';
 }
 
@@ -407,6 +407,13 @@ describe('/status（有会话）', () => {
     expect(text.trimEnd().endsWith('/>')).toBe(true);
   });
 
+  it('有会话时给回放入口，排在回复之后、状态之前', async () => {
+    const text = await run(makeManager({ referenceable: true }));
+    expect(text).toContain('<qqbot-cmd-input text="/pull #9d2c4410" show="回放"/>');
+    expect(text.indexOf('show="引用"')).toBeLessThan(text.indexOf('show="回放"'));
+    expect(text.indexOf('show="回放"')).toBeLessThan(text.indexOf('show="状态"'));
+  });
+
   it('有跨会话引用服务时当前会话也给引用入口，排在状态之前', async () => {
     const text = await run(makeManager({ referenceable: true }));
     expect(text).toContain('<qqbot-cmd-input text="@session:#9d2c4410 " show="引用"/>');
@@ -457,11 +464,12 @@ function makeOtherManager(): SessionManager {
 }
 
 describe('/status <会话 id>', () => {
-  it('按短 id 看另一个会话，尾部给回复、状态、切换与停止', async () => {
+  it('按短 id 看另一个会话，尾部给回复、回放、状态、切换与停止', async () => {
     const text = await run(makeOtherManager(), config, '#11112222');
     expect(text).toContain('**会话**: 「后台会话」 · `#11112222`');
     expect(text).toContain('**状态**: ⚡ 生成中');
     expect(text).toContain('<qqbot-cmd-input text="/to #11112222 -- " show="回复"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/pull #11112222" show="回放"/>');
     expect(text).toContain('<qqbot-cmd-input text="/status #11112222" show="状态"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions resume #11112222" show="切换"/>');
     expect(text).toContain('<qqbot-cmd-input text="/stop #11112222" show="停止"/>');
@@ -473,9 +481,10 @@ describe('/status <会话 id>', () => {
     expect(text).toContain('<qqbot-cmd-input text="@session:#9d2c4410 " show="引用"/>');
   });
 
-  it('目标是当前会话时给回复与状态，不给切换', async () => {
+  it('目标是当前会话时给回复、回放与状态，不给切换', async () => {
     const text = await run(makeManager({ agentStatus: 'running' }), config, '#9d2c4410');
     expect(text).toContain('<qqbot-cmd-input text="/to #9d2c4410 -- " show="回复"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/pull #9d2c4410" show="回放"/>');
     expect(text).toContain('<qqbot-cmd-input text="/status #9d2c4410" show="状态"/>');
     expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
     expect(text).not.toContain('show="切换"');
@@ -638,6 +647,7 @@ describe('/status（没有会话）', () => {
   it('没有会话时底部给无参 /status 入口', async () => {
     const text = await run(makeManager({ active: false }));
     expect(text).toContain('<qqbot-cmd-input text="/status" show="状态"/>');
+    expect(text).not.toContain('/pull');
     expect(text).not.toContain('/stop');
   });
 

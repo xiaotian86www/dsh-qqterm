@@ -60,7 +60,7 @@ function indexLine(cmd: SlashCommand): string {
 
 /** /help — 按命令分组查看所有指令 */
 export function helpCommand(
-  { sendText }: CommandDeps,
+  _deps: CommandDeps,
   visibleCommands: () => readonly SlashCommand[],
 ): SlashCommand {
   return {
@@ -96,8 +96,7 @@ export function helpCommand(
           return buildUnknownCommandReply(candidate, suggestion, { context: 'help' });
         }
 
-        sendText(usagePage(target));
-        return;
+        return usagePage(target);
       }
 
       const lines: string[] = [`### 🤖 指令（${commands.length} 个）`];
@@ -115,8 +114,7 @@ export function helpCommand(
         lines.push('', `**${label}**`, ...entries.map(indexLine));
       }
 
-      sendText(lines.join('\n'));
-      return;
+      return lines.join('\n');
     },
   };
 }

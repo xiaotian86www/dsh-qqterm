@@ -220,7 +220,7 @@ async function currentSessionScope(
   }
 }
 
-export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger, sendText }: CommandDeps): SlashCommand {
+export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger }: CommandDeps): SlashCommand {
   const runner: GitRunner = createGitRunner(shell);
   return {
     name: 'diff',
@@ -229,52 +229,49 @@ export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger, sendTe
     description: '查看改动',
     usage: USAGE,
     handler: async (cmdCtx) => {
-      // 命令回复统一走发送层：标签规整与按上限切分，都不在这里做
-      const reply = (text: string): void => sendText(text);
-
       // 整行都是路径：带空格的路径不用引号也对，写了引号就去掉
       const raw = parseRest(cmdCtx.raw ?? '');
       if (raw === '') {
         const currentId = manager.currentSessionId();
-        if (currentId === undefined) return reply('⚠️ 当前没有会话');
-        return reply(await sessionDiffFor(
+        if (currentId === undefined) return '⚠️ 当前没有会话';
+        return sessionDiffFor(
           manager,
           runner,
           gitSummaryMaxFiles,
           logger,
           currentId,
           manager.sessionTitle(currentId),
-        ));
+        );
       }
 
       const prefix = takeSessionPrefix(raw);
       if (prefix !== undefined) {
-        return reply(await sessionDiff(
+        return sessionDiff(
           manager,
           runner,
           gitSummaryMaxFiles,
           logger,
           prefix.target,
           parseRest(prefix.rest),
-        ));
+        );
       }
 
       const root = shell.root();
       const target = resolveLsTarget(root, raw);
       try {
-        if (statSync(target).isDirectory()) return reply(`⚠️ 不是文件: \`${target}\``);
+        if (statSync(target).isDirectory()) return `⚠️ 不是文件: \`${target}\``;
       } catch {
         // 不存在也可能是「已删除但仓库里还有记录」：交给 fileDiff 判，别提前回绝
       }
 
       const result = await fileDiff(runner, target, root);
       const session = await currentSessionScope(manager, logger);
-      return reply(renderFileDiffResult(
+      return renderFileDiffResult(
         result,
         target,
         session,
         '❌ 当前目录不在 Git 仓库内',
-      ));
+      );
     },
   };
 }

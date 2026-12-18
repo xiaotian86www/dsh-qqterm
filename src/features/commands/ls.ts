@@ -53,7 +53,7 @@ interface ListingScope {
 }
 
 /** /ls — 列出目录里的子目录 */
-export function lsCommand({ sendText, shell, manager, logger }: CommandDeps): SlashCommand {
+export function lsCommand({ shell, manager, logger }: CommandDeps): SlashCommand {
   return {
     name: 'ls',
     group: '文件与执行',
@@ -69,19 +69,14 @@ export function lsCommand({ sendText, shell, manager, logger }: CommandDeps): Sl
       let scope: ListingScope | undefined;
       if (prefix !== undefined) {
         const resolved = await resolveSessionDirectory(manager, prefix.target, logger, 'ls');
-        if (!resolved.ok) {
-          sendText(resolved.text);
-          return;
-        }
+        if (!resolved.ok) return resolved.text;
         base = resolved.directory;
         arg = parseRest(prefix.rest);
         scope = { session: `#${shortSessionId(resolved.sessionId)}`, base };
       }
       const text = renderListing(arg, base, scope);
 
-      // 统一走 markdown 通道：否则 `###` 与 <qqbot-cmd-input> 会成为字面文本
-      sendText(text);
-      return;
+      return text;
     },
   };
 }

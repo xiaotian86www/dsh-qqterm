@@ -2,8 +2,8 @@
  * /sessions 命令：目标解析与各子命令的输出
  *
  * manager 用替身，只验证「解析 → 调用 → 文案」这条链路；宿主交互细节由
- * session-admin.spec.ts 覆盖。输出统一走 sendText（与 /model 一致），
- * 所以断言看捕获到的 markdown 文本，而不是 handler 返回值。
+ * session-admin.spec.ts 覆盖。一次性回执由命令出口统一交给发送层，
+ * 这里按 handler 返回的 markdown 断言；当场发且带有效期的内容仍由 sendText 捕获。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
@@ -106,9 +106,7 @@ async function run(manager: SessionManager, raw: string): Promise<string> {
   state.sent.length = 0;
   const command = sessionsCommand({ manager, config, logger, sendText });
   const result = await command.handler(makeCtx(raw));
-  // 输出统一走 markdown 通道，handler 不再返回正文
-  expect(result).toBeUndefined();
-  return state.sent.at(-1) ?? '';
+  return typeof result === 'string' && result !== '' ? result : state.sent.at(-1) ?? '';
 }
 
 beforeEach(() => {
@@ -269,8 +267,8 @@ describe('/sessions 列表', () => {
     expect(nextLineOf('#aaaa1111')).toContain(
       '<qqbot-cmd-input text="/to #aaaa1111 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="/pull #aaaa1111" show="回放"/>'
-        + ' · <qqbot-cmd-input text="/diff #aaaa1111" show="差异"/>'
         + ' · <qqbot-cmd-input text="/status #aaaa1111" show="⚡ 状态"/>'
+        + ' · <qqbot-cmd-input text="/diff #aaaa1111" show="差异"/>'
         + ' · <qqbot-cmd-input text="/stop #aaaa1111" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #aaaa1111" show="归档"/>',
     );

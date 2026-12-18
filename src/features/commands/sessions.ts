@@ -21,8 +21,7 @@
  * 会话目标写 id 前缀（至少 4 位，8 位短 id 正好）或完整 id；多个目标用英文逗号
  * 分隔，一次最多 10 个，逐个执行、逐个报告，单个失败不影响其它。
  *
- * 输出统一走 sendText（与 /model、/preset 一致）：普通字符串回复
- * 不会按 markdown 渲染，`###` 和 `<qqbot-cmd-input>` 会原样显示成文本。
+ * 一次性回执由命令出口统一交给发送层，按 markdown 渲染。
  * 列表里每条会话渲染成可点击命令，点一下就把对应子命令填进输入框；
  * 工作区组标题只把路径做成这样的命令（填入 `/new --dir <路径> -- `），名字保持纯文本。
  *
@@ -43,13 +42,9 @@ import type { CommandArgs } from './args.ts';
 import { matchSessionTarget, type SessionIdMatch } from '../session/session-id.ts';
 import { formatRelativeTime } from '../format/time.ts';
 import { shortSessionId } from '../session/session-id.ts';
-import { cleanInline, clip, commandLink, commandLinkRaw } from '../format/inline.ts';
+import { actionRow, cleanInline, clip, commandLink, commandLinkRaw } from '../format/inline.ts';
 import {
-  sessionDiffLink,
-  sessionReferenceLink,
-  sessionReplyLink,
-  sessionResumeLink,
-  sessionStatusLink,
+  sessionLinkRow,
   sessionTargetLabel,
 } from '../session-source.ts';
 import type {
@@ -427,42 +422,22 @@ function renderLine(entry: WorkspaceSession, label: string): string {
 }
 
 /**
- * 会话行尾的快捷操作：不改当前指针的几个动作，按行给。
- *
- * - `回复`：把 `/to #短id -- ` 填进输入框，给这个会话发消息。列表不区分是不是
- *   当前会话、也不区分是否已打开，一律给——会话还没打开时 `/to` 会先把它接回来。
- * - `引用`：把 `@session:#短id ` 填进输入框，让模型引用这个会话的内容；当前会话也给，
- *   入口不按是否为当前会话区分，是否引用得成由宿主判定。
- * - `回放`：`/pull #短id`，把这个会话最近一条到达 QQ 的内容再收回一遍；
- *   当前会话也给，不必先切过去。
- * - `差异`：`/diff #短id`，看这个会话工作区的未提交改动；当前会话也给，不必切过去。
- * - `状态` / `停止`：`/status #短id` 与 `/stop #短id`，恒定给出，不按这一行是否在生成
- *   决定给不给；运行状态由「状态」入口上的 ⚡ / ⏳ 说，空闲时点开由 `/stop` 自己回答
- *   「没有进行中的生成」。
- * - `归档`：`/sessions archive #短id`，从列表与 Web 侧栏收走（日志保留，可取消归档）。
- *   部署没有 `workspaceRegistry` 时这条命令按未知子命令处理，所以也不给入口。
- *
- * 只有未归档、当页可见的会话才走到这里：列表滤掉了已归档的行（它们在 `/sessions archived`
- * 里各有「取消归档」入口，已归档的也拉不出来）。另起一行，行首直接是动作，动作之间用
- * ` · ` 分隔，位置不随标题长短移动（不靠缩进：markdown 会丢掉行首空格）。
+ * 会话行尾的快捷操作，统一由 sessionLinkRow 按固定顺序拼；
+ * 列表不给「切换」（行首短标题本身已经能打开/接回），运行标记挂在「状态」前。
  */
 function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable: boolean): string {
-  const links: string[] = [sessionReplyLink(entry.id)];
-  // 引用只在部署有跨会话引用时给：没有该服务时 mention 只是普通文本。当前会话也给，
-  // 入口本身不区分是不是当前会话。
-  if (referenceable) links.push(sessionReferenceLink(entry.id));
-  links.push(commandLink(`/pull ${displayId(entry.id)}`, '回放'));
-  links.push(sessionDiffLink(entry.id));
-  // 状态与停止恒定给出：生成中 / 等后台任务的标记跟「状态」入口放在一起，
-  // 点开就是进度与模型；停止紧跟其后，看到标记就知道该点哪里。
   const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs, entry.runningChildren));
-  links.push(sessionStatusLink(entry.id, `${mark}状态`));
-  links.push(commandLink(`/stop ${displayId(entry.id)}`, '停止'));
-  if (archivable) links.push(commandLink(`/sessions archive ${displayId(entry.id)}`, '归档'));
-  return links.join(' · ');
+  return sessionLinkRow(entry.id, {
+    referenceable,
+    pull: true,
+    inspectable: true,
+    statusLabel: `${mark}状态`,
+    resumable: false,
+    archivable,
+  });
 }
 
-export function sessionsCommand({ manager, logger, sendText }: CommandDeps): SlashCommand {
+export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand {
   return {
     name: ['sessions', 'session'],
     group: '会话',
@@ -485,9 +460,7 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
         });
       } catch (error) {
         if (!(error instanceof ArgError)) throw error;
-        // 参数写错也要走 markdown 通道（与 render 的返回同一出口）
-        sendText(error.message);
-        return;
+        return error.message;
       }
       const words = [...parsed.words];
       let sub = words[0] ?? '';
@@ -762,9 +735,7 @@ export function sessionsCommand({ manager, logger, sendText }: CommandDeps): Sla
         }
       };
 
-      // 统一走 markdown 通道：否则 `###` 与 <qqbot-cmd-input> 会成为字面文本
-      sendText(await render());
-      return;
+      return render();
     },
   };
 }
@@ -882,7 +853,7 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
   }
 
   const nav = pageLinks(page, pages, (next) => `/sessions workspaces ${next}`);
-  if (nav.length > 0) lines.push('', nav.join(' · '));
+  if (nav.length > 0) lines.push('', actionRow(...nav));
   lines.push('', commandLink('/sessions', '全部会话'));
   return lines.join('\n');
 }
@@ -983,7 +954,7 @@ function renderGroups(
   }
 
   const nav = pageLinks(page, pages, (next) => `/sessions ${next}`);
-  if (nav.length > 0) lines.push('', nav.join(' · '));
+  if (nav.length > 0) lines.push('', actionRow(...nav));
   lines.push(...sessionsFooter(archivable, archivedTotal > 0));
   return lines.join('\n').trimEnd();
 }
@@ -994,9 +965,10 @@ function renderGroups(
  * 页脚先空一行，入口用 ` · ` 连成一行。
  */
 function sessionsFooter(archivable: boolean, hasArchived: boolean): string[] {
-  const links = [commandLink('/sessions workspaces', '全部工作区')];
-  if (archivable && hasArchived) links.push(commandLink('/sessions archived', '已归档'));
-  return ['', links.join(' · ')];
+  return ['', actionRow(
+    commandLink('/sessions workspaces', '全部工作区'),
+    archivable && hasArchived && commandLink('/sessions archived', '已归档'),
+  )];
 }
 
 /**
@@ -1063,7 +1035,7 @@ function renderArchived(
   }
 
   const nav = pageLinks(page, pages, (next) => `/sessions archived ${next}`);
-  if (nav.length > 0) lines.push('', nav.join(' · '));
+  if (nav.length > 0) lines.push('', actionRow(...nav));
   lines.push('', commandLink('/sessions', '全部会话'));
   return lines.join('\n');
 }
@@ -1167,19 +1139,17 @@ function renderUnarchive(
     return `⚠️ ${archiveFailureText(entry, outcome, 'unarchive')} · ${commandLink('/sessions archived', '已归档')}`;
   }
 
-  // 取消归档后，这个会话和其它会话没有区别：尾部按统一顺序给回复、引用、回放、切换。
-  // 状态入口不给——此状态下点开状态只会回一句「没有这个会话」。
-  const links = [sessionReplyLink(entry.id)];
-  if (referenceable) links.push(sessionReferenceLink(entry.id));
-  links.push(
-    commandLink(`/pull ${displayId(entry.id)}`, '回放'),
-    sessionDiffLink(entry.id),
-    sessionResumeLink(entry.id),
-  );
+  // 取消归档后按统一顺序给回复、引用、回放、差异、切换；状态入口不给——
+  // 此状态下点开状态只会回一句「没有这个会话」，停止也无从谈起。
+  const links = sessionLinkRow(entry.id, {
+    referenceable,
+    pull: true,
+    stoppable: false,
+  });
   return [
     `♻️ 已取消归档「${shortTitle(entry)}」 · \`${displayId(entry.id)}\``,
     '',
-    links.join(' · '),
+    links,
   ].join('\n');
 }
 

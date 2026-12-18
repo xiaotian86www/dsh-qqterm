@@ -46,3 +46,8 @@ export function commandLinkRaw(command: string, show: string): string {
   const label = show.replace(/[\r\n]+/g, ' ').trim() || command;
   return `<qqbot-cmd-input text="${attrValue(command)}" show="${attrValue(label)}"/>`;
 }
+
+/** 动作入口行：多个可点入口用统一分隔符连接，空项省略。 */
+export function actionRow(...links: ReadonlyArray<string | undefined | false>): string {
+  return links.filter((link): link is string => typeof link === 'string' && link !== '').join(' · ');
+}

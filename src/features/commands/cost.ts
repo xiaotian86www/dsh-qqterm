@@ -13,7 +13,7 @@ import { num } from '../format/num.ts';
 /** 新会话与零调用是同一件事：都还没有模型调用 */
 const NO_USAGE = '⚠️ 本会话还没有模型调用';
 
-export function costCommand({ manager, sendText }: CommandDeps): SlashCommand {
+export function costCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'cost',
     group: '模型与权限',
@@ -38,8 +38,7 @@ export function costCommand({ manager, sendText }: CommandDeps): SlashCommand {
         if (stats.cacheWrite > 0) lines.push(`缓存写 ${num(stats.cacheWrite)}`);
       }
 
-      sendText(lines.join('\n'));
-      return;
+      return lines.join('\n');
     },
   };
 }

@@ -21,8 +21,6 @@ import { unavailableCommandReply } from './availability.ts';
 
 /**
  * 停止成功的回执（无目标或 all 用）：生成与后台任务各算一项，都没有时回警示。
- *
- * 命令的字符串回复按纯文本发出、不渲染 markdown，所以这里不包反引号。
  */
 function stopActivityReceipt(outcome: { cancelled: boolean; jobs: number }): string {
   if (outcome.cancelled) {
@@ -142,7 +140,7 @@ async function resolveQueuedTarget(
  * 只改落点，不中止当前生成、不写当前指针。消息 id 由排队回执带过来，
  * 手输时省略则取该会话最近一条排队消息。
  */
-export function steerCommand({ manager, sendText }: CommandDeps): SlashCommand {
+export function steerCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'steer',
     group: '生成控制',
@@ -206,10 +204,7 @@ export function steerCommand({ manager, sendText }: CommandDeps): SlashCommand {
           manager.sessionTitle(record.sessionId),
           manager.isCurrentSession(record.sessionId),
         );
-        // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown
-        if (manager.isCurrentSession(record.sessionId)) return text;
-        sendText(text);
-        return;
+        return text;
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';
       if (outcome.reason === 'steer-unavailable') {
@@ -226,7 +221,7 @@ export function steerCommand({ manager, sendText }: CommandDeps): SlashCommand {
  * 只删这一条，不中止当前生成、不写当前指针。消息 id 由排队回执带过来；
  * 手输时省略则取消该会话最近一条排队消息。
  */
-export function unqueueCommand({ manager, sendText }: CommandDeps): SlashCommand {
+export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'unqueue',
     group: '生成控制',
@@ -286,10 +281,7 @@ export function unqueueCommand({ manager, sendText }: CommandDeps): SlashCommand
           manager.sessionTitle(record.sessionId),
           manager.isCurrentSession(record.sessionId),
         );
-        // 命令的字符串回复按纯文本发出；非当前会话的署名行带反引号，走 markdown
-        if (manager.isCurrentSession(record.sessionId)) return text;
-        sendText(text);
-        return;
+        return text;
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';
       return '❌ 取消失败';

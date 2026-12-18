@@ -10,6 +10,7 @@ import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
 import { effortLabel } from '../format/effort-label.ts';
 import type { EffortOption } from '../model-port.ts';
+import { defaultActionLink } from './receipt.ts';
 
 /** 不支持思考强度时的原因（只报原因，不给下一步） */
 const UNSUPPORTED_REASON = '⚠️ 当前模型不支持思考强度';
@@ -22,7 +23,7 @@ const REASONING_SPEC = {
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-export function reasoningCommand({ manager, sendText }: CommandDeps): SlashCommand {
+export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: ['reasoning', 'think'],
     group: '模型与权限',
@@ -85,8 +86,7 @@ export function reasoningCommand({ manager, sendText }: CommandDeps): SlashComma
           );
         }
 
-        sendText(lines.join('\n'));
-        return;
+        return lines.join('\n');
       }
 
       if (parsed.words.length > 1) {
@@ -134,7 +134,7 @@ export function reasoningCommand({ manager, sendText }: CommandDeps): SlashComma
       if (!writeDefault) {
         const defaultDiffers = isDefault ? !view.defaultDefaulted : view.default?.id !== arg;
         if (defaultDiffers) {
-          lines.push('', commandLinkRaw(`/reasoning ${arg} --default`, '设为默认'));
+          lines.push('', defaultActionLink(`/reasoning ${arg} --default`));
         }
       }
 

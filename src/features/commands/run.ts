@@ -90,7 +90,7 @@ const RUN_SPEC: CommandSpec = {
 };
 
 /** /run — 在当前目录执行一条本地命令 */
-export function runCommand({ manager, shell, logger, sendText }: CommandDeps): SlashCommand {
+export function runCommand({ manager, shell, logger }: CommandDeps): SlashCommand {
   return {
     name: 'run',
     group: '文件与执行',
@@ -99,24 +99,17 @@ export function runCommand({ manager, shell, logger, sendText }: CommandDeps): S
     usage: USAGE,
     handler: async (cmdCtx) => {
       const parsed = parseRunArgs(cmdCtx.raw ?? '');
-      if (!parsed.ok) {
-        sendText(parsed.text);
-        return;
-      }
+      if (!parsed.ok) return parsed.text;
 
       let cwd = shell.root();
       if (parsed.request.session !== undefined) {
         const resolved = await resolveSessionDirectory(manager, parsed.request.session, logger, 'run');
-        if (!resolved.ok) {
-          sendText(resolved.text);
-          return;
-        }
+        if (!resolved.ok) return resolved.text;
         cwd = resolved.directory;
       }
       const text = await execute(shell, parsed.request, cwd, logger);
 
-      sendText(text);
-      return;
+      return text;
     },
   };
 }
