@@ -67,16 +67,33 @@ function makeCtx(raw: string, senderId = 'user1'): CommandContext {
 }
 
 /** 跑一次命令，返回真正发出去的文本与交给执行面的入参 */
-async function run(raw = '"echo hi"'): Promise<{ text: string; request: Record<string, unknown> | undefined }> {
+async function run(
+  raw = '"echo hi"',
+  manager?: SessionManager,
+): Promise<{ text: string; request: Record<string, unknown> | undefined }> {
   state.sent.length = 0;
   spawn.mockClear();
-  const command = runCommand({ shell: createShellPort(makeConfig()), logger, sendText });
+  const command = runCommand({
+    shell: createShellPort(makeConfig()),
+    logger,
+    sendText,
+    ...(manager === undefined ? {} : { manager }),
+  } as Parameters<typeof runCommand>[0]);
   const result = await command.handler(makeCtx(raw));
   expect(result).toBeUndefined();
   return {
     text: state.sent.at(-1) ?? '',
     request: spawn.mock.calls.at(-1)?.[1] as Record<string, unknown> | undefined,
   };
+}
+
+function sessionManager(directory: string | undefined, resolved = true): SessionManager {
+  return {
+    resolveSessionTarget: vi.fn(async (raw: string) => resolved
+      ? { ok: true as const, target: { sessionId: 'session-04de1556-abcd', title: '修登录' } }
+      : { ok: false as const, error: `没有匹配的会话: ${raw}` }),
+    directoryForSession: vi.fn(async () => directory),
+  } as unknown as SessionManager;
 }
 
 /** 回执里「最终真正执行的命令」那一行 */
@@ -251,6 +268,29 @@ describe('/run 执行', () => {
   });
 });
 
+describe('/run 指定会话', () => {
+  it('按会话的工作目录执行，回执给出实际目录', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qqterm-run-session-'));
+    try {
+      const manager = sessionManager(dir);
+      const { text, request } = await run('#04de1556 --timeout 30 -- echo hi', manager);
+      expect(request).toMatchObject({ command: 'echo hi', cwd: dir, timeoutMs: 30_000 });
+      expect(text).toContain(`**目录**: \`${dir}\``);
+      expect(manager.resolveSessionTarget).toHaveBeenCalledWith('#04de1556');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('找不到会话或读不到工作目录时不执行', async () => {
+    const missing = await run('#99999999 "echo hi"', sessionManager(root, false));
+    expect(missing.text).toContain('⚠️ 没有匹配的会话');
+    const gone = await run('#04de1556 "echo hi"', sessionManager(undefined));
+    expect(gone.text).toBe('⚠️ 读不到这个会话的工作目录: 「修登录」 · `#04de1556`');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+});
+
 describe('parseRunArgs', () => {
   function rejectText(raw: string): string {
     const parsed = parseRunArgs(raw);
@@ -355,5 +395,21 @@ describe('parseRunArgs', () => {
       ok: true,
       request: { command: 'dir', timeoutMs: 600_000 },
     });
+  });
+
+  it('最前面的 #<会话> 进 session，后续参数与命令照常解析', () => {
+    expect(parseRunArgs('#04de1556 --timeout 30 -- echo hi')).toEqual({
+      ok: true,
+      request: { command: 'echo hi', timeoutMs: 30_000, session: '#04de1556' },
+    });
+    expect(parseRunArgs('#04de1556 "npm test"')).toEqual({
+      ok: true,
+      request: { command: 'npm test', timeoutMs: 120_000, session: '#04de1556' },
+    });
+  });
+
+  it('只有会话目标没有命令时回缺命令', () => {
+    expect(rejectText('#04de1556')).toContain('缺少要执行的命令');
+    expect(rejectText('#04de1556 --timeout 30')).toContain('缺少要执行的命令');
   });
 });

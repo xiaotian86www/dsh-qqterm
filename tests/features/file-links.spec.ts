@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { rewriteLocalFileLinks } from '../../src/features/file-links.ts';
+import { createSessionLinkRewriter, getCommandFor, rewriteLocalFileLinks } from '../../src/features/file-links.ts';
 
 let root = '';
 let file = '';
@@ -91,5 +91,52 @@ describe('rewriteLocalFileLinks', () => {
 
   it('链接文字里的 markdown 字符被净化', () => {
     expect(rewriteLocalFileLinks(`[**报告 _v2_**](${file})`, root)).toBe(button(file, '报告 v2'));
+  });
+
+  it('给了会话 id 时改用 #短id 加相对路径', () => {
+    const sessionId = 'session-04de1556-abcd';
+    expect(rewriteLocalFileLinks('[report.txt](report.txt)', root, sessionId))
+      .toBe(button('#04de1556 report.txt', 'report.txt'));
+  });
+
+  it('有会话时即使会话形式更长也用 #短id 加相对路径', () => {
+    const sessionId = 'session-04de1556-abcd';
+    const absolute = 'C:/a/report.txt';
+    const plain = `/get ${absolute}`;
+    const scoped = '/get #04de1556 report.txt';
+    expect(scoped.length).toBeGreaterThan(plain.length);
+    expect(getCommandFor(absolute, 'C:/a', sessionId)).toBe(scoped);
+  });
+
+  it('会话内嵌套文件与带空格文件名都用相对路径，保持可点击命令', () => {
+    const nested = join(dir, 'notes v2.txt');
+    writeFileSync(nested, 'x');
+    const sessionId = 'session-04de1556-abcd';
+    expect(rewriteLocalFileLinks(`[notes](<${nested}>)`, root, sessionId))
+      .toBe(button(`#04de1556 ${join('sub', 'notes v2.txt')}`, 'notes'));
+  });
+
+  it('工作目录未知或会话 id 太短时仍用绝对路径', () => {
+    expect(rewriteLocalFileLinks(`[report.txt](${file})`, undefined, 'session-04de1556-abcd'))
+      .toBe(button(file, 'report.txt'));
+    expect(rewriteLocalFileLinks('[report.txt](report.txt)', root, 'abc'))
+      .toBe(button(file, 'report.txt'));
+  });
+});
+
+describe('createSessionLinkRewriter', () => {
+  it('按消息所属会话的工作目录改写，未获取会话或无会话时原样返回', () => {
+    const sessionId = 'session-04de1556-abcd';
+    const dirs = new Map<string, string>([[sessionId, root]]);
+    const rewrite = createSessionLinkRewriter({
+      findBySessionId: (id) => (dirs.has(id) ? { agent: id } : undefined),
+      directoryForAgent: (agent) => dirs.get(agent),
+    });
+    expect(rewrite(sessionId, '[report.txt](report.txt)'))
+      .toBe(button('#04de1556 report.txt', 'report.txt'));
+    expect(rewrite('session-deadbeef-abcd', '[report.txt](report.txt)'))
+      .toBe('[report.txt](report.txt)');
+    expect(rewrite(undefined, '[report.txt](report.txt)'))
+      .toBe('[report.txt](report.txt)');
   });
 });

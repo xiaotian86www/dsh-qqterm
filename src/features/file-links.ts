@@ -1,8 +1,9 @@
 /** 本地文件链接 → /get 命令；只改写真实存在的普通文件，代码块与行内代码不动。 */
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { cleanInline, clip, commandLink } from './format/inline.ts';
+import { shortSessionId } from './session/session-id.ts';
 
 const LOCAL_PATH = /^(?:[\/\\]|\.{1,2}[\/\\]|[a-z]:[\/\\])/i;
 
@@ -42,7 +43,25 @@ export function resolveLocalFile(rawTarget: string, cwd: string | undefined): st
   return absolute;
 }
 
-function rewriteText(part: string, cwd: string | undefined): string {
+/** `/get` 的命令文本：指定会话且目录已知时一律用 `#<会话> <相对路径>`；无会话或路径无法安全相对化时用绝对路径 */
+export function getCommandFor(absolute: string, cwd: string | undefined, sessionId: string | undefined): string {
+  const plain = `/get ${absolute}`;
+  if (sessionId === undefined || cwd === undefined) return plain;
+  const short = shortSessionId(sessionId);
+  if (short.length < 4) return plain;
+  const rel = relative(cwd, absolute);
+  const unsafe = rel === ''
+    || rel === '.'
+    || isAbsolute(rel)
+    || /[\r\n]|^\s|\s$/.test(rel)
+    || /^["']/.test(rel)
+    || rel === '~'
+    || rel.startsWith('~/') || rel.startsWith('~\\');
+  if (unsafe) return plain;
+  return `/get #${short} ${rel}`;
+}
+
+function rewriteText(part: string, cwd: string | undefined, sessionId: string | undefined): string {
   return part.replace(LINK, (whole, label: string, rawTarget: string, offset: number) => {
     if (part[offset - 1] === '!') return whole;
     const target = rawTarget.startsWith('<') ? rawTarget.slice(1, -1) : rawTarget;
@@ -50,24 +69,28 @@ function rewriteText(part: string, cwd: string | undefined): string {
     if (absolute === undefined) return whole;
 
     const show = clip(cleanInline(label), SHOW_MAX) || basename(absolute);
-    return commandLink(`/get ${absolute}`, show);
+    return commandLink(getCommandFor(absolute, cwd, sessionId), show);
   });
 }
 
-function rewriteLine(line: string, cwd: string | undefined): string {
+function rewriteLine(line: string, cwd: string | undefined, sessionId: string | undefined): string {
   let out = '';
   let last = 0;
   for (const match of line.matchAll(INLINE_CODE)) {
     const start = match.index ?? 0;
-    out += rewriteText(line.slice(last, start), cwd);
+    out += rewriteText(line.slice(last, start), cwd, sessionId);
     out += match[0];
     last = start + match[0].length;
   }
-  return out + rewriteText(line.slice(last), cwd);
+  return out + rewriteText(line.slice(last), cwd, sessionId);
 }
 
 
-export function rewriteLocalFileLinks(text: string, cwd: string | undefined): string {
+export function rewriteLocalFileLinks(
+  text: string,
+  cwd: string | undefined,
+  sessionId?: string,
+): string {
   if (!text.includes('](')) return text;
 
   const lines = text.split('\n');
@@ -78,7 +101,22 @@ export function rewriteLocalFileLinks(text: string, cwd: string | undefined): st
       fenced = !fenced;
       continue;
     }
-    if (!fenced) lines[i] = rewriteLine(line, cwd);
+    if (!fenced) lines[i] = rewriteLine(line, cwd, sessionId);
   }
   return lines.join('\n');
+}
+
+/** 按消息所属会话取工作目录后改写；会话未获取或没有目录时原样返回。 */
+export function createSessionLinkRewriter<T>(
+  sessions: {
+    findBySessionId(sessionId: string): { agent: T } | undefined;
+    directoryForAgent(agent: T): string | undefined;
+  },
+): (sessionId: string | undefined, text: string) => string {
+  return (sessionId, text) => {
+    if (sessionId === undefined || !text.includes('](')) return text;
+    const record = sessions.findBySessionId(sessionId);
+    if (record === undefined) return text;
+    return rewriteLocalFileLinks(text, sessions.directoryForAgent(record.agent), sessionId);
+  };
 }

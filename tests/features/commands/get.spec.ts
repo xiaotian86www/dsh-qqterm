@@ -13,12 +13,14 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { Logger } from '../../../src/types.ts';
 import { getCommand } from '../../../src/features/commands/get.ts';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
+import type { SessionManager } from '../../../src/features/session/index.ts';
 import { createShellPort } from '../../../src/shell/local-shell.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
 let root = '';
 let outside = '';
+let sessionDir = '';
 let cwdSpy: ReturnType<typeof vi.spyOn>;
 
 /** 命令的根目录就是宿主进程当前目录（与会话无关） */
@@ -44,17 +46,34 @@ type Send = ReturnType<typeof makeSend>;
 async function run(
   raw: string,
   send: Send = makeSend(),
+  manager?: SessionManager,
 ): Promise<string | undefined> {
-  const command = getCommand({ shell: createShellPort(makeConfig()), sendFile: send.file, logger });
+  const command = getCommand({
+    shell: createShellPort(makeConfig()),
+    sendFile: send.file,
+    logger,
+    ...(manager === undefined ? {} : { manager }),
+  } as Parameters<typeof getCommand>[0]);
   return (await command.handler(makeCtx(raw))) as string | undefined;
+}
+
+function sessionManager(directory: string | undefined, resolved = true): SessionManager {
+  return {
+    resolveSessionTarget: vi.fn(async (raw: string) => resolved
+      ? { ok: true as const, target: { sessionId: 'session-04de1556-abcd', title: '修登录' } }
+      : { ok: false as const, error: `没有匹配的会话: ${raw}` }),
+    directoryForSession: vi.fn(async () => directory),
+  } as unknown as SessionManager;
 }
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'qqterm-get-'));
   outside = mkdtempSync(join(tmpdir(), 'qqterm-get-out-'));
+  sessionDir = mkdtempSync(join(tmpdir(), 'qqterm-get-session-'));
   cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(root);
   writeFileSync(join(root, 'photo.png'), 'png');
   writeFileSync(join(root, 'notes.md'), 'md');
+  writeFileSync(join(sessionDir, 'inside.txt'), 'x');
   mkdirSync(join(root, 'docs'));
 });
 
@@ -62,6 +81,7 @@ afterEach(() => {
   cwdSpy.mockRestore();
   rmSync(root, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });
+  rmSync(sessionDir, { recursive: true, force: true });
 });
 
 describe('/get', () => {
@@ -119,5 +139,44 @@ describe('/get', () => {
   it('发送通道不可用时如实拒绝', async () => {
     const command = getCommand({ shell: createShellPort(makeConfig()), logger });
     expect(await command.handler(makeCtx('notes.md'))).toContain('⚠️ 发送通道不可用');
+  });
+
+  it('开头写会话短 id 时按该会话的工作目录解析相对路径', async () => {
+    const send = makeSend();
+    const manager = sessionManager(sessionDir);
+    const text = await run('#04de1556 inside.txt', send, manager);
+    expect(text).toBeUndefined();
+    expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]).toEqual([
+      join(sessionDir, 'inside.txt'),
+    ]);
+    expect(manager.resolveSessionTarget).toHaveBeenCalledWith('#04de1556');
+  });
+
+  it('会话目标后带引号的路径与绝对路径都照常解析', async () => {
+    writeFileSync(join(sessionDir, 'my notes.txt'), 'x');
+    const send = makeSend();
+    await run('#04de1556 "my notes.txt"', send, sessionManager(sessionDir));
+    expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe(join(sessionDir, 'my notes.txt'));
+
+    const other = makeSend();
+    writeFileSync(join(outside, 'abs.txt'), 'x');
+    await run(`#04de1556 ${join(outside, 'abs.txt')}`, other, sessionManager(sessionDir));
+    expect((other.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe(join(outside, 'abs.txt'));
+  });
+
+  it('以会话目标开头但没给路径时仍提示缺少文件路径', async () => {
+    const manager = sessionManager(sessionDir);
+    const text = await run('#04de1556', makeSend(), manager);
+    expect(text).toContain('⚠️ 缺少文件路径');
+    expect(manager.resolveSessionTarget).not.toHaveBeenCalled();
+  });
+
+  it('找不到会话或读不到它的工作目录时如实拒绝，不发文件', async () => {
+    const send = makeSend();
+    const missing = await run('#99999999 notes.md', send, sessionManager(sessionDir, false));
+    expect(missing).toContain('⚠️ 没有匹配的会话');
+    const gone = await run('#04de1556 notes.md', send, sessionManager(undefined));
+    expect(gone).toBe('⚠️ 读不到这个会话的工作目录: 「修登录」 · `#04de1556`');
+    expect(send.file).not.toHaveBeenCalled();
   });
 });

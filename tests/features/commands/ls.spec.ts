@@ -13,6 +13,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { Logger } from '../../../src/types.ts';
 import { lsCommand, resolveLsTarget } from '../../../src/features/commands/ls.ts';
 import { createShellPort } from '../../../src/shell/local-shell.ts';
+import type { SessionManager } from '../../../src/features/session/index.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -24,6 +25,7 @@ const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
 let root = '';
+let sessionDir = '';
 let cwdSpy: ReturnType<typeof vi.spyOn>;
 
 /** 命令的根目录就是宿主进程当前目录（与会话无关） */
@@ -39,12 +41,26 @@ function makeCtx(raw: string, senderId = 'user1'): CommandContext {
   return { name: '', raw, text: '', senderId };
 }
 
-async function run(raw = '', senderId = 'user1'): Promise<string> {
+async function run(raw = '', senderId = 'user1', manager?: SessionManager): Promise<string> {
   state.sent.length = 0;
-  const command = lsCommand({ shell: createShellPort(makeConfig()), logger, sendText });
+  const command = lsCommand({
+    shell: createShellPort(makeConfig()),
+    logger,
+    sendText,
+    ...(manager === undefined ? {} : { manager }),
+  } as Parameters<typeof lsCommand>[0]);
   const result = await command.handler(makeCtx(raw, senderId));
   expect(result).toBeUndefined();
   return state.sent.at(-1) ?? '';
+}
+
+function sessionManager(directory: string | undefined, resolved = true): SessionManager {
+  return {
+    resolveSessionTarget: vi.fn(async (raw: string) => resolved
+      ? { ok: true as const, target: { sessionId: 'session-04de1556-abcd', title: '修登录' } }
+      : { ok: false as const, error: `没有匹配的会话: ${raw}` }),
+    directoryForSession: vi.fn(async () => directory),
+  } as unknown as SessionManager;
 }
 
 /** 一个条目的按钮标签 */
@@ -54,16 +70,22 @@ function buttonText(command: string, show: string): string {
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'qqterm-ls-'));
+  sessionDir = mkdtempSync(join(tmpdir(), 'qqterm-ls-session-'));
   cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(root);
   for (const name of ['alpha', 'beta', 'zeta']) mkdirSync(join(root, name));
   mkdirSync(join(root, 'alpha', 'inner'));
   writeFileSync(join(root, 'gamma.txt'), 'x');
+  mkdirSync(join(sessionDir, 'alpha', 'inner'), { recursive: true });
+  mkdirSync(join(sessionDir, 'space dir'));
+  writeFileSync(join(sessionDir, 'gamma.txt'), 'x');
+  writeFileSync(join(sessionDir, 'space dir', 'note.txt'), 'x');
   state.sent.length = 0;
 });
 
 afterEach(() => {
   cwdSpy.mockRestore();
   rmSync(root, { recursive: true, force: true });
+  rmSync(sessionDir, { recursive: true, force: true });
 });
 
 describe('/ls 命令声明', () => {
@@ -165,6 +187,35 @@ describe('/ls <路径>', () => {
     const text = await run('');
     expect(text).toContain(`### 📁 alpha · \`${join(root, 'alpha')}\``);
     expect(text).toContain(buttonText(`/ls ${join(root, 'alpha', 'inner')}`, 'inner'));
+  });
+});
+
+describe('/ls（指定会话）', () => {
+  it('按会话的工作目录列出，条目沿用会话短 id 与相对路径', async () => {
+    const manager = sessionManager(sessionDir);
+    const text = await run('#04de1556', 'user1', manager);
+    expect(text).toContain(`### 📁 ${basename(sessionDir)} · \`${sessionDir}\``);
+    expect(text).toContain(buttonText('/ls #04de1556 alpha', 'alpha'));
+    expect(text).toContain(buttonText('/get #04de1556 gamma.txt', 'gamma.txt'));
+    expect(manager.resolveSessionTarget).toHaveBeenCalledWith('#04de1556');
+  });
+
+  it('子目录按会话基准给出相对路径，点开仍落在同一工作目录', async () => {
+    const text = await run('#04de1556 alpha', 'user1', sessionManager(sessionDir));
+    expect(text).toContain(`### 📁 alpha · \`${join(sessionDir, 'alpha')}\``);
+    expect(text).toContain(buttonText(`/ls #04de1556 ${join('alpha', 'inner')}`, 'inner'));
+  });
+
+  it('会话里的带空格目录用引号指定，条目命令保留空格也能执行', async () => {
+    const text = await run('#04de1556 "space dir"', 'user1', sessionManager(sessionDir));
+    expect(text).toContain(buttonText(`/get #04de1556 ${join('space dir', 'note.txt')}`, 'note.txt'));
+  });
+
+  it('找不到会话或读不到工作目录时如实回执，不列目录', async () => {
+    const missing = await run('#99999999', 'user1', sessionManager(sessionDir, false));
+    expect(missing).toContain('⚠️ 没有匹配的会话');
+    const gone = await run('#04de1556', 'user1', sessionManager(undefined));
+    expect(gone).toBe('⚠️ 读不到这个会话的工作目录: 「修登录」 · `#04de1556`');
   });
 });
 
