@@ -1,8 +1,8 @@
 /**
- * `/diff` / `/diff <路径>` / `/diff #<会话>` — 看当前会话、一个文件或指定会话工作区当前的改动。
+ * `/diff` / `/diff <路径>` / `/diff #<会话>` / `/diff #<会话> <路径>` — 看当前会话、一个文件或指定会话工作区当前的改动。
  *
- * 与 `/ls`、`/get`、`/run` 同一组扩展功能：文件路径按宿主进程当前目录解析，
- * 与会话的工作区无关；会话模式按该会话自己的工作目录解析，工作树里的会话看的是树。
+ * 与 `/ls`、`/get`、`/run` 同一组扩展功能：不带 `#<会话>` 时文件路径按宿主进程当前目录解析，
+ * 与会话的工作区无关；带 `#<会话>` 时按该会话此刻的工作目录解析，工作树里的会话看的是树。
  * 只读：不改索引、不写工作区。未跟踪文件按「新增文件」合成一份 diff；二进制只
  * 说明不展开；超长按行数与字节截断。
  */
@@ -17,12 +17,13 @@ import {
   type GitRunner,
   type WorktreeState,
 } from './git-status.ts';
-import { fileDiff } from './file-diff.ts';
+import { fileDiff, type FileDiffResult } from './file-diff.ts';
 import { renderChangeLine, renderGitSummary, type GitSummarySession } from './git-summary.ts';
 import { sessionTargetLabel } from '../session-source.ts';
 import { errorMessage } from '../../errors.ts';
 import type { SessionManager } from '../session/index.ts';
 import type { Logger } from '../../types.ts';
+import { takeSessionPrefix } from './session-cwd.ts';
 
 const USAGE = [
   '### 📖 /diff 用法',
@@ -30,6 +31,7 @@ const USAGE = [
   '`/diff` 查看当前会话的未提交改动',
   '`/diff <路径>` 查看文件的未提交改动',
   '`/diff #<会话>` 查看该会话工作区的全部未提交改动',
+  '`/diff #<会话> <路径>` 查看该会话工作区里单个文件的未提交改动',
   '',
   '会话按该会话自己的工作区；路径相对当前目录（dsh 进程启动时所在的位置），也可用绝对路径或 `~`；未跟踪文件按新增文件展示',
 ].join('\n');
@@ -49,6 +51,28 @@ function renderDiff(line: string, text: string): string {
 }
 
 /**
+ * 读某个会话此刻可用的工作目录；读不到或不是目录时返回 undefined。
+ */
+async function directoryForDiff(
+  manager: SessionManager,
+  logger: Logger | undefined,
+  sessionId: string,
+): Promise<string | undefined> {
+  let directory: string | undefined;
+  try {
+    directory = await manager.directoryForSession(sessionId);
+  } catch (err) {
+    logger?.warn(`/diff 读取会话目录失败: ${errorMessage(err)}`);
+  }
+  if (directory === undefined) return undefined;
+  try {
+    return statSync(directory).isDirectory() ? directory : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * 会话模式：列出该会话工作区此刻的全部改动。
  *
  * 标题只用于展示；目录由 SessionManager 按「会话记录 → 宿主会话摘要」的顺序给，
@@ -63,19 +87,8 @@ async function sessionDiffFor(
   title?: string,
 ): Promise<string> {
   const label = sessionTargetLabel(sessionId, title);
-
-  let directory: string | undefined;
-  try {
-    directory = await manager.directoryForSession(sessionId);
-  } catch (err) {
-    logger?.warn(`/diff 读取会话目录失败: ${errorMessage(err)}`);
-  }
+  const directory = await directoryForDiff(manager, logger, sessionId);
   if (directory === undefined) return `⚠️ 读不到这个会话的工作区: ${label}`;
-  try {
-    if (!statSync(directory).isDirectory()) return `⚠️ 读不到这个会话的工作区: ${label}`;
-  } catch {
-    return `⚠️ 读不到这个会话的工作区: ${label}`;
-  }
 
   let state: WorktreeState | undefined;
   try {
@@ -101,6 +114,66 @@ async function sessionDiffFor(
   return summary ?? '✅ 该会话没有未提交的改动';
 }
 
+/** 单文件回执按 fileDiff 的结果渲染；指定会话时链接沿用该会话。 */
+function renderFileDiffResult(
+  result: FileDiffResult,
+  target: string,
+  session: GitSummarySession | undefined,
+  notRepoText: string,
+): string {
+  switch (result.kind) {
+    case 'diff': {
+      const line = renderChangeLine({
+        path: result.path,
+        absolute: result.absolute,
+        kind: result.change,
+        from: result.from,
+      }, undefined, session);
+      return renderDiff(line, result.text);
+    }
+    case 'unchanged':
+      return '✅ 该文件没有未提交的改动';
+    case 'missing':
+      return `⚠️ 文件不存在: \`${target}\``;
+    case 'no-git':
+      return '❌ 无法执行 git（没找到可用的 git 命令）';
+    case 'not-repo':
+      return notRepoText;
+    case 'outside':
+      return '❌ 该路径不在 Git 仓库内';
+    case 'error':
+      return `❌ 读取 diff 失败: ${result.message}`;
+  }
+}
+
+/** 指定会话里的单个文件：路径按该会话此刻的工作目录解析，链接也沿用它。 */
+async function sessionFileDiff(
+  manager: SessionManager,
+  runner: GitRunner,
+  logger: Logger | undefined,
+  sessionId: string,
+  title: string | undefined,
+  rawPath: string,
+): Promise<string> {
+  const label = sessionTargetLabel(sessionId, title);
+  const directory = await directoryForDiff(manager, logger, sessionId);
+  if (directory === undefined) return `⚠️ 读不到这个会话的工作区: ${label}`;
+
+  const target = resolveLsTarget(directory, rawPath);
+  try {
+    if (statSync(target).isDirectory()) return `⚠️ 不是文件: \`${target}\``;
+  } catch {
+    // 不存在也可能是「已删除但仓库里还有记录」：交给 fileDiff 判
+  }
+  const result = await fileDiff(runner, target, directory);
+  return renderFileDiffResult(
+    result,
+    target,
+    { id: sessionId, directory },
+    '❌ 该会话的工作区不在 Git 仓库内',
+  );
+}
+
 /**
  * `/diff #<会话>`：候选从工作区分组里取，还没打开的会话也能按短 id 找到；
  * 一个都列不出来时退回已获取的会话。
@@ -111,18 +184,23 @@ async function sessionDiff(
   maxFiles: number,
   logger: Logger | undefined,
   raw: string,
+  filePath: string,
 ): Promise<string> {
   const resolved = await manager.resolveSessionTarget(raw);
   if (!resolved.ok) return `⚠️ ${resolved.error}`;
   const target: { id: string; title?: string } = { id: resolved.target.sessionId };
   await manager.fillSessionTitles([target]);
+  const title = target.title ?? manager.sessionTitle(target.id);
+  if (filePath !== '') {
+    return sessionFileDiff(manager, runner, logger, target.id, title, filePath);
+  }
   return sessionDiffFor(
     manager,
     runner,
     maxFiles,
     logger,
     target.id,
-    target.title ?? manager.sessionTitle(target.id),
+    title,
   );
 }
 
@@ -169,8 +247,16 @@ export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger, sendTe
         ));
       }
 
-      if (raw.startsWith('#')) {
-        return reply(await sessionDiff(manager, runner, gitSummaryMaxFiles, logger, raw));
+      const prefix = takeSessionPrefix(raw);
+      if (prefix !== undefined) {
+        return reply(await sessionDiff(
+          manager,
+          runner,
+          gitSummaryMaxFiles,
+          logger,
+          prefix.target,
+          parseRest(prefix.rest),
+        ));
       }
 
       const root = shell.root();
@@ -182,30 +268,13 @@ export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger, sendTe
       }
 
       const result = await fileDiff(runner, target, root);
-      switch (result.kind) {
-        case 'diff': {
-          const session = await currentSessionScope(manager, logger);
-          const line = renderChangeLine({
-            path: result.path,
-            absolute: result.absolute,
-            kind: result.change,
-            from: result.from,
-          }, undefined, session);
-          return reply(renderDiff(line, result.text));
-        }
-        case 'unchanged':
-          return reply('✅ 该文件没有未提交的改动');
-        case 'missing':
-          return reply(`⚠️ 文件不存在: \`${target}\``);
-        case 'no-git':
-          return reply('❌ 无法执行 git（没找到可用的 git 命令）');
-        case 'not-repo':
-          return reply('❌ 当前目录不在 Git 仓库内');
-        case 'outside':
-          return reply('❌ 该路径不在 Git 仓库内');
-        case 'error':
-          return reply(`❌ 读取 diff 失败: ${result.message}`);
-      }
+      const session = await currentSessionScope(manager, logger);
+      return reply(renderFileDiffResult(
+        result,
+        target,
+        session,
+        '❌ 当前目录不在 Git 仓库内',
+      ));
     },
   };
 }

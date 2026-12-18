@@ -7,10 +7,10 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandLinkRaw } from '../format/inline.ts';
-import { getCommandFor } from '../file-links.ts';
+import { diffCommandFor, getCommandFor } from '../file-links.ts';
 import { changeKind, type ChangeKind, type ChangedFile, type WorktreeState } from './git-status.ts';
 
-/** `/get` 短链接的会话作用域：用该会话此刻的工作目录把绝对路径变成相对路径 */
+/** 回执链接的会话作用域：用该会话此刻的工作目录把绝对路径变成相对路径 */
 export interface GitSummarySession {
   id: string;
   directory: string;
@@ -23,7 +23,7 @@ export interface GitSummaryOptions {
   header?: string;
   /** 该绝对路径是不是可发送的普通文件；默认查文件系统 */
   isFile?(absolute: string): boolean;
-  /** 当前会话或 `/diff #<会话>` 的会话；给了才把完整文件链成短命令 */
+  /** 当前会话或 `/diff #<会话>` 的会话；给了才把路径与完整文件链接带上会话 */
   session?: GitSummarySession;
 }
 
@@ -44,7 +44,7 @@ const CHANGE_LETTER: Record<ChangeKind, string> = {
   modified: 'M',
 };
 
-/** 一条改动：展示用路径、`/diff` 链接里填的绝对路径、变化类型；重命名再带原路径 */
+/** 一条改动：展示用路径、目标文件的绝对路径、变化类型；重命名再带原路径 */
 export interface ChangeLine {
   path: string;
   absolute: string;
@@ -64,7 +64,10 @@ export function renderChangeLine(
   const label = line.kind === 'renamed' && line.from !== undefined
     ? `${line.path}（原 ${line.from}）`
     : line.path;
-  const parts = [commandLinkRaw(`/diff ${line.absolute}`, label)];
+  const parts = [commandLinkRaw(
+    diffCommandFor(line.absolute, session?.directory, session?.id),
+    label,
+  )];
   if (line.kind !== 'deleted' && isFile(line.absolute)) {
     const command = getCommandFor(line.absolute, session?.directory, session?.id);
     parts.push(commandLinkRaw(command, '完整文件'));
@@ -89,8 +92,8 @@ function renderLine(
 /**
  * 渲染清单；没有改动返回 undefined（调用方据此不发消息）。
  *
- * 路径按仓库相对展示，点链接填的是绝对路径——与 `/ls` 的条目同一约定，点进
- * 任何一层都稳。
+ * 路径按仓库相对展示；没有会话作用域时点链接填绝对路径，有会话时按该会话目录
+ * 给相对路径，无法安全相对化时仍带会话并用绝对路径。
  */
 export function renderGitSummary(
   state: WorktreeState,

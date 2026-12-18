@@ -8,6 +8,10 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- File path links on session-bound `/diff` receipts now carry the session: lists and single-file receipts for the current session or `/diff #<session>` use `/diff #<short id> <relative path>` (or an absolute path while keeping the short id when the path cannot be safely relativized), opening that file against the session's working directory; `/diff #<session> <path>` also shows a single file in that session's workspace.
+
+- Directory and file entries from `/ls #<session>` and rewritten `/get` file links in messages now also keep `#<short id>` when the path cannot be safely relativized (using an absolute path), instead of falling back to commands without a session.
+
 - The usage link in argument errors is now a clickable command that fills in `/help <command>`.
 
 - When a session is idle while child sessions are still generating, `/status` and `/sessions` now show waiting (`⏳`) instead of idle; `/status` names the N child sessions, alongside background jobs when both are running.

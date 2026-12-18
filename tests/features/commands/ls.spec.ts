@@ -211,6 +211,16 @@ describe('/ls（指定会话）', () => {
     expect(text).toContain(buttonText(`/get #04de1556 ${join('space dir', 'note.txt')}`, 'note.txt'));
   });
 
+  it('条目路径无法安全相对化时仍带会话短 id 与绝对路径', async () => {
+    const quotedDir = join(sessionDir, "'quoted dir");
+    const quotedFile = join(sessionDir, "'quoted.txt");
+    mkdirSync(quotedDir);
+    writeFileSync(quotedFile, 'x');
+    const text = await run('#04de1556', 'user1', sessionManager(sessionDir));
+    expect(text).toContain(buttonText(`/ls #04de1556 ${quotedDir}`, "'quoted dir"));
+    expect(text).toContain(buttonText(`/get #04de1556 ${quotedFile}`, "'quoted.txt"));
+  });
+
   it('找不到会话或读不到工作目录时如实回执，不列目录', async () => {
     const missing = await run('#99999999', 'user1', sessionManager(sessionDir, false));
     expect(missing).toContain('⚠️ 没有匹配的会话');
