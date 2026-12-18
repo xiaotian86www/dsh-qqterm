@@ -14,14 +14,13 @@ import { entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
 import { errorText } from '../../errors.ts';
 import { outsideHmrTransaction } from '../lifecycle.ts';
 import type { Logger } from '../../types.ts';
-import type { OutboundPort } from '../../features/ports.ts';
 import {
   type PluginOpState,
   type PluginUpdateCache,
   type PluginUpdateCheck,
 } from './state.ts';
 import type { HostStatePersistence } from '../persistence.ts';
-import { pickLatestVersion, renderPluginResult } from '../../features/commands/plugin-format.ts';
+import { pickLatestVersion } from './version.ts';
 import type { PluginInstaller, PluginOpRequest } from '../../features/commands/plugin-admin.ts';
 import { createDeferredNotice, NOTICE_STALE_MS } from './shared.ts';
 export type { PluginInstaller, PluginOpRequest };
@@ -42,8 +41,8 @@ const OP_DELAY_MS = 200;
 export interface PluginInstallerOptions {
   /** 状态存取：装配处注入持久层实现，单测用内存替身 */
   store: HostStatePersistence;
-  /** 发结果通知：装配处注入一体的发送（只发这一句），不在能力模块里现建发送器 */
-  notify: OutboundPort['text'];
+  /** 把结论交给功能层呈现：装配处注入；宿主只决定什么时候呈现，不渲染也不发送 */
+  present: (state: PluginOpState) => void;
 }
 
 /** 带原因码的拒绝：宿主的 listVersions 用返回值表达，这里统一成异常便于收口 */
@@ -136,7 +135,7 @@ function buildPluginInstaller(
   // 软依赖使用点现查：组合包注册服务可能晚于插件创建
   const managerOf = (): PluginManagerLike | undefined => services.get?.('pluginManager') as PluginManagerLike | undefined;
   const loaderOf = (): LoaderLike | undefined => services.get?.('loader') as LoaderLike | undefined;
-  const notify = options.notify;
+  const present = options.present;
   const store = options.store;
 
   /**
@@ -147,8 +146,7 @@ function buildPluginInstaller(
     read: () => store.readPluginOp(),
     write: (state) => store.writePluginOp(state),
     expire: (state) => ({ ...state, phase: 'failed', code: 'timeout' }),
-    render: renderPluginResult,
-    notify,
+    present,
     warnLabel: '插件操作结果通知失败',
     logger,
   });

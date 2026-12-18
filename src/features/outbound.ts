@@ -35,7 +35,7 @@ import {
   type RetryEvent,
 } from './events.ts';
 import { errorMessage } from '../errors.ts';
-import { closeOpenFence } from './text/markdown-chunk.ts';
+import { closeOpenFence } from './text/markdown-fence.ts';
 import type { HostPort } from './host-port.ts';
 
 export interface OutboundFeature {

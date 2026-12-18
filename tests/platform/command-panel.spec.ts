@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { SlashCommand } from '../../src/features/commands/types.ts';
-import { COMMAND_GROUPS } from '../../src/features/commands/catalog.ts';
+import { visibleCommands } from '../../src/features/commands/availability.ts';
 import { commandPanelCatalog } from '../../src/platform/panel-catalog.ts';
 import type { OpenApiLike } from '../../src/types.ts';
 import {
@@ -23,28 +23,28 @@ import {
 function cmd(
   name: string | string[],
   description?: string,
-  scope: 'c2c' | 'all' = 'all',
+  group = '测试',
 ): SlashCommand {
-  return { name, description, scope, handler: () => 'ok' } as SlashCommand;
+  return { name, description, group, handler: () => 'ok' } as SlashCommand;
 }
 
 /** 装配处把命令表包成目录；测试同样包一层，调用点只关心命令与名单 */
 function buildPanelItems(commands: SlashCommand[], shown?: string[]) {
-  return buildItems(commandPanelCatalog(commands), shown);
+  return buildItems(commandPanelCatalog(() => visibleCommands(commands)), shown);
 }
 
 function listPanelCommands(commands: SlashCommand[]) {
-  return listItems(commandPanelCatalog(commands));
+  return listItems(commandPanelCatalog(() => visibleCommands(commands)));
 }
 
 function syncCommandPanels(api: OpenApiLike, commands: SlashCommand[], options?: PanelSyncOptions) {
-  return syncPanels(api, commandPanelCatalog(commands), options);
+  return syncPanels(api, commandPanelCatalog(() => visibleCommands(commands)), options);
 }
 
 describe('buildPanelItems（能力门控）', () => {
   it('不可用的命令不进面板，能力翻转后重新同步可见', () => {
     let available = false;
-    const gated = { ...cmd('steer', '插话排队消息'), available: () => available } as SlashCommand;
+    const gated = { ...cmd('steer', '插话排队消息', '生成控制'), available: () => available } as SlashCommand;
     const names = (): string[] =>
       buildPanelItems([cmd('new', '新建会话'), gated], ['new', 'steer']).map((item) => item.name);
 
@@ -102,21 +102,17 @@ describe('displayWidth / clipPanelText（平台口径：汉字算 2）', () => {
   });
 });
 
-describe('buildPanelItems（按私聊可见性取命令）', () => {
+describe('buildPanelItems（按名单取命令）', () => {
   const commands = [
     cmd('new', '开始新会话（清空上下文，可指定工作区）'),
     cmd(['sessions', 'session'], '列出、恢复、归档会话'),
-    cmd('ls', '列出子目录（点条目进下一层）', 'c2c'),
+    cmd('ls', '列出子目录（点条目进下一层）'),
   ];
 
   it('命令名带 / 前缀，别名取第一个，括号用法去掉', () => {
     const items = buildPanelItems(commands, ['new', 'sessions', 'ls']);
     expect(items[0]).toEqual({ type: 'command', name: '/new', desc: '开始新会话' });
     expect(items[1]).toEqual({ type: 'command', name: '/sessions', desc: '列出、恢复、归档会话' });
-  });
-
-  it('all 与 c2c 指令都进入面板', () => {
-    expect(buildPanelItems(commands, ['new', 'sessions', 'ls']).map((i) => i.name)).toEqual(['/new', '/sessions', '/ls']);
   });
 
   it('最多 20 项，超出截断', () => {
@@ -161,7 +157,10 @@ describe('buildPanelItems（面板展示配置）', () => {
 
 describe('listPanelCommands（设置页目录）', () => {
   it('返回主名、说明与分组，不带斜杠', () => {
-    expect(listPanelCommands([cmd('new', '新建会话'), cmd(['sessions', 'session'], '会话')]))
+    expect(listPanelCommands([
+      cmd('new', '新建会话', '会话'),
+      cmd(['sessions', 'session'], '会话', '会话'),
+    ]))
       .toEqual([
         { name: 'new', description: '新建会话', group: '会话' },
         { name: 'sessions', description: '会话', group: '会话' },
@@ -170,51 +169,36 @@ describe('listPanelCommands（设置页目录）', () => {
 
   it('与面板一致排除不可用命令，并在能力翻转后现查', () => {
     let available = false;
-    const gated = { ...cmd('steer', '插话排队消息'), available: () => available } as SlashCommand;
+    const gated = { ...cmd('steer', '插话排队消息', '生成控制'), available: () => available } as SlashCommand;
     expect(listPanelCommands([gated])).toEqual([]);
     available = true;
     expect(listPanelCommands([gated])).toEqual([{ name: 'steer', description: '插话排队消息', group: '生成控制' }]);
   });
 });
 
-describe('COMMAND_GROUPS / listPanelCommands（分组）', () => {
-  it('组内按指令目录顺序，组间也按目录顺序', () => {
+describe('listPanelCommands（分组）', () => {
+  it('组间按首次出现顺序，组内按命令表顺序', () => {
     const wire = listPanelCommands([
-      cmd('help', '帮助'),
-      cmd('ls', '列出子目录'),
-      cmd('stop', '停止生成'),
-      cmd('new', '新建会话'),
-      cmd('plugins', '插件'),
+      cmd('new', '新建会话', '会话'),
+      cmd('stop', '停止生成', '生成控制'),
+      cmd('ls', '列出子目录', '文件与执行'),
+      cmd('plugins', '插件', '插件与帮助'),
+      cmd('help', '帮助', '插件与帮助'),
+      cmd('sessions', '管理会话', '会话'),
     ]);
 
-    expect(wire.map((w) => w.name)).toEqual(['new', 'stop', 'ls', 'plugins', 'help']);
-    expect(wire.map((w) => w.group)).toEqual(['会话', '生成控制', '文件与执行', '插件与帮助', '插件与帮助']);
-  });
-
-  it('未归类的命令不带分组并排在最后', () => {
-    const wire = listPanelCommands([cmd('custom-one', '自定义'), cmd('new', '新建会话')]);
-    expect(wire.map((w) => w.name)).toEqual(['new', 'custom-one']);
-    expect(wire[1]).toEqual({ name: 'custom-one', description: '自定义' });
+    expect(wire.map((w) => w.name)).toEqual(['new', 'sessions', 'stop', 'ls', 'plugins', 'help']);
+    expect(wire.map((w) => w.group)).toEqual(['会话', '会话', '生成控制', '文件与执行', '插件与帮助', '插件与帮助']);
   });
 
   it('回放命令归入会话组', () => {
-    const wire = listPanelCommands([cmd('pull', '回放会话最近一条内容')]);
+    const wire = listPanelCommands([cmd('pull', '回放会话最近一条内容', '会话')]);
     expect(wire).toEqual([{ name: 'pull', description: '回放会话最近一条内容', group: '会话' }]);
-  });
-
-  it('一条命令只归一个组', () => {
-    const seen = new Set<string>();
-    for (const group of COMMAND_GROUPS) {
-      for (const name of group.names) {
-        expect(seen.has(name)).toBe(false);
-        seen.add(name);
-      }
-    }
   });
 });
 
 describe('syncCommandPanels（有则更新，无则创建）', () => {
-  const commands = [cmd('new', '开始新会话'), cmd('ls', '列出子目录', 'c2c')];
+  const commands = [cmd('new', '开始新会话'), cmd('ls', '列出子目录')];
 
   it('没有本插件的面板时创建私聊全局面板', async () => {
     const { api, calls } = makeApi([]);

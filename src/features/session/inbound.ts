@@ -14,15 +14,15 @@ import type { InboundMessage, InboundPort, OutboundPort } from '../ports.ts';
 import { handleInbound, inboundBody } from '../inbound.ts';
 import type { SessionRecord } from './types.ts';
 import { createCommandRouter } from '../commands/dispatch.ts';
-import type { SlashCommand } from '../commands/types.ts';
+import type { CommandRegistry } from '../commands/availability.ts';
 
 export interface SessionInboundDeps {
   manager: SessionManager;
   logger: Logger;
   /** 发提示文本（已接出站的无归属路径：分片 + 排队 + 重试） */
   sendText: OutboundPort['text'];
-  /** 功能层命令目录：入站命令解析的唯一来源 */
-  commands: readonly SlashCommand[];
+  /** 功能层命令注册表：入站命令解析的唯一来源 */
+  commands: CommandRegistry;
   /** 普通提示词的合并缓冲上限 */
   maxQueue: number;
 }

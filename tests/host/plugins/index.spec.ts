@@ -10,6 +10,9 @@ import type { Logger } from '../../src/types.ts';
 import { createPluginInstaller as createPluginInstallerRaw } from '../../../src/host/plugins/index.ts';
 import { HostStateStore } from '../../../src/persistence/index.ts';
 import type { ChangeResultLike, PluginManagerLike } from '../../../src/host/plugins/types.ts';
+import type { OutboundPort } from '../../../src/features/ports.ts';
+import type { PluginOpState } from '../../../src/features/commands/plugin-admin.ts';
+import { createPluginResultPresenter } from '../../../src/features/commands/plugin-announcer.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -77,9 +80,10 @@ describe('createPluginInstaller', () => {
     const notify = vi.fn((text: string) => {
       sent.push(text);
     });
+    const presenter = createPluginResultPresenter({ text: notify } as unknown as OutboundPort);
     const installer = createPluginInstaller(fakeCtx(manager, loader), logger, {
       store,
-      notify,
+      present: (state: PluginOpState) => presenter.pluginOp(state),
     });
     return { manager, installBundle, setBundleEnabled, installer, uid, sent };
   }
@@ -300,7 +304,7 @@ describe('checkUpdates', () => {
     const store = new HostStateStore({ profileDir: '/profiles/check', homeDir: dir });
     const installer = createPluginInstaller(fakeCtx(manager, fakeLoader().loader), logger, {
       store,
-      notify: vi.fn(() => {}),
+      present: vi.fn(),
     });
     return { installer, listVersions };
   }

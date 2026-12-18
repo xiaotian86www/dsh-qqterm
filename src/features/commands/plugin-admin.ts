@@ -101,7 +101,7 @@ export interface PluginInstaller {
   find(name: string): Promise<BundleInfoLike | undefined>;
   /** 上一个操作还在跑时返回它的状态（命令据此拒绝新请求，避免覆盖结果） */
   pending(): PluginOpState | undefined;
-  /** 写状态并调度一次操作；结论由注入的 notify 补发 */
+  /** 写状态并调度一次操作；结论由功能层从落盘状态补发 */
   run(request: PluginOpRequest): void;
   /** 新 fiber 连上、或下一条命令开始前：补发上一次操作的结果 */
   announce(): Promise<void>;
@@ -136,7 +136,7 @@ export interface ReloadState {
 export interface Reloader {
   /** 当前 profile 是否可用热重载（未启用时为 false，命令据此提示） */
   readonly available: boolean;
-  /** 写状态并调度一次重载；结论由注入的 notify 补发 */
+  /** 写状态并调度一次重载；结论由功能层从落盘状态补发 */
   run(notice?: ReloadNotice): void;
   /** 上一轮重载的状态事实（展示文案由功能层渲染） */
   state(): ReloadState | undefined;

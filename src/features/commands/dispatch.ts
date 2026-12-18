@@ -9,7 +9,7 @@ import type { Logger } from '../../types.ts';
 import type { InboundMessage, OutboundPort } from '../ports.ts';
 import type { SessionManager } from '../session/index.ts';
 import { errorMessage } from '../../errors.ts';
-import { visibleCommands } from './availability.ts';
+import type { CommandRegistry } from './availability.ts';
 import {
   COMMAND_PREFIXES,
   buildUnknownCommandReply,
@@ -69,13 +69,13 @@ export interface CommandRouterOptions {
 }
 
 export function createCommandRouter(
-  commands: readonly SlashCommand[],
+  commands: CommandRegistry,
   options: CommandRouterOptions,
 ): CommandRouter {
   const { manager, sendText, logger } = options;
   return {
     async handle(message) {
-      const invocation = findCommandInvocation(message.text, commands);
+      const invocation = findCommandInvocation(message.text, commands.all);
       if (invocation !== undefined) {
         const context: CommandContext = {
           name: invocation.name,
@@ -96,7 +96,7 @@ export function createCommandRouter(
 
       const candidate = parseCommandCandidate(message.text);
       if (candidate !== undefined) {
-        const names = collectCommandNames(visibleCommands(commands));
+        const names = collectCommandNames(commands.visible());
         const suggestion = suggestCommand(candidate.name, names);
         logger?.debug?.(`[qqterm] unknown command: ${candidate.prefix}${candidate.raw}`);
         sendText(buildUnknownCommandReply(candidate, suggestion));

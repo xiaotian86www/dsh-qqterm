@@ -15,6 +15,18 @@ export function visibleCommands(commands: readonly SlashCommand[]): SlashCommand
   return commands.filter(isCommandAvailable);
 }
 
+/** 功能层持有的命令注册表：全量表供解析，可见集供帮助、建议与面板。 */
+export interface CommandRegistry {
+  /** 全量命令表（含当前不可用命令），入站解析只认它，由 handler 自己按未知指令回绝 */
+  readonly all: readonly SlashCommand[];
+  /** 当前可用命令；每次调用现查每条命令的可用性 */
+  visible(): readonly SlashCommand[];
+}
+
+export function createCommandRegistry(commands: readonly SlashCommand[]): CommandRegistry {
+  return { all: commands, visible: () => visibleCommands(commands) };
+}
+
 /**
  * 能力翻转后不可用的命令仍会命中 handler；复用未知指令回复保持文案逐字一致。
  * 候选指令按真实入站文本构造，才能给出正确的「未知指令名」与相近指令建议。

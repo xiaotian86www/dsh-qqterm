@@ -16,7 +16,7 @@ const NO_USAGE = '⚠️ 本会话还没有模型调用';
 export function costCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'cost',
-    scope: 'all',
+    group: '模型与权限',
     description: '查看 token 消耗',
     handler: async () => {
       if (!manager.getSessionRecord()) return NO_USAGE;

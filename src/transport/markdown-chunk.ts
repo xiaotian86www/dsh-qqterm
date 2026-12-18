@@ -102,21 +102,6 @@ function parseBlocks(lines: readonly string[]): Block[] {
 }
 
 
-export function closeOpenFence(text: string): string {
-  const lines = text.split('\n');
-  let open: string | null = null;
-  for (const line of lines) {
-    if (open === null) {
-      open = fenceMark(line);
-      continue;
-    }
-    if (isFenceClose(line, open)) open = null;
-  }
-  if (open === null) return text;
-  return `${text}${text.endsWith('\n') ? '' : '\n'}${open}`;
-}
-
-
 function cutLine(line: string, budget: number): string {
   let cut = Math.max(1, Math.min(budget, line.length));
   const open = line.lastIndexOf('<', cut - 1);

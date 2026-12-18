@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { applySessionMentions, collectSessionRefIds, sessionReferenceToken } from '../../../src/features/session/session-reference.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { applySessionMentions, collectSessionRefIds, sessionReferenceToken, translateSessionReferences } from '../../../src/features/session/session-reference.ts';
+import type { SessionReferencesLike } from '../../../src/features/host-port.ts';
 
 const SID = 'session-abcdef12-3456-7890-abcd-ef1234567890';
 const MENTION = '@[目标会话](dsh-session:eyJpZCI6IngifQ)';
@@ -49,5 +50,29 @@ describe('applySessionMentions — 解析到的换掉，解析不到的保持原
 
   it('空表原样返回', () => {
     expect(applySessionMentions('@session:#abcdef12', new Map())).toBe('@session:#abcdef12');
+  });
+});
+
+describe('translateSessionReferences — 功能层筛候选并替换', () => {
+  it('宿主不支持时原样返回，不调用候选查询', async () => {
+    expect(await translateSessionReferences('看 @session:#abcdef12', undefined, SID)).toBe('看 @session:#abcdef12');
+
+    const candidates = vi.fn(async () => []);
+    const refs: SessionReferencesLike = { candidates };
+    expect(await translateSessionReferences('普通消息', refs, SID)).toBe('普通消息');
+    expect(candidates).not.toHaveBeenCalled();
+  });
+
+  it('只收这次引用的会话，短 id 与完整 id 都能换成宿主 mention', async () => {
+    const refs: SessionReferencesLike = {
+      candidates: vi.fn(async () => [
+        { sessionId: SID, mention: MENTION },
+        { sessionId: 'session-99999999-3456-7890-abcd-ef1234567890', mention: '@[别的](dsh-session:eyJpZCI6IngifQ)' },
+      ]),
+    };
+
+    expect(await translateSessionReferences(`看 @session:#abcdef12 和 @session:#${SID}，别动 @session:#99999999`, refs, SID))
+      .toBe(`看 ${MENTION} 和 ${MENTION}，别动 @[别的](dsh-session:eyJpZCI6IngifQ)`);
+    expect(refs.candidates).toHaveBeenCalledWith(SID);
   });
 });

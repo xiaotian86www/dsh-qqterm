@@ -70,7 +70,6 @@ describe('/ls 命令声明', () => {
   it('只允许私聊，且要求白名单', () => {
     const command = lsCommand({ shell: createShellPort(makeConfig()), logger, sendText });
     expect(command.name).toBe('ls');
-    expect(command.scope).toBe('c2c');
     expect(command.authorized).toBeUndefined();
   });
 });

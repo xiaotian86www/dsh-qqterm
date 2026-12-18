@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
-import { QUOTE_CONTENT_LIMIT } from '../../src/features/prompt-body.ts';
+import { QUOTE_CONTENT_LIMIT } from '../../src/platform/inbound-state.ts';
 import { toInboundMessage } from '../../src/platform/inbound-adapter.ts';
 import type { InboundState } from '../../src/platform/inbound-state.ts';
 

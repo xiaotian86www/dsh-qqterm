@@ -18,8 +18,8 @@ const PRESET_SPEC = {
 export function presetCommand({ manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'preset',
+    group: '模型与权限',
     // 管理类指令：私聊可用，但仅限绑定用户（复用审批的 owner 语义）
-    scope: 'all',
     // agentPresets 可能晚于插件挂载；每次现查，不在构造期固化缺失
     available: () => manager.presetsAvailable(),
     description: '查看或切换 preset',

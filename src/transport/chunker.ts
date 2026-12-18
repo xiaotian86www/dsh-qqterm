@@ -1,5 +1,4 @@
 // QQ 专有：切分前把平台拒收或整片装不下的行内标签退成可复制原文、残片退纯文本；切分器不切开片段。
-export { chunkMarkdownText, splitForLimit } from '../features/text/markdown-chunk.ts';
 
 const INLINE_TAG = /<qqbot-cmd-input\b[^>]*\/>/g;
 
@@ -49,4 +48,3 @@ export function fitInlineTags(body: string, limit?: number): string {
   const sized = body.replace(INLINE_TAG, (tag) => (fitsPiece(tag, limit) ? tag : plainTag(tag)));
   return sized.replace(DANGLING_TAG, 'qqbot-cmd-input');
 }
-

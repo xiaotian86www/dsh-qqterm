@@ -20,7 +20,7 @@ import type { Logger } from '../types.ts';
 import { attachmentProcessor } from './inbound-attachment.ts';
 import { replyRecorder } from './reply-recorder.ts';
 import type { ReplyStore } from './reply-store.ts';
-import { QUOTE_CONTENT_LIMIT } from '../features/prompt-body.ts';
+import { QUOTE_CONTENT_LIMIT } from './inbound-state.ts';
 
 /** setupMiddlewares 的依赖（位置参数一多就会数错，收成一个对象） */
 export interface MiddlewareSetupOptions {

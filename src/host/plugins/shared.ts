@@ -2,11 +2,10 @@
  * 插件安装 / 更新 / 启停与热重载共用的落盘状态工具。
  *
  * 两边都可能把 qqterm 自己换掉：结论先落盘，由新 fiber 的 announce 补发；
- * 通知交给投递层即算接手，未接手的通知留给下一次补发。
+ * 结论交给功能层呈现即算接手，未接手的通知留给下一次补发。
  */
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import type { OutboundPort } from '../../features/ports.ts';
 import { createSettledWatch, type SettledState } from '../state-watch.ts';
 import { errorText } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
@@ -28,7 +27,7 @@ export interface DeferredNoticeState extends SettledState {
 }
 
 export interface DeferredNotice<T extends DeferredNoticeState> {
-  /** 发这一轮的结果通知；交给投递层后清掉 notify */
+  /** 把这一轮的结果交给功能层呈现；接手后清掉 notify */
   deliver(state: T): Promise<void>;
   /** 新 fiber 连上或下一条命令前：补发上一轮的结果 */
   announce(): Promise<void>;
@@ -39,8 +38,8 @@ export interface DeferredNoticeOptions<T extends DeferredNoticeState> {
   write(state: T): void;
   /** 后台轮询到期仍无结论：改写成终态 */
   expire(state: T): T;
-  render(state: T): string | undefined;
-  notify: OutboundPort['text'];
+  /** 把结论交给功能层呈现；抛出表示未接手，保留通知待下次补发 */
+  present(state: T): void;
   /** 通知失败时日志前缀 */
   warnLabel: string;
   logger: Logger;
@@ -49,7 +48,7 @@ export interface DeferredNoticeOptions<T extends DeferredNoticeState> {
 export function createDeferredNotice<T extends DeferredNoticeState>(
   options: DeferredNoticeOptions<T>,
 ): DeferredNotice<T> {
-  const { read, write, expire, render, notify, warnLabel, logger } = options;
+  const { read, write, expire, present, warnLabel, logger } = options;
   let delivering = false;
 
   const clearNotice = (state: T): void => {
@@ -63,12 +62,10 @@ export function createDeferredNotice<T extends DeferredNoticeState>(
   const deliver = async (state: T): Promise<void> => {
     if (delivering) return;
     if (state.notify === undefined) return;
-    const text = render(state);
-    if (text === undefined) return;
     delivering = true;
     try {
-      // notify 只把文案交给投递层：返回即已接手，排队、分片与失败告知都由投递层负责
-      notify(text);
+      // present 只把结论交给功能层：返回即已接手，渲染、排队与失败告知都不归这里
+      present(state);
       clearNotice(state);
     } catch (err) {
       logger.warn(`${warnLabel}: ${errorText(err)}`);

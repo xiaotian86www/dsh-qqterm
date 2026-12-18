@@ -1,13 +1,14 @@
 /**
  * /help 命令：索引与用法页
  *
- * 索引按指令目录分组，只列命令名与短语；`/help <命令>` 原样发出命令自带的
+ * 索引按命令声明的分组列出，只列命令名与短语；`/help <命令>` 原样发出命令自带的
  * usage，并在标题下标出别名。
  */
 import { describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { CommandContext, CommandDeps, SlashCommand } from '../../../src/features/commands/types.ts';
+import { visibleCommands } from '../../../src/features/commands/availability.ts';
 import { helpCommand } from '../../../src/features/commands/help.ts';
 
 const config = ConfigSchema({
@@ -17,23 +18,25 @@ const config = ConfigSchema({
 } as QQTermConfig);
 
 function fake(over: Partial<SlashCommand> & { name: string }): SlashCommand {
-  return { scope: 'all', handler: async () => '', ...over } as unknown as SlashCommand;
+  return { handler: async () => '', ...over } as unknown as SlashCommand;
 }
 
 const COMMANDS: SlashCommand[] = [
+  fake({ name: 'status', group: '会话', description: '查看会话状态' }),
+  fake({ name: 'stop', group: '生成控制', description: '中止生成与后台任务' }),
+  fake({ name: 'model', group: '模型与权限', description: '查看或切换模型' }),
   fake({
-    name: 'get',
-    description: '发送本地文件',
-    usage: '### 📖 /get 用法\n\n`/get <路径>` 发送文件',
-  }),
-  fake({
+    group: '模型与权限',
     name: ['reasoning', 'think'],
     description: '查看或切换思考强度',
     usage: '### 📖 /reasoning 用法\n\n`/reasoning <档位>` 切换思考强度',
   }),
-  fake({ name: 'status', description: '查看会话状态' }),
-  fake({ name: 'stop', description: '中止生成与后台任务' }),
-  fake({ name: 'model', description: '查看或切换模型' }),
+  fake({
+    group: '文件与执行',
+    name: 'get',
+    description: '发送本地文件',
+    usage: '### 📖 /get 用法\n\n`/get <路径>` 发送文件',
+  }),
 ];
 
 /** 捕获 sendMarkdown 发出的内容 */
@@ -48,7 +51,7 @@ async function run(raw: string, commands: readonly SlashCommand[] = COMMANDS): P
     sendText: async (content) => {
       sent.push(String(content));
     },
-  } as CommandDeps, () => commands);
+  } as CommandDeps, () => visibleCommands(commands));
   const result = await command.handler(makeCtx(raw));
   return typeof result === 'string' ? result : sent.join('');
 }
@@ -113,6 +116,7 @@ describe('/help <命令>', () => {
   it('能力不可用的命令既不列出也不能查到用法', async () => {
     const commands = [...COMMANDS, fake({
       name: 'steer',
+      group: '生成控制',
       description: '插话排队消息',
       available: () => false,
     })];

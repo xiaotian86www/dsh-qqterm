@@ -1,4 +1,6 @@
 export { createFeatureRuntime } from './runtime.ts';
+export { createPluginResultPresenter } from './commands/plugin-announcer.ts';
+export type { PluginResultPresenter } from './commands/plugin-announcer.ts';
 export type { SessionPrefs } from './session/prefs.ts';
 export type { FeatureRuntime, FeatureRuntimeDeps } from './runtime.ts';
 export type { DshAgentRegistry } from './session/index.ts';

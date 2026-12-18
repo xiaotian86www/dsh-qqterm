@@ -27,7 +27,6 @@
  * `executing.exit()`（见 `outsideTransaction`）。
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { OutboundPort } from '../../features/ports.ts';
 import { changedEntries, entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
 import { errorText } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
@@ -61,8 +60,8 @@ interface ExecutingLike {
 export interface ReloaderOptions {
   /** 状态存取：装配处注入持久层实现，单测用内存替身 */
   store: HostStatePersistence;
-  /** 发结果通知：装配处注入一体的发送（只发这一句），不在能力模块里现建发送器 */
-  notify: OutboundPort['text'];
+  /** 把结论交给功能层呈现：装配处注入；宿主只决定什么时候呈现，不渲染也不发送 */
+  present: (state: ReloadState) => void;
 }
 
 /** 回复之后再重载：给被动回复留出送达时间 */
@@ -123,8 +122,7 @@ export function createReloader(ctx: Context, logger: Logger): ReloaderHandle {
         read: () => store.readReloadState(),
         write: (state) => store.writeReloadState(state),
         expire: (state) => ({ ...state, phase: 'failed', error: '重载超时' }),
-        render: resultText,
-        notify: options.notify,
+        present: options.present,
         warnLabel: '热重载结果通知失败',
         logger,
       });
@@ -201,30 +199,4 @@ export function createReloader(ctx: Context, logger: Logger): ReloaderHandle {
       await requireBuilt().deferred.announce();
     },
   };
-}
-
-/**
- * 结果文案：一行结论；失败时只加原因，不给下一步建议。
- *
- * 三种结论分别对应「换掉了谁」「什么都没换」「判不出来」，别把它们合成一句话：
- * 用户要靠这个区分「命令跑了但白跑」和「真的有新代码生效」。
- */
-function resultText(state: ReloadState): string | undefined {
-  if (state.phase === 'failed') {
-    return state.error === undefined ? '❌ 重载失败' : `❌ 重载失败: ${state.error}`;
-  }
-  if (state.phase !== 'done') return undefined;
-  const applied = describeApplied(state.replaced);
-  if (state.restartReason === undefined) return applied;
-  return `${applied}\n⚠️ 部分改动需重启 dsh 才生效`;
-}
-
-/** 「应用了什么」：区分「有替换」与「没有任何变化」 */
-function describeApplied(replaced: string[] | undefined): string {
-  if (replaced === undefined) return '✅ 已应用变更';
-  if (replaced.length === 0) return '✅ 没有需要应用的变更';
-  const names = replaced.slice(0, 3).join(' · ');
-  return replaced.length > 3
-    ? `✅ 已应用变更: ${names} 等 ${replaced.length} 个`
-    : `✅ 已应用变更: ${names}`;
 }

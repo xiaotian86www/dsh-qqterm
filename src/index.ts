@@ -83,8 +83,8 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   // 指令面板设置页需要命令目录：命令表在网关组装时才建好，先用回调占位。
   let panelCommands: (() => PanelCommandWire[]) | null = null;
   const currentPanelCommands = (): PanelCommandWire[] => panelCommands?.() ?? [];
-  const onCommandsReady = (commands: readonly SlashCommand[]): void => {
-    panelCommands = () => listPanelCommands(commandPanelCatalog(commands));
+  const onCommandsReady = (visibleCommands: () => readonly SlashCommand[]): void => {
+    panelCommands = () => listPanelCommands(commandPanelCatalog(visibleCommands));
   };
 
   // ── 凭据缺失时唤起扫码绑定 ──

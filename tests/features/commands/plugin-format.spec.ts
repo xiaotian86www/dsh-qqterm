@@ -3,14 +3,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  pickLatestVersion,
   renderPluginCheck,
   renderPluginList,
   renderPluginOpStatus,
   renderPluginResult,
+  renderReloadResult,
   renderReloadStatus,
 } from '../../../src/features/commands/plugin-format.ts';
-import type { BundleInfoLike, PluginVersionLike } from '../../../src/host/plugins/types.ts';
+import type { BundleInfoLike } from '../../../src/host/plugins/types.ts';
 
 function bundle(over: Partial<BundleInfoLike> & { name: string }): BundleInfoLike {
   return {
@@ -22,13 +22,6 @@ function bundle(over: Partial<BundleInfoLike> & { name: string }): BundleInfoLik
     ...over,
   };
 }
-
-const version = (over: Partial<PluginVersionLike> & { version: string }): PluginVersionLike => ({
-  tags: [],
-  prerelease: false,
-  bundle: true,
-  ...over,
-});
 
 describe('renderPluginList', () => {
   it('只列已安装的第三方插件，按名字排序', () => {
@@ -118,31 +111,6 @@ describe('renderPluginList', () => {
   it('页码越界时夹到有效范围', () => {
     const bundles = [bundle({ name: 'dsh-a' })];
     expect(renderPluginList(bundles, 9)).toContain('dsh-a');
-  });
-});
-
-describe('pickLatestVersion', () => {
-  it('优先 latest 标签', () => {
-    const picked = pickLatestVersion([version({ version: '2.0.0' }), version({ version: '3.0.0', tags: ['latest'] })]);
-    expect(picked?.version).toBe('3.0.0');
-  });
-
-  it('没有标签时跳过预发布，退到最新正式版', () => {
-    const picked = pickLatestVersion([version({ version: '3.0.0-rc.1', prerelease: true }), version({ version: '2.1.0' })]);
-    expect(picked?.version).toBe('2.1.0');
-  });
-
-  it('只考虑兼容且未废弃的版本', () => {
-    const picked = pickLatestVersion([
-      version({ version: '3.0.0', deprecated: 'broken' }),
-      version({ version: '2.5.0', incompatible: { reason: 'dsh' } }),
-      version({ version: '2.0.0', prerelease: true }),
-    ]);
-    expect(picked?.version).toBe('2.0.0');
-  });
-
-  it('全部不可用时返回 undefined', () => {
-    expect(pickLatestVersion([version({ version: '2.0.0', bundle: false })])).toBeUndefined();
   });
 });
 
@@ -290,6 +258,33 @@ describe('renderPluginOpStatus', () => {
     const text = renderPluginOpStatus({ startedAt, phase: 'failed', action: 'update', target: 'x' });
     expect(text).toContain('❌');
     expect(text).toContain('更新失败');
+  });
+});
+
+describe('renderReloadResult', () => {
+  it('还在跑时不产出文案', () => {
+    expect(renderReloadResult({ startedAt: 1 })).toBeUndefined();
+  });
+
+  it('成功区分「换掉了谁」与「没有变化」', () => {
+    expect(renderReloadResult({ phase: 'done', startedAt: 1 })).toBe('✅ 已应用变更');
+    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: [] })).toBe('✅ 没有需要应用的变更');
+    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: ['a', 'b'] }))
+      .toBe('✅ 已应用变更: a · b');
+    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: ['a', 'b', 'c', 'd'] }))
+      .toBe('✅ 已应用变更: a · b · c 等 4 个');
+  });
+
+  it('部分改动需重启时补警告，不丢失已应用说明', () => {
+    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: ['a'], restartReason: 'pkg' }))
+      .toBe('✅ 已应用变更: a\n⚠️ 部分改动需重启 dsh 才生效');
+    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: [], restartReason: 'pkg' }))
+      .toBe('✅ 没有需要应用的变更\n⚠️ 部分改动需重启 dsh 才生效');
+  });
+
+  it('失败带上原因，没有原因时只报失败', () => {
+    expect(renderReloadResult({ phase: 'failed', startedAt: 1, error: 'boom' })).toBe('❌ 重载失败: boom');
+    expect(renderReloadResult({ phase: 'failed', startedAt: 1 })).toBe('❌ 重载失败');
   });
 });
 

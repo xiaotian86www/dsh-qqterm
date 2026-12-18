@@ -373,9 +373,9 @@ export interface WorkspaceInfo {
   sessionIds: readonly string[];
 }
 
-/** 把正文里的通用会话引用换成宿主 mention；只转换，不判定 */
+/** 读取某会话能被引用的宿主候选；只给候选，引用语法与替换归功能层 */
 export interface SessionReferencesLike {
-  translate(sessionId: string, text: string): Promise<string>;
+  candidates(sessionId: string): Promise<readonly SessionMentionCandidate[]>;
 }
 
 /** 排队消息改写入口（sessionController.updateQueue） */

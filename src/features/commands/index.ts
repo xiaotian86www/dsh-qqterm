@@ -5,6 +5,7 @@
  * OutboundPort（命令不能把正文交回宿主代发）。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
+import { createCommandRegistry, type CommandRegistry } from './availability.ts';
 import type { OutboundPort } from '../ports.ts';
 import { newCommand, resetCommand, compactCommand } from './session.ts';
 import { teamCommand, worktreeCommand } from './session-mode.ts';
@@ -28,12 +29,13 @@ import { diffCommand } from './diff.ts';
 import { runCommand } from './run.ts';
 
 /**
- * 构建功能层命令列表
+ * 构建功能层命令注册表
  *
- * help 的闭包看到的是完整列表（含自身与扩展命令）。返回前统一包装字符串回复。
+ * help 的闭包看到的是完整注册表（含自身与扩展命令）。返回前统一包装字符串回复。
  */
-export function buildCommandList(deps: CommandDeps): SlashCommand[] {
+export function buildCommandRegistry(deps: CommandDeps): CommandRegistry {
   const commands: SlashCommand[] = [
+    // 命令表顺序就是分组顺序与组内顺序；每条命令都必须在声明里写 group
     newCommand(deps),
     worktreeCommand(deps),
     teamCommand(deps),
@@ -43,31 +45,32 @@ export function buildCommandList(deps: CommandDeps): SlashCommand[] {
     sessionsCommand(deps),
     toCommand(deps),
     pullCommand(deps),
-    modelCommand(deps),
-    reasoningCommand(deps),
-    costCommand(deps),
     sessionStatusCommand(deps),
-    // 可选能力门控命令始终注册，由命令自己现查可用性并「按未知指令」回复。
-    // 不能在构造期求值：服务可能晚于插件 apply 才挂载。
-    presetCommand(deps),
-    permissionCommand(deps),
     stopCommand(deps),
     // 插话与取消排队走宿主 sessionController.updateQueue；能力现查，缺服务时
     // 按未知指令处理，排队回执也不给链接。
     steerCommand(deps),
     unqueueCommand(deps),
     retryCommand(deps),
-    pluginsCommand(deps),
+    modelCommand(deps),
+    reasoningCommand(deps),
+    costCommand(deps),
+    // 可选能力门控命令始终注册，由命令自己现查可用性并「按未知指令」回复。
+    // 不能在构造期求值：服务可能晚于插件 apply 才挂载。
+    presetCommand(deps),
+    permissionCommand(deps),
     lsCommand(deps),
     getCommand(deps),
     diffCommand(deps),
     runCommand(deps),
+    pluginsCommand(deps),
   ];
 
-  // help 需要访问完整列表（含自身与扩展命令），通过闭包惰性引用
-  commands.push(helpCommand(deps, () => commands));
-
-  return commands.map((command) => withQueuedReply(command, deps.sendText));
+  let registry: CommandRegistry;
+  // help 需要访问完整注册表（含自身与扩展命令），通过闭包惰性引用
+  commands.push(helpCommand(deps, () => registry.visible()));
+  registry = createCommandRegistry(commands.map((command) => withQueuedReply(command, deps.sendText)));
+  return registry;
 }
 
 /**

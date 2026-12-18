@@ -12,7 +12,8 @@ import type { SessionInteractions } from './session/session-manager.ts';
 import { createSessionPresenter, type SessionPresenter } from './session-source.ts';
 import { createOutboundRouter, sessionViewOf } from './outbound.ts';
 import { DeliverablesDeliverer } from './deliverables.ts';
-import { buildCommandList } from './commands/index.ts';
+import { buildCommandRegistry } from './commands/index.ts';
+import type { CommandRegistry } from './commands/availability.ts';
 import type { SlashCommand } from './commands/types.ts';
 import { createSessionInbound } from './session/inbound.ts';
 import { QuestionChannel } from './question-channel.ts';
@@ -36,7 +37,8 @@ export interface FeatureRuntimeDeps {
 }
 
 export interface FeatureRuntime {
-  readonly commands: readonly SlashCommand[];
+  /** 当前可用命令；每次调用现查能力，不缓存 */
+  visibleCommands(): readonly SlashCommand[];
   readonly inbound: InboundPort;
   /** 注入跨层依赖并建好内部对象；只允许调用一次。 */
   wire(deps: FeatureRuntimeDeps): void;
@@ -49,7 +51,7 @@ export interface FeatureRuntime {
 }
 
 interface Assembled {
-  readonly commands: readonly SlashCommand[];
+  readonly commands: CommandRegistry;
   readonly inbound: InboundPort;
   readonly manager: SessionManager;
   readonly outbound: OutboundPort;
@@ -64,7 +66,7 @@ export function createFeatureRuntime(config: QQTermConfig, logger: Logger): Feat
   };
 
   return {
-    get commands() { return requireReady().commands; },
+    visibleCommands() { return requireReady().commands.visible(); },
     get inbound() { return requireReady().inbound; },
 
     wire(deps) {
@@ -159,7 +161,7 @@ function assemble(
   present = createSessionPresenter(sessionViewOf(manager));
   const deliverables = new DeliverablesDeliverer(outbound, config, logger, present);
   const replay = createOutboundRouter(manager, outbound, config, logger, deliverables, present);
-  const commands = buildCommandList({
+  const commands = buildCommandRegistry({
     manager,
     logger,
     reloader,

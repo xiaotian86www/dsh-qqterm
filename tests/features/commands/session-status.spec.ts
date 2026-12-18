@@ -184,7 +184,6 @@ describe('/status 命令声明', () => {
   it('私聊可用', () => {
     const command = sessionStatusCommand({ manager: makeManager(), config, logger, sendText });
     expect(command.name).toBe('status');
-    expect(command.scope).toBe('all');
   });
 
   it('用法页说明可以带会话 id', () => {
