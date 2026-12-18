@@ -6,8 +6,8 @@
  * 通道，其余走通用文件通道。文件发送与正文共用同一条出站队列：命令只把
  * 「发哪个文件」交给发送端口，失败分类、重试、排队与未送达告知都归发送层。
  *
- * 与 `/run`、`/ls` 同一组扩展功能：根目录是宿主进程的当前目录，与会话的工作区、
- * 运行目录都无关。只有唯一绑定用户（`access.owner`）能执行，
+ * 与 `/run`、`/ls` 同一组扩展功能：默认根目录是宿主进程的当前目录；开头写
+ * `#<会话>` 时按该会话此刻的工作目录解析。只有唯一绑定用户（`access.owner`）能执行，
  * 文件也只会发到该用户的私聊，因此不限制目录：给什么路径就发什么，存在性与
  * 「是不是普通文件」由发送前检查。
  */
@@ -15,16 +15,18 @@ import { statSync } from 'node:fs';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest, usageHint } from './args.ts';
 import { resolveLsTarget } from './ls.ts';
+import { resolveSessionDirectory, takeSessionPrefix } from './session-cwd.ts';
 
 const USAGE = [
   '### 📖 /get 用法',
   '',
   '`/get <路径>` 发送文件',
+  '`/get #<会话> <路径>` 按该会话的工作目录发送文件',
   '',
-  '路径相对当前目录（dsh 进程启动时所在的位置），也可用绝对路径或 `~`',
+  '路径相对当前目录（dsh 进程启动时所在的位置）或指定会话的工作目录；也可用绝对路径或 `~`',
 ].join('\n');
 
-export function getCommand({ sendFile, shell }: CommandDeps): SlashCommand {
+export function getCommand({ sendFile, shell, manager, logger }: CommandDeps): SlashCommand {
   return {
     name: 'get',
     group: '文件与执行',
@@ -36,10 +38,21 @@ export function getCommand({ sendFile, shell }: CommandDeps): SlashCommand {
       const raw = parseRest(cmdCtx.raw ?? '');
       if (raw === '') return `⚠️ 缺少文件路径${usageHint('get')}`;
 
+      const prefix = takeSessionPrefix(raw);
+      const arg = prefix === undefined ? raw : parseRest(prefix.rest);
+      if (arg === '') return `⚠️ 缺少文件路径${usageHint('get')}`;
+
       if (sendFile === undefined) return '⚠️ 发送通道不可用';
 
+      let base = shell.root();
+      if (prefix !== undefined) {
+        const resolved = await resolveSessionDirectory(manager, prefix.target, logger, 'get');
+        if (!resolved.ok) return resolved.text;
+        base = resolved.directory;
+      }
+
       // 只发给唯一绑定用户：目标在发送端口里绑定，这里只说发哪个文件
-      const target = resolveLsTarget(shell.root(), raw);
+      const target = resolveLsTarget(base, arg);
 
       let isFile = false;
       try {

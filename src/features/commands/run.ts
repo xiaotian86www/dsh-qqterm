@@ -4,10 +4,11 @@
  *   /run <命令>                 在当前目录执行一条命令（默认 120 秒超时）
  *   /run --timeout <秒> <命令>   指定超时（最长 600 秒）
  *   /run -- <命令>               `--` 之后整段是命令，原样交给 shell
+ *   /run #<会话> -- <命令>       在该会话此刻的工作目录执行
  *
  * 与 `/ls`、`/get` 同属扩展功能：插件自己起进程，不经过宿主的任何能力面。工作
- * 目录是宿主进程的当前目录（三个命令共用同一个基准），与会话的工作区、运行目录都
- * 无关；shell 用操作系统自带的那个，可在 `exec.shell` 里换。命令是用户亲手发起的，
+ * 目录默认是宿主进程的当前目录；开头写 `#<会话>` 时用该会话此刻的工作目录（工作
+ * 树里的会话是树路径，运行期 cd 也生效）。shell 用操作系统自带的那个，可在 `exec.shell` 里换。命令是用户亲手发起的，
  * 后果由用户承担，不套宿主的沙箱（见 shell/local-exec.ts）。
  *
  * 参数走共用解析器（args.ts 的 parseArgs）：命令写在 `--` 之后，整段原样交给 shell
@@ -25,6 +26,7 @@ import { ArgError, optionValue, parseArgs, parseRest, usageHint } from './args.t
 import type { CommandArgs, CommandSpec } from './args.ts';
 import { errorMessage } from '../../errors.ts';
 import { ShellRunError, type ShellRunResult } from '../shell-port.ts';
+import { resolveSessionDirectory, takeSessionPrefix } from './session-cwd.ts';
 
 /** 默认超时：够跑构建与测试，又不至于让一句命令挂到说不出话 */
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -39,18 +41,21 @@ const USAGE = [
   '### 📖 /run 用法',
   '',
   '`/run <命令>` 在当前目录执行，默认 120 秒超时',
+  '`/run #<会话> -- <命令>` 在该会话的工作目录执行，会话目标写在最前',
   '`/run --timeout <秒> <命令>` 改超时（1–600 秒，`-t` 同义）',
   '',
   '整条命令写在 `--` 之后，原样交给 shell，例如 `/run -- cd /d D:\\source && dir`',
   '整条用引号包起来也一样，例如 `/run "cd /d D:\\source && dir"`；多出来的词按参数错误回绝',
   '`--` 之前只放参数；命令自己带 `-` 开头的参数时，写在 `--` 之后',
-  '当前目录 = dsh 进程启动时所在的位置；shell 用操作系统自带的，可在 `exec` 配置里换',
+  '默认目录 = dsh 进程启动时所在的位置；写 `#<会话>` 时用该会话的工作目录；shell 用操作系统自带的，可在 `exec` 配置里换',
 ].join('\n');
 
 /** 一次执行的入参：整条命令原样交给 shell */
 export interface RunRequest {
   readonly command: string;
   readonly timeoutMs: number;
+  /** 开头指定的会话目标（带 `#`）；不写时在宿主进程当前目录执行 */
+  readonly session?: string;
 }
 
 /** 解析结果：要么给出入参，要么给一句可以直接发出去的提示 */
@@ -85,7 +90,7 @@ const RUN_SPEC: CommandSpec = {
 };
 
 /** /run — 在当前目录执行一条本地命令 */
-export function runCommand({ shell, logger, sendText }: CommandDeps): SlashCommand {
+export function runCommand({ manager, shell, logger, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'run',
     group: '文件与执行',
@@ -94,9 +99,21 @@ export function runCommand({ shell, logger, sendText }: CommandDeps): SlashComma
     usage: USAGE,
     handler: async (cmdCtx) => {
       const parsed = parseRunArgs(cmdCtx.raw ?? '');
-      const text = parsed.ok
-        ? await execute(shell, parsed.request, logger)
-        : parsed.text;
+      if (!parsed.ok) {
+        sendText(parsed.text);
+        return;
+      }
+
+      let cwd = shell.root();
+      if (parsed.request.session !== undefined) {
+        const resolved = await resolveSessionDirectory(manager, parsed.request.session, logger, 'run');
+        if (!resolved.ok) {
+          sendText(resolved.text);
+          return;
+        }
+        cwd = resolved.directory;
+      }
+      const text = await execute(shell, parsed.request, cwd, logger);
 
       sendText(text);
       return;
@@ -106,9 +123,14 @@ export function runCommand({ shell, logger, sendText }: CommandDeps): SlashComma
 
 /** 解析 `/run` 的参数（导出给单测） */
 export function parseRunArgs(raw: string): RunParse {
+  const prefix = takeSessionPrefix(raw);
+  const scoped = prefix === undefined ? undefined : { target: prefix.target };
+  const rest = prefix === undefined ? raw : prefix.rest;
+  if (prefix !== undefined && parseRest(rest) === '') return { ok: false, text: MISSING_COMMAND };
+
   let parsed: CommandArgs;
   try {
-    parsed = parseArgs(raw, RUN_SPEC);
+    parsed = parseArgs(rest, RUN_SPEC);
   } catch (error) {
     if (error instanceof ArgError) return { ok: false, text: error.message };
     throw error;
@@ -121,20 +143,24 @@ export function parseRunArgs(raw: string): RunParse {
     if (parsed.words.length > 0) return { ok: false, text: EXTRA_WORDS };
     const command = parseRest(parsed.rest);
     if (command === '') return { ok: false, text: MISSING_COMMAND };
-    return { ok: true, request: { command, timeoutMs } };
+    return { ok: true, request: { command, timeoutMs, ...(scoped === undefined ? {} : { session: scoped.target }) } };
   }
 
   // 没有 `--`：一条命令就是一个位置参数，多出来的词不猜着拼回字符串
   const [command] = parsed.words;
   if (command === undefined) return { ok: false, text: MISSING_COMMAND };
   if (parsed.words.length > 1) return { ok: false, text: EXTRA_WORDS };
-  return { ok: true, request: { command, timeoutMs } };
+  return { ok: true, request: { command, timeoutMs, ...(scoped === undefined ? {} : { session: scoped.target }) } };
 }
 
 /** 执行 → 渲染 */
-async function execute(shell: CommandDeps['shell'], request: RunRequest, logger: Logger | undefined): Promise<string> {
+async function execute(
+  shell: CommandDeps['shell'],
+  request: RunRequest,
+  cwd: string,
+  logger: Logger | undefined,
+): Promise<string> {
   const started = Date.now();
-  const cwd = shell.root();
   let outcome: ShellRunResult;
   try {
     outcome = await shell.run({

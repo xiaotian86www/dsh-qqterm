@@ -132,7 +132,7 @@ class OutboundRouter {
         if (closed !== segment.text) {
           this.logger.warn(`qqterm: 模型正文的围栏没有闭合，已补上收尾（会话 ${record.sessionId}）`);
         }
-        return { ...segment, text: rewriteLocalFileLinks(closed, cwd) };
+        return { ...segment, text: rewriteLocalFileLinks(closed, cwd, record.sessionId) };
       });
     this.queueSegments(record, segments);
   }
@@ -269,7 +269,7 @@ class OutboundRouter {
 
 
   private compose(record: SessionRecord, text: string): string {
-    return rewriteLocalFileLinks(text, this.manager.directoryForAgent(record.agent));
+    return rewriteLocalFileLinks(text, this.manager.directoryForAgent(record.agent), record.sessionId);
   }
 
   private replyBody(record: SessionRecord, text: string, withFooter: boolean): string {

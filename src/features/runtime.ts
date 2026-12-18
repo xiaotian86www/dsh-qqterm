@@ -23,6 +23,7 @@ import { SessionConfirmChannel } from './session-confirm.ts';
 import { commandLink } from './format/inline.ts';
 import { shortSessionId } from './session/session-id.ts';
 import type { SessionPrefs } from './session/prefs.ts';
+import { createSessionLinkRewriter } from './file-links.ts';
 
 /** 跨层依赖；配置与日志在构造时传入，不在这里重复。 */
 export interface FeatureRuntimeDeps {
@@ -158,7 +159,15 @@ function assemble(
     },
   };
   manager = new SessionManager(host, agents, config, logger, prefs, fallbackWorkspacePath, interactions);
-  present = createSessionPresenter(sessionViewOf(manager));
+  const basePresent = createSessionPresenter(sessionViewOf(manager));
+  // 会话内的正文都会经过这里：宿主提问、审批、重试与交付物不一定走 outbound 路由，
+  // 但在会话目录已知时，本地文件链接同样要改写成可点击的 /get。
+  const rewriteSessionLinks = createSessionLinkRewriter(manager);
+  present = (sessionId, markdown, withFooter) =>
+    basePresent(sessionId, rewriteSessionLinks(sessionId, markdown), withFooter);
+  const sendText: OutboundPort['text'] = (text, ttlMs) => {
+    outbound.text(rewriteSessionLinks(manager.currentSessionId(), text), ttlMs);
+  };
   const deliverables = new DeliverablesDeliverer(outbound, config, logger, present);
   const replay = createOutboundRouter(manager, outbound, config, logger, deliverables, present);
   const commands = buildCommandRegistry({
@@ -167,7 +176,7 @@ function assemble(
     reloader,
     installer,
     replay,
-    sendText: outbound.text,
+    sendText,
     sendFile: (path) => outbound.file(path),
     shell,
     gitSummaryMaxFiles: config.gitSummary.maxFiles,
@@ -175,7 +184,7 @@ function assemble(
   const inbound = createSessionInbound({
     manager,
     logger,
-    sendText: outbound.text,
+    sendText,
     commands,
     maxQueue: config.maxQueue,
   });

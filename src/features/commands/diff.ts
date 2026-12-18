@@ -18,7 +18,7 @@ import {
   type WorktreeState,
 } from './git-status.ts';
 import { fileDiff } from './file-diff.ts';
-import { renderChangeLine, renderGitSummary } from './git-summary.ts';
+import { renderChangeLine, renderGitSummary, type GitSummarySession } from './git-summary.ts';
 import { sessionTargetLabel } from '../session-source.ts';
 import { errorMessage } from '../../errors.ts';
 import type { SessionManager } from '../session/index.ts';
@@ -96,6 +96,7 @@ async function sessionDiffFor(
   const summary = renderGitSummary(state, {
     maxFiles,
     header: `📝 ${label} · ${state.files.length} 个文件有改动`,
+    session: { id: sessionId, directory },
   });
   return summary ?? '✅ 该会话没有未提交的改动';
 }
@@ -123,6 +124,22 @@ async function sessionDiff(
     target.id,
     target.title ?? manager.sessionTitle(target.id),
   );
+}
+
+/** 当前会话的工作目录；没有会话或读不到目录时不给作用域，链接保持绝对路径。 */
+async function currentSessionScope(
+  manager: SessionManager,
+  logger: Logger | undefined,
+): Promise<GitSummarySession | undefined> {
+  const sessionId = manager.currentSessionId();
+  if (sessionId === undefined) return undefined;
+  try {
+    const directory = await manager.directoryForSession(sessionId);
+    return directory === undefined ? undefined : { id: sessionId, directory };
+  } catch (err) {
+    logger?.warn(`/diff 读取当前会话目录失败: ${errorMessage(err)}`);
+    return undefined;
+  }
 }
 
 export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger, sendText }: CommandDeps): SlashCommand {
@@ -167,12 +184,13 @@ export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger, sendTe
       const result = await fileDiff(runner, target, root);
       switch (result.kind) {
         case 'diff': {
+          const session = await currentSessionScope(manager, logger);
           const line = renderChangeLine({
             path: result.path,
             absolute: result.absolute,
             kind: result.change,
             from: result.from,
-          });
+          }, undefined, session);
           return reply(renderDiff(line, result.text));
         }
         case 'unchanged':

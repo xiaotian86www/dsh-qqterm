@@ -7,7 +7,14 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandLinkRaw } from '../format/inline.ts';
+import { getCommandFor } from '../file-links.ts';
 import { changeKind, type ChangeKind, type ChangedFile, type WorktreeState } from './git-status.ts';
+
+/** `/get` 短链接的会话作用域：用该会话此刻的工作目录把绝对路径变成相对路径 */
+export interface GitSummarySession {
+  id: string;
+  directory: string;
+}
 
 export interface GitSummaryOptions {
   /** 最多列多少个文件（小于 1 按 1 处理） */
@@ -16,6 +23,8 @@ export interface GitSummaryOptions {
   header?: string;
   /** 该绝对路径是不是可发送的普通文件；默认查文件系统 */
   isFile?(absolute: string): boolean;
+  /** 当前会话或 `/diff #<会话>` 的会话；给了才把完整文件链成短命令 */
+  session?: GitSummarySession;
 }
 
 /** 可发送的普通文件：读不到、是目录都算不能发 */
@@ -50,24 +59,31 @@ export interface ChangeLine {
 export function renderChangeLine(
   line: ChangeLine,
   isFile: (absolute: string) => boolean = isRegularFile,
+  session?: GitSummarySession,
 ): string {
   const label = line.kind === 'renamed' && line.from !== undefined
     ? `${line.path}（原 ${line.from}）`
     : line.path;
   const parts = [commandLinkRaw(`/diff ${line.absolute}`, label)];
   if (line.kind !== 'deleted' && isFile(line.absolute)) {
-    parts.push(commandLinkRaw(`/get ${line.absolute}`, '完整文件'));
+    const command = getCommandFor(line.absolute, session?.directory, session?.id);
+    parts.push(commandLinkRaw(command, '完整文件'));
   }
   return `${CHANGE_LETTER[line.kind]} ${parts.join('  ')}`;
 }
 
-function renderLine(root: string, file: ChangedFile, isFile: (absolute: string) => boolean): string {
+function renderLine(
+  root: string,
+  file: ChangedFile,
+  isFile: (absolute: string) => boolean,
+  session?: GitSummarySession,
+): string {
   return renderChangeLine({
     path: file.path,
     absolute: join(root, file.path),
     kind: changeKind(file),
     from: file.from,
-  }, isFile);
+  }, isFile, session);
 }
 
 /**
@@ -87,7 +103,7 @@ export function renderGitSummary(
   const isFile = options.isFile ?? isRegularFile;
   const lines = [options.header ?? `📝 ${files.length} 个文件有改动`];
   for (const file of files.slice(0, limit)) {
-    lines.push(renderLine(state.root, file, isFile));
+    lines.push(renderLine(state.root, file, isFile, options.session));
   }
   const hidden = files.length - Math.min(limit, files.length);
   if (hidden > 0) lines.push(`· …另有 ${hidden} 个`);

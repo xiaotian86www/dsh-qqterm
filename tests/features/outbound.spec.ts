@@ -615,7 +615,7 @@ describe('OutboundRouter 本地文件链接', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('发送前把本地文件链接换成 /get 命令', async () => {
+  it('发送前把本地文件链接换成会话级 /get 命令', async () => {
     const { outbound, bot } = setup({ dir });
 
     outbound.routeSessionEvent('sess-qq', {
@@ -626,7 +626,7 @@ describe('OutboundRouter 本地文件链接', () => {
 
     const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as string;
     expect(sent).toContain('<qqbot-cmd-input');
-    expect(sent).toContain(`text="/get ${join(dir, 'notes.md')}"`);
+    expect(sent).toContain('text="/get #sess-qq notes.md"');
     expect(sent).toContain('show="notes.md"');
   });
 
