@@ -181,6 +181,23 @@ profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、�
 | HostPort | QQ、卡片、分片、队列 |
 | 持久化层 | QQ、会话语义、协议与展示、宿主服务对象 |
 
+### 4.1 依赖服务
+
+必需能力全部写进 `inject`：`agents`、`llm`、`agentDefaultModel`、`sessionProjections`、`sessionPersistence`、`sessionQuery`、`sessionTitle`、`permissionPresets`、`settings`、`commands`、`tools`、`attachments`、`workingDirectory`、`pluginManager`。缺任意一项，插件不激活；运行时不探测、不写降级分支。
+
+可选能力不进 `inject`，在使用点软读、现查。门控命令始终注册并声明 `available` 现查；能力缺失时按未知指令 / 未知子命令 / 未知参数处理，不解释、不提示，用法页与指令面板不列。
+
+| 可选服务 | 服务缺失后的行为 |
+|---|---|
+| `agentPresets` | `/preset` 按未知指令处理；建会话不挂 preset；能力晚到时立刻可用 |
+| `webServer` | 端内绑定页不注册，扫码只走终端 / 浏览器 |
+| `workspaceRegistry` | `/sessions` 仍按目录分组，但组标题只有路径，没有归档入口；归档子命令按未知处理；`/new --dir` 只认绝对路径 |
+| `worktrees` | `/worktree` 按未知指令，`/new --worktree` 按未知参数；新会话就地创建 |
+| `agentTeams` | `/team` 按未知指令，`/new --team` 按未知参数；新会话不带团队；`/status` 仍显示已开会话的团队模式（读日志投影） |
+| `sessionController` | `/sessions` 的排序退化为创建时间；`/steer`、`/unqueue` 按未知指令；排队回执不给链接 |
+| `jobs` | `/sessions`、`/status` 不因后台任务标 `⏳`（子会话生成仍等待）；`/stop` 只停生成 |
+| `sessionReferenceResolver` | `@session:#短id` 原样当文本；`/sessions`、`/status`、`/to` 回执与非当前会话尾部「引用」入口不出现 |
+
 ## 5. 判定规则
 
 1. 所有发给用户的正文、文件与图片都经 `OutboundPort`；提问经 `ask` 的句柄，卡片只经投递层内部的私有投递入口，功能层不碰键盘。`OutboundPort` 不带会话归属，目标聊天由装配处绑定。点击 ack、面板与菜单同步是平台动作，由装配处直接调用。
