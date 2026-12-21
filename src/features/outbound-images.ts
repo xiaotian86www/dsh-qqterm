@@ -1,4 +1,3 @@
-/** 助手消息内容块 → 文本/图片段（纯数据，不碰平台发送）。 */
 import type { MessageContentBlock } from './events.ts';
 import { resolveLocalFile } from './file-links.ts';
 

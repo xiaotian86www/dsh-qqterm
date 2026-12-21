@@ -1,19 +1,3 @@
-/**
- * `/pull [<会话>] [--count <条数>]` — 回放指定会话最近到达过 QQ 的内容。
- *
- * 多会话同时干活时，QQ 上会堆出好几条来源不同的消息；想再看一眼某个会话
- * 刚才发了什么，不用往上翻记录，也不必切过去。事实全从宿主现读：会话日志由
- * `sessionQuery.readSession` 给出（克隆、经回放校验），待答问题来自宿主的
- * 问答题投影——插件不留缓存，所以 Web 端看到什么，这里就拉到什么。
- *
- * 回放的是「最近还在等的东西」：本轮尚未结束时的审批 / 回答算最新一条，剩下的
- * 名额由最近几条 assistant 消息（文本与图片，连同所在轮次声明的交付文件）补齐；
- * `--count` 指定条数，最终按时间从早到晚发出。回放与首次发送走同一条出站链
- * （分片、署名、链接改写、失败入队都一致），看起来没有区别。
- *
- * 冷会话先按 `/to` 同一条路接回已获取集合（不切指针，也不新建会话）；接不回来
- * 就如实回绝。
- */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, optionValue, parseArgs, usageHint } from './args.ts';
 import type { CommandSpec } from './args.ts';
@@ -38,7 +22,6 @@ const MAX_COUNT = 20;
 const COUNT_MISSING = `⚠️ --count 后要跟条数${usageHint('pull')}`;
 const COUNT_RANGE = `⚠️ 回放条数要在 1–20 之间${usageHint('pull')}`;
 
-/** 只收一个位置参数（省略即当前会话）；`--count`（`-n`）指定条数 */
 const PULL_SPEC: CommandSpec = {
   command: 'pull',
   options: [{
@@ -46,7 +29,6 @@ const PULL_SPEC: CommandSpec = {
     alias: 'n',
     kind: 'value',
     missing: COUNT_MISSING,
-    // 范围校验放在解析层：写错直接回整句提示，命令里不再重复判
     convert: (raw) => {
       const count = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
       if (!Number.isInteger(count) || count < 1 || count > MAX_COUNT) throw new ArgError(COUNT_RANGE);
@@ -64,7 +46,7 @@ const STALE_APPROVAL = '❌ 这条审批不在本进程，无法回放';
 const STALE_QUESTION = '❌ 这个问题不在本进程，无法回放';
 const NO_REPLAY = '❌ 回放失败：出站通道不可用';
 
-/** 接回失败：冷会话只报原因，不新建、不替人取消归档 */
+/** 冷会话接不回来只报原因：不新建、不替人取消归档。 */
 function openFailure(outcome: { reason?: string; message?: string }): string {
   switch (outcome.reason) {
     case 'archived':
@@ -108,7 +90,7 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
         if (current === undefined) return NO_CURRENT;
         sessionId = current;
       } else {
-        // 列表里没有时允许直接给 id 前缀：存在性交给下面的日志读取判定
+        // 列表里没有也接受 id 前缀：存在性交给后面的日志读取判定
         const resolved = await manager.resolveSessionTarget(targetArg, { acceptUnlisted: 'any' });
         if (!resolved.ok) return `${NOT_FOUND}: ${targetArg}`;
         const target: { id: string; title?: string } = { id: resolved.target.sessionId };
@@ -132,8 +114,7 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
         return `${EMPTY} · ${sessionTargetLabel(sessionId, title)}`;
       }
 
-      // 冷会话先接回已获取集合：回放要一条拿到记录才能继续，也顺带
-      // 让之后的输出继续回到 QQ。接不回来只报原因。
+      // 冷会话先接回：回放需要记录，之后的输出也才会回到 QQ
       const attached = await manager.ensureSessionAttached(sessionId, { verb: '回放' });
       if (!attached.ok) return openFailure(attached);
       const record = attached.record;

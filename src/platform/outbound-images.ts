@@ -1,4 +1,3 @@
-// 图片发送适配器：把已经成形的图片字节交给平台的 sendImage，只负责绑定目标聊天。
 import type { ReplyTarget } from '../types.ts';
 
 export interface ImageSenderLike {

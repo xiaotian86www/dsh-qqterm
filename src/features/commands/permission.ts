@@ -1,23 +1,10 @@
-/**
- * 权限命令：/permission — 查看或切换权限预设（沙箱模式 + 审批策略）
- *
- * 与宿主的 `/permission` 同语义：切换立即生效。当前值与默认值分开：不带参数
- * 只看两者；带预设只改当前；再加 `--default` 才同时改部署默认值。没有会话时
- * 「当前」是下一条消息要用的待定值。
- *
- * `auto` 是会话级实验预设，永远不能写成默认值；有会话时只改当前并提示「仅对
- * 当前会话有效」。
- *
- * 这是唯一能把沙箱关掉的指令（`auto` / `danger-full-access` 都不启用沙箱），
- * 因此只允许唯一绑定用户执行（由网关的访问控制保证）。
- */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
 import type { PermissionPresetEntry } from '../session/index.ts';
 import { defaultActionLink } from './receipt.ts';
 
-/** 宿主权限预设的中文名（宿主只给 id，Web 端的文案在客户端 locale 里） */
+// 宿主只给 id，中文名由这里维护
 const PRESET_LABELS: Record<string, string> = {
   'read-only': '仅可查看',
   'workspace-write': '工作区内修改',
@@ -25,7 +12,7 @@ const PRESET_LABELS: Record<string, string> = {
   auto: '自动审查',
 };
 
-/** 预设的风险提示：不启用沙箱的两种模式必须明说 */
+/** 不启用沙箱的两种模式必须明说 */
 const PRESET_WARNINGS: Record<string, string> = {
   auto: '⚠️ 不启用沙箱，每次工具调用先由模型预审（额外消耗 token）',
   'danger-full-access': '⚠️ 不启用沙箱，也不再逐次审批',
@@ -36,7 +23,6 @@ const PERMISSION_SPEC = {
   options: [{ name: 'default', kind: 'flag' as const }],
 } as const;
 
-/** 展示用标签：中文名 (id)；未知预设按 id 展示（/status 的权限行同用） */
 export function presetLabel(id: string, entry?: PermissionPresetEntry): string {
   const label = PRESET_LABELS[id] ?? entry?.name ?? id;
   return label === id ? id : `${label} (${id})`;
@@ -46,7 +32,6 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'permission',
     group: '模型与权限',
-    // 管理类指令：只允许唯一绑定用户
     description: '查看或切换权限预设',
     menu: {
       label: '权限预设',
@@ -84,7 +69,6 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
       const labelOf = (id: string | undefined): string =>
         id ? presetLabel(id, entries.find((entry) => entry.id === id)) : '—';
 
-      // 无参数：当前 + 默认两行，再接可点击切换的预设
       if (parsed.words.length === 0) {
         const view = manager.getPermissionSettings();
         const lines: string[] = [
@@ -122,7 +106,6 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
         }
       }
 
-      // 切换后视图随结果带回：不再在命令里先读一遍当前/默认
       const view = outcome.view ?? manager.getPermissionSettings();
       const label = labelOf(target);
       const currentChanged = outcome.unchanged !== true;
@@ -131,7 +114,7 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
 
       if (currentChanged) {
         lines.push(`✅ ${view.hasSession ? '权限已切换' : '权限已设置'}: ${label}`);
-        // 风险提示只说明即将生效的权限，不跟默认值一起展示
+        // 风险提示只跟当前生效的权限走，不随默认值展示
         const warning = PRESET_WARNINGS[target];
         if (warning) lines.push(warning);
       }
@@ -142,7 +125,7 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
         lines.push(`✅ 已是当前权限预设: ${label}`);
       }
 
-      // auto 只作用于一个会话：回执要说清楚它管到哪儿，别让人当成新的默认值
+      // auto 只作用于一个会话：回执要说清楚范围，别让人当成新的默认值
       if (view.hasSession && outcome.sessionOnly) {
         lines.push('> 💡 仅对当前会话有效，不改默认权限预设');
       }
@@ -150,7 +133,6 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
         lines.push(`⚠️ 默认权限没写成: ${outcome.defaultError}`);
       }
 
-      // 只改了当前值、且这个预设可以设为默认时，给一条补写默认值的链接
       if (!writeDefault && target !== 'auto' && target !== view.default) {
         lines.push('', defaultActionLink(`/permission ${target} --default`));
       }

@@ -1,10 +1,4 @@
-/**
- * /plugins — 插件管理：列出、安装、更新，以及应用磁盘变更（热重载）
- *
- * 安装 / 更新只负责「读参数、回执、把活交出去」：真正的安装从当前 fiber 里踢出去做，
- * 因为它会 reconcile profile，可能连这个命令的 fiber 一起换掉。结果由 installer 落盘后
- * 补发，见 src/host/plugins/index.ts。
- */
+/** 安装 / 更新必须脱离当前 fiber 执行：reconcile profile 可能换掉这个命令的 fiber；结果由 installer 落盘后补发。 */
 import type { SlashCommand, CommandDeps } from './types.ts';
 import { errorText } from '../../errors.ts';
 import { renderPluginCheck, renderPluginList } from './plugin-format.ts';
@@ -13,7 +7,7 @@ import type { BusySession } from '../session/index.ts';
 import { ArgError, optionValue, parseArgs, usageHint } from './args.ts';
 import { commandLink } from '../format/inline.ts';
 
-/** 用法页：没有 hmr 服务时 `reload` 整条不出现，免得用户看到一条注定回「不支持」的子命令 */
+/** 没有可用的热重载能力时用法页不列 reload（按未知子命令回绝） */
 function usageFor(reloadable: boolean): string {
   return [
     '### 📖 /plugins 用法',
@@ -28,23 +22,19 @@ function usageFor(reloadable: boolean): string {
   ].join('\n');
 }
 
-/** `--allow-builds` 没给包名 */
 const ALLOW_BUILDS_MISSING = `⚠️ --allow-builds 后要跟包名${usageHint('plugins')}`;
 
-/** /plugins — 插件安装 / 更新 / 列表 / 热重载 */
 export function pluginsCommand({ installer, reloader, manager, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'plugins',
     group: '插件与帮助',
     description: '管理插件',
-    // 部署里没有 hmr 时按未知子命令处理，用法页也不列这一行
     get usage(): string {
       return usageFor(reloader?.available === true);
     },
     handler: async (cmdCtx) => {
-      // 装完/更完要回话给发命令的人；唯一私聊目标由装配处绑定
+      // 结果要回话给发命令的人；唯一私聊目标由装配处绑定
       const notify = true;
-      // 切词按约定俗成：空格分隔，带空格的值用引号包起来；认不出的参数直接回绝
       let parsed;
       try {
         parsed = parseArgs((cmdCtx.raw ?? '').trim(), {
@@ -62,7 +52,6 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
       const sub = words[0] ?? '';
 
       try {
-        // 无参 / list / 纯数字都进列表视图
         if (sub === '' || sub === 'list' || /^\d+$/.test(sub)) {
           if (installer === undefined) return '⚠️ 当前 profile 没有插件管理能力';
           const raw = sub === 'list' ? (words[1] ?? '1') : sub === '' ? '1' : sub;
@@ -73,7 +62,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
         if (sub === 'check') {
           if (installer === undefined) return '⚠️ 当前 profile 没有插件管理能力';
           if (words[1] !== undefined) return `⚠️ 未知参数: ${words[1]}${usageHint('plugins')}`;
-          // 检查只读 registry、写更新缓存，不碰 profile：可以就地等结果，不必脱离 fiber
+          // 检查不碰 profile，可以就地等结果，不必脱离 fiber
           let text: string;
           try {
             text = renderPluginCheck(await installer.checkUpdates());
@@ -89,8 +78,6 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           const target = words[1];
           if (target === undefined) return `⚠️ 缺少包名${usageHint('plugins')}`;
 
-          // 参数先校验再动手：多给的位置参数回绝，不静默丢掉（拼错的 --allow-builds
-          // 已在 parseArgs 里当未知参数挡掉）
           const version = sub === 'update' ? words[2] : undefined;
           const extra = sub === 'install' ? words[2] : words[3];
           if (extra !== undefined) return `⚠️ 未知参数: ${extra}${usageHint('plugins')}`;
@@ -99,7 +86,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           if (sub === 'update') {
             const info = await installer.find(target);
             if (info === undefined || !info.installed) return `⚠️ 没有这个插件: ${target}`;
-            // 本地包（tgz / 目录）宿主不给 update，请求发出去只会多一条 already-installed
+            // 本地包宿主不给 update，发出去只会多一条 already-installed
             if (info.update !== 'registry') return '⚠️ 本地安装，不能自动更新';
           }
 
@@ -139,7 +126,6 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           // 快捷按钮可能被点第二次：状态已经对了就不动宿主，也不占用操作位
           if (info.enabled === enabled) return `✅ 已${enabled ? '启用' : '停用'} ${target}`;
 
-          // 与安装 / 更新共用一条投递路径：先补发上一轮，再回执，最后脱离 fiber 执行
           await installer.announce();
 
           const running = installer.pending();
@@ -155,8 +141,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
             return `⚠️ 不支持的子命令: \`${sub}\`${usageHint('plugins')}`;
           }
 
-          // 重载会 dispose 整个 fiber：正在生成或有后台任务的会话会被一起打断。
-          // 先问会话层要事实，默认不执行；--force 是用户明确要求跳过这道闸门。
+          // 重载会 dispose 整个 fiber，正在生成或有后台任务的会话会被一起打断；默认拦住，--force 才跳过。
           if (optionValue<boolean>(parsed, 'force') !== true) {
             const busy = manager.busySessions();
             if (busy.length > 0) {
@@ -182,7 +167,7 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
   };
 }
 
-/** 重载被运行中的会话挡住：说清在跑什么并给跳过闸门的入口，不预检有没有插件变更 */
+/** 不预检有没有插件变更：有会话在跑就先拦住并给跳过闸门的入口。 */
 function busyReloadText(busy: readonly BusySession[]): string {
   const running = busy.filter((session) => session.running).length;
   const jobs = busy.length - running;
@@ -196,7 +181,6 @@ function busyReloadText(busy: readonly BusySession[]): string {
   ].join('\n');
 }
 
-/** 列表视图：查询失败要给出理由，不能静默 */
 async function listPage(
   installer: PluginInstaller,
   page: number,

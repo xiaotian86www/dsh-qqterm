@@ -1,15 +1,9 @@
-/**
- * QQ 审批的文本渲染与按钮键盘构建（纯函数，便于单测）。
- *
- * 单次审批：一次只渲染一个审批请求（每个会话同时只有一个 pending 审批）。
- */
 import type { AskOption } from './ports.ts';
 import type { ApprovalRequest } from './approval-channel.ts';
 
-/** 把审批请求渲染成 QQ 文本（含被 gate 的命令回显） */
 export function buildApprovalText(request: ApprovalRequest, command?: string): string {
   const lines: string[] = [];
-  // 标题用加粗行（与问答卡片一致，不用 markdown 标题，避免字号被放大），标题后留一个空行。
+  // 标题用加粗行而非 markdown 标题（QQ 会放大标题字号）；标题后留空行。
   lines.push('**🔐 执行审批**', '');
   lines.push(`🔧 工具: ${request.toolName}`);
   if (command) {
@@ -28,10 +22,7 @@ export function buildApprovalText(request: ApprovalRequest, command?: string): s
 }
 
 /**
- * 构建审批键盘：两按钮（允许一次 / 拒绝），button_data 只带决策。
- *
- * dsh 审批协议 outcome 是闭合集合（allowed-once/rejected/cancelled/unavailable），
- * 无 allow-always，因此只提供两个按钮。请求 id 由 Ask 注入，旧卡片点击找不到请求。
+ * dsh 审批协议 outcome 是闭合集合，没有 allow-always，所以只有允许一次 / 拒绝两个按钮。
  */
 export function buildApprovalOptions(): AskOption[] {
   return [

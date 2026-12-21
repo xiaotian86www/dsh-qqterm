@@ -1,4 +1,3 @@
-/** present 声明的文件在轮末按引用投递；只排进发送端口，不自己署名。 */
 import { statSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
@@ -49,7 +48,7 @@ export class DeliverablesDeliverer {
         missed.push(`${display}（超出单轮投递上限，未发送）`);
         continue;
       }
-      // 声明时就不在的文件由功能层先判，单独列进「未能直接发送」；排队期间消失归投递层记日志
+      // 入队前就不在的文件列进「未能直接发送」；排队期间消失归投递层记日志
       if (!isFile(file.path)) {
         missed.push(display);
         continue;

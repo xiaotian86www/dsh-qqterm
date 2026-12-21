@@ -1,7 +1,5 @@
-/** 被动回复凭证的持久化端口：平台层只关心哪些 id 还能用、用量多少。 */
 import type { ReplyTarget } from '../types.ts';
 
-/** 一条仍可能被平台接受的消息凭证。 */
 export interface StoredReplyId {
   id: string;
   at: number;

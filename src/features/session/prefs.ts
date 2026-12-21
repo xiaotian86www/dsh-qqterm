@@ -1,6 +1,3 @@
-/**
- * 会话偏好端口：功能层只按业务语义读写这些字段，合并、墓碑、落盘与损坏恢复由持久层实现。
- */
 export interface SessionPrefs {
   getSessionId(sessionKey: string): string | undefined;
   setSessionId(sessionKey: string, sessionId: string): void;

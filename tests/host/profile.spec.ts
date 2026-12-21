@@ -1,10 +1,8 @@
 /**
  * getProfileDir 推导策略测试
  *
- * 覆盖三种 profile 布局：
- * 1. Desktop pnpm workspace 嵌套布局（标志文件探测优先于按 node_modules 目录名兜底）
- * 2. CLI 浅层 npm 布局（标志文件或 node_modules 启发式）
- * 3. 开发模式源码目录（无命中返回 null）
+ * 覆盖 link: 安装反查、多 profile 与 Electron 判定、Desktop pnpm 嵌套 / CLI 浅层布局
+ * （标志文件优先于 node_modules 启发式）以及 dev 源码目录。
  */
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

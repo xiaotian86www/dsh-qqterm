@@ -1,14 +1,3 @@
-/**
- * ApprovalChannel — 把 dsh 的审批 seam（`approval/request` waterfall）桥接到 QQ。
- *
- * 接入方式：宿主适配层订阅 `approval/request` waterfall 并把命令原文等归一后
- * 交给本类；按 `request.sessionId` 路由到 QQ 会话，非 QQ 会话委托链上其他
- * answerer（`next()`），多通道（Web/TUI）共存。
- *
- * 每个会话同一时间最多一个 pending 审批（审批是阻塞式的）；outcome 是 dsh
- * 协议的闭合集合，无 allow-always，只提供「允许一次 / 拒绝」两个按钮。
- * 卡片投递、点击配对、超时与取消都在投递层，这里只维护「交还宿主」所需的挂起项。
- */
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import { buildApprovalOptions, buildApprovalText } from './approval-renderer.ts';
@@ -17,12 +6,8 @@ import type { SessionPresenter } from './session-source.ts';
 import type { HostApprovalOutcome, HostApprovalRequest } from './host-port.ts';
 import { attachAbort, detachAbort, PendingRegistry, type PendingEntryBase } from './pending-registry.ts';
 
-// ── 最小契约（由宿主端口归一，不暴露宿主对象） ──
-
 export type ApprovalOutcome = HostApprovalOutcome;
 export type ApprovalRequest = HostApprovalRequest;
-
-// ── 每会话挂起项（只用于交还宿主与取消） ──
 
 interface PendingApproval extends PendingEntryBase {
   request: ApprovalRequest;
@@ -62,7 +47,7 @@ export class ApprovalChannel {
     return this.park(sessionId, request, next);
   }
 
-  /** 会话回收时清理其 pending 审批，避免 Promise 悬挂 */
+  /** 取消该会话当前挂起的审批，避免旧 Promise 悬挂 */
   public cancelPending(sessionId: string): void {
     const entry = this.pending.remove(sessionId);
     if (!entry) return;
@@ -70,9 +55,8 @@ export class ApprovalChannel {
   }
 
   /**
-   * 渠道释放时把待批审批交回宿主：删掉本地状态，再走 nextFn。
-   *
-   * 不 await 调用方（Web 端可能很久才决策）；no answerer 时按「未决策」结束。
+   * 渠道释放时把待批审批交回宿主：先摘除本地挂起项再走 nextFn，调用方不应等待
+   * （Web 端可能很久才决策）；无 answerer 或交还失败按 cancelled 结束。
    */
   public async handoffPending(sessionId: string): Promise<void> {
     const entry = this.pending.remove(sessionId);
@@ -89,21 +73,18 @@ export class ApprovalChannel {
     }
   }
 
-  /**
-   * 回放当前这条审批（\/pull）：只再发一次卡片，挂起项与请求 id 都不变。
-   *
-   * 旧消息上的按钮与新卡上的按钮都还能点；不给纯文本兜底，理由与首次发出时
-   * 相同（没按钮的审批卡无法作答）。
-   */
   public hasPending(sessionId: string): boolean {
     return this.pending.has(sessionId);
   }
 
+  /**
+   * 回放当前审批（\/pull）：只重发同一请求的卡片，挂起项与请求 id 不变；
+   * 旧、新卡上的按钮都仍可点；审批必须有按钮才能作答，不给纯文本兜底。
+   */
   public replayPending(sessionId: string): void {
     this.pending.replay(sessionId);
   }
 
-  /** 走 QQ 通道：先登记待批，再投递卡片；投递失败留在队列里，等重连重发 */
   private park(
     sessionId: string,
     request: ApprovalRequest,

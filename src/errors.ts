@@ -3,7 +3,7 @@ export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** 错误消息截断：状态文件只留够排障的一行，不落整个堆栈。 */
+/** 错误消息截断：只留一行摘要，不落整个堆栈。 */
 export function errorText(err: unknown, limit = 300): string {
   const text = errorMessage(err);
   return text.length <= limit ? text : `${text.slice(0, limit)}…`;

@@ -1,8 +1,6 @@
 /**
  * 凭据绑定编排 — setup/ 模块入口
  *
- * apply() 创建 SetupRuntime 并由它持有绑定服务：
- * 凭据缺失时发起扫码流程，已配置时注册常驻凭据路由；两条路共用持久化。
  * 绑定会话的生命周期归创建它的 fiber，不通过模块级单例互相接管。
  */
 import type { Context } from '@deepseek-ai/cordis';
@@ -16,19 +14,14 @@ import { persistCredentialsToProfile, type SetupCredentials } from './persist.ts
 export type { SetupCredentials } from './persist.ts';
 export { persistCredentialsToProfile } from './persist.ts';
 
-/** ensureCredentials 参数 */
 export interface EnsureCredentialsOptions {
   logger: Logger;
   /** 装配根解析一次的 profile 目录 */
   profileDir?: string;
-  /** 二维码 URL 的 source 标识 */
   source?: string;
-  /** 当前生效配置（apply 时 loader 合并值；config 路由 GET 回显用） */
+  /** 当前生效配置（config 路由回显用） */
   config: Record<string, unknown>;
-  /**
-   * 已绑定态探测：扫码成功后本 fiber 直接启动网关时由调用方回填 appId。
-   * 不依赖 HMR 重载也能让状态接口从 saving 收敛到 bound。
-   */
+  /** 已绑定态探测：本 fiber 已启动网关时回填 appId，让状态接口从 saving 收敛到 bound（不依赖 HMR 重载）。 */
   boundAppId?: () => string | null;
   /** 指令面板设置页的命令目录（网关未就绪时返回空数组） */
   panelCommands?: () => PanelCommandWire[];

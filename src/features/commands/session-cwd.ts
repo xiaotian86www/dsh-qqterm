@@ -1,14 +1,10 @@
-/**
- * `/get`、`/ls`、`/run` 的会话工作目录：命令开头写 `#<会话>` 时，改用该会话此刻的
- * 运行目录（工作树里的会话是树路径，运行期 cd 也生效）；不写仍用宿主进程当前目录。
- */
 import { statSync } from 'node:fs';
 import type { Logger } from '../../types.ts';
 import { errorMessage } from '../../errors.ts';
 import type { SessionManager } from '../session/index.ts';
 import { sessionTargetLabel } from '../session-source.ts';
 
-/** 开头的 `#<会话>` 与它后面的原文；第一个词不像会话目标时返回 undefined */
+/** 开头的 `#<会话>` 与它后面的原文 */
 export interface SessionPrefix {
   /** 带 `#` 的目标原文，交给 SessionManager 的同一套匹配 */
   readonly target: string;
@@ -16,7 +12,6 @@ export interface SessionPrefix {
   readonly rest: string;
 }
 
-/** 取开头的 `#<会话>`；目标单独一个词时 `rest` 为空串 */
 export function takeSessionPrefix(raw: string): SessionPrefix | undefined {
   const match = /^\s*#(\S+)(?:\s+([\s\S]*))?$/.exec(raw);
   if (match === null) return undefined;
@@ -57,7 +52,6 @@ export async function resolveSessionDirectory(
   try {
     if (statSync(directory).isDirectory()) return { ok: true, directory, sessionId };
   } catch {
-    // 目录不存在或读不到，都归为读不到工作目录
   }
   return { ok: false, text: `⚠️ 读不到这个会话的工作目录: ${label}` };
 }

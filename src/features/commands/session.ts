@@ -1,10 +1,3 @@
-/**
- * 会话相关命令
- *
- * - /new：清空当前会话（下一条消息新建），可顺带指定工作区、直接带提示词
- * - /reset（别名 /clear）：停掉当前会话，再在原工作区重新开始
- * - /compact：原地压缩会话历史（保留 sessionId，摘要替换旧历史）
- */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, optionValue, parseArgs, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
@@ -22,19 +15,13 @@ import { takeQuote } from './quote.ts';
 import { sessionLinkRow } from '../session-source.ts';
 import { errorMessage } from '../../errors.ts';
 
-/** `--dir` 后面没跟工作区 */
 const DIR_MISSING = `⚠️ --dir 后要跟工作区${usageHint('new')}`;
 
-/** `--background` 没给提示词：后台会话没有要跑的东西 */
 const BACKGROUND_MISSING = `⚠️ --background 需要提示词${usageHint('new')}`;
 
-/** 提示词多段却没包引号：只收一段，不把词拼回字符串 */
 const PROMPT_FORMAT = `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}`;
 
-/**
- * 工作区标签：有 registry 用标题，否则贴完整路径（title 只是路径末段，只在 registry
- * 里唯一）。建树回执只说会话落在哪个工作区；树在哪儿不在这里，`/status` 有工作树行。
- */
+/** 有 registry 用标题；title 只是路径末段、只在 registry 里唯一，否则贴完整路径。 */
 function workspaceLabelOf(
   info: { title: string; path: string } | undefined,
   registry: boolean,
@@ -43,38 +30,21 @@ function workspaceLabelOf(
   return registry && info.title !== '' ? info.title : `\`${info.path}\``;
 }
 
-/**
- * 团队模式没开成：会话照常回执，另起一行只说事实——不回滚会话，也不把「开成了」
- * 说成成功。
- */
+/** 团队模式没开成：会话照常保留，另起一行只说事实，不回滚也不说成成功。 */
 function withTeamFailure(head: string, teamError: string | undefined): string {
   return teamError === undefined ? head : `${head}\n⚠️ 团队模式没开: ${teamError}`;
 }
 
-/**
- * 会话开好了、提示词却没发出去：成功回执照给，另起一行只说事实——说成「没能开启
- * 会话」会把已经存在的会话说没，用户可能再开一个。
- */
+/** 会话已开好、提示词没发出去：成功回执照给并另说事实；说成没开启会让用户再开一个。 */
 function withPromptFailure(head: string, promptError: string | undefined): string {
   return promptError === undefined ? head : `${head}\n⚠️ 提示词没能发出: ${promptError}`;
 }
 
-/**
- * 待定设置没落成（模型 / 强度 / 权限）：会话照常回执，另起一行只说事实，
- * 与入站消息那条「设置没生效」同一句。
- */
+/** 待定设置没落成：会话照常回执，另起一行与入站消息同一句「设置没生效」。 */
 function withSettingFailure(head: string, settingWarning: string | undefined): string {
   return settingWarning === undefined ? head : `${head}\n⚠️ 设置没生效: ${settingWarning}`;
 }
 
-/**
- * `/new` 的参数：`--dir`（`-d`）指定工作区，`--worktree`（`-w`）要求下一条
- * 消息先建树，提示词是一段：有空格就用引号包起来，或写在 `--` 之后（整段原样）；
- *
- * 规则与其它命令同一份（args.ts 的 parseArgs）：空格分隔，带空格的路径用引号包起来；
- * 位置参数只收一段，多写一段按参数错误回绝，不拼回字符串。不认识的参数不猜，只回
- * error，不动会话。
- */
 const NEW_SPEC: CommandSpec = {
   command: 'new',
   terminator: true,
@@ -109,7 +79,6 @@ export function parseNewArgs(raw: string): {
   const arg = optionValue<string>(parsed, 'dir') ?? '';
   const failed = (error: string) => ({ arg: '', worktree, team, background, prompt: undefined, error });
 
-  // 提示词只收一段：`--` 之后整段原样；没有 `--` 时只能是切出来的那一个词
   if (parsed.rest !== undefined) {
     if (parsed.words.length > 0) return failed(PROMPT_FORMAT);
     return {
@@ -132,28 +101,12 @@ export function parseNewArgs(raw: string): {
   };
 }
 
-/**
- * /new — 开始新会话
- *
- * 不带参数：在当前工作区开新会话（旧会话继续在后台跑，与 `/reset` 不同）。
- * 带 `--dir`（`-d`）在指定工作区开新会话。带 `--worktree`（`-w`）：下一个
- * 会话开在工作树里，基线是第一条消息到达时工作区的 HEAD；默认就地。提示词是
- * 一段（有空格就用引号包起来，或写在 `--` 之后）：立刻作为新会话的第一条消息
- * 发出，`--worktree` 的树也在这条上建；不给提示词就只清指针，等下一条消息再建会话。
- *
- * 参数先解析再动会话：路径写错不该把当前会话弄丢。换工作区等于换 agent 能读写
- * 的目录，所以带参数时只允许唯一绑定用户；不带参数的 `/new` 不受限制。
- *
- * 两条路径都不做二次确认：旧会话继续跑，没有可误伤的东西。
- */
 export function newCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'new',
     group: '会话',
     description: '新建会话',
     acceptsQuote: true,
-    // 用法页只在有 workspaceRegistry 时列名字写法：没有该服务就只认绝对路径，
-    // 与 /sessions 组标题一致，不提示「当前部署不支持按名字」。
     get usage(): string {
       const named = manager.workspaceRegistryAvailable();
       return [
@@ -177,24 +130,21 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
 
       if (error !== undefined) return error;
 
-      // 没有 worktrees 服务时按未知参数处理：不解释部署差异（同 /preset 缺服务）
       if (worktree && !manager.worktreesAvailable()) {
         return `⚠️ 未知参数: --worktree${usageHint('new')}`;
       }
 
-      // 没有 agentTeams 服务时同样按未知参数处理（团队模式由宿主服务落日志）
       if (team && !manager.teamsAvailable()) {
         return `⚠️ 未知参数: --team${usageHint('new')}`;
       }
 
-      // 带引用的命令：先确认引用取得到，再动会话（取不到就什么都不改）
+      // 先取引用再动会话：取不到就什么都不改
       const taken = takeQuote(cmdCtx);
       if (typeof taken === 'string') return taken;
       const quote = taken;
 
-      // 后台：另开一条会话把内容发出去，当前会话与它的工作区都不动
       if (background) {
-        // 后台会话没有提示词也没有引用就没有要跑的东西（普通 /new 不给提示词是合法的）
+        // 普通 /new 可以不带提示词；后台会话没内容就没东西可跑
         if (prompt === undefined && quote === undefined) return BACKGROUND_MISSING;
         const body = quote === undefined
           ? prompt!
@@ -236,8 +186,7 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
         return `${receipt}\n\n${links}`;
       }
 
-      // 受理前台新会话：解析目标、建树预检、清指针/落点、旗标都在 manager 一次完成；
-      // 预检失败与解析失败都发生在动当前会话之前。
+      // 目标解析与建树预检都在动当前会话之前完成
       let begun: Awaited<ReturnType<SessionManager['beginNewSession']>>;
       try {
         begun = await manager.beginNewSession({ arg, worktree, team });
@@ -250,7 +199,6 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
         ? workspaceLabelOf(begun.workspace, manager.workspaceRegistryAvailable())
         : undefined;
 
-      // 带提示词或引用：立刻开会话，把内容作为第一条消息发出（--worktree 的树也在这条上建）
       if (prompt !== undefined || quote !== undefined) {
         const body = buildPromptBody({
           ...(quote === undefined ? {} : { quote: quote.quote }),
@@ -286,13 +234,11 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
         return `${receipt}\n\n${links}`;
       }
 
-      // 这里只报会话与落点：建没建树、从哪拉出由建树回执交代；没指定工作区时不说工作区
       return sessionOpenedHead(arg !== '' ? workspaceLabel : undefined);
     },
   };
 }
 
-/** 换工作区失败文案（`/new --dir <工作区>` 用，措辞与成功回执首行的工作区对应） */
 function describeChangeFailure(outcome: ChangeWorkspaceOutcome): string {
   if (outcome.ok) return '';
   switch (outcome.reason) {
@@ -312,17 +258,6 @@ function describeChangeFailure(outcome: ChangeWorkspaceOutcome): string {
   }
 }
 
-/**
- * /clear（别名 /reset）— 停掉当前会话，再在原工作区开新会话
- *
- * 主名用 `clear`：指令面板与 `/help` 都取第一个名字，`clear` 比 `reset`
- * 更像是「清掉当前对话」；`reset` 作为别名继续可用，行为完全一致。
- *
- * 与 `/new` 的区别：`/new` 只清掉当前指针，旧会话继续在后台跑；
- * `/clear` 会 cancel 并释放当前会话，旧会话不再回 QQ。`/clear all` 停掉所有
- * 已获取会话。其它已获取会话不受影响（不带 all 时）。不支持工作区参数，
- * 换工作区用 `/new --dir <工作区|路径>`。
- */
 export function resetCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: ['clear', 'reset'],
@@ -360,7 +295,6 @@ export function resetCommand({ manager }: CommandDeps): SlashCommand {
   };
 }
 
-/** /compact — 原地压缩会话历史 */
 export function compactCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'compact',

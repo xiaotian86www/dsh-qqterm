@@ -1,14 +1,7 @@
-/**
- * /goal — 当前会话的长期任务目标
- *
- * 只做转发：参数原样交给宿主的 `/goal` 命令（创建 / 查看 / 修改 / 暂停 / 继续 / 清除），
- * 插件不存目标、不解释语义、不判断状态机。宿主文本自带标题行（Goal created 等），
- * 所以只在第一行加状态图标，不再叠一句中文结论。
- */
+/** /goal 只转发宿主：不存目标、不判状态机；宿主文本自带标题行，所以只在第一行加状态图标 */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
 
-/** /goal — 转发宿主的长期目标命令 */
 export function goalCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'goal',
@@ -23,11 +16,9 @@ export function goalCommand({ manager }: CommandDeps): SlashCommand {
       '`/goal pause` · `/goal resume` · `/goal clear` 暂停 / 继续 / 清除',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      // 整行都是目标参数：带空格的写法不用引号也对，写了引号就去掉
       const raw = parseRest(cmdCtx.raw ?? '');
-      // 没有活跃会话时从磁盘拉起：目标挂在会话上，新建会话与其它命令一致
+      // 目标挂在会话上：没有活跃会话也要拉起记录
       const record = await manager.getOrCreate();
-      // 参数原样透传：create / edit / pause / resume / clear 由宿主解析
       const run = await manager.runHostCommand(record.sessionId, 'goal', raw === '' ? [] : [raw]);
 
       if (run.kind === 'unsupported') return '⚠️ 当前 preset 没有目标能力';

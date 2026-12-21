@@ -1,12 +1,6 @@
 #!/usr/bin/env node
 /**
- * 分层门禁：按方向矩阵检查 src/** 的跨层引用。
- *
- * 允许的方向只写「A 能依赖谁」；同层与已登记的跨层协议 / 基础原语对相关层开放。
- * 功能层（features）是核心：只允许自身相对引用与 node 内置模块，不得依赖任何
- * 宿主 SDK、第三方包或兄弟层。根级只收跨层协议与基础原语（ROOT_FILES），
- * 新增根级文件必须评审并登记；跨层引用一律走目标层的 index.ts，gateway 只校验入口。
- * 新目录没有登记就是只能引用自己：先补矩阵，再使用。
+ * 分层门禁：按 LAYERS 检查 src/** 的跨层引用。
  *
  *   node scripts/check-layering.mjs
  */
@@ -28,7 +22,6 @@ const LAYERS = {
   transport: ['features'],
 };
 
-// 根级文件对所有层开放，因此只允许真正跨层的协议与基础原语；新增一项要评审。
 const ROOT_FILES = new Set([
   'bind-protocol.ts',
   'config.ts',
@@ -37,8 +30,6 @@ const ROOT_FILES = new Set([
   'types.ts',
 ]);
 const ROOT_EXEMPT = new Set(['index.ts', 'types-augment.d.ts']);
-// gateway 是装配根而不是层：只构造、注入、持有生命周期，不限制依赖方向。
-
 const PATTERNS = [
   /\bfrom\s+['"]([^'"]+)['"]/g,
   /\bimport\s+['"]([^'"]+)['"]/g,
@@ -61,7 +52,6 @@ function lineAt(text, index) {
   return line;
 }
 
-/** src 内的层级归属：direct child of src 是根级文件（null）；其余取第一段目录 */
 function layerOf(abs) {
   const rel = relative(srcDir, abs);
   if (rel.startsWith('..') || rel.startsWith(sep)) return null;
@@ -132,7 +122,7 @@ for (const file of files) {
         }
         continue;
       }
-      // 平台 SDK 只归平台层与装配处；投递层不认识 QQ SDK。
+      // 平台 SDK 只归平台层与装配处。
       if (source === 'transport' && spec.startsWith('@tencent-connect/')) {
         violations.push({
           file: relative(root, file).split(sep).join('/'),
@@ -142,7 +132,6 @@ for (const file of files) {
         });
         continue;
       }
-      // 功能层零外部依赖：只允许 node 内置模块，宿主 SDK / 第三方包一律禁止
       if (source === 'features' && !spec.startsWith('node:')) {
         violations.push({
           file: relative(root, file).split(sep).join('/'),

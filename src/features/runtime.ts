@@ -1,4 +1,3 @@
-/** 功能层组装入口：先构造外壳，再注入依赖并装配内部对象，最后把会话回调交给宿主。 */
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
@@ -25,7 +24,7 @@ import { shortSessionId } from './session/session-id.ts';
 import type { SessionPrefs } from './session/prefs.ts';
 import { createSessionLinkRewriter } from './file-links.ts';
 
-/** 跨层依赖；配置与日志在构造时传入，不在这里重复。 */
+/** 跨层依赖；config 与 logger 由 createFeatureRuntime 单独传入，不在 deps 里。 */
 export interface FeatureRuntimeDeps {
   agents: DshAgentRegistry;
   host: HostPort;
@@ -104,7 +103,7 @@ export function createFeatureRuntime(config: QQTermConfig, logger: Logger): Feat
   };
 }
 
-/** 内部对象都在这里建；构造期不做任何宿主订阅或发送。 */
+/** 内部对象集中在这里构造；构造期不订阅宿主也不发送任何消息。 */
 function assemble(
   deps: FeatureRuntimeDeps,
   config: QQTermConfig,
@@ -160,8 +159,8 @@ function assemble(
   };
   manager = new SessionManager(host, agents, config, logger, prefs, fallbackWorkspacePath, interactions);
   const basePresent = createSessionPresenter(sessionViewOf(manager));
-  // 会话内的正文都会经过这里：宿主提问、审批、重试与交付物不一定走 outbound 路由，
-  // 但在会话目录已知时，本地文件链接同样要改写成可点击的 /get。
+  // 提问、审批、重试、交付物等正文不一定走 outbound 路由，但本地文件链接也要按会话改写；
+  // 只要会话已获取，即使暂时解析不出目录，绝对路径链接仍会改写。
   const rewriteSessionLinks = createSessionLinkRewriter(manager);
   present = (sessionId, markdown, withFooter) =>
     basePresent(sessionId, rewriteSessionLinks(sessionId, markdown), withFooter);

@@ -1,5 +1,3 @@
-// 提问门面：卡片的注册、配对、文本解析、超时与终态都在投递层；功能层只拿按题的句柄。
-// 请求 id 由这里生成并塞进按钮 data，点击事件按 id 找回提问——不由每个通道各解析一遍。
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import type { AskAnswer, AskHandle, AskOption, AskRequest, AskResponse, DropReason } from '../features/index.ts';
@@ -7,7 +5,7 @@ import { dropText } from './delivery.ts';
 
 export type { AskAnswer, AskOption, AskResponse, AskResponse as AskResult } from '../features/index.ts';
 
-/** 卡片发送能力：投递层内部共用，公共 OutboundPort 里没有 keyboard。 */
+/** 内部卡片发送能力；公共 OutboundPort 不带 keyboard。 */
 export type SendCard = (
   markdown: string,
   keyboard: unknown,
@@ -17,10 +15,9 @@ export type SendCard = (
 
 export interface CreateAskOptions {
   readonly sendCard: SendCard;
-  /** 回绝不支持文本的回答、告知回放失败；都是投递层的即时提示 */
   readonly sendText: (markdown: string) => void;
   readonly logger: Logger;
-  /** 点击者必须是绑定用户；身份最终归平台适配器，这里再复核一次 */
+  /** 点击者须是绑定用户；平台适配器已校验，这里再复核。 */
   readonly isOwner: (clicker: string | undefined) => boolean;
 }
 
@@ -81,7 +78,6 @@ interface KeyboardButton {
 }
 type KeyboardRows = Array<{ buttons: KeyboardButton[] }>;
 
-/** 请求 id 与选项下标只写进按钮 data：点击时只靠它配对 */
 function buttonOf(option: AskOption, index: number, id: string): KeyboardButton {
   return {
     id: `ask-${index}`,
@@ -99,7 +95,6 @@ function buttonOf(option: AskOption, index: number, id: string): KeyboardButton 
   };
 }
 
-/** 按钮按行等分宽度：两个 label 合计放得进一行才并排，否则各占一行。 */
 function buildKeyboard(options: readonly AskOption[], id: string): { content: { rows: KeyboardRows } } {
   const rows: KeyboardRows = [];
   let buttons: KeyboardButton[] = [];
@@ -128,7 +123,7 @@ function parseText(pending: PendingAsk, text: string): AskAnswer | undefined {
 
   const options = pending.options;
   if (options.length > 0) {
-    // 带选项时只认编号或完整 label；认不出就继续等，避免一句无关文本把审批结算掉。
+    // 有选项时先认完整 label 和合法编号；非编号文本只看 allowCustom，否则继续等，免被无关文本结算。
     const normalized = content.toLowerCase();
     const labels = options.filter((option) => option.label.trim().toLowerCase() === normalized);
     if (labels.length > 0) return { values: labels.map((option) => option.value) };
@@ -145,13 +140,11 @@ function parseText(pending: PendingAsk, text: string): AskAnswer | undefined {
     }
   }
 
-  // 认不出时是否接受自由文本由这道题自己声明；带选项也不会因此变出 custom。
   return pending.allowCustom ? { values: [], custom: content } : undefined;
 }
 
 export interface AskDelivery {
   ask(request: AskRequest): AskHandle;
-  /** 点击：按 button_data 里的请求 id 找回提问；返回是否消费这次点击 */
   handleButton(raw: string, clicker: string | undefined): boolean;
   dispose(): void;
 }
@@ -252,7 +245,6 @@ export function createAsk(options: CreateAskOptions): AskDelivery {
           if (content === '') return false;
           const parsed = parseText(pending, content);
           if (parsed === undefined) {
-            // 只可能是这道题不允许自由文本且文本认不出：回绝这条输入，题目继续等。
             sendText('❌ 这个问题不支持文本回答');
             return true;
           }

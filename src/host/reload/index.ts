@@ -1,11 +1,10 @@
 /**
  * 插件热重载 — 把「应用 profile 磁盘变更」包装成一条命令能用的能力。
  *
- * 一次重载会 dispose 当前 fiber，因此这里有三条硬约束：
- *   1. `hmr` 只按可选服务探测（`ctx.get('hmr')`），不能进 inject：
- *      开发 profile 常把它关掉，headless 组合包也没有这个服务。
- *      探测必须是「每次用时再取」：宿主并发加载各 entry，hmr 可能在本插件
- *      apply 之后才注册；启动时取一次会把它永久判成不可用。
+ * 一次重载会 dispose 当前 fiber，因此有三条硬约束：
+ *   1. `hmr` 只按可选服务探测（`ctx.get('hmr')`），不能进 inject：开发 profile 常把它
+ *      关掉，headless 组合包也没有这个服务；而且必须每次用时再取，hmr 可能在本插件
+ *      apply 之后才注册。
  *   2. 命令处理器跑在即将被销毁的 fiber 里，必须先写完状态、再回复，
  *      最后用脱离 fiber 的原生定时器调度重载。
  *   3. 重载失败不回滚（旧 fiber 已经没了），结果只能落盘，由新 fiber 读回。
@@ -14,17 +13,13 @@
  * （`ready` 或续传的 `resumed`）时读状态文件补上；本插件没被替换（磁盘上没变、
  * 或变的是别人）时不会有新的连接，只能由当前实例在重载结束后自己发。
  *
- * 新 fiber 连上时结论可能还没落盘：reconcile 要先 dispose 旧 fiber（可能几秒到十几秒，
- * 实测一次 reload 约 10s），而新 fiber 的网关连上只要一两秒。所以看到「有通知、没结论」
- * 要交给后台轮询（`createSettledWatch`），等 reconcile 落盘即补发——读一次就放弃的话，
- * 这条「已应用变更」要等下一轮 `/plugins reload` 才可能被捞出来。命令路径不等待。
+ * 新 fiber 连上时结论可能还没落盘：reconcile 要先 dispose 旧 fiber，而新 fiber 的网关
+ * 连上很快。所以看到「有通知、没结论」要交给后台轮询（`createSettledWatch`），等 reconcile
+ * 落盘即补发——读一次就放弃的话，这条「已应用变更」要等下一轮 `/plugins reload` 才可能
+ * 被捞出来。命令路径不等待。
  *
  * 「到底换没换」靠重载前后比各 entry 的 fiber uid：`reconcileProfile` 的返回值
  * 里没有这个信息，而用户最想知道的恰恰是「这次到底应用了什么」。
- *
- * 还有一处坑：本插件若是上一轮重载装进来的，它的 async 上下文继承了宿主的
- * `executing = true`，直接 `runExclusive` 会被判成嵌套事务 —— 所以提交前要先
- * `executing.exit()`（见 `outsideTransaction`）。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { changedEntries, entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
@@ -52,7 +47,6 @@ interface ExecutingLike {
   exit<T>(callback: () => T): T;
 }
 
-/** 构造参数 */
 export interface ReloaderOptions {
   /** 状态存取：装配处注入持久层实现，单测用内存替身 */
   store: HostStatePersistence;
@@ -66,8 +60,8 @@ const RELOAD_DELAY_MS = 200;
 /**
  * 在「不在 HMR 事务里」的上下文执行。
  *
- * 本插件若是上一轮重载装进来的，它整个 async 上下文都继承了 `executing = true`
- * （fiber 是在事务里创建的），再调 `runExclusive` 就会被判成嵌套事务。
+ * 本插件若由上一轮重载装入，整个 async 上下文都继承了 `executing = true`
+ * （fiber 是在事务里创建的），再调 `runExclusive` 会被判成嵌套事务。
  * `exit()` 临时清掉这个继承值，新事务才开得起来。
  */
 function outsideTransaction<T>(hmr: HmrLike, operation: () => Promise<T>): Promise<T> {
@@ -97,8 +91,8 @@ export interface ReloaderHandle extends Reloader {
 export function createReloader(ctx: Context, logger: Logger): ReloaderHandle {
   const services = ctx as unknown as { get?: (name: string) => unknown };
   /**
-   * 按需读服务：hmr 可能晚于本插件的 apply 才注册，启动时快照会误判成不可用。
-   * 本插件被换掉之后旧 ctx 不可再访问，所以 run() 入口处取一次并持有到调度结束。
+   * 按需读服务：hmr 可能晚于本插件的 apply 注册。
+   * 旧 ctx 在插件被换掉后不可访问，所以 run() 入口取一次并持有到调度结束。
    */
   const service = <T>(name: string): T | undefined => services.get?.(name) as T | undefined;
   let built: {

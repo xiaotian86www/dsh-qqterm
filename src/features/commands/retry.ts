@@ -1,9 +1,4 @@
-/**
- * 重发命令：/retry — 重发当前会话上一条用户消息。
- *
- * 轮次因上游故障失败后，失败卡片上的「重发」按钮失效（超时 / 键盘不可用）时，
- * 用它兜底，用户不必重打原文。
- */
+/** /retry — 重发当前会话上一条用户消息；失败卡片上的重发按钮失效（超时 / 键盘不可用）时的兜底 */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { queuedPromptReceipt, steeredPromptReceipt } from '../session-source.ts';
 import { RECEIPT_TTL_MS } from './receipt.ts';

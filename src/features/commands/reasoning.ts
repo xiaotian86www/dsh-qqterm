@@ -1,10 +1,3 @@
-/**
- * 思考强度命令：/reasoning — 查看或切换当前会话的思考强度
- *
- * 当前值与默认值分开：不带参数只看两者；带档位只改当前；再加 `--default`
- * 才同时改部署默认值。档位由宿主 adapter 提供（`ctx.llm.resolveModelInfo`
- * 的 reasoning 段），插件不存偏好。
- */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
@@ -12,7 +5,6 @@ import { effortLabel } from '../format/effort-label.ts';
 import type { EffortOption } from '../model-port.ts';
 import { defaultActionLink } from './receipt.ts';
 
-/** 不支持思考强度时的原因（只报原因，不给下一步） */
 const UNSUPPORTED_REASON = '⚠️ 当前模型不支持思考强度';
 
 /** 恢复模型默认的参数：不是 adapter 档位，等价于「不指定 effort」 */
@@ -27,7 +19,6 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: ['reasoning', 'think'],
     group: '模型与权限',
-    // 管理类指令：与 /model 同一权限面
     description: '查看或切换思考强度',
     menu: {
       label: '思考强度',
@@ -57,7 +48,6 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
         throw err;
       }
 
-      // 无参数：当前/默认两行 + 可点击的档位
       if (parsed.words.length === 0) {
         const view = await manager.getEffortSettings();
         if (!view.options || view.options.length === 0) {
@@ -108,7 +98,6 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
         return `❌ 思考强度切换失败${outcome.message ? `: ${outcome.message}` : ''}`;
       }
 
-      // 切换后视图随结果带回：不再在命令里先读一遍当前/默认
       const view = outcome.view ?? await manager.getEffortSettings();
       const options = outcome.options ?? view.options;
       const label = options?.find((option) => option.id === outcome.effort);
@@ -130,7 +119,6 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
         lines.push(`⚠️ 默认思考强度没写成: ${outcome.defaultError}`);
       }
 
-      // 只改了当前值时，给一条能直接补写默认值的链接
       if (!writeDefault) {
         const defaultDiffers = isDefault ? !view.defaultDefaulted : view.default?.id !== arg;
         if (defaultDiffers) {
@@ -143,7 +131,6 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
   };
 }
 
-/** 档位在按钮/文案里的展示名：`高 (high)`，未知 id 直接用 id */
 function optionLabel(option: EffortOption): string {
   const label = effortLabel(option);
   return label === option.id ? option.id : `${label} (${option.id})`;

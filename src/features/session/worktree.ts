@@ -1,10 +1,3 @@
-/**
- * 工作树接入的判定与文案
- *
- * qqterm 不复制宿主的建树流程：新会话先落在仓库根，再交给 `ctx.worktrees.create`，
- * 由宿主自己写会话日志、切工作目录。这里只回答两件事——这个目录属于哪个主仓库、
- * 失败怎么讲给用户听。
- */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { errorMessage } from '../../errors.ts';
@@ -36,7 +29,7 @@ const SERVICE_PREFIX = /^Could not finish worktree .*?Any created checkout and b
 /** 宿主把 git stderr 塞进这个壳，壳与进度行都不是失败原因 */
 const GIT_WRAPPER = /^worktree command failed \([^)]*\):\s*/;
 const GIT_PROGRESS = /^Preparing worktree \([^)]*\)\s*/;
-/** 原因限长：剥掉壳与进度后只剩失败点，留够它读完 */
+/** 失败原因限长：先剥壳和进度再截断，免得只剩壳 */
 const FAILURE_LIMIT = 120;
 
 /**
@@ -62,7 +55,7 @@ export function worktreeFailureText(err: unknown): string {
   return text.length > FAILURE_LIMIT ? `${text.slice(0, FAILURE_LIMIT)}…` : text;
 }
 
-/** 明确要求建树、目录却不在任何 Git 仓库里：树建不出来，会话也不创建 */
+/** 要求建树但目录不是 Git 仓库时的拒绝原因 */
 export const WORKTREE_NOT_REPO_REASON = '目录不是 Git 仓库';
 
 /**
@@ -73,12 +66,7 @@ export const WORKTREE_NOT_REPO_REASON = '目录不是 Git 仓库';
  */
 export type WorktreeReceiptFacts = { baseCommit: string; parent?: string };
 
-/**
- * 会话开启回执的首行：带工作区时并进首行，后台只写「后台会话」，短 id 留给
- * `/sessions`。建树回执也用它做首行，再把「从哪拉出」括在句末。
- *
- * 团队模式不并进首行：开成了是用户自己要求的，没开成由调用方另起一行说。
- */
+/** 会话开启回执的首行；团队失败不并进首行，由调用方另起一行说 */
 export function sessionOpenedHead(workspace: string | undefined, background?: boolean): string {
   if (background === true) {
     return workspace === undefined ? '✅ 已在后台开启会话' : `✅ 已在工作区 ${workspace} 开启后台会话`;
@@ -86,13 +74,7 @@ export function sessionOpenedHead(workspace: string | undefined, background?: bo
   return workspace === undefined ? '✅ 已开启新会话' : `✅ 已在工作区 ${workspace} 开启新会话`;
 }
 
-/**
- * 建树回执（只发一次）：先说会话落在哪个工作区，从哪拉出收在句末括号里——
- * 工作树自己叫什么、放在哪，要细节去 `/status`。
- *
- * `parent` 是创建那一刻 chatDir 的分支名；detached HEAD 没有分支名，退回基点短号。
- * 读不到基点提交时走不到这里——那种情况会话根本不创建。
- */
+/** `parent` 是创建时 chatDir 的分支名；detached HEAD 没有分支名，回执改显示基点短号 */
 export function worktreeReceipt(
   facts: WorktreeReceiptFacts,
   options: { workspace?: string; background?: boolean } = {},
@@ -105,12 +87,6 @@ export function worktreeReceipt(
   return `${head}（从 \`${facts.parent}\` 拉出新工作树）`;
 }
 
-/**
- * 建树失败给用户看的收尾文案（入站消息与 `/new <提示词>` 共用）。
- *
- * 只给原因、不追加下一步建议：`create` / `base` 意味着会话根本没有建起来，
- * `restore` 只丢了目录，会话还在。
- */
 export function worktreeErrorText(err: WorktreeError): string {
   if (err.kind === 'create') {
     const head = err.base === undefined ? '❌ 没能建工作树' : `❌ 没能从 \`${err.base}\` 建工作树`;
@@ -122,7 +98,6 @@ export function worktreeErrorText(err: WorktreeError): string {
   return `❌ 工作树重建失败: ${err.message}`;
 }
 
-/** 提交短号：回执与 /status 同一口径 */
 export function shortCommit(commit: string): string {
   return commit.slice(0, 7);
 }
@@ -164,7 +139,6 @@ export function worktreeSourceRoot(dir: string): string | undefined {
   }
 }
 
-/** 该层目录属于哪个主仓库：`.git` 是目录取自身，是工作树指针取主仓库根，其它 undefined */
 function repositoryRootAt(root: string, dotGit: string): string | undefined {
   let isDirectory: boolean;
   try {
@@ -176,7 +150,6 @@ function repositoryRootAt(root: string, dotGit: string): string | undefined {
   return linkedWorktreeRoot(root, dotGit);
 }
 
-/** `.git` 是指向 `<主仓库>/.git/worktrees/<名字>` 的文件时返回主仓库根，其它 undefined */
 function linkedWorktreeRoot(root: string, dotGit: string): string | undefined {
   let isDirectory: boolean;
   try {
@@ -195,7 +168,6 @@ function linkedWorktreeRoot(root: string, dotGit: string): string | undefined {
     : undefined;
 }
 
-/** 读 `.git` 文件里的 `gitdir:` 目标（工作树 / 子模块指针） */
 function readGitdir(dotGit: string): string | undefined {
   let content: string;
   try {

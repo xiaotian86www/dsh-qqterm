@@ -1,9 +1,3 @@
-/**
- * 平台适配器 — SDK 入站事件 → 功能层契约
- *
- * 只做字段名与形状的翻译：不判会话、不拼正文、不下载附件、不决定谁被消费，
- * 命令解析也交给功能层。SDK 类型只出现在这个文件与 gateway 的装配处。
- */
 import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import type { Attachment, InboundMessage, Quote } from '../features/index.ts';
 import { downloadedFileAt, isQuoteTruncated, quoteAttachmentsOf, type InboundState } from './inbound-state.ts';
@@ -60,12 +54,10 @@ function quoteOf(state: InboundState): Quote | undefined {
   return {
     text: text === EMPTY_QUOTE_TEXT ? '' : text,
     truncated: isQuoteTruncated(quote),
-    // 引用附件已经在链路上下载过：按原附件下标补本地路径，正文才能直接引用文件
     attachments: quoteAttachmentsOf(quote, state.downloadedQuoteFiles),
   };
 }
 
-/** 普通消息（也会喂给回答截获） */
 export function toInboundMessage(ctx: MiddlewareContext): InboundMessage {
   const quote = quoteOf(ctx.state as InboundState);
   return {

@@ -1,16 +1,3 @@
-/**
- * 会话状态命令：/status
- *
- * 当前聊天会话的「现场」：会话标题与 id、生成状态、所在工作区、模型（含思考强度）/
- * preset / 权限、上下文占用。
- *
- * 带 id 时目标取自 /sessions 的同一份清单：没获取的会话当作存在，读现场前接回来；
- * 已归档的不接。
- *
- * 与其它状态类命令的分工：
- *   - `/cost` 只看计费口径（累计 token 与缓存命中率）；
- *   - `/status` 是会话相关的完整状态，想知道「这个会话现在什么样」看它。
- */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionContextUsage, SessionManager, SessionTurnProgress } from '../session/index.ts';
 import { num } from '../format/num.ts';
@@ -30,7 +17,6 @@ import {
 import { ArgError, parseArgs, usageHint } from './args.ts';
 import { errorMessage } from '../../errors.ts';
 
-/** 上下文占用：占用 / 窗口 / 剩余（窗口没上报时只给占用量） */
 function renderContext(ctx: SessionContextUsage): string | undefined {
   const { used, window } = ctx;
   if (used !== undefined && window !== undefined && window > 0) {
@@ -42,7 +28,6 @@ function renderContext(ctx: SessionContextUsage): string | undefined {
   return undefined;
 }
 
-/** 时长（轮次 / 阶段耗时）：60s 内给秒，1h 内给分秒，再长给时分 */
 function formatDuration(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   if (total < 60) return `${total}s`;
@@ -56,13 +41,6 @@ function formatDuration(ms: number): string {
   return minutes === 0 ? `${hours}h` : `${hours}h${minutes}m`;
 }
 
-/**
- * 生成状态：先给步数与累计时长（看出跑了多久、是否在动），最后说现在在做什么；
- * 「生成中」与「正在 read」是同一件事，不重复写。
- *
- * `⚡` 与 /sessions「状态」入口上的标记是同一个符号，值的第一个 token 就是它，后面才是现场：
- * 同一个状态不因入口不同长出两种长相。
- */
 function renderState(progress: SessionTurnProgress | undefined): string {
   if (!progress) return `${RUNNING_MARK} 生成中`;
   const parts: string[] = [];
@@ -83,7 +61,6 @@ function renderRetry(progress: SessionTurnProgress): string | undefined {
   return `**重试**: 第 ${progress.retry.attempt} 次 · ${remaining > 0 ? `${formatDuration(remaining)} 后重发` : '正在重发'}`;
 }
 
-/** 渲染会话状态正文（handler 只负责兜错与发送） */
 async function renderStatus(
   manager: SessionManager,
   sessionId?: string,
@@ -96,9 +73,8 @@ async function renderStatus(
 
   const lines: string[] = ['### 📊 会话状态', ''];
 
-  // 会话：标题 + 短 id（标题还没生成时只给 id）
   const running = displaySessionId !== undefined && manager.isRunningSession(displaySessionId);
-  // 后台任务只属于已获取的会话；没有会话时不查，避免把替身 / 宿主残留读成状态
+  // 后台任务只属于已获取的会话：没有会话时不查，免得把宿主残留读成状态
   const jobs = active ? manager.liveJobCount(sessionId) : 0;
   const children = active ? await manager.runningChildCount(sessionId) : 0;
   const activity = sessionActivity(running, jobs, children);
@@ -106,9 +82,7 @@ async function renderStatus(
     const title = sessionTitleOf(record);
     lines.push(`**会话**: ${sessionTargetLabel(displaySessionId, title)}`);
 
-    // 状态：生成中（⚡）与等待（⏳）互斥、生成优先；空闲是默认态。
-    // 后台任务与子会话数并进状态值，不另起一行，免得先读到「空闲」就以为什么都没跑；
-    // 等待时直接写「等待 N 个后台任务 / 子会话结束」，生成中才把任务数放括号里当补充。
+    // 后台任务与子会话数并进状态值，不另起一行：免得先读到「空闲」就以为什么都没跑
     const progress = activity === 'running'
       ? manager.getTurnProgress(sessionId)
       : undefined;
@@ -130,8 +104,7 @@ async function renderStatus(
       if (retry) lines.push(retry);
     }
   } else {
-    // 会话还没建：说「新会话」而不是「未建立」——懒创建是后端省开销的实现，
-    // 用户只需要知道当前这段对话是一个新会话（工作树 / 团队开关同行说清）
+    // 说「新会话」而不是「未建立」：懒创建是后端省开销的实现，用户只需知道这是新会话
     const pending = [
       ...(manager.pendingWorktreeEnabled() ? ['工作树'] : []),
       ...(manager.pendingTeamEnabled() ? ['团队模式'] : []),
@@ -139,11 +112,9 @@ async function renderStatus(
     lines.push(pending.length === 0 ? '**会话**: 新会话' : `**会话**: 新会话 · ${pending.join(' · ')}`);
   }
 
-  // 工作树：只有会话日志里有建树记录时才出现；工作区行给的是主仓库，树路径与分支放这里
   const worktree = active ? manager.worktreeOf(sessionId) : undefined;
 
-  // 工作区：会话建在哪个目录（读不到就跳过，不影响其它字段）；分支属于这个目录，
-  // 但树会话只显示树的分支，工作区行不再重复主仓库的分支
+  // 树会话只显示树的分支，工作区行不重复主仓库的分支
   const workspace = await manager.chatWorkspaceInfo(sessionId).catch(() => undefined);
   if (workspace) {
     const missing = workspace.missing ? ' ⚠️ 目录已不存在' : '';
@@ -159,16 +130,13 @@ async function renderStatus(
     lines.push(`**工作树**: \`${worktree.path}\` (\`${worktree.branch}\`)`);
   }
 
-  // 团队模式：读会话日志投影；宿主没装团队包时整行不出现（能力面缩小，不解释）
   if (active) {
     const team = manager.teamEnabled(sessionId);
     if (team !== undefined) lines.push(`**团队**: ${team ? '开' : '关'}`);
   }
 
-  // 模型 / 思考强度 / preset / 权限：没有会话时展示部署默认值（新建会话会用它），
-  // 与各命令的「当前」口径一致，不另标默认
+  // 没有会话时展示部署默认值（新建会话会用它），不另标默认
   if (route.model) {
-    // 思考强度是模型选择的一部分：档位只写短名，用括号跟在模型后
     const effort = await manager.getEffortView(sessionId);
     const effortText = effort.current ? `（${effortLabel(effort.current)}）` : '';
     lines.push(`**模型**: ${route.provider}/${route.model}${effortText}`);
@@ -184,15 +152,12 @@ async function renderStatus(
     lines.push('**权限**: —');
   }
 
-  // 上下文只在会话已建立时有意义；消息数与累计 token 不在这里重复
   if (active) {
     const contextLine = renderContext(manager.getContextUsage(sessionId));
     if (contextLine) lines.push(`**上下文**: ${contextLine}`);
   }
 
-  // 底部动作行统一由 session-source 拼：当前会话不给「切换」「归档」，非当前给切换；
-  // 状态卡始终带「状态」入口，有会话时另给「回放」，无会话时只剩「状态」。停止入口恒定给：点开时
-  // 是否在生成已经变了，由 /stop 自己回答。
+  // 停止入口恒定给：点开时是否在生成已经变了，由 /stop 自己回答
   const current = sessionId === undefined || manager.isCurrentSession(sessionId);
   const referenceable = displaySessionId !== undefined && manager.sessionReferencesAvailable();
   lines.push('', sessionLinkRow(displaySessionId, {
@@ -205,7 +170,6 @@ async function renderStatus(
   return lines.join('\n');
 }
 
-/** /status — 查看当前或指定会话的完整状态 */
 export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCommand {
   return {
     name: 'status',
@@ -225,11 +189,10 @@ export function sessionStatusCommand({ manager, logger }: CommandDeps): SlashCom
         return `⚠️ 只能看一个会话${usageHint('status')}`;
       }
 
-      // 目标按 /sessions 的同一份清单解析：列表里看得到的会话都能看状态，不只已获取的那些
       let sessionId: string | undefined;
       const targetArg = parsed.words[0];
       if (targetArg !== undefined) {
-        // 状态卡读的是会话记录：冷会话先接回已获取集合，读到的才是它的现场
+        // 状态卡读的是会话记录：冷会话先接回，读到的才是它的现场
         const opened = await openTargetSession(manager, targetArg, '读取会话状态');
         if (!opened.ok) return opened.text;
         sessionId = opened.record.sessionId;

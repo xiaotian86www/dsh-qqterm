@@ -1,10 +1,3 @@
-/**
- * 入站命令解析与分发 — 功能层从消息正文解析命令，不依赖平台命令中间件。
- *
- * 解析只看消息正文：支持 / 与 ／ 前缀、命令名与别名、大小写不敏感、跨行参数；
- * 匹配到已注册命令就调用 handler，匹配不到再看它是不是待答回答或未知指令，
- * 其余交给普通提示词路径。命令不建会话、不进普通消息队列。
- */
 import type { Logger } from '../../types.ts';
 import type { InboundMessage, OutboundPort } from '../ports.ts';
 import type { SessionManager } from '../session/index.ts';

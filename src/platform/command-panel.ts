@@ -1,34 +1,19 @@
-/**
- * 指令面板同步 — 把插件当前注册的斜杠命令写进 QQ 指令面板
- *
- * 面板是机器人级配置（`/v2/panels`），没有按会话写入的语义：
- *   - 只为私聊维护一个 target_type=all 的面板
- *   - 用 panel.remark 标记归属，重复同步原地更新，不会重复创建
- *
- * 平台限制：每机器人最多 20 个面板、每面板最多 20 项；
- * name 最多 14 字符（约 7 个汉字）、desc 最多 30 字符（约 15 个汉字）。
- */
+/** 平台限制按显示宽度计（汉字算 2）：面板为机器人级配置，name 宽 14、desc 宽 30。 */
 import type { Logger, OpenApiLike } from '../types.ts';
 import { PANEL_MAX_ITEMS, type PanelCommandWire } from '../panel-protocol.ts';
 
-/** 面板归属标记：列表里靠它认出「这个面板是本插件建的」 */
 export const PANEL_REMARK = 'qqterm:commands';
 
-/** 单个面板最多的元素数（定义在共享协议里，设置页也用它限制勾选） */
 export { PANEL_MAX_ITEMS };
 
-/** 元素名宽度上限（汉字按 2 计） */
 export const PANEL_NAME_MAX = 14;
 
-/** 元素描述宽度上限（汉字按 2 计） */
 export const PANEL_DESC_MAX = 30;
 
-/** 需要同步的场景：只保留私聊（频道/频道私信不在本插件范围） */
 export const PANEL_SCOPES = ['c2c'] as const;
 
 export type PanelScope = (typeof PANEL_SCOPES)[number];
 
-/** 面板要读的命令字段；SDK 的 SlashCommand 结构上满足它 */
 export interface PanelCommandLike {
   readonly name: string | readonly string[];
   readonly description?: string;
@@ -36,16 +21,11 @@ export interface PanelCommandLike {
   readonly available?: () => boolean;
 }
 
-/**
- * 指令目录快照：分组与可见性由命令维护，装配处把命令表包成它再传进来。
- * 功能层不认识命令注册表，只按这份快照排面板。
- */
 export interface PanelCatalogLike {
   /** 当前可见命令：可用性现查，不能在构造期缓存；顺序就是命令表顺序 */
   visible(): readonly PanelCommandLike[];
 }
 
-/** 宽字符区间：CJK、假名、全角符号、emoji */
 const WIDE_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x1100, 0x115f],
   [0x2e80, 0xa4cf],
@@ -59,14 +39,13 @@ const WIDE_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x20000, 0x2fffd],
 ];
 
-/** 面板元素（`type=command`：点击后把 name 填进聊天输入框） */
+/** 点击后把 name 填进聊天输入框。 */
 export interface PanelItem {
   type: 'command';
   name: string;
   desc?: string;
 }
 
-/** 同步结果（每条对应一个场景） */
 export interface PanelSyncResult {
   scope: PanelScope;
   action: 'created' | 'updated' | 'deleted';
@@ -83,7 +62,6 @@ interface PanelListResponse {
   records?: PanelRecord[];
 }
 
-/** 单个字符的显示宽度：CJK / emoji 算 2，其余算 1 */
 function charWidth(ch: string): number {
   const cp = ch.codePointAt(0) ?? 0;
   for (const [start, end] of WIDE_RANGES) {
@@ -92,16 +70,13 @@ function charWidth(ch: string): number {
   return 1;
 }
 
-/** 文本显示宽度（与平台「14 字符≈7 汉字」的口径一致） */
 export function displayWidth(text: string): number {
   let width = 0;
   for (const ch of text) width += charWidth(ch);
   return width;
 }
 
-/**
- * 按显示宽度截断，超长补 `…`（省略号按 2 宽预留，避免截完仍超限）
- */
+/** 超长补 `…`；省略号按 2 宽预留，避免截完仍超限。 */
 export function clipPanelText(text: string, maxWidth: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   if (displayWidth(flat) <= maxWidth) return flat;
@@ -117,7 +92,7 @@ export function clipPanelText(text: string, maxWidth: number): string {
   return `${out.trimEnd()}…`;
 }
 
-/** 面板说明只留一行短句：命令自带的用法括号在输入框里没有意义，先去掉 */
+/** 命令自带的用法括号在输入框里没有意义，先去掉。 */
 function shortPanelDesc(text: string): string {
   const short = text
     .replace(/（[^）]*）/g, '')
@@ -126,16 +101,9 @@ function shortPanelDesc(text: string): string {
   return clipPanelText(short || text, PANEL_DESC_MAX);
 }
 
-/**
- * 面板命令目录：按分组顺序列出私聊可见命令（不带斜杠）。
- *
- * 组间按首次出现的顺序，组内按命令表顺序；设置页按 group 聚合成卡片，QQ
- * 指令面板也按这个顺序展示。
- * 命令可用性在请求时现查。
- */
+/** 组间按首次出现顺序、组内按命令表顺序排列；设置页与 QQ 指令面板共用这个顺序。 */
 export function listPanelCommands(catalog: PanelCatalogLike): PanelCommandWire[] {
   const grouped = new Map<string, PanelCommandWire[]>();
-  // 同步发生在连接后：能力可能晚于命令表挂载，这里现取可见命令。
   for (const cmd of catalog.visible()) {
     const name = typeof cmd.name === 'string' ? cmd.name : cmd.name[0];
     if (!name) continue;
@@ -152,7 +120,6 @@ export function listPanelCommands(catalog: PanelCatalogLike): PanelCommandWire[]
   return [...grouped.values()].flat();
 }
 
-/** 按私聊可见性筛选命令，只保留 shown 中的主名后拼成面板元素；空名单就是空面板 */
 export function buildPanelItems(
   catalog: PanelCatalogLike,
   shown: readonly string[] = [],
@@ -171,13 +138,12 @@ export function buildPanelItems(
   return items;
 }
 
-/** 找本插件建的面板（按 remark 认领；面板总数上限 20，一页 50 足够） */
+/** 面板总数上限 20，一页 50 足够取全。 */
 async function findManagedPanel(api: OpenApiLike, scope: PanelScope): Promise<string | undefined> {
   const list = await api.get<PanelListResponse>('/v2/panels', { scope, limit: 50 });
   return list.records?.find((record) => record.panel?.remark === PANEL_REMARK)?.panel_id;
 }
 
-/** 面板同步选项 */
 export interface PanelSyncOptions {
   /** 总开关：false 时移除本插件创建的面板 */
   enabled?: boolean;
@@ -186,13 +152,7 @@ export interface PanelSyncOptions {
   logger?: Pick<Logger, 'debug' | 'warn'>;
 }
 
-/**
- * 把命令同步到私聊全局面板
- *
- * 已有面板就覆盖元素（PUT，不影响关联对象），没有才创建（POST）；
- * 总开关关闭或名单为空时删除本插件建的面板。出错直接抛给调用方：
- * 启动时记 warn，`/bot-panel` 回给用户。
- */
+/** 出错直接抛给调用方，由装配处记 warn。 */
 export async function syncCommandPanels(
   api: OpenApiLike,
   catalog: PanelCatalogLike,
@@ -206,7 +166,6 @@ export async function syncCommandPanels(
     const existing = await findManagedPanel(api, scope);
 
     if (items.length === 0) {
-      // 总开关关闭或一条都没选：面板不该继续展示旧内容，连同归属面板一起删掉。
       if (existing !== undefined) {
         await api.delete(`/v2/panels/${existing}`);
         results.push({ scope, action: 'deleted', panelId: existing, count: 0 });
@@ -237,7 +196,6 @@ export async function syncCommandPanels(
   return results;
 }
 
-/** 同步结果的一句话摘要：私聊 16 项 / 私聊 已移除 */
 export function formatPanelSummary(results: readonly PanelSyncResult[]): string {
   const label: Record<PanelScope, string> = { c2c: '私聊' };
   if (results.length === 0) return '未变更';

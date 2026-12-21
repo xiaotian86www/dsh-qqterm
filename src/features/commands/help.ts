@@ -1,10 +1,4 @@
-/**
- * /help — 指令索引与用法页
- *
- * 不带参数：按命令声明的分组列出全部指令（一行一条，只有名字与短语）。
- * 带参数：把该命令声明的 `usage` 原样发出——参数写法只有这一处来源，
- * 命令缺参时也只指向 `/help <命令>`，不再各自拼用法。
- */
+/** 用法只在命令声明的 usage 维护，缺参统一指向 /help <命令> */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { commandLink } from '../format/inline.ts';
@@ -14,18 +8,16 @@ import {
   suggestCommand,
 } from './unknown-command.ts';
 
-/** 命令的主名：name 可能是数组，第一项是主名 */
+/** name 为数组时第一项是主名 */
 function primaryName(cmd: SlashCommand): string {
   return Array.isArray(cmd.name) ? (cmd.name[0] ?? '') : cmd.name;
 }
 
-/** 别名：name 数组里除主名之外的名字 */
 function aliasesOf(cmd: SlashCommand): string[] {
   const names = Array.isArray(cmd.name) ? cmd.name : [cmd.name];
   return names.slice(1);
 }
 
-/** 按主名或别名查找命令（`/help think` 与 `/help reasoning` 等价） */
 function findCommand(commands: readonly SlashCommand[], name: string): SlashCommand | undefined {
   const needle = name.toLowerCase();
   return commands.find((cmd) => {
@@ -34,7 +26,6 @@ function findCommand(commands: readonly SlashCommand[], name: string): SlashComm
   });
 }
 
-/** 用法页：命令自带 usage；不带参数的指令用一行签名兜底 */
 function usagePage(cmd: SlashCommand): string {
   const name = primaryName(cmd);
   const page = cmd.usage ?? [
@@ -58,7 +49,6 @@ function indexLine(cmd: SlashCommand): string {
   return `· ${commandLink(`/help ${name}`, `/${name}`)} ${cmd.description ?? ''}${suffix}`.trimEnd();
 }
 
-/** /help — 按命令分组查看所有指令 */
 export function helpCommand(
   _deps: CommandDeps,
   visibleCommands: () => readonly SlashCommand[],
@@ -74,7 +64,6 @@ export function helpCommand(
       '`/help <命令>` 查看某个指令的用法',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      // 参数走共用解析器：只收一个指令名，多写一段按参数错误回绝
       let parsed;
       try {
         parsed = parseArgs(cmdCtx.raw ?? '', { command: 'help' });
@@ -82,7 +71,6 @@ export function helpCommand(
         if (error instanceof ArgError) return error.message;
         throw error;
       }
-      // 能力门控在每次查看时现算：晚挂载的服务立刻出现在用法页
       const commands = visibleCommands();
       const [name] = parsed.words;
 

@@ -1,4 +1,3 @@
-/** 被动回复凭证唯一事实源：候选选择与 msg_seq 在内存，msg_id 与用量落盘交给持久层。 */
 import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
 import type { ReplyPersistence } from './reply-persistence.ts';
 

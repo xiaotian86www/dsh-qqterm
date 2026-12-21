@@ -17,7 +17,6 @@ import type { Quote } from '../../../src/features/inbound.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-/** 命令回复统一走这里：测试只关心最终发出去的文本 */
 const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
   state.sent.push(content);
 };
@@ -28,7 +27,7 @@ const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi
 const TARGET = 'session-3f2a9b1c-1111-1111-1111-111111111111';
 const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
 
-/** 非当前会话回执底部的四个入口（顺序与 sessionLinkRow 一致） */
+/** 非当前会话回执底部的入口（顺序与 sessionLinkRow 一致） */
 const TARGET_LINKS = [
   '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/>',
   '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/>',

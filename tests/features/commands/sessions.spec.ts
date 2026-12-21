@@ -16,7 +16,6 @@ import { matchSessionTarget } from '../../../src/features/session/session-id.ts'
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-/** 命令回复统一走这里：测试只关心最终发出去的文本 */
 const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
   state.sent.push(content);
 };
@@ -101,7 +100,7 @@ function makeCtx(raw: string): CommandContext {
   return { name: '', raw, text: '' };
 }
 
-/** 跑一次命令，返回实际发送的 markdown 文本 */
+/** 跑一次命令，返回回执文本 */
 async function run(manager: SessionManager, raw: string): Promise<string> {
   state.sent.length = 0;
   const command = sessionsCommand({ manager, config, logger, sendText });

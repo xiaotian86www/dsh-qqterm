@@ -1,16 +1,14 @@
 /**
- * 会话 id 铸造。统一带 `session-` 前缀对齐宿主约定（#81）：
- * 社区插件按该前缀识别正常会话，裸 UUID 会被误判为子代理会话。
+ * 会话 id 统一带 `session-` 前缀：宿主与社区插件按该前缀区分正常会话，
+ * 裸 UUID 会被误判为子代理会话。
  */
 import { randomUUID } from 'node:crypto';
 import { cleanInline, clip } from '../format/inline.ts';
 
-/** 铸造新会话 id（随机全局唯一，避免多进程并发撞出重复 id） */
 export function mintSessionId(): string {
   return `session-${randomUUID()}`;
 }
 
-/** 会话 id 的展示短形式：去掉统一的 `session-` 前缀，取前 8 位。 */
 export function shortSessionId(id: string): string {
   return id.replace(/^session-/, '').slice(0, 8);
 }
@@ -25,7 +23,6 @@ function safeArg(raw: string): string {
   return cleaned === '' ? '—' : clip(cleaned, PRINT_MAX);
 }
 
-/** 会话目标匹配：完整 id、`session-` 前缀、8 位短 id 与 `#` 前缀都认 */
 export function matchSessionTarget<T extends { id: string }>(
   entries: readonly T[],
   raw: string,
@@ -51,7 +48,6 @@ export function matchSessionTarget<T extends { id: string }>(
   return { ok: true, entry: matches[0]! };
 }
 
-/** 输入去掉 `#` 后是否像会话 id 前缀 */
 export function targetIdCandidate(raw: string): string | undefined {
   const arg = raw.trim().replace(/^#/, '');
   return arg.length >= 4 ? arg : undefined;

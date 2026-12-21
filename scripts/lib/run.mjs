@@ -1,4 +1,3 @@
-/** 供 scripts/ 下各脚本复用的命令执行与日志工具。 */
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

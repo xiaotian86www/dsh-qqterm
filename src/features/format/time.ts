@@ -1,6 +1,3 @@
-/**
- * 格式化相对时间
- */
 export function formatRelativeTime(ts?: number): string {
   if (!ts) return '—';
   const diff = Date.now() - ts;
@@ -9,4 +6,3 @@ export function formatRelativeTime(ts?: number): string {
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h 前`;
   return `${Math.floor(diff / 86_400_000)}d 前`;
 }
-

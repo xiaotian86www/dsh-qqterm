@@ -1,7 +1,7 @@
 /**
  * /pull 命令：目标解析、四类结果与「冷会话先接回」的调用约定。
  *
- * manager 用替身；日志判定由 tests/session/pull.spec.ts 覆盖，出站回放由
+ * manager 用替身；日志判定由 tests/features/session/pull.spec.ts 覆盖，出站回放由
  * transport 的测试覆盖，这里只看命令有没有把该做的事交出去。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';

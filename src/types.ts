@@ -1,16 +1,6 @@
-/**
- * dsh-qqterm 插件内部类型定义
- */
-
-/** 会话作用域（只支持 C2C 私聊） */
 export type ChatScope = 'c2c';
 
-/**
- * QQ 回复目标 — 只有「发给谁」。
- *
- * 被动回复凭证（msg_id / event_id）由 platform/reply-store 统一管理，
- * 上层不持有、不传递；需要发消息时直接把这个目标交给 bot 方法即可。
- */
+/** QQ 回复目标。被动回复凭证（msg_id / event_id）由 platform/reply-store 管理，上层只持有「发给谁」。 */
 export interface ReplyTarget {
   scope: ChatScope;
   targetId: string;
@@ -36,7 +26,6 @@ export interface QuotedAttachment {
   asrText?: string;
 }
 
-/** 插件 Logger 接口 */
 export interface Logger {
   info(msg: string, ...args: unknown[]): void;
   warn(msg: string, ...args: unknown[]): void;
@@ -44,11 +33,7 @@ export interface Logger {
   debug(msg: string, ...args: unknown[]): void;
 }
 
-/**
- * OpenAPI 最小接口（指令面板 / 自定义菜单这类直连 REST 的功能用）
- *
- * QQBot 实例的 `bot.api` 结构上满足它；单测直接注入假实现。
- */
+/** QQBot 实例的 `bot.api` 结构上满足它；供指令面板 / 自定义菜单这类直连 REST 的功能与单测假实现使用。 */
 export interface OpenApiLike {
   get<T = unknown>(path: string, query?: Record<string, string | number | boolean>): Promise<T>;
   post<T = unknown>(path: string, body?: unknown): Promise<T>;

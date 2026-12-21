@@ -1,9 +1,8 @@
 /**
  * /run 命令：取参、根目录来源与结果渲染
  *
- * 执行面（shell/local-exec.ts）用假的 runLocalCommand，不真起进程；shell 层走
- * createShellPort 真实实现，根目录由 process.cwd() 决定。输出走 markdown 通道，
- * 断言看捕获到的文本。不碰真实 ~/.dsh。
+ * 执行面（src/shell/local-exec.ts）用假的 runLocalCommand，不真起进程；shell 层走
+ * createShellPort 真实实现，根目录由 process.cwd() 决定。不碰真实 ~/.dsh。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -26,7 +25,6 @@ import {
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-/** 命令回复统一走这里：测试只关心最终发出去的文本 */
 const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
   state.sent.push(content);
 };
@@ -66,7 +64,7 @@ function makeCtx(raw: string, senderId = 'user1'): CommandContext {
   return { name: '', raw, text: '', senderId };
 }
 
-/** 跑一次命令，返回真正发出去的文本与交给执行面的入参 */
+/** 跑一次命令，返回回执文本与交给执行面的入参 */
 async function run(
   raw = '"echo hi"',
   manager?: SessionManager,

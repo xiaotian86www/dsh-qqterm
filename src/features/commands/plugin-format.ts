@@ -1,16 +1,10 @@
-/**
- * 插件命令的渲染
- *
- * 列表、即时结果、ready 补发共用同一套文案：同一次操作不管从哪条路送达，
- * 用户看到的都必须是同一句话。
- */
+/** 列表、即时结果、ready 补发共用同一套文案：同一次操作不管从哪条路送达，用户看到的都必须是同一句话。 */
 import type { BundleInfoLike, PluginOpState, PluginUpdateCheck, ReloadState } from './plugin-admin.ts';
 import { quoteArg } from './args.ts';
 import { actionRow, cleanInline, clip, commandLink } from '../format/inline.ts';
 import { formatRelativeTime } from '../format/time.ts';
 import { pageLinks, pageSlice } from './paging.ts';
 
-/** 失败原因码 → 一句话（能直说的不摆原始 code） */
 const ERROR_REASON: Record<string, string> = {
   'already-installed': '已经安装，更新用 /plugins update',
   'unknown-plugin': '找不到这个包',
@@ -30,7 +24,6 @@ const ERROR_REASON: Record<string, string> = {
   cancelled: '已取消',
 };
 
-/** 失败原因：能映射的用固定文案，其余保留宿主诊断（截断一行） */
 export function errorReason(code: string | undefined, detail?: string): string {
   const mapped = code === undefined ? undefined : ERROR_REASON[code];
   const text = detail?.trim();
@@ -41,21 +34,18 @@ export function errorReason(code: string | undefined, detail?: string): string {
   return text === undefined || text === '' ? '操作失败' : clip(text, 120);
 }
 
-/** 已安装的第三方插件（官方 bundle 由宿主自己管，这里不列） */
+/** 官方 bundle 由宿主自己管，这里不列 */
 function thirdParty(bundles: readonly BundleInfoLike[]): BundleInfoLike[] {
   return bundles
     .filter((bundle) => bundle.installed && !bundle.official)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** 列表一行：`**名字** · \`版本\``；版本箭头、启停切换入口各占一个位置 */
 function bundleLine(bundle: BundleInfoLike, latest: Readonly<Record<string, string>>): string {
   const parts = [`**${cleanInline(bundle.name)}**`];
   const version = bundle.version === undefined || bundle.version === '' ? '' : `\`${cleanInline(bundle.version)}\``;
-  // 只有「可自动更新 + 后台查到更新的版本」才值得占用行内空间；没有新版本时不给更新链接
   const next = bundle.update === 'registry' ? latest[bundle.name] : undefined;
   const hasUpdate = next !== undefined && next !== bundle.version;
-  // 版本与箭头是一个整体（`1.0.0 → 1.1.0`），中间不插行内分隔符
   if (hasUpdate && next !== undefined) {
     parts.push(version === '' ? `→ \`${cleanInline(next)}\`` : `${version} → \`${cleanInline(next)}\``);
   } else if (version !== '') {
@@ -63,14 +53,12 @@ function bundleLine(bundle: BundleInfoLike, latest: Readonly<Record<string, stri
   }
   if (hasUpdate) parts.push(commandLink(`/plugins update ${bundle.name}`, '更新'));
   // 每行一个切换入口：关闭态只由「启用」按钮表达，不再单列状态文字
-  // 按钮文字取当前状态，点下去由命令做幂等兜底
   parts.push(bundle.enabled
     ? commandLink(`/plugins disable ${bundle.name}`, '停用')
     : commandLink(`/plugins enable ${bundle.name}`, '启用'));
   return actionRow(...parts);
 }
 
-/** 已安装插件列表（按页切片；页码越界时夹到有效范围） */
 export function renderPluginList(
   bundles: readonly BundleInfoLike[],
   page: number,
@@ -88,7 +76,6 @@ export function renderPluginList(
   return lines.join('\n');
 }
 
-/** 列表页脚：其它子命令都写成同一种可点链接，不单独给某条命令加说明 */
 function footerLinks(): string {
   return actionRow(
     commandLink('/plugins install', '安装插件'),
@@ -98,7 +85,6 @@ function footerLinks(): string {
   );
 }
 
-/** 手工检查更新的回执：先说查了多少、有几个可更新，再给列表 / 重试入口 */
 export function renderPluginCheck(check: PluginUpdateCheck): string {
   const count = Object.keys(check.versions).length;
   const failed = check.failed.length;
@@ -120,14 +106,14 @@ export function renderPluginCheck(check: PluginUpdateCheck): string {
   return lines.join('\n');
 }
 
-/** 一次操作的结果文案；还在跑（没有 phase）时返回 undefined */
+/** 还在跑（没有 phase）时返回 undefined */
 export function renderPluginResult(state: PluginOpState): string | undefined {
   if (state.phase === undefined) return undefined;
   const label = state.action === 'install' ? '安装'
     : state.action === 'update' ? '更新'
     : state.action === 'enable' ? '启用' : '停用';
 
-  // 构建脚本被拦下不算失败：给出批准后重试的入口，而不是让用户自己拼参数
+  // 构建脚本被拦下不算失败：给出批准后重试的入口
   if (state.pendingBuilds !== undefined && state.pendingBuilds.length > 0) {
     const names = state.pendingBuilds.join(' · ');
     const allow = `--allow-builds=${state.pendingBuilds.join(',')}`;
@@ -180,12 +166,7 @@ export function renderPluginResult(state: PluginOpState): string | undefined {
   return `✅ 已更新 ${cleanInline(state.target)}`;
 }
 
-/**
- * 热重载结果：一行结论；失败时只加原因，不给下一步建议。
- *
- * 三种结论分别对应「换掉了谁」「什么都没换」「判不出来」，别把它们合成一句话：
- * 用户要靠这个区分「命令跑了但白跑」和「真的有新代码生效」。
- */
+/** 「换掉了谁」「什么都没换」「判不出来」必须分开：用户靠它区分「命令跑了但白跑」和「真的有新代码生效」。 */
 export function renderReloadResult(state: ReloadState): string | undefined {
   if (state.phase === 'failed') {
     return state.error === undefined ? '❌ 重载失败' : `❌ 重载失败: ${state.error}`;
@@ -196,7 +177,6 @@ export function renderReloadResult(state: ReloadState): string | undefined {
   return `${applied}\n⚠️ 部分改动需重启 dsh 才生效`;
 }
 
-/** 「应用了什么」：区分「有替换」与「没有任何变化」 */
 function describeApplied(replaced: string[] | undefined): string {
   if (replaced === undefined) return '✅ 已应用变更';
   if (replaced.length === 0) return '✅ 没有需要应用的变更';
@@ -206,7 +186,7 @@ function describeApplied(replaced: string[] | undefined): string {
     : `✅ 已应用变更: ${names}`;
 }
 
-/** 上次插件操作的状态行（/status 用）；无记录时返回 undefined */
+/** 无记录时返回 undefined */
 export function renderPluginOpStatus(state: PluginOpState | undefined): string | undefined {
   if (state === undefined) return undefined;
   const when = formatRelativeTime(state.startedAt);
@@ -218,7 +198,7 @@ export function renderPluginOpStatus(state: PluginOpState | undefined): string |
   return `✅ 已${label} · ${when}`;
 }
 
-/** 上次热重载的状态行（/status 用）；无记录时返回 undefined */
+/** 无记录时返回 undefined */
 export function renderReloadStatus(state: ReloadState | undefined): string | undefined {
   if (state === undefined) return undefined;
   const when = formatRelativeTime(state.startedAt);

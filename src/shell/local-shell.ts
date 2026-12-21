@@ -1,8 +1,8 @@
 /**
- * 本地 shell 端口的实现：把功能层的 ShellPort 接到本机进程。
+ * 本地 shell 端口的实现：把功能层的 ShellPort 接到本机进程，配置也在这里读取。
  *
- * 配置在这里读取，功能层只拿命令、工作目录与超时；`root` 固定为宿主进程当前目录，
- * 不跟会话工作区走。`run` 返回实际执行的命令行，供回执如实说明跑了什么。
+ * `root` 只是默认工作目录：宿主进程当前目录，不带 `#<会话>` 时的基准；显式指定会话由
+ * 命令层换目录。`run` 返回实际执行的命令行，供回执如实说明跑了什么。
  */
 import type { QQTermConfig } from '../config.ts';
 import type { ShellPort } from '../features/index.ts';
