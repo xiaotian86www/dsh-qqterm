@@ -1,14 +1,4 @@
-/**
- * RetryChannel — 轮次因可重试错误失败后，询问用户是否重发上一条消息。
- *
- * 背景：宿主没有「重跑已结束的一轮」的 API（Agent 只有 followup / cancel /
- * steer…），所以插件侧的重发只能再开一轮，历史里会多出一条相同的用户消息——
- * 这是明确接受的代价，换来「不重打原文就能再试一次」。
- *
- * 只在 turn/end 的失败可重试（RETRYABLE_FAILURE_CODES）且拿到原文时挂按钮；
- * 卡片不过期（重发的是上一条消息，什么时候点都成立），会话回收、用户点
- * 「放弃」会清掉待重发状态。按钮由投递层配对，这里只做重发与回执。
- */
+/** 轮次失败后的重发询问：重发只能再开一轮，历史里会多一条相同用户消息（有意接受）。 */
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import type { OutboundPort } from './ports.ts';
@@ -17,13 +7,10 @@ import type { SessionPresenter } from './session-source.ts';
 import type { RetryPromptOutcome } from './session/types.ts';
 import { PendingRegistry, type PendingEntryBase } from './pending-registry.ts';
 
-// ── 依赖接口（结构化，便于单测） ──
-
 /**
  * 把一条原文重新交给宿主（轮次失败后的「重发」）。
  *
- * 功能层只决定「要重发」；成消息、排队还是插话由会话层实现（装配处接到
- * `manager.retryLastPrompt`），重发与普通入站因此走同一条路。
+ * 成消息、排队还是插话由会话层实现（重发与普通入站走同一条路）。
  */
 export type RetryResend = (sessionId: string, text: string) => Promise<RetryPromptOutcome>;
 
@@ -37,9 +24,8 @@ interface PendingRetry extends PendingEntryBase {
 }
 
 export class RetryChannel {
-  /** 待确认的重发：sessionId → 状态（同一会话只留最新一张卡） */
+  /** 同一会话只留最新一张待确认卡 */
   private readonly pending = new PendingRegistry<string, PendingRetry>();
-  /** 卡片 / 文本 + 非当前会话署名：署名规则只在发送端口里实现一次 */
   private readonly outbound: Pick<OutboundPort, 'ask' | 'text'>;
   private readonly config: RetryChannelConfigLike;
   private readonly logger: Logger;
@@ -61,7 +47,6 @@ export class RetryChannel {
     this.present = present;
   }
 
-  /** 是否启用（关闭时调用方直接发普通失败文案） */
   public get enabled(): boolean {
     return this.config.retryOffer?.enabled !== false;
   }
@@ -120,17 +105,15 @@ export class RetryChannel {
     return true;
   }
 
-  /** 会话回收 / 卸载时清掉待确认状态，避免闭包泄漏 */
+  /** 取消该会话当前待确认的重发（新卡顶替、会话回收时用） */
   public cancelPending(sessionId: string): void {
     this.pending.remove(sessionId);
   }
 
-  /** 卸载：清掉全部待确认状态 */
   public uninstall(): void {
     this.pending.clear();
   }
 
-  /** 重发原文：唯一的「开新一轮」入口 */
   private async resend(sessionId: string, prompt: string): Promise<void> {
     if (prompt.trim() === '') {
       this.send(sessionId, '⚠️ 找不到上一条消息');

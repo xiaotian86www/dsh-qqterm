@@ -1,11 +1,4 @@
-/**
- * SessionConfirmChannel — 「重置会话」的二次确认卡片。
- *
- * `/clear`、`/clear all` 在有会话时会停掉它，误触代价高。
- * 命令不直接执行，而是把动作包成闭包交给这里：先发一张确认卡，点「确认」
- * 才执行闭包，点「取消」什么都不做。卡片不过期（`/clear` 什么时候确认都成立），
- * 发新命令 / 会话被释放都会作废旧卡片。卡片投递与点击配对在投递层。
- */
+/** 「重置会话」的二次确认卡片：不设过期，只有点确认才执行。 */
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import type { AskOption, OutboundPort } from './ports.ts';
@@ -26,21 +19,14 @@ interface PendingConfirm extends PendingEntryBase {
 
 const CONFIRM_KEY = 'confirm';
 
-/**
- * 卡片正文：与审批 / 问答卡片同一骨架——加粗标题（是什么）+ 空行 +
- * 一句正文（会发生什么）+ 空行 + 引用块（怎么操作）。
- *
- * 标题不用 markdown 标题：QQ 端 `###` 会放大字号，整条消息更像模型正文。
- * 两种范围各给一句后果：停当前还是停全部。
- */
 function confirmText(action: SessionConfirmAction): string {
+  // 标题用加粗行而非 markdown 标题：QQ 端 `###` 会放大字号，整条消息更像模型正文。
   const [title, body] = action === 'reset-all'
     ? ['**⚠️ 确认重置全部会话**', '全部会话都会停止。']
     : ['**⚠️ 确认重置会话**', '当前会话会停止。'];
   return [title, '', body, '', '> 👇 点「确认」继续'].join('\n');
 }
 
-/** 两个按钮：确认 / 取消；请求 id 由 Ask 注入 */
 export function buildConfirmOptions(): AskOption[] {
   return [
     { label: '✅ 确认', value: 'yes', visitedLabel: '✓ 已确认' },
@@ -49,7 +35,7 @@ export function buildConfirmOptions(): AskOption[] {
 }
 
 export class SessionConfirmChannel {
-  /** 同一聊天只留最新一张卡：发新卡即作废旧卡 */
+  /** 只保留最新一张确认卡：新卡顶替旧卡 */
   private readonly pending = new PendingRegistry<string, PendingConfirm>();
   private readonly outbound: Pick<OutboundPort, 'ask' | 'text'>;
   private readonly logger: Logger;
@@ -78,7 +64,7 @@ export class SessionConfirmChannel {
     });
     entry.handle = handle;
     void handle.response.then((response) => {
-      // 旧卡被新命令作废 / 会话释放：终态已由那条路径处理
+      // 旧卡被新卡顶替 / 会话释放 / 卸载：终态已由那条路径处理
       if (this.pending.get(CONFIRM_KEY) !== entry) return;
       this.pending.delete(CONFIRM_KEY);
       if (response.state === 'not-asked') {
@@ -95,7 +81,7 @@ export class SessionConfirmChannel {
     });
   }
 
-  /** 会话释放 / 渠道回退 / 卸载：清掉待确认状态 */
+  /** 新卡顶替、会话释放、渠道回退或卸载时取消当前确认 */
   public cancelPending(): void {
     this.pending.remove(CONFIRM_KEY);
   }

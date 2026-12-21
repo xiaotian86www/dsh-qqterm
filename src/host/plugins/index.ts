@@ -58,7 +58,6 @@ type UpdateOutcome =
   | { kind: 'up-to-date'; version: string }
   | { kind: 'result'; value: PluginUpdateResultLike };
 
-/** 安装结果 → 状态字段 */
 function installOutcome(result: ChangeResultLike): Partial<PluginOpState> {
   if (result.pendingBuilds !== undefined && result.pendingBuilds.length > 0) {
     return { phase: 'failed', code: 'pending-builds', pendingBuilds: [...result.pendingBuilds] };
@@ -75,7 +74,6 @@ function installOutcome(result: ChangeResultLike): Partial<PluginOpState> {
   };
 }
 
-/** 启用 / 停用结果 → 状态字段（没有版本、也没有构建批准，只看 application） */
 function enablementOutcome(result: ChangeResultLike): Partial<PluginOpState> {
   if (result.application === 'failed') {
     return { phase: 'failed', code: result.error?.code, error: result.error?.diagnostic };
@@ -84,7 +82,6 @@ function enablementOutcome(result: ChangeResultLike): Partial<PluginOpState> {
   return { phase: 'done', application: result.application };
 }
 
-/** 更新结果 → 状态字段 */
 function updateOutcome(outcome: UpdateOutcome): Partial<PluginOpState> {
   if (outcome.kind === 'up-to-date') {
     return { phase: 'done', upToDate: true, version: outcome.version };
@@ -152,7 +149,6 @@ function buildPluginInstaller(
     logger,
   });
 
-  /** 解析更新目标：没给版本时问 registry，选一个可升级的版本 */
   const resolveUpdate = async (request: PluginOpRequest): Promise<UpdateOutcome> => {
     const manager = managerOf();
     if (manager === undefined) throw new PluginRefusal('operation-error', '当前 profile 没有插件管理能力');
@@ -167,7 +163,6 @@ function buildPluginInstaller(
     return { kind: 'result', value: await manager.updateBundle(request.target, version) };
   };
 
-  /** 装到新版本后把该包从「可更新」缓存里划掉，等下一轮检查重新判断 */
   const forgetUpdate = (name: string): void => {
     const cache = store.readUpdateCache();
     if (cache === undefined || cache.versions[name] === undefined) return;
@@ -176,7 +171,6 @@ function buildPluginInstaller(
     store.writeUpdateCache({ checkedAt: cache.checkedAt, versions });
   };
 
-  /** 真正干活：先落状态，再决定由谁补发结果 */
   const execute = async (
     request: PluginOpRequest,
     startedAt: number,

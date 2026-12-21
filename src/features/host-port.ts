@@ -1,9 +1,4 @@
-/**
- * 宿主端口 — 功能层对宿主能力的全部需求。
- *
- * 功能层只认这里的中性类型；宿主层负责把 SDK 对象、事件与错误翻译成这些形状，
- * 这样功能层可以脱离具体 agent 运行时迁移。
- */
+/** 宿主端口 — 功能层对宿主能力的全部需求。 */
 import type { ModelPort, ModelSelection } from './model-port.ts';
 
 export interface AdapterLogger {
@@ -35,12 +30,7 @@ export interface SettingsDescriptorLike {
   readonly value?: Record<string, unknown>;
 }
 
-/**
- * permission-presets 服务接口（可选，部署中可能没有）
- *
- * 它是「一个预设 = 沙箱模式 + 审批策略」的执行入口；`names` 里除配置表之外，
- * 实验 Auto 审查集成在线时还会多一个 `auto`（选择它要求集成仍在准入期）。
- */
+/** permission-presets 服务接口：一个预设 = 沙箱模式 + 审批策略；names 除配置表外，Auto 审查集成在线时还多一个 auto。 */
 export interface PermissionPresetsLike {
   /** 可切换的预设名（配置表顺序 + 在线的 auto） */
   readonly names: readonly string[];
@@ -340,7 +330,7 @@ export interface HostInteractionPort {
    * 功能层只接收中性请求，决定走 QQ 或调用 next 交还宿主。
    */
   onRequests(handlers: HostRequestHandlers): void;
-  /** agent-presets 服务（可选）：部署里没有 preset 注册表时整条 /preset 关闭 */
+  /** agent-presets 服务（可选）：缺失时 /preset 按未知指令处理，建会话不挂 preset */
   agentPresets(): AgentPresetsLike | undefined;
   /** dsh-settings 服务：写部署默认 preset 的唯一入口 */
   settings(): SettingsLike;

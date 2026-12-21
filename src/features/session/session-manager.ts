@@ -1,25 +1,3 @@
-/**
- * SessionManager — 管理聊天会话 → dsh Agent 的映射和生命周期
- *
- * 聊天会话只有一个，key 固定为 `qqterm:${appId}:chat`：任何 QQ 私聊窗口续写、
- * 看到的都是同一个聊天会话。后台会话（宿主里的 session）仍是多份，
- * `/sessions` 列出、`/sessions resume` 切换、`/new` 新开。
- *
- * 运行期维护两份内存索引：
- *   - `records: Map<sessionId, SessionRecord>`：QQ 已经获取的会话（普通消息 /
- *     `/sessions resume` / `/to` 实际拿到 agent 的那些），所有已获取会话的
- *     输出、提问、审批都会回到 QQ；
- *   - `currentByKey: Map<chatKey, sessionId>`：每个聊天当前接的是哪个会话。
- * 已获取集合与列表无关：`/sessions` 直接读宿主侧全部会话，不另存名册；
- * 重启后只按指针恢复 current。
- *
- * sessionKey → sessionId 的映射存于 prefs（`model-prefs.json`），新会话 id 由
- * `mintSessionId()` 铸造（`session-` + UUID，与宿主一致）。没有映射即视为全新会话，按聊天保存的
- * 会话与偏好不参与恢复。
- *
- * 支持 agent-presets 系统：通过 setup hook 在 create/resume 时
- * 挂载 preset（工具集、prompt sections 等），实现场景化配置。
- */
 import { matchSessionTarget, mintSessionId, targetIdCandidate } from './session-id.ts';
 import { samePath, SessionWorkspace } from './workspace.ts';
 import { SessionWorktrees } from './session-worktrees.ts';
@@ -104,11 +82,10 @@ import type {
 import type { PullSnapshot } from './pull.ts';
 import { errorMessage } from '../../errors.ts';
 
-/** 会话页「生成中发送」设置的命名空间与字段（宿主 ui-conversation） */
 const BUSY_ENTER_SETTINGS_NS = 'ui-conversation';
 const BUSY_ENTER_FIELD = 'busyEnter';
 
-/** 复刻宿主 latestCompletedPrefixBoundary：最后一个 turn/end 起到下一 turn 开始前的边界 */
+/** 与宿主 latestCompletedPrefixBoundary 同口径，边界规则不能各自演化 */
 export function latestCompletedPrefixBoundary(events: readonly unknown[]): number | undefined {
   const list = events as Array<{ type?: string; seq?: number; surfaceOp?: string }>;
   let lastTurnEndSeq: number | undefined;
@@ -130,23 +107,14 @@ export function latestCompletedPrefixBoundary(events: readonly unknown[]): numbe
   return boundary;
 }
 
-/** 宿主 modelSelection projection 的状态（键 'modelSelection'） */
-/** 本次新建出来的工作树：树本身 + 拉出它的父分支（detached HEAD 时没有） */
 interface SpawnedWorktree {
   tree: CreatedWorktreeLike;
   parent?: string;
 }
 
 /**
- * 攒下的「新会话」参数：下一条消息、`/new <提示词>` 或 `/new --background`
- * 建会话时用上，不落盘，重启即丢。
- *
- * 两类项的复位时机不同，放一个对象里只是为了让「新会话参数」只有一个事实来源：
- * - 当前值型（model / effort / preset / permission）：`/new`、`/clear` 不清，
- *   接到会话（`setCurrent`）时才清——它们同时是这个聊天的当前值。
- * - 开关型（worktree / team）：`/worktree`、`/team` 或 `/new -w` / `-t` 设置，
- *   默认关、不能改默认；只对下一个新建会话生效，建会话时消费复位，`/new` 与
- *   `/clear` 不清。
+ * 内存里的新会话待定值，重启即丢。当前值型接到会话才清；开关型建会话时消费复位。
+ * `/new`、`/clear` 不清，否则用户刚设的值会被同一条命令自己抹掉。
  */
 interface PendingSession {
   model?: ModelRoute;
@@ -158,9 +126,6 @@ interface PendingSession {
   team: boolean;
 }
 
-/**
- * 会话对交互通道的全部依赖：只按会话层要做的语义定义，不暴露通道对象。
- */
 export interface SessionInteractions {
   hasPendingQuestion(sessionId: string): boolean;
   answerQuestion(sessionId: string, text: string): boolean;
@@ -178,12 +143,7 @@ export interface SessionInteractions {
   cancelConfirmation(): void;
 }
 
-/**
- * 一个会话名下正在生成的子会话数（含隔代）。
- *
- * 只扫进程内存活的 agent：运行中的子会话必然还活着，读会话头的父子关系就能
- * 向上找到祖先，不必为一次 /status 把宿主全部持久化会话再列一遍。
- */
+/** 只扫内存中 live 的 agent：运行中的子会话必然活着，免为一次 /status 列全部持久化会话 */
 function runningDescendantCount(rootId: string, agents: DshAgentRegistry): number {
   let count = 0;
   for (const agent of agents.list()) {
@@ -205,9 +165,7 @@ function runningDescendantCount(rootId: string, agents: DshAgentRegistry): numbe
 }
 
 export class SessionManager {
-  /** 已获取集合：sessionId → 记录（普通消息 / resume / /to 实际拿到 agent 的） */
   private readonly records = new Map<string, SessionRecord>();
-  /** 每个聊天当前接的会话：chatKey → sessionId；无会话就是没有这一项 */
   private readonly currentByKey = new Map<string, string>();
   /**
    * 同 key 正在进行的 getOrCreate（singleflight）。
@@ -217,42 +175,20 @@ export class SessionManager {
    * 后写入 records 的覆盖前者且前者无人 dispose（泄漏）。
    */
   private inflight = new Map<string, Promise<SessionOpenResult>>();
-  /**
-   * 选择写入的串行化链：sessionId（或部署默认值键）→ 上一次写入的完成信号。
-   *
-   * `/model` 与 `/reasoning` 都是「读当前选择 → 拼新选择 → 写回」，并发进入会
-   * 用旧值覆盖对方。只串 QQ 渠道自己的写入；Web 端并发改同一个会话不在链上。
-   */
   private readonly selectionChains = new Map<string, Promise<void>>();
-  /**
-   * 当前这个聊天的工作目录（内存态，唯一读写来源）。
-   *
-   * 只记下一会话的落点（工作区目录）：建会话、切换会话、`/new --dir <工作区>` 写它；
-   * 运行期 `cd` 不写（那是会话的运行目录，宿主记在会话里、重启回放恢复）。
-   * 构造时优先读回上次记下的目录，没有或已不存在才取宿主默认工作区；读取不回退。
-   */
   private readonly workspace: SessionWorkspace;
   private readonly worktrees: SessionWorktrees;
   private readonly permissions: SessionPermissions;
   private readonly modelSettings: SessionModelSettings;
   private readonly listing: SessionListing;
-  /**
-   * 下一个新建会话的参数：`/worktree` / `/team`（及 `/new -w` / `-t`）的开关，
-   * 加上无会话时按下的模型 / 思考强度 / preset / 权限。
-   *
-   * 两类都在建会话时消费：当前值型接到会话（`setCurrent`）才清，开关型在
-   * 下一个新会话建好时复位（后台会话不走 `setCurrent`，建好后自己复位）。
-   * `/new`、`/clear` 都不清。内存态，重启即丢。
-   */
   private pendingSession: PendingSession = { worktree: false, team: false };
   private readonly prefs: SessionPrefs;
   private readonly host: HostPort;
   private readonly agents: DshAgentRegistry;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
-  /** 交互通道只经这个依赖暴露给会话层；会话不直接持有通道对象 */
   private readonly interactions?: SessionInteractions;
-  /** `/to #id --` 空文本进入的「下一条消息作为回答」模式 */
+  /** `/to #id --` 空文本进入的回答模式 */
   private answerTarget?: string;
 
 
@@ -312,9 +248,7 @@ export class SessionManager {
   }
 
   /**
-   * 监听宿主的 `agent/disposed`：agent 被 Web/TUI 或宿主自己关掉时，
-   * 把它从已获取集合里摘掉，后续事件不再转发、也不再向死 agent 发 prompt。
-   *
+   * agent 被外部关闭时摘掉记录，避免继续向死 agent 转发事件或发 prompt。
    * 事件按 agent 作用域派发，根作用域监听器必须带 `global` 才能收到。
    */
   private registerAgentDisposed(): void {
@@ -331,12 +265,8 @@ export class SessionManager {
   }
 
   /**
-   * 监听宿主的 `workspace/session-archived`：会话被 Web 侧栏或另一个 bot 归档时，
-   * 把指向它的指针清掉。否则指针悬空，`/status` 仍说它是当前会话，下一条消息却
-   * 会被宿主的归档闸门拒绝。
-   *
-   * 派发发生在 workspace 注册表的写队列里，且宿主会 await 监听器：这里只做同步
-   * 清理，agent 的 dispose 交给后台跑完，不占着队列等 I/O。
+   * 归档事件在 workspace 注册表的写队列里派发，宿主会 await 监听器：这里只同步摘指针，
+   * dispose 交给后台跑完，不占着队列等 I/O。
    */
   private registerSessionArchived(): void {
     this.host.onSessionArchived((sessionId) => {
@@ -347,30 +277,17 @@ export class SessionManager {
   }
 
   /**
-   * agentPresets 服务（可选，不在 inject 里）
-   *
-   * 部署里可能没有 agent-preset-registry（base / headless / 自组 profile）。
-   * 由适配层走 `ctx.get` 软读：不在 inject 里时属性访问会直接抛
-   * `cannot get property "agentPresets" without inject`，可选链兜不住。
-   * 取不到时 /preset 整条不注册，新建 / 恢复的会话不挂 preset，走宿主默认组合。
+   * agentPresets 是可选服务，由适配层软读：不能直接读宿主上下文属性——未 inject 的属性访问
+   * 会直接抛错，可选链兜不住。取不到时相关命令按未知处理，会话走宿主默认组合。
    */
   private getPresetsService(): AgentPresetsLike | undefined {
     return this.host.agentPresets();
   }
 
-  /**
-   * settings 服务（已加入 inject）：写核心默认 preset 的唯一入口
-   */
   private getSettingsService(): SettingsLike {
     return this.host.settings();
   }
 
-  /**
-   * 部署默认 preset（新建会话用它）
-   *
-   * 由核心 agent-preset-registry 的配置持有（`selectedDefault ?? default`），
-   * 插件只读不存。
-   */
   private defaultPresetId(): string | undefined {
     try {
       return this.getPresetsService()?.defaultId;
@@ -380,10 +297,6 @@ export class SessionManager {
     }
   }
 
-  /**
-   * 从 session 持久化 header 读 session 当初的 preset（started 锁定语义）。
-   * 读不到（服务缺失 / session 不存在 / 未记录 agentPreset）返回 undefined。
-   */
   private async resolvePersistedPreset(sessionId: string): Promise<string | undefined> {
     return (await this.host.sessionHeader(sessionId))?.agentPreset;
   }
@@ -398,12 +311,10 @@ export class SessionManager {
 
   getPresetSettings(): PresetSettingsView { return this.modelSettings.getPresetSettings(); }
 
-    /** 权限预设当前/默认两行视图 */
   getPermissionSettings(): PermissionSettingsView {
     return this.permissions.getView();
   }
 
-  /** 工作树当前/默认视图：有会话取会话，没有会话取下一条消息的待定值 */
   getWorktreeSettings(): { hasSession: boolean; current: boolean } {
     const record = this.getSessionRecord();
     return {
@@ -414,7 +325,6 @@ export class SessionManager {
     };
   }
 
-  /** 团队模式当前/默认视图：有会话读会话投影，没有会话取下一条消息的待定值 */
   getTeamSettings(): { hasSession: boolean; current: boolean } {
     const record = this.getSessionRecord();
     return {
@@ -427,38 +337,22 @@ export class SessionManager {
 
   presetsAvailable(): boolean { return this.modelSettings.presetsAvailable(); }
 
-    /**
-   * 部署里有没有 worktrees 服务（决定 `/new --worktree` 认不认这个参数：没有就按
-   * 未知参数处理，不解释部署差异）
-   */
   worktreesAvailable(): boolean {
     return this.host.worktrees() !== undefined;
   }
 
   /**
-   * 建树预检：目录不在任何 Git 仓库里时不算可建树。
-   *
-   * 判定与建会话同一处（`mainRepositoryRoot`），只是把拒绝提前到命令上：这样
-   * `-w` 的意图不会被留下，下一条消息不必再撞一次。
+   * 建树预检要提前到命令上拒绝，否则 `-w` 意图会留下，下一条消息才撞同一堵墙。
    */
   private worktreeAvailableAt(directory: string): boolean {
     return this.worktrees.availableAt(directory);
   }
 
-  /**
-   * 部署里有没有 agentTeams 服务（决定 `/new --team` 认不认这个参数：没有就按
-   * 未知参数处理，不解释部署差异）
-   */
   teamsAvailable(): boolean {
     return this.worktrees.teamsAvailable();
   }
 
-  /**
-   * `/worktree` 与 `/new -w` 共用：下一个新建会话开在独立工作树里。
-   *
-   * 只是内存里的开关，基线在创建那一刻才读（chatDir 的 HEAD），所以设完之后
-   * 再切目录、切分支都按最终目录算。建会话时消费，默认关，不落盘，重启即丢。
-   */
+  /** 基线到创建那一刻才读 chatDir 的 HEAD，设完开关后再切目录、切分支按最终目录算 */
   pendingWorktreeEnabled(): boolean {
     return this.pendingSession.worktree;
   }
@@ -467,7 +361,6 @@ export class SessionManager {
     this.pendingSession.worktree = enabled;
   }
 
-  /** `/team` 与 `/new -t` 共用：下一个新建会话开团队模式 */
   pendingTeamEnabled(): boolean {
     return this.pendingSession.team;
   }
@@ -477,11 +370,8 @@ export class SessionManager {
   }
 
   /**
-   * 把无会话时设置的待定当前值落到刚建好的会话上。
-   *
-   * 模型 / 思考强度 / 权限都赶在首条消息之前写进会话；单项失败只记一条警示，
-   * 不影响其余设置，也不丢会话。前台建会话后 `setCurrent` 会清掉这些待定值；
-   * `/new --background` 不接指针，值留着给下一条消息（仍是这个聊天的当前值）。
+   * 待定当前值必须赶在首条消息前落到刚建好的会话上；单项失败只记警示，不影响其余设置、
+   * 也不丢会话。前台建会话后 `setCurrent` 清掉待定值；后台不接指针，值留给下一条消息。
    */
   private async applyPendingSettings(agent: DshAgent, key: string): Promise<string | undefined> {
     const warnings: string[] = [];
@@ -542,10 +432,8 @@ export class SessionManager {
   }
 
   /**
-   * 让刚建好的会话进入团队模式（`/new --team`）。
-   *
    * 必须赶在首条消息之前：宿主工具的 when 在步骤准备时求值，晚一步第一轮就看不到
-   * 团队工具。失败不回滚会话——会话已经存在，原因带回回执，`/status` 如实显示「关」。
+   * 团队工具。失败不回滚会话，原因带回回执。
    */
   private async enableTeam(agent: DshAgent, key: string): Promise<string | undefined> {
     return this.worktrees.enableTeam(agent, key);
@@ -611,46 +499,31 @@ export class SessionManager {
     return this.currentByKey.get(key) ?? this.prefs.getSessionId(key);
   }
 
-  /** 某个 sessionId 是不是当前聊天正在接的会话 */
   isCurrentSession(sessionId: string): boolean {
     return this.currentSessionId() === sessionId;
   }
 
-  /** 会话是否正在生成：非当前会话的署名据此决定给不给「停止」入口 */
   isRunningSession(sessionId: string): boolean {
     return this.findBySessionId(sessionId)?.agent.status === 'running';
   }
 
-  /**
-   * 会话标题（非当前会话的消息头 / 提问 / 审批共用）。
-   *
-   * 标题由宿主异步生成，取不到时返回 undefined，调用方用兜底名。
-   */
   sessionTitle(sessionId: string): string | undefined {
     const record = this.findBySessionId(sessionId);
     return record === undefined ? undefined : sessionTitleOf(record);
   }
 
-  /** 把指定会话的工具结果交给宿主投影成展示视图；会话不存在时返回 undefined */
   presentToolResult(sessionId: string, name: string, rawArgs: string, data: unknown): unknown {
     const record = this.findBySessionId(sessionId);
     if (record === undefined) return undefined;
     return this.host.presentToolResult(record.sessionId, name, rawArgs, data);
   }
 
-  /** 当前聊天有没有可操作的会话（已获取记录，或进程内仍活着的 agent） */
   hasCurrentSession(): boolean {
     const sessionId = this.currentSessionId();
     if (sessionId === undefined) return false;
     return this.currentRecord() !== undefined || this.agents.get(sessionId) !== undefined;
   }
 
-  /**
-   * 给指定会话改标题（`/sessions rename` 的目标段）。
-   *
-   * 目标必须在已获取集合里，或至少有一个 live agent；冷会话交给
-   * `renameSessionWithOpen` 先接回来，不在这里静默 resume。
-   */
   renameSession(sessionId: string, title: string): RenameSessionOutcome {
     const record = this.findAttachedRecord(sessionId);
     if (record) return this.renameRecord(record, title);
@@ -660,12 +533,6 @@ export class SessionManager {
     return this.renameLive(sessionId, title);
   }
 
-  /**
-   * 给指定会话改标题；冷会话先接回来再改（`/sessions rename`）。
-   *
-   * 接回只把人请进已获取集合、不改当前指针——改名不是切换会话。已归档的
-   * 不替人取消归档，原样交回 `archived`；写句柄在别的客户端手里时也不强抢。
-   */
   async renameSessionWithOpen(
     sessionId: string,
     title: string,
@@ -697,7 +564,6 @@ export class SessionManager {
     return this.renameLive(record.sessionId, title);
   }
 
-  /** 统一入口：标题写入宿主日志 + 留痕；空标题在动宿主前就拒绝 */
   private renameLive(
     sessionId: string,
     title: string,
@@ -714,17 +580,11 @@ export class SessionManager {
     return outcome;
   }
 
-  /** 已获取会话快照（出站 / 问答 / 审批共用） */
   listAcquiredSessions(): readonly SessionRecord[] {
     return [...this.records.values()];
   }
 
-  /**
-   * 已获取会话里还在跑的工作（重载 / 卸载前的闸门）。
-   *
-   * 重载会 dispose 整个 fiber，正在生成或有后台任务的会话会被一起打断；
-   * 只数插件自己获取过的会话，宿主任意其它会话与这条通道无关。
-   */
+  /** 重载会 dispose 整个 fiber，正在生成或有后台任务的已获取会话会被一起打断 */
   busySessions(): BusySession[] {
     const busy: BusySession[] = [];
     for (const record of this.records.values()) {
@@ -736,10 +596,8 @@ export class SessionManager {
   }
 
   /**
-   * 停止一个已获取会话的生成与后台任务（`/stop <id>` 与无参 `/stop`）。
-   *
    * 先 cancel 生成再 kill 任务：反过来任务结束可能先把已中止的轮次推进一步。
-   * 只处理已获取会话；不在集合里按没有处理，绝不偷偷拉起会话。
+   * 只处理已获取会话，不为了停止偷偷拉起冷会话。
    */
   stopSessionActivity(sessionId: string): StopActivityOutcome {
     const record = this.findBySessionId(sessionId);
@@ -749,12 +607,6 @@ export class SessionManager {
     return { cancelled, jobs: this.host.killLiveJobs(sessionId) };
   }
 
-  /**
-   * 停止全部已获取会话的生成与后台任务（`/stop all`）。
-   *
-   * 与 cancelAllRunning 的区别：空闲但名下有后台任务的会话也要处理，不能只
-   * 遍历正在生成的记录。任务结束的回执由宿主 jobs 注册表给，这里只数受理数。
-   */
   stopAllActivity(): StopAllActivityOutcome {
     const cancelled: string[] = [];
     let jobs = 0;
@@ -769,7 +621,6 @@ export class SessionManager {
     return { cancelled, jobs };
   }
 
-  /** 当前聊天接的会话记录；没有获取过（或已被外部关掉）返回 undefined */
   private currentRecord(key: string = this.sessionKey()): SessionRecord | undefined {
     const sessionId = this.currentSessionId(key);
     return sessionId === undefined ? undefined : this.findBySessionId(sessionId);
@@ -789,22 +640,13 @@ export class SessionManager {
     };
   }
 
-  /**
-   * 当前会话名下仍在跑的后台任务数（`/status` 用）。
-   *
-   * 宿主 jobs 注册表是唯一事实源：任务是否结束只有进程内知道。没有会话或没有
-   * jobs 服务时按 0，`/status` 状态行不补后缀、不解释。
-   */
+  /** 任务是否结束只有宿主 jobs 注册表知道；服务缺失时状态行按 0，不解释 */
   liveJobCount(sessionId?: string): number {
     const record = this.getSessionRecord(sessionId);
     return record === undefined ? 0 : this.host.liveJobCount(record.sessionId);
   }
 
-  /**
-   * 会话名下仍在生成的子会话数（`/status` 用）。
-   *
-   * 子会话没有 QQ 侧记录，是否生成只看宿主 agent 注册表；隔代子会话也算。
-   */
+  /** 子会话没有 QQ 侧记录，是否生成只看宿主 agent 注册表，隔代子会话也算 */
   async runningChildCount(sessionId?: string): Promise<number> {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return 0;
@@ -833,14 +675,6 @@ export class SessionManager {
     return stats;
   }
 
-  /**
-   * 上下文占用：最后一条 assistant/message 的 totalTokens + 最后一次请求的窗口大小。
-   *
-   * 两个数来自不同事件：
-   *   - used   ← assistant/message.data.usage.totalTokens（该轮请求的上下文大小）
-   *   - window ← request/context.data.contextWindow（模型窗口，由宿主写入）
-   * 都取「最后一次」，因为会话是单调增长的。
-   */
   getContextUsage(sessionId?: string): SessionContextUsage {
     const record = this.getSessionRecord(sessionId);
     const usage: SessionContextUsage = {};
@@ -874,10 +708,8 @@ export class SessionManager {
   }
 
   /**
-   * 生成中的现场：本轮耗时、当前步骤、正在执行的动作与重试退避。
-   *
-   * 只读事件流，不持有状态、不挂监听：/status 每次现算，不为进度增加生命周期。
-   * 找不到未结束的 turn 时返回 undefined（刚结束，或日志被压缩过）。
+   * 只读事件流现算，不加生命周期：找不到未结束的 turn 时返回 undefined（刚结束，
+   * 或日志被压缩过）。
    */
   getTurnProgress(sessionId?: string): SessionTurnProgress | undefined {
     const record = this.getSessionRecord(sessionId);
@@ -886,7 +718,6 @@ export class SessionManager {
     const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events || events.length === 0) return undefined;
 
-    // 末尾往回找本轮起点；先遇到 turn/end 说明本轮已结束
     let startIndex = -1;
     for (let i = events.length - 1; i >= 0; i--) {
       const type = events[i]?.type;
@@ -904,7 +735,6 @@ export class SessionManager {
     let step: number | undefined;
     let waitingSince = startedAt;
     let retry: SessionTurnProgress['retry'];
-    // callId → 工具名与开始时间；并行调用时展示最早未完成的那个
     const pending = new Map<string, { name: string; since: number }>();
 
     for (let i = startIndex + 1; i < events.length; i++) {
@@ -936,7 +766,6 @@ export class SessionManager {
           if (callId !== undefined) {
             pending.delete(callId);
           } else {
-            // 没有 callId 的日志按先进先出配对
             const oldest = pending.keys().next();
             if (!oldest.done) pending.delete(oldest.value);
           }
@@ -1021,18 +850,13 @@ export class SessionManager {
 
   // ── Session 生命周期管理 ──
 
-  /** 聊天会话只有一个：任何私聊窗口都指向同一个 key */
   private sessionKey(): string {
     return `qqterm:${this.config.appId}:chat`;
   }
 
   /**
-   * 同一个会话的选择写入串行化。
-   *
-   * `/model` 与 `/reasoning` 都是「读当前选择 → 拼新选择 → 写回」，并发进入会
-   * 用旧值覆盖对方（例如 /reasoning 读到 A 模型后 /model 换成 B，再把 A 写回）。
-   * 没有活跃会话时用 DEFAULT_SELECTION_KEY 串部署默认值。只保护 QQ 渠道自己的
-   * 写入：Web 端同时改同一个会话时不在这条链上（两边都只是 append 一条选择事件）。
+   * 选择写入是读-改-写，并发进入会用旧值覆盖对方；只串 QQ 渠道自己的写入，
+   * Web 端同时改同一个会话不在这条链上。
    */
   private serializeSelection<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.selectionChains.get(sessionId) ?? Promise.resolve();
@@ -1041,17 +865,14 @@ export class SessionManager {
     return result;
   }
 
-  /** 宿主命令登记簿（inject 保证存在） */
   private get commands(): CommandsRegistryLike {
     return this.host.commands();
   }
 
-  /** 宿主会话 projection 注册表（inject 保证存在） */
   private get sessionProjections(): SessionProjectionsLike {
     return this.host.sessionProjections();
   }
 
-  /** 把当前会话 id 落盘，后续（重启、切换、并发调用）一律以 prefs 为准 */
   private persistSessionId(sessionKey: string, sessionId: string): void {
     if (this.prefs.getSessionId(sessionKey) !== sessionId) {
       this.prefs.setSessionId(sessionKey, sessionId);
@@ -1079,12 +900,10 @@ export class SessionManager {
     }
   }
 
-  /** 获取或恢复或创建当前会话（get → resume → create）；同 key 并发合并为一次 */
   async getOrCreate(): Promise<SessionRecord> {
     return (await this.getOrCreateResult()).record;
   }
 
-  /** 同 getOrCreate，但把创建时的一次性事实随结果返回，不挂到记录上 */
   async getOrCreateResult(): Promise<SessionOpenResult> {
     const key = this.sessionKey();
     const existing = this.currentRecord(key);
@@ -1111,61 +930,38 @@ export class SessionManager {
     }
   }
 
-  /**
-   * 收到一条消息后刷新会话记录上的「当前聊天」信息。
-   *
-   * 同一条记录可能被多个 QQ 窗口复用（聊天会话只有一个），这几项必须跟着最后
-   * 一条消息走，否则 prompt、提问作答与回复目标会停在第一个说话的窗口上。
-   */
   private touch(_record: SessionRecord): void {}
 
-  /** 改当前会话指针并落盘（prefs 仍只记 current） */
+  /** 接到会话即消费全部待定值（含开关），只对这条会话生效 */
   private setCurrent(key: string, sessionId: string): void {
     this.currentByKey.set(key, sessionId);
     this.persistSessionId(key, sessionId);
-    // 接到会话：模型 / 强度 / preset / 权限落到会话上，工作树 / 团队开关也只对
-    // 这一个新会话有效——一并消费掉
     this.pendingSession = { worktree: false, team: false };
   }
 
   /**
-   * 只清指针（内存 + prefs），不动待定的建会话意图。
-   *
-   * 外部归档只改变「这个会话还能不能当当前会话」这一件事：下一条消息要建的会话
-   * 带工作树还是团队，是用户在归档之前定的，跟归档无关。
+   * 外部归档只改变「这个会话还能不能当当前会话」，不取消用户归档前定下的建会话意图。
    */
   private clearPointer(key: string): void {
     this.currentByKey.delete(key);
     if (this.prefs.getSessionId(key) !== undefined) this.prefs.clearSessionId(key);
   }
 
-  /**
-   * 清掉当前指针：“这个聊天现在没有会话，下一条消息再建”。
-   *
-   * 内存与 prefs 一起清，避免 `currentSessionId()` 的两处来源指向不同状态；
-   * 目录保留，新会话仍落在上次的工作区。删空不是中间态，而是与“从未聊过”
-   * 完全相同的空状态——不需要为它另设展示分支。
-   */
   private clearCurrent(key: string): void {
     this.clearPointer(key);
     // 待定开关与当前值都留给下一条消息：/new 只是清指针，没说要取消刚开的开关；
     // 建会话或切换会话时才消费（见 setCurrent）
   }
 
-  /** getOrCreate 的实际打开流程（已通过 singleflight 保证同 key 串行） */
   private async openSession(
     key: string,
   ): Promise<SessionOpenResult> {
-    // prefs 命中 = 已知存量会话；miss = 全新会话（含刚按过 `/new`），铸一个新 id 后创建
     const mapped = this.prefs.getSessionId(key);
     const sessionId = mapped ?? mintSessionId();
     this.logger.info(`getOrCreate: key=${key} sessionId=${sessionId}`);
 
-    // 这个聊天的工作区：新会话落在它里面，恢复的会话以它自己的 header 为准。
-    // 存进来的已经是工作区目录（写点归一），这里不再二次归一
     let directory = this.chatDirectory();
 
-    // 已经获取过这个会话（`/to` 先拿到、或 `/sessions resume` 接上）：直接复用记录
     const known = this.records.get(sessionId);
     if (known) {
       this.touch(known);
@@ -1188,8 +984,7 @@ export class SessionManager {
       directory = this.host.sessionDirectory(sessionId) ?? directory;
       this.logger.info(`reusing live agent: key=${key}`);
     } else {
-      // preset 只解析一次：resume/create 共用同一组合，避免重复 resolve/mount 目录。
-      // 优先 session 当初的 preset（started 锁定语义）；全新会话先看待定值，再回落到核心默认值。
+      // resume/create 共用同一组合：解析一次，避免重复 resolve/mount 目录
       const persistedPreset = await this.resolvePersistedPreset(sessionId);
       const presetId = mapped === undefined
         ? (this.pendingSession.preset ?? persistedPreset)
@@ -1233,10 +1028,7 @@ export class SessionManager {
         handle = created.handle;
         directory = created.directory;
         worktree = created.worktree;
-        // 团队模式要赶在首条消息之前落进会话日志；失败只带回原因，不回滚会话
         if (this.pendingSession.team) teamError = await this.enableTeam(agent, key);
-        // 无会话时设的模型 / 思考强度 / 权限也赶在首条消息之前落到这个会话上；
-        // 成功建会话后 setCurrent 会清掉待定值，失败则保留
         settingWarning = await this.applyPendingSettings(agent, key);
         this.logger.info(`created new session: key=${key} sessionId=${sessionId} preset=${agentPreset ?? 'none'} cwd=${directory}`);
       }
@@ -1266,41 +1058,26 @@ export class SessionManager {
     this.records.set(sessionId, record);
     this.setCurrent(key, sessionId);
 
-    // 工作区跟着会话走：落点取会话的工作区（header.cwd），不是它的运行目录（树路径）
+    // 落点取工作区 header.cwd，不是树里的运行目录
     const workspace = this.headerCwd(agent) ?? directory;
     if (workspace) this.setChatDir(workspace);
 
-    // 挂载到对应工作区（侧边栏可见性）；fail-soft、异步执行，不阻塞消息处理。
-    // 宿主只在客户端 session.create RPC 时挂载会话，插件会话不走那条路径，
-    // 所以这里补挂一次（幂等，升级后老会话也会补上）。
-    // 必须传 header.cwd（建会话时的目录）：attachSession 校验它等于工作区路径，
-    // 传工作树路径会凭空长出一个以树名命名的工作区。
+    // 宿主只在客户端 session.create RPC 时挂载会话，插件建的会话要幂等补挂，不阻塞消息。
+    // 必须传 header.cwd：attachSession 校验它等于工作区路径，传树路径会凭空多出一个以树名命名的
+    // 工作区。
     const attachCwd = this.headerCwd(agent) ?? directory;
     if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
     return { ...facts, record };
   }
 
-  /**
-   * 新会话要不要开在工作树里：要就返回建树的基点（主仓库根）。
-   *
-   * 只有 `/new --worktree` 显式要求才建。部署没有 worktrees 服务时不建、也不提；
-   * 目录不是任何 Git 仓库时同样不建，由 spawnSession 按建树失败报原因。
-   * 会话只读不在预检里拦：照常交给宿主的 create，被拒就整个会话不建、只回报原因。
-   */
   private worktreeBase(directory: string, wanted: boolean): string | undefined {
     return this.worktrees.base(directory, wanted);
   }
 
   /**
-   * 新建会话：要求开树（`/new --worktree`、`/new --background -w`）就开在树里，否则就地。
-   *
-   * `wanted` 由调用方传入（当前指针的意图，或后台启动自带的要求），这里不读也不清
-   * `pendingSession.worktree`：清意图发生在 `/new`、`/clear`（`clearCurrent`）与 `setCurrent`；`/to`、`/pull` 只打开不切换，不清。
-   *
-   * 宿主不回滚建树的半成品（分支与检出可能留下），这里只关掉刚创建的 agent：
-   * 指针与已获取集都不动；意图保留，用户重发一次就会重新尝试。
-   * 读不到 chatDir 的 HEAD 时直接抛 `base` 错误，agent 都还没有创建。
+   * `wanted` 由调用方传入，这里不读也不清待定开关：建树失败时宿主不回滚分支与检出，
+   * 这里只关掉刚新建的 agent，意图保留，用户重发即重新尝试。
    */
   private async spawnSession(
     key: string,
@@ -1316,7 +1093,6 @@ export class SessionManager {
     worktree?: SpawnedWorktree;
   }> {
     const base = this.worktreeBase(directory, wanted);
-    // 要求开树却不在任何 Git 仓库里：树建不出来，会话也不建——结果与建树失败一致
     if (wanted && base === undefined && this.host.worktrees() !== undefined) {
       throw new WorktreeError('create', WORKTREE_NOT_REPO_REASON);
     }
@@ -1366,65 +1142,40 @@ export class SessionManager {
     }
   }
 
-  /**
-   * 读 chatDir 的 HEAD 提交；读不到就建不了树，本次会话不创建（不降级到主检出 HEAD）。
-   */
   private async headForWorktree(directory: string): Promise<{ commit: string; branch?: string }> {
     return this.worktrees.headFor(directory);
   }
 
-  /**
-   * 恢复会话的工作目录：树被归档清理删掉时就地重建。
-   *
-   * 宿主 restore 只重建检出、不切调用方目录，所以成功后才轮到插件把目录改回树
-   * 路径。目录还在、会话不在树里（非仓库 / headless）时原样返回。
-   */
+  /** 宿主 restore 只重建检出、不切调用方目录，所以成功后才由插件把目录改回树路径 */
   private async restoreWorktree(agent: DshAgent, directory: string): Promise<string> {
     return this.worktrees.restore(agent, directory);
   }
 
-  /**
-   * 会话创建时的目录（= header.cwd），工作区挂载与建树都按它算。
-   *
-   * 运行期 cd 只改 workingDirectory，不该把工作区挂载点或建树基点带走。
-   */
   private headerCwd(agent: DshAgent): string | undefined {
     return this.worktrees.headerCwd(agent);
   }
 
-  /** 当前会话所在的工作树（/status 用）；没有投影返回 undefined */
   worktreeOf(sessionId?: string): WorktreeInfo | undefined {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
     return this.worktrees.of(record);
   }
 
-  /**
-   * 当前会话的团队模式（/status 用）：读会话日志里的团队投影，不依赖 agentTeams
-   * 服务——没装团队包时取不到投影，返回 undefined，这一行整行不出现。
-   *
-   * 从未选过模式时（投影里 enabled 为空）按「关」算：与宿主 `isEnabled` 同一口径。
-   */
+  /** 读会话日志里的团队投影而非 agentTeams 服务，没装团队包时读不到投影 */
   teamEnabled(sessionId?: string): boolean | undefined {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
     return this.worktrees.teamEnabled(record);
   }
 
-  /** 已获取会话有没有工作树（归档回执用）；冷会话查不到，按没有处理 */
   hasWorktree(sessionId: string): boolean {
     const record = this.records.get(sessionId);
     return record !== undefined && this.worktrees.has(record);
   }
 
   /**
-   * resume 失败后是否允许首次创建。
-   *
-   * 只有「会话确实不在盘上」才可创建：损坏/占用/后端故障沿用同一 id 重建，会把
-   * 同一 sessionId 写进多个 project 目录，宿主 `list()` 随后报 duplicate，会话
-   * 列表整体打不开（对齐宿主 `restoreOrCreateConfigured` 的 fail-loud 语义）。
-   *
-   * @returns 允许创建返回 true；拒绝时已记录 warn，调用方应抛出原 resume 错误。
+   * 只有「会话确实不在盘上」才可创建：损坏/占用/后端故障沿用同一 id 重建，会把同一 sessionId
+   * 写进多个 project 目录，宿主 `list()` 随后报 duplicate，会话列表整体打不开。
    */
   private async mayCreateAfterResumeFailure(key: string, sessionId: string, resumeError: unknown): Promise<boolean> {
     const context = `key=${key} sessionId=${sessionId} resumeErr=${errorMessage(resumeError)}`;
@@ -1447,12 +1198,7 @@ export class SessionManager {
     return true;
   }
 
-  /**
-   * 按 sessionId 查已获取记录。
-   *
-   * 宿主把同一个 id 换成了另一个 live agent（外部 dispose 后重开）时，旧记录
-   * 已经失效：摘掉并返回 undefined，避免把事件转发到死 agent。
-   */
+  /** 宿主把同一个 id 换成另一个 live agent 时旧记录已失效，要摘掉，避免继续向死 agent 转发 */
   findBySessionId(sessionId: string): SessionRecord | undefined {
     const record = this.records.get(sessionId);
     if (!record) return undefined;
@@ -1466,12 +1212,7 @@ export class SessionManager {
     return record;
   }
 
-  /**
-   * 查一条还能用的已获取记录（\/to 与改名共用）。
-   *
-   * 借来的记录没有 handle，只能靠 registry 判断是否还活着；宿主那侧已经关掉的
-   * 当作没获取过，交给调用方重新打开。自带记录只看 findBySessionId 的替换判定。
-   */
+  /** 借来的记录没有 handle，只能靠 agent 注册表判断是否还活着 */
   private findAttachedRecord(sessionId: string): SessionRecord | undefined {
     const record = this.findBySessionId(sessionId);
     if (record === undefined || record.handle !== undefined) return record;
@@ -1486,17 +1227,13 @@ export class SessionManager {
     return record?.agent === agent ? record : undefined;
   }
 
-  /** 某个 sessionId 是否还有 live agent（`/to` 的目标校验用） */
   hasLiveSession(sessionId: string): boolean {
     return this.agents.get(sessionId) !== undefined;
   }
 
   /**
-   * 按用户输入解析会话目标（/to /pull /diff /status /stop 共用）。
-   *
-   * 候选集与 `/sessions` 列表同一口径：只认列表里看得见的会话；列表读不到时
-   * 退回已获取集合。`acceptUnlisted` 只给 `/to`（live 会话）与 `/pull`（任意
-   * 已写出的 id 前缀）用，其它命令不得据此把不存在的会话当成目标。
+   * 候选集与 `/sessions` 同一口径；`acceptUnlisted` 只给 `/to`（live）与 `/pull`（any）用，
+   * 其它命令不得据此把不存在的会话当成目标。
    */
   async resolveSessionTarget(
     raw: string,
@@ -1534,7 +1271,6 @@ export class SessionManager {
     return { ok: false, error: matched.error };
   }
 
-  /** 把目标会话接回已获取集合（不切当前会话）；接不回来如实给出原因 */
   async ensureSessionAttached(
     sessionId: string,
     options: { verb?: string } = {},
@@ -1571,7 +1307,6 @@ export class SessionManager {
     return { ok: true, record };
   }
 
-  /** 解析并接回会话：解析失败与打开失败分开交给调用方渲染 */
   async openSessionTarget(
     raw: string,
     options: { acceptUnlisted?: 'live' | 'any'; verb?: string } = {},
@@ -1592,13 +1327,7 @@ export class SessionManager {
     return { ok: true, target: resolved.target, record: attached.record };
   }
 
-  /**
-   * `/pull` 的事实快照：会话日志 + 还在等的问题。
-   *
-   * 全部现读宿主（`sessionQuery.readSession` / 问答题投影），插件不留缓存：
-   * 同一个会话连拉两次、或先看 Web 再拉，结果只取决于宿主此刻的状态。
-   * 日志读不到（不存在 / 回放校验失败）返回 undefined，由命令如实回绝。
-   */
+  /** 全部现读宿主、不缓存：连拉两次或先看 Web 再拉，只取决于宿主此刻的状态 */
   async pullSnapshot(sessionId: string): Promise<PullSnapshot | undefined> {
     const events = await this.host.sessionLog(sessionId);
     if (events === undefined) return undefined;
@@ -1607,28 +1336,13 @@ export class SessionManager {
     return { events, live, questions };
   }
 
-  /**
-   * `/new`：清掉当前指针，下一条消息再建会话。
-   *
-   * 旧会话仍然 live、仍在已获取集合里，继续把输出发回 QQ（带 `#短id`）；
-   * 不 cancel、不 dispose、不清 pending。这里不预先铸 id：没有会话就是没有
-   * 指针，`/sessions` 不会显示一条点「恢复」必然失败的当前项。
-   */
+  /** 不预先铸 id：否则 `/sessions` 会显示一条点「恢复」必然失败的当前项 */
   async remove(): Promise<void> {
     const key = this.sessionKey();
     this.clearCurrent(key);
     this.logger.info(`new session: key=${key} (current cleared; previously acquired sessions stay live)`);
   }
 
-  /**
-   * `/clear` `/reset`：停掉当前会话，再清空指针。
-   *
-   * 与 `remove()` 的区别：这里会把当前会话从已获取集合里摘掉——cancel 正在
-   * 生成的回合，有 handle 的 dispose，借来的只丢引用；它不再回 QQ。其它已获取
-   * 会话不受影响，工作区也不变。
-   *
-   * @returns 是否真的停掉了一个已获取的当前会话
-   */
   async resetCurrentSession(): Promise<boolean> {
     const key = this.sessionKey();
     const record = this.currentRecord(key);
@@ -1645,14 +1359,6 @@ export class SessionManager {
     return true;
   }
 
-  /**
-   * `/clear all` `/reset all`：停掉所有已获取会话，再清空指针。
-   *
-   * 不分 running / idle：全部 cancel、清 pending、有 handle 的 dispose，
-   * 回到“没有会话”。工作区不变。
-   *
-   * @returns 被停掉的会话数
-   */
   async resetAllSessions(): Promise<number> {
     const key = this.sessionKey();
     const records = [...this.records.values()];
@@ -1666,13 +1372,6 @@ export class SessionManager {
     return records.length;
   }
 
-  /**
-   * 把一条 prompt 交给宿主，记下落点与消息 id。
-   *
-   * 生成中按宿主 `ui-conversation.busyEnter` 决定：`steer` 走 `agent.steer`
-   * （下一步消费），其余一律 `followup`（排队到本轮之后）。空闲永远 followup。
-   * 设置读不到时按 queue——`followup` 就是宿主的排队原语，插件不另存默认值。
-   */
   public async submitPrompt(record: SessionRecord, text: string): Promise<PromptSubmission> {
     // 手打的 `@session:#短id` 由宿主层换成它认的 mention；翻不动就按原文发
     const body = await translateSessionReferences(
@@ -1680,7 +1379,7 @@ export class SessionManager {
       this.host.sessionReferences(),
       record.sessionId,
     );
-    // 原文留档：轮次失败后「重发」要用（宿主没有重跑已结束一轮的 API）
+    // 留档重发用：宿主没有重跑已结束一轮的 API
     record.lastPrompt = body;
     const message = this.host.createUserMessage(body);
     const running = record.agent.status === 'running';
@@ -1691,7 +1390,7 @@ export class SessionManager {
     return { messageId: message.id, placement };
   }
 
-  /** 宿主 `ui-conversation.busyEnter`：只有显式 steer 才插话，其余（含读不到）排队 */
+  /** 只有显式 steer 才插话，读不到设置时也按排队 */
   private busyEnterBehavior(): 'queue' | 'steer' {
     try {
       const descriptor = this.getSettingsService()
@@ -1704,17 +1403,14 @@ export class SessionManager {
     }
   }
 
-  /** 部署是否有排队消息改写入口（sessionController.updateQueue） */
   public canMutateQueue(): boolean {
     return this.host.queueMutation() !== undefined;
   }
 
-  /** 部署是否有跨会话引用：三处「引用」入口都先问它 */
   public sessionReferencesAvailable(): boolean {
     return this.host.sessionReferences() !== undefined;
   }
 
-  /** 把一条仍在排队的消息改成插话；不 cancel、不改当前指针 */
   public async steerQueued(sessionId: string, itemId: string): Promise<SteerQueuedOutcome> {
     const mutation = this.host.queueMutation();
     if (mutation === undefined) return { ok: false, reason: 'failed' };
@@ -1766,17 +1462,14 @@ export class SessionManager {
     return false;
   }
 
-  /** 回放指定会话挂起的审批；没有挂起项时返回 false */
   public replayApproval(sessionId: string): boolean {
     return this.interactions?.replayApproval(sessionId) ?? false;
   }
 
-  /** 回放指定会话挂起的提问；没有挂起项时返回 false */
   public replayQuestion(sessionId: string): boolean {
     return this.interactions?.replayQuestion(sessionId) ?? false;
   }
 
-  /** 把可重试失败交给失败卡片通道；未启用或没有原文时返回 false */
   public offerRetry(
     record: SessionRecord,
     failure: { readonly code: string; readonly message: string },
@@ -1785,12 +1478,7 @@ export class SessionManager {
     return this.interactions?.offerRetry(record.sessionId, record.lastPrompt, failure, retries) ?? false;
   }
 
-  /**
-   * 执行需要二次确认的命令动作。
-   *
-   * 无会话可误伤时直接执行；有会话时先发确认卡，卡片发不出去或点确认前会话变了
-   * 都不执行动作。
-   */
+  /** 无会话可误伤时直接执行；确认前会话变了就不执行 */
   public async confirmAction(
     action: SessionConfirmAction,
     run: () => Promise<string>,
@@ -1816,12 +1504,7 @@ export class SessionManager {
     return this.interactions?.answerQuestion(sessionId, text) ?? false;
   }
 
-  /**
-   * `/to <会话> -- <文本>`：向指定会话发 prompt，或在它等答案时提交答案。
-   *
-   * 目标还没打开时先按 id 打开，走 `/sessions resume` 同一条路；只是不把指针挪过去，
-   * 回复别的会话不改「当前会话」。打开失败如实报错，绝不 create。
-   */
+  /** 目标没打开时先按 id 接回但不改当前会话；打开失败如实报错，绝不 create */
   async sendTo(
     sessionId: string,
     text: string,
@@ -1884,11 +1567,8 @@ export class SessionManager {
   }
 
   /**
-   * 重发当前会话或指定会话最近一条用户消息（`/retry` 与失败卡片的「重发」共用）。
-   *
-   * 宿主没有「重跑已结束一轮」的 API：只能靠记住的原文再开一轮，历史里因此会
-   * 多出一条相同的用户消息——这是换取「不重打原文就能再试一次」的既定代价。
-   * 卡片传入失败时留档的原文；不传时取会话当前的 lastPrompt。
+   * 宿主没有「重跑已结束一轮」的 API：只能拿留档再开一轮，历史里因此会多出一条相同的
+   * 用户消息。
    */
   public async retryLastPrompt(sessionId?: string, promptOverride?: string): Promise<RetryPromptOutcome> {
     const record = sessionId === undefined ? this.getSessionRecord() : this.findBySessionId(sessionId);
@@ -1907,13 +1587,7 @@ export class SessionManager {
     return { ok: true, sessionId: record.sessionId, ...submitted };
   }
 
-  /**
-   * `/new <提示词>`：开新会话并把提示词作为第一条消息发出去。
-   *
-   * 走普通入站消息同一条路：原文留在 `lastPrompt`（轮次失败后的「重发」要用），
-   * `followup` 写进宿主的 next-turn inbox。建树回执等创建事实不在这里发，也不挂到
-   * 记录上：随结果交给命令并入同一条回执，下一条普通消息不会重复发。
-   */
+  /** 创建事实不挂到记录上，随结果交给命令并入同一条回执，下一条普通消息不会重复发 */
   async promptNewSession(prompt: string): Promise<SessionPromptOutcome> {
     const opened = await this.getOrCreateResult();
     const record = opened.record;
@@ -1935,21 +1609,7 @@ export class SessionManager {
     };
   }
 
-  /**
-   * `/new --background`：另开一条会话并把提示词发出去，不接管当前聊天。
-   *
-   * 与 `/new <提示词>` 的区别只有不动当前指针与聊天工作区：这条会话只进已获取
-   * 集合，输出、提问、审批照样回 QQ（带 `#短id` 署名），切过去用 `/sessions resume`。
-   * 无会话时设的模型 / 强度 / preset / 权限和前台一样用上，但不消费——它们仍是
-   * 这个聊天的当前值；`/worktree`、`/team` 的开关只作用于这条新会话，建好后
-   * 自己复位。回执交给命令。
-   */
-  /**
-   * `/new` 受理：解析工作区、建树预检、清指针/写落点，并落显式旗标。
-   *
-   * 解析与预检都在动指针之前完成：目标写错或建不了树时不丢当前会话；建树预检
-   * 失败按建树失败抛给调用方（与真正建树同一种错误）。成功后才清指针。
-   */
+  /** 解析与预检先于动指针：目标写错或不能建树时不丢当前会话 */
   async beginNewSession(input: {
     arg: string;
     worktree: boolean;
@@ -1986,6 +1646,11 @@ export class SessionManager {
     return { ok: true, ...(workspace === undefined ? {} : { workspace }) };
   }
 
+  /**
+   * `/new --background`：另开一条会话并发送提示词，不接管当前聊天。
+   * 无会话时设的当前值照常应用但不消费，仍是聊天的当前值；工作树/团队开关只对这条
+   * 会话生效，建好后复位。
+   */
   async startBackgroundSession(input: {
     arg: string;
     worktree: boolean;
@@ -1993,7 +1658,6 @@ export class SessionManager {
     prompt: string;
   }): Promise<BackgroundSessionOutcome> {
     const key = this.sessionKey();
-    // 后台也是新会话：开关与无会话时设的当前值都用上
     const worktree = input.worktree || this.pendingSession.worktree;
     const team = input.team || this.pendingSession.team;
     let workspace: ChangeWorkspaceOutcome | undefined;
@@ -2015,7 +1679,6 @@ export class SessionManager {
       throw new WorktreeError('create', WORKTREE_NOT_REPO_REASON);
     }
     const sessionId = mintSessionId();
-    // preset 在组合时先用上
     const persistedPreset = await this.resolvePersistedPreset(sessionId);
     const presetId = this.pendingSession.preset ?? persistedPreset;
     const composed = await this.composePreset(presetId);
@@ -2028,14 +1691,10 @@ export class SessionManager {
       composed.setup,
       worktree,
     );
-    // 后台不走 setCurrent：开关在这里消费，只对刚建好的这一条会话有效
     this.pendingSession.worktree = false;
     this.pendingSession.team = false;
 
-    // 失败不取消会话，由回执说明
     const teamError = team ? await this.enableTeam(created.agent, key) : undefined;
-    // 模型 / 强度 / 权限和前台一样在建会话后落地；pending 不消费——它们仍是
-    // 这个聊天的当前值，接上会话（setCurrent）才清。失败在回执里说一句。
     const settingWarning = await this.applyPendingSettings(created.agent, key);
 
     const record: SessionRecord = {
@@ -2047,7 +1706,6 @@ export class SessionManager {
     };
     this.records.set(sessionId, record);
 
-    // 挂到工作区以便侧栏可见；指针与聊天工作区都不动，切过去才成为当前会话
     const attachCwd = this.headerCwd(created.agent) ?? directory;
     if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
@@ -2079,51 +1737,27 @@ export class SessionManager {
     };
   }
 
-  /**
-   * 该聊天当前所在的工作目录（内存态，唯一来源）。
-   *
-   * 初值在构造时取宿主默认工作区；建会话、切换会话、`/new --dir <工作区>` 会覆盖它。
-   * 运行期 `cd` 不改它（那只动会话的运行目录）。这里不回退会话 header /
-   * 持久化记录 / 默认工作区。
-   */
   private chatDirectory(): string {
     return this.workspace.chatDirectory();
   }
 
-  /**
-   * 工作区的归属目录：链接工作树里的路径取主仓库根，其它原样返回。
-   *
-   * 只在写落点前用一次（读回已存的 prefs、`/new --dir <路径>`），以及 `/sessions` 比会话用。
-   * 树是会话的运行目录，不是工作区：一旦写进落点，新会话的 header.cwd 就变成
-   * 树路径，凭空长出一个以树名命名的工作区。
-   */
+  /** 树是运行目录不是工作区：写进落点会让新会话 header.cwd 变成树路径，凭空长出一个以树名命名的
+   * 工作区 */
   private workspaceDirOf(directory: string): string {
     return this.workspace.workspaceDirOf(directory);
   }
 
-  /**
-   * 覆盖聊天工作目录并落盘（启动时优先读回的记忆）。
-   *
-   * 内存仍是唯一读写来源；磁盘只做镜像，值没变不写。存工作区目录（下一会话的
-   * 落点），不存会话的运行目录；树路径由 {@link workspaceDirOf} 归一。
-   */
   private setChatDir(directory: string): void {
     this.workspace.setChatDir(directory);
   }
 
-  /** 某个 agent 所属会话当前的工作目录（交付物投递、`/get` 相对路径的基准） */
   directoryForAgent(agent: DshAgent): string | undefined {
     const record = this.findByAgent(agent);
     if (!record) return undefined;
     return this.host.sessionDirectory(record.sessionId);
   }
 
-  /**
-   * 某个会话的工作目录（`/diff #<会话>` 的仓库查找起点）。
-   *
-   * 已获取的会话按记录取运行目录，工作树里的会话拿到的是树路径；冷会话只能按
-   * 宿主会话摘要的 `cwd`（创建时的工作区），不凭空猜树。
-   */
+  /** 冷会话只能按宿主摘要的 cwd（创建时工作区），不凭空猜树路径 */
   async directoryForSession(sessionId: string): Promise<string | undefined> {
     const record = this.findBySessionId(sessionId);
     if (record !== undefined) return this.host.sessionDirectory(record.sessionId);
@@ -2135,12 +1769,6 @@ export class SessionManager {
 
 
 
-  /**
-   * 这个聊天当前的工作目录（`/get`、`/ls` 的相对路径基准）。
-   *
-   * 取会话的 live 目录：工作树里的会话就是树路径，运行期 cd 也跟着变。
-   * `/status` 要的是工作区，见 {@link chatWorkspaceInfo}。
-   */
   async currentWorkspaceInfo(): Promise<{ title: string; path: string; missing: boolean } | undefined> {
     // 运行目录偏离会话自己的工作区（cd、或会话落在树里）时按运行目录算，树里的
     // `/get a.txt` 才不会指到主仓库去；没偏离就以落点为准——`/new --dir <工作区>` 之后、
@@ -2154,16 +1782,7 @@ export class SessionManager {
     return this.workspaceInfoOf(directory);
   }
 
-  /**
-   * 这个聊天当前的工作区（`/status` 的工作区行）。
-   *
-   * 工作区是会话创建时的目录（header.cwd）：工作树里的会话活在树里，工作区仍是
-   * 主仓库，与 `/sessions` 的分组同一来源。没有会话时就是聊天工作目录，也就是
-   * 下一条消息建会话的地方。
-   *
-   * `branch` 是「这个工作区目录」的当前分支，不是会话运行目录的：树会话的分支由
-   * `/status` 的工作树行给。非 Git 仓库、detached HEAD 或读不到时省略。
-   */
+  /** 工作区是创建时的 header.cwd，树会话的工作区仍是主仓库根；branch 属工作区，不是树运行目录 */
   async chatWorkspaceInfo(
     sessionId?: string,
   ): Promise<{ title: string; path: string; missing: boolean; branch?: string } | undefined> {
@@ -2178,53 +1797,28 @@ export class SessionManager {
     return branch === undefined ? info : { ...info, branch };
   }
 
-  /** 目录对应的工作区：有 registry 用它的标题，没有就只给路径（不拿末段目录名冒充） */
   private workspaceInfoOf(directory: string): { title: string; path: string; missing: boolean } {
     return this.workspace.workspaceInfoOf(directory);
   }
 
-  /**
-   * 部署里是否有 workspaceRegistry（决定工作区名、置顶 / 归档）。
-   *
-   * 没有这个服务时列表仍按目录路径分组，但组标题只有路径；归档子命令按未知
-   * 子命令处理，也不能按名字新建会话。
-   */
   workspaceRegistryAvailable(): boolean {
     return this.workspace.workspaceRegistryAvailable();
   }
 
-  /** 宿主工作区清单（`/new --dir <工作区>` 匹配用） */
   listWorkspaceInfos(): WorkspaceInfo[] {
     return this.workspace.listWorkspaceInfos();
   }
 
-  /**
-   * 解析工作区参数：宿主工作区的标题、目录名（大小写不敏感，支持唯一前缀）
-   * 或绝对路径。
-   *
-   * 只做解析与目录校验，不看会话状态、不写任何记录。`/new --dir <工作区>` 要先用它
-   * 验一遍：路径写错不该把当前会话弄丢。
-   *
-   * @param arg 工作区标题 / 目录名 / 绝对路径
-   */
   resolveWorkspace(arg: string): ChangeWorkspaceOutcome {
     return this.workspace.resolveWorkspace(arg);
   }
 
-  /**
-   * 改这个聊天的工作区（下一个会话落在哪个目录）。
-   *
-   * 只覆盖内存里的工作目录，等下一个会话创建时生效；当前已获取的会话不受影响。
-   *
-   * @param arg 工作区标题 / 目录名 / 绝对路径
-   */
   async changeChatWorkspace(
     arg: string,
   ): Promise<ChangeWorkspaceOutcome> {
     return this.workspace.changeChatWorkspace(arg, this.logger);
   }
 
-  /** 置顶 / 取消置顶一个工作区；置顶顺序由 listWorkspaceGroups 带入展示 */
   setWorkspacePinned(workspaceId: string, pinned: boolean): void {
     this.workspace.setWorkspacePinned(workspaceId, pinned);
   }
@@ -2239,33 +1833,19 @@ export class SessionManager {
 
   private loadSessionTitles(ids: readonly string[]): Promise<Map<string, string>> { return this.listing.loadSessionTitles(ids); }
 
-  /**
-   * 启动时把上次的会话接回来（网关在 QQ ready 后调用，失败不抛出）。
-   *
-   * 不接的话，重启后 record 为空、prefs 指针还在：`/status` 说「未建立」、
-   * `/model` 说「没有会话」，可下一条普通消息又能接回旧会话——同一件事两种
-   * 说法。接回之后「有会话」与「有 record」始终同真同假，不需要再为中间态
-   * 设计任何一种展示分支。
-   *
-   * 走 getOrCreate 而不是裸 resume：它自带 singleflight，启动瞬间正好来消息
-   * 也只会 resume 一次。
-   */
   async restoreCurrentSession(): Promise<RestoreOutcome> {
     const key = this.sessionKey();
     const sessionId = this.prefs.getSessionId(key);
     if (sessionId === undefined) return { kind: 'none' };
 
-    // 盘上已经没有了就别试：resume 失败后宿主也不会允许重建，白跑一趟。
-    // 指针一并清掉：留着会让 `/sessions` 把死会话当冷行列出来，
-    // 点「恢复当前」又只会报没有匹配的会话。目录保留，下一条消息仍落在上次工作区。
+    // 不清指针会让 `/sessions` 把死会话当冷行列出来；目录保留，下一条消息仍落在上次工作区
     if ((await this.host.sessionExists(sessionId).catch(() => undefined)) === false) {
       this.prefs.clearSessionId(key);
       this.logger.info(`启动恢复跳过：会话已不存在，已清除指针 sessionId=${sessionId}`);
       return { kind: 'none' };
     }
 
-    // 归档的会话会被宿主的 `agent/pre-step` 闸门拒绝：接回只会让 `/status` 说有会话、
-    // 发消息却不动。与「盘上已无」同一条路清掉指针，目录保留。
+    // 归档会话会被宿主的 `agent/pre-step` 闸门拒绝：接回只会让 `/status` 说有会话、发消息却不动
     if (this.host.archivedSessionIds().has(sessionId)) {
       this.prefs.clearSessionId(key);
       this.logger.info(`启动恢复跳过：会话已归档，已清除指针 sessionId=${sessionId}`);
@@ -2285,20 +1865,6 @@ export class SessionManager {
     return { kind: 'ok', sessionId };
   }
 
-  /**
-   * 把当前 chat 切到指定会话（接上历史继续）。
-   *
-   * 只改 current 指针：旧会话不 cancel、不 dispose、不退出已获取集合，仍继续
-   * 把输出发回 QQ（带 `#短id`）。目标已在内存里就直接接上；不在就 `agents.get`
-   * 拿 live agent，拿不到才 `agents.resume`。**resume 失败只报错，不 create**。
-   * `openOnly` 只把人接进已获取集合，指针留在原处（`/to` 用）。
-   *
-   * 目标若已归档，先取消归档再恢复：归档的会话会被宿主的 `agent/pre-step`
-   * 闸门拒绝，「恢复」本来就意味着让它重新可用。
-   *
-   * @param sessionId 目标会话 id
-   * @param options.openOnly 只接进已获取集合、不切指针（`/to` 用）
-   */
   async switchSession(
     sessionId: string,
     options: { openOnly?: boolean } = {},
@@ -2306,8 +1872,7 @@ export class SessionManager {
     const key = this.sessionKey();
     const openOnly = options.openOnly === true;
 
-    // 归档即不可用：恢复前先取消归档，失败则如实报错（此时还没动映射）。
-    // `/to` 不替人改归档状态，已归档就拒发，由人决定要不要接回来。
+    // 归档即不可用：恢复前先取消归档，失败不动映射；`/to` 不替人改归档状态
     const unarchived = this.host.archivedSessionIds().has(sessionId);
     if (unarchived && openOnly) return { ok: false, reason: 'archived' };
     if (unarchived) {
@@ -2326,7 +1891,6 @@ export class SessionManager {
 
     const wasCurrent = this.currentSessionId(key) === sessionId;
 
-    // 已经获取过：只把指针挪过去，不动 agent 生命周期
     const existing = this.findBySessionId(sessionId);
     if (existing) {
       this.touch(existing);
@@ -2349,8 +1913,7 @@ export class SessionManager {
       agent = live;
       agentPreset = await this.resolvePersistedPreset(sessionId);
     } else {
-      // 存在性求证：live agent 已经在上面接住了，走到这里只能从盘上恢复。
-      // undefined = 宿主没有 stat 能力，按存在处理（交给 resume 判定）
+      // undefined = 宿主没有 stat 能力，按存在处理，交给 resume 判定
       const exists = await this.host.sessionExists(sessionId);
       if (exists === false) return { ok: false, reason: 'not-found' };
       const presetId = await this.resolvePersistedPreset(sessionId);
@@ -2397,7 +1960,6 @@ export class SessionManager {
       this.setCurrent(key, sessionId);
       this.setChatDir(this.headerCwd(agent) ?? directory);
     }
-    // 挂工作区用 header.cwd（工作树会话即主仓库根），传运行期目录（树路径）会凭空长出一个以树名命名的工作区
     const attachCwd = this.headerCwd(agent) ?? directory;
     if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
@@ -2407,18 +1969,6 @@ export class SessionManager {
       : (unarchived ? { ok: true, unarchived: true } : { ok: true });
   }
 
-  /**
-   * 会话被外部归档后的收尾：清掉所有指向它的指针，并摘掉本进程内的记录。
-   *
-   * 归档是宿主的决定，qqterm 只撤销「这个聊天还挂在它上面」：指针留着会让
-   * `/status` 把它当当前会话，而它已经不能再生成。agent 的释放与归档自己那条
-   * 路一致——归档的会话不该继续由本进程持有。
-   *
-   * 同步部分（清指针、摘记录、cancel）先做完，dispose 在后台跑完；调用方
-   * 可以 await，事件监听器不 await。
-   *
-   * @param sessionId 新近归档的会话 id
-   */
   async handleSessionArchived(sessionId: string): Promise<void> {
     const keys = new Set<string>(this.currentByKey.keys());
     for (const [key] of this.prefs.sessionIdEntries()) keys.add(key);
@@ -2434,32 +1984,19 @@ export class SessionManager {
   }
 
   /**
-   * 归档指定会话（从 Web 侧栏与 `/sessions` 列表隐藏，日志保留，可取消归档）。
-   *
-   * 编排顺序有讲究：
-   *   1. 先释放本进程内指向它的 agent（正在生成的先 cancel）。宿主的归档闸门会
-   *      检查 `workspace/session-activity`，自己的 agent 还活着就会被判成活跃；
-   *   2. 再调宿主归档（带 stopActivity，顺带停掉 Web 侧可能还在跑的工作）；
-   *   3. 归档成功后把仍指向它的 per-chat 映射换成新 id。归档的会话会被宿主的
-   *      `agent/pre-step` 拒绝，聊天若继续挂在它上面就彻底不回话了。
-   *
-   * 归档失败时不动映射：聊天上下文保持原样，用户还能继续用。
-   *
-   * @param sessionId 待归档的会话 id
+   * 先释放本进程的 agent 再调宿主归档：归档闸门检查 `workspace/session-activity`，自己的
+   * agent 还活着会被判成活跃。失败不动映射，聊天上下文保持原样。
    */
   async archiveSession(sessionId: string): Promise<ArchiveSessionOutcome> {
     if (this.host.archivedSessionIds().has(sessionId)) return { ok: true, alreadyArchived: true };
 
-    // 归档成功的回执要告诉用户「当前聊天已切到新会话」。归档后宿主会派发
-    // `workspace/session-archived`，监听器可能先把指针清掉——按归档前的状态判断。
+    // 宿主派发的归档事件可能先清掉指针，回执要按归档前状态判断当前聊天是否切走
     const key = this.sessionKey();
     const wasCurrent = this.currentSessionId(key) === sessionId;
 
-    // 1) 释放本进程内指向它的 agent（正在生成的先 cancel；借来的只能 cancel）
     const record = this.records.get(sessionId);
     if (record) await this.dropRecord(record, { cancel: true, dispose: true });
 
-    // 2) 写宿主的归档集
     const outcome = await this.host.archiveSession(sessionId);
     if (!outcome.ok) {
       this.logger.warn(`session archive failed: id=${sessionId} reason=${outcome.reason ?? 'unknown'} ${outcome.message ?? ''}`);
@@ -2467,11 +2004,9 @@ export class SessionManager {
     }
 
 
-    // 3) 清掉指向归档会话的映射，下一条消息落到全新会话
     let remapped = 0;
     if (wasCurrent) {
       remapped = 1;
-      // 两处都只清指针：待定的建会话意图是用户在归档之前定的，跟归档无关
       this.clearCurrent(key);
     }
 
@@ -2482,13 +2017,6 @@ export class SessionManager {
     };
   }
 
-  /**
-   * 取消归档指定会话，让它重新出现在列表里、也能被恢复。
-   *
-   * 纯宿主状态操作：不碰进程内 agent，也不改 chat 映射（归档时已经改过了）。
-   *
-   * @param sessionId 待取消归档的会话 id
-   */
   async unarchiveSession(sessionId: string): Promise<ArchiveSessionOutcome> {
     const wasArchived = this.host.archivedSessionIds().has(sessionId);
     const outcome = await this.host.unarchiveSession(sessionId);
@@ -2504,12 +2032,7 @@ export class SessionManager {
     return outcome;
   }
 
-  /**
-   * 摘掉一条已获取记录。
-   *
-   * dispose 只对 create/resume 拿到的 handle 可用；`agents.get()` 借来的 agent
-   * 只能 cancel，不能替宿主 dispose。
-   */
+  /** `agents.get()` 借来的 agent 只能 cancel，不能替宿主 dispose */
   private async dropRecord(
     record: SessionRecord,
     options: { cancel?: boolean; dispose?: boolean } = {},
@@ -2522,30 +2045,22 @@ export class SessionManager {
     }
   }
 
-  /** 释放会话时统一清理其待答问题/待批审批/待确认重发，避免 pending 悬挂泄漏 */
+  /** 释放会话时要清掉 pending，避免悬挂 */
   private cancelPendingFor(sessionId: string): void {
     if (this.answerTarget === sessionId) this.answerTarget = undefined;
     // 确认卡按聊天只留一张，会话一变就作废，免得点下去停掉别的会话
     this.interactions?.cancelPending(sessionId);
   }
 
-  /**
-   * 释放会话但保留宿主里的请求：挂起的提问 / 审批交回宿主其它通道。
-   *
-   * 重发卡片没有宿主等价物，只能清掉定时器；它不阻塞任何东西。
-   */
+  /** 挂起的提问 / 审批交回宿主；重发卡片没有宿主等价物，只能清掉定时器 */
   private handoffPendingFor(sessionId: string): void {
     if (this.answerTarget === sessionId) this.answerTarget = undefined;
     this.interactions?.handoffPending(sessionId);
   }
 
   /**
-   * 渠道不可用（鉴权失效 / 网关永久断开）：释放全部持有的会话。
-   *
-   * 与 disposeAll 的差别是不 cancel、不 dispose：会话仍在宿主里跑，Web 端照常
-   * 可见，只是插件不再持有、不再往 QQ 送（详见 outbound 的 findBySessionId）。
-   * 当前会话指针一起清掉——渠道不自动恢复，重新扫码后由用户 `/sessions resume`
-   * 接回，免得下次启动又自动接上一条连不上的连接。
+   * 渠道不可用时只释放引用，不 cancel、不 dispose：会话仍在宿主里跑。指针一起清掉，
+   * 免得下次启动自动接回一条连不上 QQ 的会话。
    */
   public releaseAll(reason: string): void {
     const records = [...this.records.values()];
@@ -2558,12 +2073,8 @@ export class SessionManager {
   }
 
   /**
-   * 执行宿主斜杠命令。
-   *
-   * 只做机械部分：查登记簿确认命令可见、参数拼成一行、把 { kind, text } 原样交回。
-   * 成败判定、文案主题、要不要先判 idle 都留给宿主与调用方——例如 /compact 的
-   * "busy" 由宿主压缩锁自己判，插件不再前置检查 status（既假阳性又 TOCTOU，
-   * 还与 Web 端行为不一致）。
+   * 只转交宿主命令登记簿，成败与 busy 都由宿主判：插件前置检查状态既可能假阳性
+   * 又有 TOCTOU，还与 Web 端行为不一致。
    */
   async runHostCommand(
     sessionId: string,
@@ -2588,10 +2099,7 @@ export class SessionManager {
     }
   }
 
-  /**
-   * 插件卸载：有 handle 的 cancel + dispose；`agents.get()` 借来的只清引用，
-   * 不替宿主决定生命周期。
-   */
+  /** `agents.get()` 借来的只清引用，不替宿主决定生命周期 */
   async disposeAll(): Promise<void> {
     const records = [...this.records.values()];
     this.records.clear();

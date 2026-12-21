@@ -1,11 +1,3 @@
-/**
- * `/diff` / `/diff <路径>` / `/diff #<会话>` / `/diff #<会话> <路径>` — 看当前会话、一个文件或指定会话工作区当前的改动。
- *
- * 与 `/ls`、`/get`、`/run` 同一组扩展功能：不带 `#<会话>` 时文件路径按宿主进程当前目录解析，
- * 与会话的工作区无关；带 `#<会话>` 时按该会话此刻的工作目录解析，工作树里的会话看的是树。
- * 只读：不改索引、不写工作区。未跟踪文件按「新增文件」合成一份 diff；二进制只
- * 说明不展开；超长按行数与字节截断。
- */
 import { statSync } from 'node:fs';
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
@@ -36,12 +28,7 @@ const USAGE = [
   '会话按该会话自己的工作区；路径相对当前目录（dsh 进程启动时所在的位置），也可用绝对路径或 `~`；未跟踪文件按新增文件展示',
 ].join('\n');
 
-/**
- * 把 diff 结果包成消息：头部与改动清单同形（`📝 1 个文件有改动` + 一行改动），
- * 后面跟代码块（内容行都带 +/-/空格 前缀，不会截断围栏）。hunk 头
- * （`@@ -44,6 +44,7 @@`）只是行号定位，消息里不需要，去掉。围栏语言写 `diff`：
- * 命令回复走 markdown 发送层，围栏语言原样保留。
- */
+/** hunk 头只是行号定位，消息里不需要；围栏语言写 `diff`，markdown 发送层会原样保留。 */
 function renderDiff(line: string, text: string): string {
   const body = text
     .split('\n')
@@ -50,9 +37,6 @@ function renderDiff(line: string, text: string): string {
   return `📝 1 个文件有改动\n${line}\n\n\`\`\`diff\n${body}\n\`\`\``;
 }
 
-/**
- * 读某个会话此刻可用的工作目录；读不到或不是目录时返回 undefined。
- */
 async function directoryForDiff(
   manager: SessionManager,
   logger: Logger | undefined,
@@ -72,12 +56,6 @@ async function directoryForDiff(
   }
 }
 
-/**
- * 会话模式：列出该会话工作区此刻的全部改动。
- *
- * 标题只用于展示；目录由 SessionManager 按「会话记录 → 宿主会话摘要」的顺序给，
- * 工作树里的会话拿到的就是树路径。
- */
 async function sessionDiffFor(
   manager: SessionManager,
   runner: GitRunner,
@@ -114,7 +92,6 @@ async function sessionDiffFor(
   return summary ?? '✅ 该会话没有未提交的改动';
 }
 
-/** 单文件回执按 fileDiff 的结果渲染；指定会话时链接沿用该会话。 */
 function renderFileDiffResult(
   result: FileDiffResult,
   target: string,
@@ -146,7 +123,6 @@ function renderFileDiffResult(
   }
 }
 
-/** 指定会话里的单个文件：路径按该会话此刻的工作目录解析，链接也沿用它。 */
 async function sessionFileDiff(
   manager: SessionManager,
   runner: GitRunner,
@@ -174,10 +150,6 @@ async function sessionFileDiff(
   );
 }
 
-/**
- * `/diff #<会话>`：候选从工作区分组里取，还没打开的会话也能按短 id 找到；
- * 一个都列不出来时退回已获取的会话。
- */
 async function sessionDiff(
   manager: SessionManager,
   runner: GitRunner,
@@ -204,7 +176,6 @@ async function sessionDiff(
   );
 }
 
-/** 当前会话的工作目录；没有会话或读不到目录时不给作用域，链接保持绝对路径。 */
 async function currentSessionScope(
   manager: SessionManager,
   logger: Logger | undefined,
@@ -225,11 +196,9 @@ export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger }: Comm
   return {
     name: 'diff',
     group: '文件与执行',
-    // 看代码改动 = 暴露这台电脑上的文件内容：与 /get、/ls 同一权限面
     description: '查看改动',
     usage: USAGE,
     handler: async (cmdCtx) => {
-      // 整行都是路径：带空格的路径不用引号也对，写了引号就去掉
       const raw = parseRest(cmdCtx.raw ?? '');
       if (raw === '') {
         const currentId = manager.currentSessionId();

@@ -1,5 +1,3 @@
-// PlatformPort：唯一直接调用 QQ bot 的地方；目标在创建时绑定，调用点只交一帧。
-// 平台层只发帧、只翻译异常，不切分、不改写、不重试、不判成败；身份校验也收在这里。
 import type { InlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { ReplyTarget } from '../types.ts';
 import { errorMessage } from '../errors.ts';
@@ -35,7 +33,6 @@ export function noticeFor(fault: ChannelFault): string | undefined {
 }
 
 export interface PlatformPortOptions {
-  /** 唯一绑定用户；群消息在接入层拦掉，这里只发 C2C */
   owner: string;
   limit?: number;
 }
@@ -69,7 +66,7 @@ const TRANSIENT_CODES = new Set([
   'ENETUNREACH',
 ]);
 
-// QQ 单聊 v2 的超长码：40054007 / 40054018，切小重发即可。
+// QQ 单聊 v2 的超长业务码。
 const TOO_LONG_CODES = new Set([40054007, 40054018]);
 
 const BLOCKED_CODES = new Set([40034006, 40054004, 40054013]);
@@ -110,7 +107,7 @@ function codeOf(err: unknown, depth = 0): string | undefined {
   return codeOf(raw.cause, depth + 1);
 }
 
-// 业务码比 HTTP 状态更具体（内容违规也是 400）：先判死，判不准一律落回 transient。
+// 业务码比 HTTP 状态更具体（内容违规也是 400）：先按业务码判定，认不出才归为 transient。
 export function classifyDeliveryError(err: unknown): ChannelFault {
   if (err instanceof ChannelError) return err.channelFault;
 

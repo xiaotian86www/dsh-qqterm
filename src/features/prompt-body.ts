@@ -1,20 +1,4 @@
-/**
- * Prompt 正文拼装 — 普通消息与「带引用的命令」共用同一套格式。
- *
- * 形状（引用带附件时）：
- *
- *   [Reference attachments]
- *     - Image: <本地路径>
- *
- *   [Quoted message begins]
- *   <被引用正文>
- *   [Quoted message ends]
- *   [Current message]
- *   <正文>
- *
- * 只有引用、没有正文时省略 `[Current message]` 行（命令可以只带引用开会话）。
- * 普通入站消息与命令都走这里，避免出现第二套格式。
- */
+/** Prompt 正文拼装：普通消息与带引用的命令共用，不能另立第二套信封格式。 */
 import type { AttachmentKind, Quote } from './inbound.ts';
 
 export const QUOTE_BEGIN = '[Quoted message begins]';
@@ -24,7 +8,6 @@ export const REFERENCE_MARK = '[Reference attachments]';
 
 const ENVELOPE_MARKS = new Set([QUOTE_BEGIN, QUOTE_END, CURRENT_MARK, REFERENCE_MARK]);
 
-/** 引用正文 */
 export function quoteTextOf(quote?: Quote): string {
   return (quote?.text ?? '').trim();
 }
@@ -43,8 +26,7 @@ export function neutralizeQuoteMarkers(text: string): string {
 }
 
 /**
- * 引用块。`hasCurrentText` 为 false 时（命令只带引用）不写 `[Current message]`，
- * 免得正文位置留下一个空信封。
+ * 引用块；没有当前正文时省略 [Current message]，免得留下空信封。
  */
 export function buildQuotePart(
   quote: Quote | undefined,
@@ -74,7 +56,7 @@ export function quoteAttachmentLines(quote: Quote | undefined): string[] {
   return items.length === 0 ? [] : [REFERENCE_MARK, ...items];
 }
 
-/** 引用附件段，带结尾空行（拼在正文最前面用） */
+/** 引用附件段，带结尾空行 */
 export function buildQuoteAttachmentBlock(quote: Quote | undefined): string {
   const lines = quoteAttachmentLines(quote);
   return lines.length === 0 ? '' : `${lines.join('\n')}\n\n`;
@@ -86,7 +68,6 @@ export interface PromptBodyInput {
   text: string;
 }
 
-/** 一条 prompt 的完整正文：引用附件段 + 引用块 + 命令文本 */
 export function buildPromptBody(input: PromptBodyInput): string {
   const attachmentBlock = buildQuoteAttachmentBlock(input.quote);
   const quotePart = buildQuotePart(input.quote, { hasCurrentText: input.text.trim() !== '' });
@@ -94,8 +75,7 @@ export function buildPromptBody(input: PromptBodyInput): string {
 }
 
 /**
- * 渲染单个媒体附件（image/video/file）的上下文行内容，不含列表前缀。
- * 当前消息与引用消息共用，保证附件格式统一。语音不在此处理。
+ * 渲染单个媒体附件行（不含列表前缀）；当前消息与引用消息共用，保证格式统一。
  */
 export function renderMediaLine(
   kind: Exclude<AttachmentKind, 'voice'>,

@@ -1,6 +1,3 @@
-/**
- * 会话管理层类型定义
- */
 import type { EffortOption } from '../model-port.ts';
 import type { ModelRoute } from '../model-port.ts';
 import type { WorktreeReceiptFacts } from './worktree.ts';
@@ -13,24 +10,16 @@ export type {
   SettingsLike,
 } from '../host-port.ts';
 
-/** create / resume 传给宿主的 agentOptions（宿主 AgentOptions 的子集） */
 export interface AgentOptionsLike {
   provider?: string;
   model?: string;
-  /** 思考强度档位（宿主直接放进请求配置，缺省用 provider 默认值） */
+  /** 缺省用 provider 默认值 */
   reasoningEffort?: string;
 }
 
-/** AgentSetup hook 类型 */
 export type AgentSetup = (agentCtx: unknown) => Promise<void> | void;
 
-/**
- * dsh 事件上的 usage（真实形状）
- *
- * 取自 session.v4 日志的 assistant/message 事件：
- *   data.usage = { inputTokens, outputTokens, totalTokens, cacheReadTokens }
- * totalTokens 是上下文总量，不等于 input + output，展示时不要拿它当合计。
- */
+/** totalTokens 是上下文总量，不等于 input + output，展示时不要拿它当合计 */
 export interface SessionUsageLike {
   inputTokens?: number;
   outputTokens?: number;
@@ -39,13 +28,11 @@ export interface SessionUsageLike {
   totalTokens?: number;
 }
 
-/** dsh SessionEvent 简化类型（用于统计 token 用量 / 导出） */
 export interface SessionEventLike {
   type: string;
   seq?: number;
   /** Unix epoch 毫秒（进度展示用；可能缺省） */
   time?: number;
-  /** 事件载荷（usage / message 等真实字段都在这里） */
   data?: {
     usage?: SessionUsageLike;
     message?: {
@@ -61,13 +48,10 @@ export interface SessionEventLike {
   [key: string]: unknown;
 }
 
-/** dsh Agent 简化接口 */
 export interface DshAgent {
   readonly id: string;
   readonly ctx: unknown;
-  /** 当前生命周期状态（用于判断是否正在生成） */
   readonly status: 'idle' | 'running';
-  /** 底层 session（snapshotEvents 用于统计/导出；requestHeader 读实际路由） */
   readonly session: {
     readonly id: string;
     /** 会话头：只读列子会话祖先所需的派生关系，不拿它做状态判定 */
@@ -78,31 +62,27 @@ export interface DshAgent {
       readonly origin?: string;
     };
     snapshotEvents(): readonly SessionEventLike[];
-    /** 最近一次请求头：读会话实际的 provider/model/思考强度 */
+    /** 最近一次请求头，读会话实际生效的 provider/model/思考强度 */
     requestHeader?(): RequestHeaderLike | undefined;
   };
   cancel(cause: { kind: string }): void;
   followup(message: unknown): void;
   /** 插话：把消息交给最近一步消费（不中止当前轮） */
   steer(message: unknown): void;
-  /** 宿主 inbox：排队项与下一步项，插话前用它判消息是否还在队列 */
+  /** 插话前用它判断消息是否还在宿主的等待队列里 */
   readonly inbox: {
     readonly nextTurn: readonly { id: string }[];
     readonly nextStep: readonly { id: string }[];
   };
   whenIdle(): Promise<void>;
   /**
-   * 选择模型 / 思考强度（宿主 dsh-agent 的 `agent.model`）
-   *
-   * `select()` 往会话里 append 一条 `model/selection`，下一步生效；Web 端切模型
-   * 落的也是这条事件。校验与部署默认值由调用方自己负责。
+   * `select()` 往会话里 append 一条 `model/selection`，下一步生效；校验与部署默认值由调用方负责。
    */
   model: {
     select(selection: { provider: string; model: string; reasoningEffort?: string }): void;
   };
 }
 
-/** 宿主斜杠命令的执行结果：只给 kind + 文本，原样带回，不做映射 */
 export type HostCommandRun =
   /** 登记簿里没有这条命令（当前 preset / 组合包没装它） */
   | { kind: 'unsupported' }
@@ -112,7 +92,6 @@ export type HostCommandRun =
   /** 宿主抛错：只把 message 包出来，插件不判断语义 */
   | { kind: 'threw'; message: string };
 
-/** preset 切换结果 */
 export interface PresetSwitchOutcome {
   ok: boolean;
   /** unavailable = 部署里没有 agent-preset-registry，任何 preset 都切不了 */
@@ -127,7 +106,6 @@ export interface PresetSwitchOutcome {
   message?: string;
 }
 
-/** 模型切换结果 */
 export interface ModelSwitchOutcome {
   provider: string;
   model: string;
@@ -161,7 +139,6 @@ export interface RequestHeaderLike {
   };
 }
 
-/** 思考强度视图（/reasoning、/model、/status 共用；来源是宿主的 modelSelection 状态） */
 export interface EffortView {
   /** 模型支持的档位；undefined = 当前模型不支持思考强度（或宿主没给元数据） */
   options?: EffortOption[];
@@ -171,7 +148,6 @@ export interface EffortView {
   defaulted: boolean;
 }
 
-/** 思考强度切换结果 */
 export interface EffortSwitchOutcome {
   ok: boolean;
   reason?: 'unsupported' | 'unknown-effort' | 'failed' | 'default-unsupported';
@@ -196,52 +172,43 @@ export interface DshAgentHandle {
 }
 
 export interface DshAgentRegistry {
-  /** 获取进程内已存活的 agent */
   get(sessionId: string): DshAgent | undefined;
-  /** 全部进程内存活 agent，按注册顺序 */
   list(): readonly DshAgent[];
-  /** 从持久化存储恢复 session */
   resume(options: {
     resumeSessionId: string;
     agentOptions?: AgentOptionsLike;
     setup?: AgentSetup;
   }): Promise<DshAgentHandle>;
-  /** 创建全新 session */
   create(options: {
     sessionId: string;
     meta?: { cwd?: string; isSeeded?: boolean; parentSession?: string; agentPreset?: string };
     seed?: readonly unknown[];
-    /** 继承前缀长度（seeded fork 用，对齐宿官方 commands.fork） */
+    /** seeded fork 的继承前缀长度 */
     inheritedEventCount?: number;
     agentOptions?: AgentOptionsLike;
     setup?: AgentSetup;
   }): Promise<DshAgentHandle>;
 }
 
-/** 可用 preset 条目（/preset 命令展示用） */
 export interface PresetEntry {
   id: string;
   name?: string;
   description?: string;
-  /** 是不是当前部署默认值（新建会话会用它） */
   isDefault?: boolean;
 }
 
-/** 权限预设条目（/permission 展示用） */
 export interface PermissionPresetEntry {
   id: string;
   name?: string;
   description?: string;
 }
 
-/** 模型当前/默认两行视图 */
 export interface ModelSettingsView {
   hasSession: boolean;
   current: ModelRoute;
   default: ModelRoute;
 }
 
-/** 思考强度当前/默认两行视图 */
 export interface EffortSettingsView {
   hasSession: boolean;
   options?: EffortOption[];
@@ -251,14 +218,12 @@ export interface EffortSettingsView {
   defaultDefaulted: boolean;
 }
 
-/** preset 当前/默认两行视图 */
 export interface PresetSettingsView {
   hasSession: boolean;
   current?: string;
   default?: string;
 }
 
-/** 权限预设当前/默认两行视图 */
 export interface PermissionSettingsView {
   hasSession: boolean;
   current?: string;
@@ -267,12 +232,10 @@ export interface PermissionSettingsView {
   default?: string;
 }
 
-/** 当前/默认写入选项：writeDefault 对应命令上的 --default */
 export interface SettingWriteOptions {
   writeDefault?: boolean;
 }
 
-/** 权限预设切换结果 */
 export interface PermissionSwitchOutcome {
   ok: boolean;
   reason?: 'unknown-preset' | 'failed' | 'not-defaultable';
@@ -290,45 +253,31 @@ export interface PermissionSwitchOutcome {
   message?: string;
 }
 
-/** preset 组合结果 */
 export interface PresetComposition {
   agentPreset?: string;
   setup?: AgentSetup;
 }
 
-/**
- * 单个已获取会话记录。
- *
- * `handle` 只在 create/resume 时存在：`agents.get()` 借来的 live agent 没有
- * dispose capability，只能 cancel，插件卸载时丢引用即可。
- */
+/** `handle` 只在 create/resume 时有；借来的 agent 只能 cancel，卸载时丢引用 */
 export interface SessionRecord {
   sessionKey: string;
   sessionId: string;
   agent: DshAgent;
   handle?: DshAgentHandle;
   agentPreset?: string;
-  /**
-   * 最近一条用户消息的原文（agent 实际看到的 body）。
-   *
-   * 供 `/retry` 与失败卡片的「重发」用：宿主没有重跑已结束一轮的 API，
-   * 重发只能靠这段原文再开一轮。
-   */
+  /** 最近一条用户消息（agent 实际看到的 body）；宿主没有重跑已结束一轮的 API，重发只能靠它再开一轮 */
   lastPrompt?: string;
 }
 
-/** 解析后的会话目标（标题按需另补） */
 export interface SessionTargetRef {
   sessionId: string;
   title?: string;
 }
 
-/** 按输入解析会话目标的结果 */
 export type SessionTargetResolution =
   | { ok: true; target: SessionTargetRef }
   | { ok: false; error: string };
 
-/** 解析并接回会话（不切当前指针）的结果 */
 export type SessionTargetOpenOutcome =
   | { ok: true; target: SessionTargetRef; record: SessionRecord }
   | { ok: false; stage: 'resolve'; error: string }
@@ -340,19 +289,17 @@ export type SessionTargetOpenOutcome =
       message?: string;
     };
 
-/** 新建会话时才产生、由调用方随本次回执发一次的事实 */
+/** 随本次回执发一次，不能挂到记录上 */
 export interface SessionCreationFacts {
   worktreeReceipt?: WorktreeReceiptFacts;
   teamError?: string;
   settingWarning?: string;
 }
 
-/** 获取 / 恢复 / 创建当前会话的结果：记录本身不携带一次性回执 */
 export interface SessionOpenResult extends SessionCreationFacts {
   record: SessionRecord;
 }
 
-/** `/new` 路径的完整回执事实 */
 export interface SessionPromptOutcome extends SessionCreationFacts {
   sessionId: string;
   promptError?: string;
@@ -360,25 +307,21 @@ export interface SessionPromptOutcome extends SessionCreationFacts {
   workspace?: ChangeWorkspaceOutcome;
 }
 
-/** `/new` 前台受理结果：解析目标、建树预检、清指针/写落点、旗标都在 manager 内完成 */
 export type BeginNewSessionOutcome =
   | { ok: true; workspace?: ChangeWorkspaceOutcome }
   | { ok: false; workspace: ChangeWorkspaceOutcome };
 
-/** `/new --background` 受理结果：失败给中性原因，成功同 prompt 结果 */
 export type BackgroundSessionOutcome =
   | { ok: false; reason: 'no-workspace' }
   | { ok: false; reason: 'workspace'; workspace: ChangeWorkspaceOutcome }
   | (SessionPromptOutcome & { ok?: never });
 
-/** 会话所在的工作树（/status 用；只有会话日志里有建树记录的会话才有） */
 export interface WorktreeInfo {
   branch: string;
   baseCommit: string;
   path: string;
 }
 
-/** 会话状态信息（/status 用） */
 export interface SessionStatus {
   active: boolean;
   sessionId?: string;
@@ -388,7 +331,6 @@ export interface SessionStatus {
   messageCount?: number;
 }
 
-/** token 用量统计（/cost 用） */
 export interface TokenUsageStats {
   input: number;
   output: number;
@@ -396,12 +338,7 @@ export interface TokenUsageStats {
   cacheWrite: number;
 }
 
-/**
- * 上下文占用（/cost 用）
- *
- * used 取自最后一条 assistant/message 的 data.usage.totalTokens（= 该轮请求的上下文大小）；
- * window 取自最后一条 request/context 的 data.contextWindow。
- */
+/** used = 该轮请求的上下文总量（totalTokens），window = 模型窗口，二者来自不同事件 */
 export interface SessionContextUsage {
   used?: number;
   window?: number;
@@ -409,12 +346,6 @@ export interface SessionContextUsage {
   model?: string;
 }
 
-/**
- * 生成中的现场（/status 用）
- *
- * 全部从本轮事件推导：turn/start 给起点，step/start 给步骤，tool/call 与
- * tool/result 配对判断工具是否仍在执行，llm/retry 表示模型请求正在退避重试。
- */
 export interface SessionTurnProgress {
   /** 本轮已持续毫秒 */
   elapsedMs: number;
@@ -439,46 +370,22 @@ export interface SessionTurnProgress {
 
 
 
-/**
- * 会话列表条目（/sessions 用）
- *
- * 来源是宿主 `sessionQuery.listSessions()` / `sessionPersistence.list()`，
- * 按 agent 工作目录过滤后与 Web 侧栏看到的会话一致。
- */
 export interface WorkspaceSession {
-  /** 会话 id（session-<uuid>） */
   id: string;
-  /** 日志里的最新标题（可能取不到） */
   title?: string;
   /** 创建时间（Unix epoch ms） */
   createdAt: number;
-  /**
-   * 最近人类消息时间（Unix epoch ms）：宿主会话摘要的 `updatedAt`，
-   * 列表按它倒序排、行里也显示它（跟 Web 侧栏的活跃时间同源）。
-   */
+  /** 最近人类消息时间（Unix epoch ms）；列表按它倒序并展示 */
   updatedAt: number;
-  /** 是否为本 chat 当前绑定的会话 */
   current: boolean;
-  /** 是否正被进程内 agent 占用 */
   live: boolean;
-  /** 已获取且 agent 正在生成 */
   running: boolean;
-  /**
-   * 已获取会话名下仍在跑（running / stopping）的后台任务数。
-   *
-   * 未获取、没有 jobs 服务或读取失败按 0；只有进程内 tasks 注册表知道任务是否
-   * 结束，列表不拿会话日志重放猜。
-   */
+  /** 已获取会话名下仍在跑（running / stopping）的后台任务数；未知一律按 0，不拿会话日志重放猜 */
   liveJobs: number;
-  /**
-   * 仍在生成的子会话数（含隔代）；生成状态按宿主 agent 注册表现查。
-   *
-   * 子会话不在 QQ 的已获取集合里，父会话的等待状态由这一位说明。
-   */
+  /** 仍在生成的子会话数（含隔代），不在已获取集合里；状态按宿主 agent 注册表现查 */
   runningChildren: number;
-  /** 是否带继承前缀（宿主 seeded fork 产生的会话） */
   isSeeded: boolean;
-  /** 是否在宿主的归档集里（归档 = 从列表/侧栏隐藏，日志仍在，可取消归档） */
+  /** 归档只隐藏，日志仍在，可取消归档 */
   archived: boolean;
   /**
    * 是否建过工作树（宿主 worktree 投影非空）。
@@ -487,11 +394,10 @@ export interface WorkspaceSession {
    * 渲染层只认 `true` 标图标，不把「查不到」说成「没有」。
    */
   worktree?: boolean;
-  /** 所属工作区标题（归档页用来区分同名会话） */
+  /** 归档页用它区分同名会话 */
   workspace?: string;
 }
 
-/** 停止一个会话的生成与后台任务的结果（/stop） */
 export interface StopActivityOutcome {
   /** 是否中止了正在生成的轮次 */
   cancelled: boolean;
@@ -499,7 +405,6 @@ export interface StopActivityOutcome {
   jobs: number;
 }
 
-/** 停止全部已获取会话的生成与后台任务的结果（/stop all） */
 export interface StopAllActivityOutcome {
   /** 被中止生成的会话 id */
   cancelled: string[];
@@ -507,16 +412,13 @@ export interface StopAllActivityOutcome {
   jobs: number;
 }
 
-/** 仍在跑的已获取会话（重载前闸门用） */
 export interface BusySession {
   sessionId: string;
-  /** agent 是否正在生成 */
   running: boolean;
   /** 名下仍在跑（running / stopping）的后台任务数 */
   liveJobs: number;
 }
 
-/** 切换会话结果 */
 export interface SwitchSessionOutcome {
   ok: boolean;
   reason?: 'same' | 'not-found' | 'locked' | 'archived' | 'failed';
@@ -525,14 +427,7 @@ export interface SwitchSessionOutcome {
   unarchived?: boolean;
 }
 
-/**
- * 启动时恢复上次会话的结果。
- *
- * - none：没有待恢复的会话（从未聊过、指针指向的会话已不在盘上、或没有可用的回复目标）；
- * - ok：已接回，record 与指针一致；
- * - failed：盘上还在但这次没接回来（另一个客户端占着写句柄 / 宿主报错）。
- *   not-found 一律归入 none：那只说明会话已不存在，没有可重试的东西。
- */
+/** none = 没有指针，或指针指向的会话已不存在/已归档；failed = 这一次没接回来，指针保持原样 */
 export type RestoreOutcome =
   | { kind: 'none' }
   | { kind: 'ok'; sessionId: string }
@@ -544,29 +439,16 @@ export type RestoreOutcome =
     message?: string;
   };
 
-/** 一条 prompt 的落点：新开一轮 / 排队等本轮结束 / 插话到下一步 */
+/** 新开一轮 / 排队等本轮结束 / 插话到下一步 */
 export type PromptPlacement = 'started' | 'queued' | 'steered';
 
-/** 交给宿主后的回执依据：消息 id 用于精确插话，落点用于回执 */
+/** 消息 id 用于精确插话，落点用于回执 */
 export interface PromptSubmission {
   messageId: string;
   placement: PromptPlacement;
 }
 
-/**
- * 向指定会话发 prompt / 回答的结果。
- *
- * - sent：目标空闲，作为普通 prompt 开了一轮；
- * - queued：目标正在生成，prompt 排在 next-turn 队列；
- * - steered：目标正在生成，prompt 插到下一步；
- * - answered：目标在等答案，文本已作为答案提交；
- * - answer-mode：目标在等答案，已进入「下一条消息作为回答」模式；
- * - not-found：盘上没有这个会话；
- * - locked：会话被别的客户端占着写句柄，稍后能再试；
- * - archived：会话已归档（不替人取消归档）；
- * - empty：没有待答问题，也没给文本；
- * - failed：打开 / followup / 答案解析失败。
- */
+/** answer-mode = 目标在等答案，已进入下一条消息作答模式；empty = 没有待答问题也没给文本 */
 export type SendToOutcome =
   | { ok: true; kind: 'sent'; sessionId: string }
   | { ok: true; kind: 'queued' | 'steered'; sessionId: string; messageId: string }
@@ -578,17 +460,7 @@ export type SendToOutcome =
     message?: string;
   };
 
-/**
- * 修改会话标题的结果。
- *
- * - no-session：当前聊天没有已获取的会话（或目标不在已获取集合里）；
- * - invalid：标题规范化后为空；
- * - not-live：会话已关闭，写不了日志；
- * - archived：目标已归档（自动接回路径不替人取消归档）；
- * - locked：目标被别的客户端占着写句柄（自动接回路径不强抢）；
- * - not-found：盘上已经没有这个会话（自动接回路径给出）；
- * - failed：宿主读写失败。
- */
+/** no-session = 目标没有可直接改名的已获取记录；`/sessions rename` 对冷会话会先接回 */
 export type RenameSessionOutcome =
   | { ok: true; title: string }
   | {
@@ -597,13 +469,7 @@ export type RenameSessionOutcome =
     message?: string;
   };
 
-/**
- * 重发上一条用户消息的结果（`/retry` 与失败卡片共用）。
- *
- * - no-session：当前聊天没有已获取的会话；
- * - no-prompt：没有记住原文（插件重启后、或这一轮还没收到过用户消息）；
- * - failed：followup 抛错。
- */
+/** no-prompt = 没记住上一条用户消息（插件重启或从未提交过）；failed = 重新提交失败 */
 export type RetryPromptOutcome =
   | ({ ok: true; sessionId: string } & PromptSubmission)
   | { ok: false; reason: 'no-session' | 'no-prompt' | 'failed'; message?: string };
@@ -622,7 +488,6 @@ export interface ArchiveSessionOutcome {
   notArchived?: boolean;
 }
 
-/** 一个工作区的展示信息（`/new --dir <工作区>` 按标题 / 路径匹配用） */
 export interface WorkspaceInfo {
   /** 显示标题（宿主自动标题 = 目录名） */
   title: string;
@@ -654,19 +519,17 @@ export type ChangeWorkspaceOutcome =
   | { ok: false; reason: 'not-found'; arg: string }
   | { ok: false; reason: 'unavailable'; arg: string };
 
-/** 一个工作区分组（/sessions 用） */
 export interface WorkspaceGroup {
   /** 工作区 id；「未分组」固定为 `ungrouped` */
   id: string;
-  /** 显示标题（宿主自动标题 = 目录名；未分组为「未分组」） */
+  /** 宿主自动标题 = 目录名 */
   title: string;
   /** 规范化目录路径；未分组为空串 */
   path: string;
-  /** 目录是否已不存在（未分组恒 false） */
   missing: boolean;
-  /** 组内会话（先置顶、再按记账/创建时间顺序） */
+  /** 先置顶会话（按置顶顺序）、再按最近人类消息时间倒序 */
   sessions: WorkspaceSession[];
-  /** 是否被用户置顶（/sessions pin）；置顶工作区在全部会话里始终展示 */
+  /** 置顶组按最近置顶在前，其余保持宿主顺序 */
   pinned?: boolean;
 }
 /** 把一条排队消息改成插话的结果（错误码已归一，不区分宿主服务缺失） */

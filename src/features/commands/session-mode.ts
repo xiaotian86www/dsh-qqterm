@@ -1,17 +1,9 @@
-/**
- * `/worktree` 与 `/team` — 查看当前状态或设置「新会话」的两个开关。
- *
- * 只影响之后新建的会话：工作树让新会话先建一棵树，团队让新会话进入团队模式。
- * 开关默认都是关，没有 `--default`（部署默认值不可改）；按聊天记在内存里，
- * 重启即丢。
- */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager } from '../session/index.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
 
-/** 一个开关命令的差异面：查看与设置的结构完全一样 */
 interface FlagMode {
   name: 'worktree' | 'team';
   icon: string;
@@ -20,12 +12,10 @@ interface FlagMode {
   onText: string;
   offText: string;
   available: (manager: SessionManager) => boolean;
-  /** 当前值：有会话取会话，没有会话取下一条消息的待定值 */
   view: (manager: SessionManager) => FlagView;
   setEnabled: (manager: SessionManager, enabled: boolean) => void;
 }
 
-/** 查看视图的「当前」：与 /model、/preset 同一口径 */
 interface FlagView {
   hasSession: boolean;
   current: boolean;
@@ -61,8 +51,6 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
   return {
     name: mode.name,
     group: '会话',
-    // 管理类指令：只允许唯一绑定用户
-    // 服务可能晚于插件挂载：每次现查，缺了按未知指令回绝
     available: () => mode.available(manager),
     description: mode.description,
     usage: [
@@ -75,7 +63,6 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
       '设置只影响新会话，不改当前会话；默认关，不能改默认',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      // SDK 的命令表是注册期快照：能力翻转到不可用时由 handler 自己按未知指令回绝
       if (!mode.available(manager)) return unavailableCommandReply(cmdCtx, mode.name);
 
       let parsed: ReturnType<typeof parseArgs>;
@@ -86,8 +73,6 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
         throw err;
       }
 
-      // 无参数：当前值 + 不可改的默认关闭，再接两个可点击动作。当前值随会话走，
-      // 没有会话时就是下一条消息要用的待定值（与 /model、/preset 同一口径）
       if (parsed.words.length === 0) {
         const view = mode.view(manager);
         const lines: string[] = [
@@ -112,7 +97,7 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
       const next = parsed.words[0] === 'on';
       mode.setEnabled(manager, next);
       const head = `✅ 已${next ? '开启' : '关闭'}${mode.title}`;
-      // 有会话时说明作用范围：这次改的是之后新建的会话
+      // 有会话时改的是之后新建的会话，需说明作用范围
       if (manager.currentSessionId() === undefined) return head;
       return `${head}\n\n> 💡 仅对新会话生效`;
     },

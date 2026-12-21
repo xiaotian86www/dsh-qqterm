@@ -1,8 +1,3 @@
-/**
- * 会话工作区：这个聊天下一条消息的落点、工作区目录归一与目录校验。
- *
- * 内存态是唯一读写来源，磁盘只做镜像；会话记录和宿主工作区清单不在这里。
- */
 import { basename, isAbsolute, resolve } from 'node:path';
 import { statSync } from 'node:fs';
 import type { Logger } from '../../types.ts';

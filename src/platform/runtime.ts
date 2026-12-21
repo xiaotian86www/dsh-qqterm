@@ -1,4 +1,3 @@
-/** 平台层组装入口：QQ SDK、被动回复、提问通道、入站翻译、连接监督、媒体清理与面板/菜单同步都收在这里。 */
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import type { QQTermConfig } from '../config.ts';
@@ -46,7 +45,7 @@ export interface PlatformConnection {
 }
 
 export interface PlatformRuntime {
-  /** 启动监督循环（失败退避重试、READY 超时重来）并开始媒体清理；立即返回。 */
+  /** 启动监督循环与媒体清理；立即返回，不等待连接。 */
   start(): void;
   stop(): Promise<void>;
   status(): GatewayStatus;

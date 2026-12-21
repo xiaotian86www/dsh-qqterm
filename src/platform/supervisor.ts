@@ -1,13 +1,7 @@
 /**
- * 网关启动监督器
- *
- * `QQBot.start()` 是单次连接的生命周期：正常只在 stop() / 外部 abort 后 resolve，
- * 启动失败或网关终止关闭时 reject。SDK 自己不会再 start，所以一次 token 抖动或
- * 握手失败就会让整条 QQ 通道永久静默——入站也走同一条 WebSocket，连 /status 都
- * 发不进来。
- *
- * 这里只补 SDK 不具备的三件事：启动失败后退避重试、启动后宽限期内没收到
- * READY/RESUMED 就主动断开重来、stop() 后不再重试。连接内部的重连仍归 SDK。
+ * SDK 的 QQBot.start() 只管单次连接，失败或网关终止关闭后不会自行重连；入站也走这条
+ * WebSocket，断开后连 /status 都发不进来。所以本层必须在失败后重试，并防启动阶段卡死。
+ * 连接内部的重连仍归 SDK。
  */
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
@@ -36,7 +30,6 @@ export interface GatewaySupervisor {
   run(): void;
   /** 停止当前尝试并禁止继续重试 */
   stop(): Promise<void>;
-  /** SDK 发出 ready / resumed 时调用：本次启动成功，清掉宽限计时与失败计数 */
   markConnected(): void;
   status(): GatewayStatus;
 }

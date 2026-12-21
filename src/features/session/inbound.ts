@@ -1,11 +1,3 @@
-/**
- * 会话层入站 — 回答与普通消息进入功能层之前的最后一段。
- *
- * 会话归属与建会话都在这里：普通消息先落到一个会话，再把会话记录交给功能层；
- * 回答文本只按显式 target 或当前会话来配对，不猜着送给别的会话。按钮点击按请求
- * id 直接配对，不经过会话层。
- * 创建失败与建树/团队/设置的补告警也在这里发，功能层只处理已经建好的会话。
- */
 import type { SessionManager } from './index.ts';
 import { WorktreeError, worktreeErrorText, worktreeReceipt } from './index.ts';
 import { errorMessage } from '../../errors.ts';
@@ -19,11 +11,8 @@ import type { CommandRegistry } from '../commands/availability.ts';
 export interface SessionInboundDeps {
   manager: SessionManager;
   logger: Logger;
-  /** 发提示文本（已接出站的无归属路径：分片 + 排队 + 重试） */
   sendText: OutboundPort['text'];
-  /** 功能层命令注册表：入站命令解析的唯一来源 */
   commands: CommandRegistry;
-  /** 普通提示词的合并缓冲上限 */
   maxQueue: number;
 }
 
@@ -94,9 +83,7 @@ async function createSession(
     opened = await manager.getOrCreateResult();
   } catch (err) {
     logger.error(`ERROR creating session: ${errorMessage(err)}`);
-    // 兜底回复：会话创建失败时告知用户，避免静默无响应
     try {
-      // 工作树失败是最常见的一种：说清「会话没建」或「目录回不来」，别混进通用兜底
       const text = err instanceof WorktreeError
         ? worktreeErrorText(err)
         : '⚠️ 处理消息时出现异常';
@@ -107,7 +94,6 @@ async function createSession(
     return undefined;
   }
 
-  // `/new --worktree` 的建树回执只发一次：说清会话落在哪、树从哪拉出
   if (opened.worktreeReceipt !== undefined) {
     try {
       sendText(worktreeReceipt(opened.worktreeReceipt));
@@ -116,8 +102,6 @@ async function createSession(
     }
   }
 
-  // `/new --team` 的团队模式要到建会话时才真正开启：没开成时在这里补一句——
-  // 回执不再提团队模式，失败不能悄无声息地落空
   if (opened.teamError !== undefined) {
     try {
       sendText(`⚠️ 团队模式没开: ${opened.teamError}`);
@@ -126,8 +110,6 @@ async function createSession(
     }
   }
 
-  // 新会话的待定模型/强度/权限在创建后应用：某项失败时在这里补一句——
-  // 会话本身已经建好，不能因为一项设置失败就吞掉整条消息
   if (opened.settingWarning !== undefined) {
     try {
       sendText(`⚠️ 设置没生效: ${opened.settingWarning}`);

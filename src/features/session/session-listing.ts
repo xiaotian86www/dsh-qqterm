@@ -1,4 +1,3 @@
-/** 会话列表与标题/工作树补全：只读宿主与已获取记录，不持有会话生命周期 */
 import type { HostPort, HostSessionInfo } from '../host-port.ts';
 import type { Logger } from '../../types.ts';
 import type { SessionPrefs } from './prefs.ts';
@@ -42,12 +41,7 @@ export class SessionListing {
     private readonly ctx: SessionListingContext,
   ) {}
 
-  /**
-   * `/sessions` 列清单与按 id 解析目标共用的可见会话集合。
-   *
-   * 与 Web 的列表口径一致：live 会话全部可见，cold 会话只留带 cwd 的，
-   * blank 会话只留当前打开的那个；子会话不单独列出。
-   */
+  /** 与 Web 列表同一口径：子会话不列出，blank 只留当前打开的一个 */
   async listVisibleSessions(): Promise<HostSessionInfo[]> {
     const currentId = this.ctx.currentSessionId(this.ctx.sessionKey());
     const all = await this.host.listSessions();
@@ -57,14 +51,7 @@ export class SessionListing {
       .filter((session) => !session.blank || session.id === currentId);
   }
 
-  /**
-   * 按宿主的 workspace 分组列出全部会话（`/sessions`）。
-   *
-   * 与 Web 侧栏同一口径：分组只认 registry 的 `sessionIds` 记账，记账之外
-   * （哪怕 cwd 正好落在某个工作区）一律进「未分组」；可见性只保留 live 或
-   * 带 cwd 的 cold 会话，blank 会话只留当前那个。数据字段来自 sessionQuery。
-   *
-   */
+  /** 分组只认 registry 的 `sessionIds` 记账；记账之外（哪怕 cwd 落在某个工作区）一律进「未分组」 */
   async listWorkspaceGroups(): Promise<WorkspaceGroup[]> {
     const key = this.ctx.sessionKey();
     const currentId = this.ctx.currentSessionId(key);
@@ -73,7 +60,7 @@ export class SessionListing {
     const workspacePinList = this.prefs.getWorkspacePins();
     const workspacePins = new Set(workspacePinList);
     const pinRank = new Map(workspacePinList.map((id, index) => [id, index] as const));
-    /** 置顶组按置顶先后（最近置顶在前）排，其余保持宿主顺序 */
+    /** 置顶组按最近置顶在前，其余保持宿主顺序 */
     const withPinsFirst = (list: WorkspaceGroup[]): WorkspaceGroup[] => list
       .map((group, index) => ({ group, index }))
       .sort((left, right) => {
@@ -86,7 +73,6 @@ export class SessionListing {
     const sessions = (await this.listVisibleSessions())
       .sort((a, b) => (b.updatedAt - a.updatedAt) || (a.id < b.id ? -1 : 1));
 
-    // 标题与工作树要读会话日志，命令算定当前页后按页补全；列表本身只带不读日志的字段
     const ids = sessions.map((session) => session.id);
     const liveJobs = await this.loadLiveJobCounts(ids.filter((id) => this.ctx.recordOf(id) !== undefined));
     const asEntry = (session: HostSessionInfo, workspace: string): WorkspaceSession => {
@@ -106,7 +92,6 @@ export class SessionListing {
       };
     };
 
-    // 没有 registry 时不按会话记账分组：按会话所在目录聚合，组标题只有路径
     if (!this.ctx.workspaceRegistryAvailable()) {
       const groups: WorkspaceGroup[] = [];
       const byPath = new Map<string, WorkspaceGroup>();
@@ -139,7 +124,6 @@ export class SessionListing {
     const consumed = new Set<string>();
 
     for (const workspace of this.host.workspaceList()) {
-      // 与 Web 一致：只认 registry 记账，不再按 cwd 兜底归组
       const merged = workspace.sessionIds
         .filter((id) => !consumed.has(id))
         .map((id) => byId.get(id))
@@ -149,7 +133,6 @@ export class SessionListing {
       merged.sort((left, right) => {
         const pin = orderOf(left.id) - orderOf(right.id);
         if (pin !== 0) return pin;
-        // 与 Web 侧栏默认排序一致：最近人类消息时间倒序，同时间按 id 升序
         const recency = right.updatedAt - left.updatedAt;
         return recency !== 0 ? recency : left.id < right.id ? -1 : 1;
       });
@@ -178,7 +161,6 @@ export class SessionListing {
     return withPinsFirst(groups);
   }
 
-  /** 给列表条目补标题（供 /diff、/pull、/to 等按目标读取标题用） */
   async fillSessionTitles(entries: readonly { id: string; title?: string }[]): Promise<void> {
     const missing = entries.filter((entry) => entry.title === undefined);
     if (missing.length === 0) return;
@@ -189,7 +171,7 @@ export class SessionListing {
     }
   }
 
-  /** 给当前页的列表条目补标题与工作树标记；标题要读日志，只为会展示的行付代价 */
+  /** 标题要读日志，只在命令算定当前页后补全，避免为不展示的行付代价 */
   async fillSessionDetails(entries: readonly { id: string; title?: string; worktree?: boolean }[]): Promise<void> {
     const titleIds = entries.filter((entry) => entry.title === undefined).map((entry) => entry.id);
     const worktreeIds = entries.filter((entry) => entry.worktree === undefined).map((entry) => entry.id);
@@ -206,7 +188,6 @@ export class SessionListing {
     }
   }
 
-  /** 批量读会话标题（宿主的批量入口；缺失或失败按查不到处理） */
   async loadSessionTitles(ids: readonly string[]): Promise<Map<string, string>> {
     if (ids.length === 0) return new Map();
     try {
@@ -217,10 +198,7 @@ export class SessionListing {
     }
   }
 
-  /**
-   * 批量读「有没有工作树」：已获取会话读进程内投影，冷会话交给宿主批量入口。
-   * 宿主尚未提供批量入口时退回逐会话读取保持行为；查不到就不标。
-   */
+  /** 已获取会话读进程内投影，冷会话问宿主；查不到就不标 */
   async loadSessionWorktrees(ids: readonly string[]): Promise<Map<string, boolean>> {
     const result = new Map<string, boolean>();
     const pending: string[] = [];
@@ -242,10 +220,7 @@ export class SessionListing {
     return result;
   }
 
-  /**
-   * 批量读会话名下的后台任务数。宿主提供批量入口时只问一次；未提供时退回
-   * 逐会话安全调用，保持旧宿主可用。
-   */
+  /** 会话名下的后台任务数；读不到按 0 处理（不标 ⏳） */
   loadLiveJobCounts(ids: readonly string[]): Map<string, number> {
     const counts = new Map<string, number>();
     if (ids.length === 0) return counts;

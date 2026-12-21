@@ -15,7 +15,6 @@ import { matchSessionTarget } from '../../../src/features/session/session-id.ts'
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-/** 命令回复统一走这里：测试只关心最终发出去的文本 */
 const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
   state.sent.push(content);
 };

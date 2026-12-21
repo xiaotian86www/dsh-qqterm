@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 本地发布：拉取 → 构建 → 测试 → 打包 → 装进指定 profile。
+ * 本地发布：拉取当前上游 → 跑门禁 → 打包 → 装进指定 profile。
  *
  *   node scripts/deploy.mjs <profile>
  *

@@ -1,14 +1,12 @@
-# 架构：功能、抽象与端口
+# 架构：功能、边界与端口
 
-这份文档回答「系统长什么样」。约束看 [AGENTS.md](../AGENTS.md)，用法看 [README.md](../README.md)，文案形态看 [copy-style.md](./copy-style.md)，多会话行为看 [multi-conversation-design.md](./multi-conversation-design.md)。
+这份文档说明系统由哪些层组成、每层承担哪一类事实。必须遵守的工程约束看 [AGENTS.md](../AGENTS.md)，安装与用法看 [README.md](../README.md)，文案形态看 [copy-style.md](./copy-style.md)。端口的准确签名以源码定义为准：`src/features/ports.ts`、`src/features/host-port.ts`、`src/features/model-port.ts`、`src/features/shell-port.ts`；本文不复制接口，避免两处各自演化。
 
 ## 1. 方法
 
-从上往下：先列用户能做的事，再问每件事向下需要哪一句抽象，归并成最少的几组，最后按「谁提供这组抽象」定层。不按现有代码切，也不按「一个概念一层」切。
+从上往下看：先列用户能做的事，再问每件事向下需要哪一句抽象，归并成最少的几组，最后按「谁提供这组抽象」定层。不按现有代码切，也不按「一个概念一层」切。
 
-两条判据：
-
-- **参数有出处**：接口里每多一个参数，都要能说出是哪个功能要求的；说不出来就是提供方在泄漏实现。
+- **参数有出处**：每个参数都要能对应到某个功能的需要；说不出来，说明提供方在泄漏实现。
 - **删掉一侧**：去掉某一侧，这段代码还成立吗？成立说明它属于另一侧。
 
 ## 2. 功能面
@@ -25,167 +23,77 @@
 
 ## 3. 端口与抽象
 
-功能层是核心，包含会话归属、入站路由、命令、功能层工具与全部端口契约（`src/features/`）。宿主、模型、投递、平台与装配层都依赖功能层，功能层不反向依赖任何兄弟层，也不 import 宿主 SDK、cordis 或第三方包——只允许自身相对引用与 `node:*` 内置模块；持久化层实现各层定义的存储接口，只反向依赖这些业务层。
-
-跨层共享只允许两类内容放在 `src/` 根级：独立于实现的基础原语（`types.ts`、`config.ts`、`errors.ts`）与跨层线协议（`bind-protocol.ts`、`panel-protocol.ts`）。其余工具按使用方的归属放对应层，不再设共享目录；用户目录由装配根解析一次，传给 setup 与 host。
-
-这条边界由 `scripts/check-layering.mjs` 按 §6 的方向矩阵守着：它扫描 `src/**` 的跨层相对引用与功能层的裸模块导入，不在矩阵里的方向会被 CI 拦下。
+功能层（`src/features/`）是核心，拥有会话归属、入站路由、命令与全部功能端口契约。宿主、shell、平台与持久化承接各自的外部事实，业务接口由使用它的层定义，装配处只负责接线；功能层只依赖自身与 Node 基础模块。跨层共享只把与实现无关的基础原语和跨层线协议放根级，由 [分层门禁](#5-分层门禁) 登记并检查。
 
 ### 3.1 HostPort：宿主端口
 
-功能层要的会话、生成、配置、命令与瀑布，由功能层在 `src/features/host-port.ts` 定义 `HostPort`，`src/host/adapter.ts` 实现。它按功能面收口，不照搬宿主服务签名，端口签名不出现宿主 SDK 类型：
+功能层定义 `HostPort`，宿主适配层实现。端口按功能面收口，不照搬宿主服务签名，对外只出现功能层自己的类型和结果码：宿主会话、交互与工作区动作经这里变成可判别的事实，宿主事件先由适配层按作用域换成中性事件，用户消息也由适配层按宿主格式铸造后进入功能层。
 
-- **会话**：日志与 header 读取、存在性、列表与批量标题、改名、归档 / 取消归档、归档与置顶集合、工作区归属、待答问题、挂到工作区。
-- **工作区 / 树 / 团队 / 任务**：工作区快照、创建与恢复工作树、读取 HEAD、团队开关、按会话统计与停止后台任务。
-- **生成控制**：会话事件读取、改 / 删排队中的消息。
-- **配置与命令**：settings、permissionPresets、agentPresets、agentDefaultModel、llm、sessionProjections、宿主命令登记簿。
-- **事件**：`agent/disposed`、`workspace/session-archived` 与 `session/event` 三条功能层必须处理的事件，由适配层订阅后经 `onAgentDisposed` / `onSessionArchived` / `onSessionEvent` 交给功能层，根作用域的 `global` 由适配层统一加。
-- **用户消息**：`createUserMessage` 由适配层按宿主消息格式铸造，功能层不 import 宿主 SDK。
-
-适配层是唯一知道宿主服务形态的地方，规则只有四条：
-
-1. 每项能力都要能指出哪个功能要求它；宿主内部对象只在 `unknown` 句柄的位置透传。
-2. 软依赖在使用点现查（组合包注册服务与插件 `apply` 并发），不缓存服务实例，也不缓存「此刻没有」。
-3. 宿主错误在适配层归一成插件自己的结果码；功能层不认宿主错误类名。
-4. 读取失败按「这次读不到」处理，不据此重建会话、不把失败当不存在。
-5. 宿主专属类型、事件名与错误类在适配层换算成功能层自己的中性类型。
+宿主内部对象只在必须透传句柄的位置保持不透明；宿主专属错误在边界换算成功能层的结果码，功能层不认宿主错误类名。读取失败只说明这次没读到，不据此判定会话不存在或重建会话。
 
 ### 3.2 ModelPort：模型端口
 
-模型发现、默认选择与思考强度解析由 `src/features/model-port.ts` 的 `ModelPort` 定义，宿主适配层（`src/host/model.ts`）实现，与 `HostPort` 由同一个适配器对象给出——两者读的是同一份宿主模型事实，不拆成两个各自读默认值的对象。会话偏好（会话模型、落点、工作区置顶）由功能层在 `src/features/session/prefs.ts` 定义 `SessionPrefs`，由持久化层实现，不经 `ModelPort`。功能层只读端口，不认识宿主模型服务。
+模型端口由功能层定义、宿主适配层实现。模型发现、默认选择与思考强度解析是宿主事实，功能层只负责展示与会话偏好，不另存一份默认值；`ModelPort` 与 `HostPort` 读同一份事实。会话偏好（会话模型、落点、工作区置顶等）由功能层定义、持久化层实现，不经 `ModelPort`。
 
-### 3.3 入站契约：功能层入口
+### 3.3 InboundPort：入站契约
 
-网关适配器只翻帧。所有入站消息统一到功能层的入站端口（`InboundPort`，实现于 `src/features/session/inbound.ts`）；命令、待答回答、未知指令与普通提示词都在功能层内按顺序分流，会话归属确定后再把带 `sessionId` 的消息交给后续路由。SDK 的事件、上下文与附件字段名只出现在适配器里。
+网关适配器只翻帧：把 QQ 事件变成功能要的事实（谁说的、说了什么、带了什么附件、引用了什么），不含队列、连接状态或宿主对象。身份与访问校验（owner、群消息拦截）在适配器完成。
 
-```ts
-export interface InboundPort {
-  message(message: InboundMessage): Promise<void> | void;
-}
-```
-
-`message` 进入功能层后先解析 `/` 命令（含 `/help`、别名、全角前缀与多行参数）；命中就执行命令，不建会话、不进入普通提示词的并发合并队列。未命中时把文本交给当前提问的句柄；认不出的文本在不允许自定义时由投递层回绝，仍算已消费，不会转成普通提示词。再往后，凡是以 `/` 或 `／` 开头但没有命中任何已注册命令的文本都按未知指令回执，不再当普通提示词；其余普通消息才落到一个会话（必要时创建），并把 `sessionId` 交给后续路由；普通消息的会话归属由 `src/features/session/` 决定，功能层其余部分不再自己找当前会话。
-
-按钮点击不进 `InboundPort`：装配处把按钮数据交给投递层，按请求 id 配对后确认点击；功能层不持有请求 id。帧里只有功能要的事实（谁说的、说了什么、带了什么附件、引用了什么），不含队列；身份与访问校验（owner、群消息拦截）在适配器完成。连接状态也不进契约：补发、恢复、面板同步由装配处消费，没有功能需要「连上了」。
+所有入站消息统一进功能层的 `InboundPort`。命令、待答回答、未知指令与普通提示词的顺序分流都由功能层决定：命中命令或回答后被消费的消息不建会话；普通消息在这里确定会话归属，再把带会话标识的消息交给后续路由。按钮点击不走入站契约，由装配处交给投递层按请求 id 配对。连接后的补发、恢复与面板同步由装配处驱动，不进任何功能端口。
 
 ### 3.4 OutboundPort：出站门面
 
-```ts
-export interface OutboundPort {
-  text(markdown: string, ttlMs?: number): void;
-  file(path: string): void;
-  image(mediaType: string, bytes: Uint8Array): void;
-  ask(
-    sessionId: string | undefined,
-    markdown: string,
-    options: readonly AskOption[] | undefined,
-    multiSelect: boolean,
-    allowCustom: boolean,
-    ttlMs?: number,
-  ): AskHandle;
-}
-```
+正文、文件、图片与提问统一走 `OutboundPort`，调用点只按需要取其中几个动作。它不接收会话归属：正文物件在调用前已经成形，目标聊天由装配处绑定；只有提问带关联键 `sessionId`，供回答与原会话配对，不表示「发送给当前会话」。
 
-正文、文件、图片与提问是同一组出站动作，调用点按需要取子集（`Pick<OutboundPort, …>`）。图片在端口上只交 `bytes`；宿主层在事件进入功能层前把附件读成内容并校验 MIME，投递层只负责发出，不回读附件服务或本地路径。文件只给路径，文件名由投递层取；排队轮到时文件已不在，由投递层记日志并按已接手结束，不回报缺失。图片只出现在出站路由对 `assistant/message` 的转发路径上，不在正文里夹带。
+- **正文、文件、图片**：功能层交成形内容。文件只给路径，文件名排队轮到时由投递层取；图片只交字节，附件由宿主适配层读取，投递层不回读宿主服务。
+- **提问**：见 3.5。按钮键盘不是 `OutboundPort` 的形态；请求关联、按钮载荷、点击配对与超时归投递层，平台层只透传键盘并校验点击者，功能层看不到键盘，也不持有请求 id。
 
-卡片不是 `OutboundPort` 的形态：请求 id 配对、文本解析、超时、终态与整帧不切分都属于投递层对 `ask` 的实现；按钮载荷编码、点击事件与点击者身份归平台层，装配处只把点击交给投递层配对，功能层看不到键盘。
-
-门面不回执：已发、已转交队列还是判死，都由投递层判定并自行告知，功能层没有可读的返回值，也就无从据此改说法或重发。投递实现（`Outbound`）把交接结果作为 `Promise<DropReason | undefined>` 交出来，只有两处读者：`ask` 判断卡片有没有被接手（没接手就结束这次提问），以及测试等待投递链跑完；`undefined` 表示已发或已转交队列，字符串是判死原因。
-
-署名、来源行、尾部动作在调用 `text` 之前由功能层成形（装配时把 `present` 注入需要署名或尾部动作的功能组件）；`OutboundPort` 不带会话归属，`text` / `file` / `image` 只负责切分、排队、重试、告知。装配处额外拿到的 `flush()` / `drop()` 是通道恢复与渠道失效的入口，不在功能层的接口上。点击 ack、面板与菜单同步是平台动作，由装配处直接调用，不进发送队列。
+门面不回执：切分、排队、重试、判死与告知都由投递层负责，调用点不等发送结果，也不据此改说法或重发。投递实现内部的交接结果只供投递层自身与测试使用，不属于端口。署名、来源行与尾部动作在调用前由功能层拼好；点击 ack、面板与菜单同步属于平台动作，由装配处直接调用，不进发送队列。`flush()` / `drop()` 是装配处处理通道恢复与失效的入口，不在功能层接口上。
 
 ### 3.5 提问：按题句柄
 
-```ts
-export interface AskOption {
-  readonly label: string;
-  readonly value: string;
-  readonly visitedLabel?: string;      // 点过之后的 label
-  readonly danger?: boolean;
-}
+提问的请求、选项、回答与句柄定义在 `src/features/ports.ts`。每次 `ask(request)` 返回这一题的 `AskHandle`：`response` 给出唯一终态（作答 / 没问成 / 超时 / 取消），按钮点击与文本回答汇入同一个 `response`。`submit`、`abandon`、`replay` 都只作用于本题；`replay` 只重发卡片，结果仍走 `response`，发送失败由投递层告知。
 
-export interface AskAnswer {
-  readonly values: readonly string[];  // 按选项顺序；自由文本提问为空
-  readonly custom?: string;            // 自由文本回答
-}
+只有一种提问，场景差异由选项、`multiSelect` 与 `allowCustom` 表达：审批、确认、重发等显式不允许自定义文本，LLM 提问允许。`allowCustom` 必须逐次声明，不按有没有选项推断；文本如何对应到选项、无法识别时怎么回绝、卡片与编号列表如何呈现，都只在投递层决定。不允许自定义时，认不出的文本保持待答，既不结算也不落成普通提示词。
 
-export type AskResponse =
-  | { readonly state: 'answered'; readonly answer: AskAnswer }
-  | { readonly state: 'not-asked' }    // 卡片没送到，用户根本没被问到
-  | { readonly state: 'timeout' }
-  | { readonly state: 'cancelled' };
-
-export interface AskHandle {
-  readonly response: Promise<AskResponse>;
-  submit(text: string): boolean;
-  abandon(): void;
-  replay(): void;
-}
-```
-
-每次 `ask` 返回一个句柄。`response` 是唯一终态；按钮点击由投递层配对后结算同一个 `response`，`submit` 把文本交给这一次提问。`abandon` 只以 `cancelled` 结束本次提问并摘掉按钮与定时器；`replay` 重发本次提问的卡片，不返回结果，失败由投递层告知且提问保持待答。功能层负责题目顺序、答案集合，以及放弃哪一题；投递层不按会话取消旧提问，`sessionId` 只作关联键，不据此判断会话是否当前。
-
-只有一种提问，场景差异由 `options`、`multiSelect` 与 `allowCustom` 表达：审批、确认、重发都只是不同的选项，且都显式不允许自定义文本；LLM 提问允许自定义文本。`options` 有且单选时发按钮卡；有多项且 `multiSelect` 时不发按钮，正文按编号列出选项，等用户打字；`options` 为空时是纯文本提问。
-
-文本先按选项匹配：编号（单选一个，多选可写数字列表）或与某个 `label` 完全一致（忽略大小写）。匹配不上时，`allowCustom` 为 true 就作为 `custom` 回答，为 false 就回绝这条文本并保持待答——回绝由投递层告知，提问不结算、文本也不转成普通提示词。`allowCustom` 必须由每次提问声明，不按有没有选项推断。这条解析只在投递层，功能层看不到原文。
-
-`not-asked` 表示卡片没离开投递层（被拦截、超长或发送抛错），用户根本没被问到；具体原因不在接口里，由投递层照自己的规则告知。功能层只决定「没问成」之后怎么办：审批按未决策结束，提问按失败结束，失败通知改发普通文案。
-
-`ttlMs` 不填表示卡片不过期；填了就是卡片有效期，也是回答截止时间，到点按 `timeout` 结束。请求 id 由投递层生成并写进按钮数据；`dispose` 只在装配处收尾时结束全部待答。
+`not-asked` 只表示用户没被问到，不说明原因；具体告知由投递层负责，各场景按拿到的 `AskResponse` 自行收尾。`ttlMs` 不填不过期，填正数时同时约束卡片与回答截止时间。投递层按题配对，不按会话取消旧题；收尾时由装配处结束全部待答。
 
 ### 3.6 持久化：业务定义接口，持久层实现
 
 持久化的记录形状与恢复策略按业务定义，不由文件格式决定。功能层定义 `SessionPrefs`（会话指针、下一条消息落点、回复目标、工作区置顶），平台层定义 `ReplyPersistence`（被动回复 id 与用量、目标范围的存活查询与清除），宿主层定义 `HostStatePersistence`（插件操作状态、更新缓存、重载状态）。接口只给业务事实的读写，不暴露路径、文件结构、版本号、合并与防抖。
 
-`src/persistence/` 实现这些接口：用户目录、原子写、损坏兜底、写前合并、删除墓碑与防抖都归这里。业务层只 import 自己定义的类型，不 import `src/persistence/`；装配处构造三个实现并注入。依赖方向是 persistence → features/host/platform，而不是反向。
-
-profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、凭证与插件配置的原地编辑），媒体缓存由平台层持有（附件写入与 TTL 清理）；两者不属于持久化层。
+`src/persistence/` 实现这些接口，用户目录、文件格式、原子写、损坏兜底、写前合并、删除墓碑与防抖都归这里；业务层不 import 它，由装配处构造并注入。profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、凭证与插件配置的原地编辑），媒体缓存由平台层持有（附件写入与 TTL 清理）；两者不属于持久化层。
 
 ### 3.7 装配根：构造、wire、start
 
 `src/gateway/bootstrap.ts` 是装配根，持有各层根对象，按三段完成生命周期：
 
-- 构造（`new GatewayRoot(...)` 与各层 `createX(...)`）只创建对象，只接收本层需要的配置、日志与上下文，不接收别的层建好的业务对象；不注入跨层依赖，不注册宿主回调或平台事件，不启动定时器、清理任务、更新检查或网关连接。
-- `wire()` 注入跨层依赖并接好各层处理器（各层根的 `wire()` / `install()` / `attach()`），只允许调用一次，二次直接抛错；不启动连接、定时器或后台循环。`bootstrapGateway` 只完成构造与 `wire()`，再注册宿主生命周期。
-- `start()` 才启动网关监督循环、媒体清理与后台更新检查；`stop()` 按序停掉定时器、连接、会话、投递与平台。宿主生命周期回调只调用 `start()` / `stop()`。
+- **构造**准备各层根对象与装配上下文，可以持有稍后注入的宿主上下文并同步恢复已持久化的偏好，但不注入跨层依赖、不注册宿主回调或平台事件，不启动连接、定时器、清理任务或更新检查。
+- **wire** 注入跨层依赖、安装各层处理器，只允许调用一次，二次直接抛错；不启动连接、定时器或后台循环。`bootstrapGateway` 只完成构造与 wire，再注册宿主生命周期。
+- **start** 才启动网关监督循环、媒体清理与后台更新检查；**stop** 按序停掉定时器、连接、会话、投递与平台。宿主生命周期回调只调用 `start()` / `stop()`。
 
-判定线：构造或 `wire()` 里出现连接、定时任务或第二次调用未被拒绝，就是装配顺序破了。
+构造或 wire 里启动连接或长期定时任务，或二次 wire 未被拒绝，都说明装配顺序破了。
 
 ## 4. 依赖方向
 
 ```
-宿主适配层 ──实现 HostPort──► 功能层（命令 / 出站路由 / 呈现 / 会话 / 共享）
-平台层（QQ）──实现 PlatformPort► 投递层 ──► 功能层 ──► QQ
-网关适配器 ──调用 InboundPort──► 功能层
-持久化层   ──实现 SessionPrefs / HostStatePersistence / ReplyPersistence──► 功能层 / 宿主适配层 / 平台层
+宿主适配层 ──实现 HostPort──► 功能层 ◄──实现 OutboundPort── 投递层 ◄──实现 PlatformPort── 平台层（QQ）
+网关适配器 ──调用 InboundPort──► 功能层 ◄──实现 ShellPort── shell 层
+持久化层 ──实现 SessionPrefs / HostStatePersistence / ReplyPersistence──► 功能层 / 宿主适配层 / 平台层
 ```
 
-- 投递层实现 `OutboundPort`，向上只暴露这一个出站接口；生命周期（订阅断线、卸载交还）由装配处持有。
-- 出站路由属于功能层：它通过 `HostPort.onSessionEvent` 订阅 `session/event`，判断事件、成形消息，再调 `OutboundPort`；装配处不代它转发事件。装配处只把宿主附件图片读成字节与 MIME 后交给功能层，投递层不接触宿主附件服务。
-- 连接恢复后由装配处调 `Outbound.flush()` 补发积压；永久断线时调 `drop()` 丢弃积压并释放会话，功能层不调这两个动作。
-- 会话归属、回答配对、命令解析与建会话都在功能层（`src/features/session/` 与 `src/features/commands/`）；网关适配器订阅入站事件，所有入站消息统一交给 `InboundPort.message`，按钮点击交给投递层按请求 id 配对，连接状态交给装配处。
-- 入站附件（当前消息与引用附件）在网关中间件链中、进入功能层之前下载落盘，适配器只把已有本地路径写进 `InboundMessage`，功能层不下载附件。
-- 命令全部归功能层（`src/features/commands/`），依赖只经功能层端口注入；命令表由功能层的 `buildCommandList` 生成，同时供入站解析、帮助、指令面板与菜单初始化使用。通道自己的扩展命令 `/diff`、`/get`、`/ls`、`/run` 也在这层：工作目录与起进程经功能层的 `ShellPort` 注入，由 shell 层实现；文件发送经 `OutboundPort`。
-- 平台层实现 `PlatformPort`（`src/platform/platform-port.ts`）：只发帧、绑定目标、翻译平台异常与告知，并把 QQ 的按钮键盘、附件下载、被动回复凭证、SDK 中间件链编排与入站中间件收在一层；投递层通过端口取得错误分类与告知，不 import QQ SDK。
-- 宿主适配层只实现功能层端口；宿主 SDK 类型、事件与错误只在适配层出现。
-- 功能层、平台层与宿主适配层各自定义自己需要的持久化接口；`src/persistence/` 依赖它们并实现，装配处注入；业务层不 import 持久化层。
-
-每层不知道什么：
-
-| 层 | 不知道 |
-|---|---|
-| 功能层 | 队列、分片、帧、宿主 SDK 对象与错误类、模型服务实现 |
-| 投递层 | 会话语义、生成、宿主、命令、平台 SDK 实现 |
-| 平台层 | 队列、分片、重试、会话语义、宿主 |
-| 平台端口 | markdown 结构、重试、队列、署名、内容语义 |
-| HostPort | QQ、卡片、分片、队列 |
-| 持久化层 | QQ、会话语义、协议与展示、宿主服务对象 |
+- **投递层**实现 `OutboundPort`，向上只暴露这一个出站接口；订阅断线、卸载交还由装配处持有。连接恢复后的 `flush()` 与永久断线时的 `drop()` 由装配处调用，功能层不调。投递层通过平台端口取得错误分类与告知，不 import QQ SDK。
+- **平台层**实现 `PlatformPort`：只发帧、校验点击者并透传键盘，附件下载、被动回复凭证与 SDK 中间件链收在一层；不做发送队列、分片或重试。指令面板与菜单的同步是平台动作，由装配处驱动。
+- **出站路由**属于功能层：经 `HostPort` 订阅会话事件，判断事件、成形消息，再调 `OutboundPort`。宿主适配层在事件进入功能层前读取附件字节与所声明的媒体类型，投递层不接触宿主附件服务。
+- **入站与命令**属于功能层：网关适配器把入站消息交给 `InboundPort`，按钮点击交给投递层配对，连接状态交给装配处。宿主命令转发与 QQ 自己的命令都在功能层；命令表同时供入站解析、帮助与指令面板使用，只经功能层端口取得依赖。`/diff`、`/get`、`/ls`、`/run` 也是功能层命令：工作目录与起进程经 `ShellPort` 注入，由 shell 层实现；文件发送经 `OutboundPort`。
+- **宿主适配层**把宿主能力实现成功能层端口，宿主 SDK 类型、事件与错误在边界换算，不越过适配层。
+- **持久化层**实现各业务层定义的存储接口，由装配处注入；业务层不反向 import 它。
 
 ### 4.1 依赖服务
 
-必需能力全部写进 `inject`：`agents`、`llm`、`agentDefaultModel`、`sessionProjections`、`sessionPersistence`、`sessionQuery`、`sessionTitle`、`permissionPresets`、`settings`、`commands`、`tools`、`attachments`、`workingDirectory`、`pluginManager`。缺任意一项，插件不激活；运行时不探测、不写降级分支。
+必需能力由插件入口的 `inject` 声明，缺任意一项插件不激活，不设降级模式。
 
-可选能力不进 `inject`，在使用点软读、现查。门控命令始终注册并声明 `available` 现查；能力缺失时按未知指令 / 未知子命令 / 未知参数处理，不解释、不提示，用法页与指令面板不列。
+可选能力不进 `inject`，在使用点软读、现查。门控命令始终注册并声明可用性；能力缺失时按未知指令 / 未知子命令 / 未知参数处理，用法页与指令面板不列。这张表记录每项可选服务缺失后的功能边界。
 
 | 可选服务 | 服务缺失后的行为 |
 |---|---|
@@ -197,31 +105,9 @@ profile 的 `cordis.patch.yml` 由 `src/setup/persist.ts` 持有（多写者、�
 | `sessionController` | `/sessions` 的排序退化为创建时间；`/steer`、`/unqueue` 按未知指令；排队回执不给链接 |
 | `jobs` | `/sessions`、`/status` 不因后台任务标 `⏳`（子会话生成仍等待）；`/stop` 只停生成 |
 | `sessionReferenceResolver` | `@session:#短id` 原样当文本；`/sessions`、`/status`、`/to` 回执与非当前会话尾部「引用」入口不出现 |
+| `subprocess` | 读不到工作区分支；需要以 HEAD 建树时按基点不可读回绝且不创建会话，其余会话不受影响 |
+| `hmr` | `/plugins reload` 被回绝，用法页不列；其它插件操作不依赖它 |
 
-## 5. 判定规则
+## 5. 分层门禁
 
-1. 所有发给用户的正文、文件与图片都经 `OutboundPort`；提问经 `ask` 的句柄，卡片只经投递层内部的私有投递入口，功能层不碰键盘。`OutboundPort` 不带会话归属，目标聊天由装配处绑定。点击 ack、面板与菜单同步是平台动作，由装配处直接调用。
-2. 功能层只 import 自身相对路径与 `node:*`；对外只认自己定义的端口（`HostPort` / `ModelPort` / `OutboundPort` / `InboundPort` / `ShellPort`），不 import 宿主 SDK、cordis、第三方包或兄弟层，也不得 import 投递实现（`outbox`、`chunker`、`platform-port`、`delivery`、`send`）。
-3. 投递层不 import `host/`、`shell/`；宿主层与 shell 层只实现功能层端口，不反向被功能层依赖。
-4. `InboundPort` 不带目标参数；owner 校验、群消息拦截、点击者校验都在适配器内。`message` 统一承载命令、回答与普通消息，由功能层按顺序分流；按钮点击不进 `InboundPort`。
-5. 告知（拦截、超长、丢弃、文本回答被回绝）只由投递层发，功能层不重复播报。
-6. 终态只在投递层给出：`OutboundPort` 的发送动作不回执，功能层无从推断「有没有发出去」；提问只能拿 `AskResponse`，不自行推断或播报终态。
-7. `ask` 的请求 id 由投递层生成，功能层不持有、不用它撤卡；放弃只经本题的 `abandon`，不存在跨题撤销。
-8. 通道扩展命令 `/diff`、`/get`、`/ls`、`/run` 与通用命令同在功能层：本地执行（含 git）经 `ShellPort` 取得，不 import shell 实现；`/get` 只把路径交给 `OutboundPort` 的文件发送，不自己判断发送成败。
-9. 宿主能力只转发；插件不判宿主私有状态。
-10. 持久化记录由业务层定义接口、`src/persistence/` 实现；业务层不 import 持久化层，装配处注入。profile 的 `cordis.patch.yml` 与媒体缓存不归持久化层。
-
-## 6. 分层门禁
-
-`scripts/check-layering.mjs` 按方向矩阵扫描 `src/**` 的跨层相对引用：同层与已登记的根级文件对所有层开放；功能层额外只允许 `node:*` 裸模块导入，投递层额外禁止 `@tencent-connect/*`。根级只收跨层协议与基础原语（`types.ts`、`config.ts`、`errors.ts`、`bind-protocol.ts`、`panel-protocol.ts`），新增根级文件必须先评审并登记到 `ROOT_FILES`；装配入口 `src/index.ts` 与类型增强 `types-augment.d.ts` 不参与检查。
-
-| 层 | 可依赖 |
-|---|---|
-| features | —（只允许自身相对引用与 `node:*` 内置模块） |
-| shell | features |
-| host、setup、client | features |
-| platform | features、transport |
-| transport | features |
-| persistence | features、host、platform |
-
-新增目录必须先在 `LAYERS` 登记；未登记的层只能引用自己与共享，否则门禁报错。功能层不依赖任何兄弟层，其它层可以依赖它；持久化层是例外，它实现业务层定义的接口，依赖 features、host、platform，业务层不反向依赖它。`gateway` 是装配根而不是层：只构造、注入并持有长生命周期对象，不设依赖方向限制，也不参与分层矩阵。其它层跨层 import 只能指向该层公开入口 `src/<layer>/index.ts`，不能直接取层内模块。
+`scripts/check-layering.mjs` 是依赖方向和根级白名单的机器事实源：它扫描 `src/**` 的跨层相对引用，并按表约束功能层能直接 import 的模块。可依赖方向、根级文件与豁免以脚本中的表为准；新增目录先登记，新增根级文件先评审。装配根只负责构造、注入与生命周期，不属于可被业务层依赖的一层。

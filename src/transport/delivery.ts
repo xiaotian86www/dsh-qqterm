@@ -1,4 +1,3 @@
-// 投递层：切分、排队、重试、失败告知与终态都在这里；不解析平台码（分类在 platform-port），不知道会话语义。
 // 内容类失败（超长/风控）不重试、不补发，说一次事实就到此为止；告知不重新入队，避免同一条链等自己。
 import type { Logger } from '../types.ts';
 import { renderPrompt, renderText, type Frame, type Keyboard } from './content.ts';
@@ -39,7 +38,6 @@ export interface Delivery {
   file(request: FileDeliveryRequest): Promise<DropReason | undefined>;
 }
 
-/** 丢弃原因的用户说法：只说没送达，不给下一步建议 */
 const DROP_TEXT: Record<DropReason, string> = {
   blocked: '被 QQ 拦截',
   oversize: '超过平台上限',
@@ -70,7 +68,7 @@ function labelOf(kind: string, name?: string): string {
 export function createDelivery(options: DeliveryOptions): Delivery {
   const { chat, logger, outbox } = options;
 
-  // 重试策略统一归 Outbox：首次暂不可用即时重试一次，仍失败才入队。
+  // 重试统一归 Outbox，这里直接发送每一帧。
   const sendFrame = (frame: Frame): Promise<void> => chat.send(frame);
 
   const diagnose = (fault: ChannelFault, frames: readonly Frame[], index: number, label: string): void => {
@@ -164,7 +162,6 @@ export function createDelivery(options: DeliveryOptions): Delivery {
     // 文件在排队轮到时消失不是通道失败：投递层已经接手并结束
     if (missing) return undefined;
     if (outcome === 'sent' || outcome === 'queued') return dropped(outcome);
-    // 立即过期与队列内丢弃已由 onDiscard 告知；这里只补直接失败
     if (outcome !== 'unavailable' && outcome !== 'expired') await notify(outcome);
     return dropped(outcome);
   };

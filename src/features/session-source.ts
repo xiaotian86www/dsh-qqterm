@@ -25,7 +25,7 @@ export function sourceTitle(raw?: string): string {
   return clipTitle(raw) || UNNAMED_SESSION_TITLE;
 }
 
-/** 短 id 必须包进行内代码：QQ 会把引用行里以 `#` 开头的内容渲染成大字标题（2026-11 实测）。 */
+/** 短 id 必须包进行内代码：QQ 会把引用行里以 `#` 开头的内容渲染成大字标题。 */
 export function sessionSourceHeader(sessionId: string, title?: string): string {
   return `> \`#${shortSessionId(sessionId)}\` · ${sourceTitle(title)}`;
 }
@@ -108,20 +108,19 @@ export function unqueuedPromptReceipt(
 export function sessionLinkRow(
   sessionId: string | undefined,
   options: {
-    /** 给出归档入口；调用方按“非当前且有归档能力”决定是否传 */
+    /** 给出归档入口；调用方按当前性与归档能力决定是否传 */
     archivable?: boolean;
     inspectable?: boolean;
     referenceable?: boolean;
     pull?: boolean;
     /** 给出切换入口；默认给，调用方按场景省略 */
     resumable?: boolean;
-    /** 给出停止入口；默认给，只有取消归档这种不可停的回执省略 */
+    /** 给出停止入口；默认给，调用方按场景省略 */
     stoppable?: boolean;
     /** 状态入口展示文本；列表用运行标记前缀 */
     statusLabel?: string;
   } = {},
 ): string {
-  // 没有会话时只剩「状态」入口。
   if (sessionId === undefined) {
     return options.inspectable ? commandLink('/status', options.statusLabel ?? '状态') : '';
   }
@@ -148,13 +147,11 @@ interface TitleCache {
   title?: string;
 }
 
-/** 标题只按自己的事件流读；功能层不认会话记录类型 */
 export interface SessionTitleEventLike {
   type: string;
   data?: unknown;
 }
 
-/** 能给出标题的会话：只看 agent 的事件快照 */
 export interface SessionTitleRecordLike {
   agent: { session: { snapshotEvents(): readonly SessionTitleEventLike[] } };
 }
@@ -219,9 +216,8 @@ export interface SessionView {
 }
 
 /**
- * 非当前会话的署名：只改正文，卡片不带尾部动作。
- *
- * 由功能层在装配处提供，投递层只调用；投递层因此不需要知道会话标题、当前指针与归档能力。
+ * 非当前会话署名：默认带尾部动作，卡片传 withFooter=false。
+ * 由装配处提供给投递层；投递层不判断当前、标题或归档能力。
  */
 export type SessionPresenter = (sessionId: string, markdown: string, withFooter?: boolean) => string;
 

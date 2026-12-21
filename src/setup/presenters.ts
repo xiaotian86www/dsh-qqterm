@@ -1,9 +1,7 @@
 /**
- * 扫码呈现策略（QrPresenter）
- *
- * 绑定协议（qqbot-connector 轮询）与呈现解耦：BindingService 只依赖
- * 本接口，具体实现由宿主形态决定——终端宿主打印 ASCII 二维码与可点击
- * 链接；Desktop 宿主无可见终端，改由端内绑定页（bind-routes）承载。
+ * 扫码呈现策略（QrPresenter）与绑定协议（qqbot-connector 轮询）解耦：
+ * 具体实现由宿主形态决定——终端宿主打印 ASCII 二维码与可点击链接；
+ * Desktop 宿主无可见终端，改由端内绑定页承载。
  */
 import { spawn } from 'node:child_process';
 import type { Logger } from '../types.ts';

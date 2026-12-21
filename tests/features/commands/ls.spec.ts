@@ -2,7 +2,6 @@
  * /ls 命令：列子目录与文件、可点击条目
  *
  * 用真实临时目录（不碰真实 ~/.dsh）；根目录由 process.cwd() 决定，与会话无关。
- * 输出走 markdown 通道，断言看捕获到的文本。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +16,6 @@ import type { SessionManager } from '../../../src/features/session/index.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
-/** 命令回复统一走这里：测试只关心最终发出去的文本 */
 const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
   state.sent.push(content);
 };

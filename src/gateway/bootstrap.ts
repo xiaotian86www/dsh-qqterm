@@ -1,4 +1,4 @@
-/** 装配根：先构造各层根对象，再 wire 注入跨层依赖，最后 start 启动；构造与 wire 都不产生副作用。 */
+/** 装配根：构造各层根对象 → wire 注入跨层依赖 → start 启动；构造与 wire 不启动连接或定时器。 */
 import type { Context } from '@deepseek-ai/cordis';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';

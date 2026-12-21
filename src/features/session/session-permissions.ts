@@ -23,7 +23,6 @@ export interface PermissionContext {
 
 const PERMISSION_SETTINGS_NS = 'permission';
 
-/** 权限预设（沙箱模式 + 审批策略）的读写与投影；不持有会话生命周期 */
 export class SessionPermissions {
   constructor(
     private readonly host: Pick<HostPort, 'permissionPresets'>,
@@ -36,7 +35,6 @@ export class SessionPermissions {
     return this.host.permissionPresets();
   }
 
-  /** 宿主的全量预设名（配置表顺序 + 在线的 auto） */
   private namesOf(presets: PermissionPresetsLike): readonly string[] {
     return Array.isArray(presets.names) ? presets.names : [];
   }
@@ -45,12 +43,10 @@ export class SessionPermissions {
     return this.namesOf(this.service());
   }
 
-  /** 把预设写进指定会话（新建会话时落待定权限用） */
   setForSession(sessionId: string, preset: string): void {
     this.service().set(sessionId, preset);
   }
 
-  /** 能当部署默认的预设名：宿主 defaultOptions；投影缺失时退回配置键（去掉会话级的 auto） */
   private deploymentDefaultNames(presets: PermissionPresetsLike): readonly string[] {
     try {
       const options = presets.catalog?.().defaultOptions;
@@ -61,7 +57,6 @@ export class SessionPermissions {
     return this.namesOf(presets).filter((name) => name !== 'auto' && name !== 'custom');
   }
 
-  /** 权限预设当前/默认两行视图 */
   getView(): PermissionSettingsView {
     const record = this.context.currentRecord(this.context.sessionKey());
     const presets = this.service();
@@ -74,12 +69,6 @@ export class SessionPermissions {
     };
   }
 
-  /**
-   * 某 chat 当前会话生效的权限预设。
-   *
-   * 会话还在内存里就读它自己的投影；会话还没起来时退回宿主默认预设——下一条
-   * 消息创建出来的会话就是按这个默认值走的。
-   */
   getPreset(sessionId?: string): string | undefined {
     const presets = this.service();
     const record = sessionId === undefined
@@ -88,7 +77,6 @@ export class SessionPermissions {
     return this.currentOf(presets, record) ?? this.defaultPreset(presets);
   }
 
-  /** 会话自己或待定的权限预设；取不到时返回 undefined，由调用方回落到部署默认 */
   private currentOf(
     presets: PermissionPresetsLike,
     record: SessionRecord | undefined,
@@ -106,11 +94,7 @@ export class SessionPermissions {
     return undefined;
   }
 
-  /**
-   * 部署默认权限预设：现读宿主事实，读坏时按配置里可作默认的预设回退。
-   *
-   * 读视图只做无副作用回退；回正写回放在新建会话这类写路径。
-   */
+  /** 读坏时按配置里可作默认的预设无副作用回退；回正写回只在 repairUnreadableDefault 做 */
   private defaultPreset(presets: PermissionPresetsLike = this.service()): string | undefined {
     try {
       return presets.defaultPreset;
@@ -120,7 +104,7 @@ export class SessionPermissions {
     }
   }
 
-  /** 建新会话前确认部署默认可读；读坏时回正配置，避免拖住新会话 */
+  /** 建新会话前确认部署默认可读，读坏时回正配置，避免拖住新会话 */
   repairUnreadableDefault(): void {
     let presets: PermissionPresetsLike;
     try {
@@ -144,7 +128,6 @@ export class SessionPermissions {
     return this.deploymentDefaultNames(presets).includes(preset);
   }
 
-  /** 写回部署默认预设（自愈，失败只记日志，不影响展示） */
   private restoreDefault(preset: string): void {
     try {
       void this.context
@@ -158,7 +141,6 @@ export class SessionPermissions {
     }
   }
 
-  /** 可切换的权限预设：宿主的 names（配置表顺序 + 在线的 auto） */
   list(): PermissionPresetEntry[] {
     const presets = this.service();
     try {
@@ -172,13 +154,6 @@ export class SessionPermissions {
     }
   }
 
-  /**
-   * 切换权限预设（沙箱模式 + 审批策略立即生效）。
-   *
-   * 有会话时写进这个会话（下一轮生效）；没有会话时记成下一条消息要建的会话的
-   * 待定值。带 `--default` 才同时写部署默认预设；写默认失败只记日志，不回滚
-   * 已生效的当前值。auto 是会话级预设，不能写成部署默认。
-   */
   async set(
     preset: string,
     options: SettingWriteOptions = {},

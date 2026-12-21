@@ -1,16 +1,10 @@
-/**
- * 改动清单 —— 当前工作区有哪些改动，每个文件给 `/diff`，能发的再给 `/get`。
- *
- * 只做渲染：读取、解析与 git 执行在 git-status.ts。
- * 清单是工作区「此刻」的全部改动，不是某轮增量。
- */
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandLinkRaw } from '../format/inline.ts';
 import { diffCommandFor, getCommandFor } from '../file-links.ts';
 import { changeKind, type ChangeKind, type ChangedFile, type WorktreeState } from './git-status.ts';
 
-/** 回执链接的会话作用域：用该会话此刻的工作目录把绝对路径变成相对路径 */
+/** 回执链接的会话作用域：按该会话此刻的工作目录把绝对路径变成相对路径 */
 export interface GitSummarySession {
   id: string;
   directory: string;
@@ -27,7 +21,6 @@ export interface GitSummaryOptions {
   session?: GitSummarySession;
 }
 
-/** 可发送的普通文件：读不到、是目录都算不能发 */
 function isRegularFile(absolute: string): boolean {
   try {
     return statSync(absolute).isFile();
@@ -36,7 +29,6 @@ function isRegularFile(absolute: string): boolean {
   }
 }
 
-/** 行首标明变化类型的单字母，与 git 的 A/M/D/R 同一套 */
 const CHANGE_LETTER: Record<ChangeKind, string> = {
   added: 'A',
   deleted: 'D',
@@ -44,7 +36,6 @@ const CHANGE_LETTER: Record<ChangeKind, string> = {
   modified: 'M',
 };
 
-/** 一条改动：展示用路径、目标文件的绝对路径、变化类型；重命名再带原路径 */
 export interface ChangeLine {
   path: string;
   absolute: string;
@@ -52,10 +43,7 @@ export interface ChangeLine {
   from?: string;
 }
 
-/**
- * 一行改动：行首单字母标明变化类型，路径链到 `/diff`，存在且是普通文件时再加
- * `/get`。单文件回执与改动清单共用这一行，两处不各写一套。
- */
+/** 单文件回执与改动清单共用这一行，两处不各写一套。 */
 export function renderChangeLine(
   line: ChangeLine,
   isFile: (absolute: string) => boolean = isRegularFile,
@@ -89,12 +77,7 @@ function renderLine(
   }, isFile, session);
 }
 
-/**
- * 渲染清单；没有改动返回 undefined（调用方据此不发消息）。
- *
- * 路径按仓库相对展示；没有会话作用域时点链接填绝对路径，有会话时按该会话目录
- * 给相对路径，无法安全相对化时仍带会话并用绝对路径。
- */
+/** 没有改动返回 undefined（调用方据此不发消息）。 */
 export function renderGitSummary(
   state: WorktreeState,
   options: GitSummaryOptions,

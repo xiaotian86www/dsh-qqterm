@@ -1,14 +1,3 @@
-/**
- * QuestionChannel — 把 dsh 的 ask_user_question 桥接到 QQ 通道。
- *
- * 接入方式：宿主适配层订阅 `user-questions/request` waterfall 并把请求归一成
- * 中性形状后交给本类；按 `request.sessionId` 路由到 QQ 会话，非 QQ 会话
- * `next()` 交给链上其它 answerer（如 Web 弹出框），多通道共存。
- *
- * 每会话一个状态机：逐题推进（答完一题再问下一题），完成 / 中断（abort /
- * 超时 / 会话回收）时 reject(ASK_ABORTED)。卡片投递、点击配对与超时都在投递层，
- * 这里只维护题目顺序、答案集合与当前题的句柄。
- */
 import type { Logger } from '../types.ts';
 import type { AskHandle, OutboundPort } from './ports.ts';
 import { formatQuestion, questionOptions } from './question-renderer.ts';
@@ -27,21 +16,15 @@ import type {
   HostUserQuestionResult,
 } from './host-port.ts';
 
-// ── 中性请求类型（宿主端口定义，避免硬依赖宿主 SDK） ──
-
 export type UserQuestionOption = HostUserQuestionOption;
 export type UserQuestion = HostUserQuestion;
 export type UserQuestionAnswer = HostUserQuestionAnswer;
 export type UserQuestionRequest = HostUserQuestionRequest;
 export type UserQuestionResult = HostUserQuestionResult;
 
-// ── 依赖接口（结构化，便于单测） ──
-
 export interface QuestionChannelConfigLike {
   askTimeoutMs: number;
 }
-
-// ── 错误语义（对齐 dsh-user-questions 的 UserQuestionError code 约定） ──
 
 /** 问答中断错误码：上层（如 plan-mode）按 code 区分「用户未作答」与普通发送/网络错误 */
 const ASK_ABORTED = 'ASK_ABORTED';
@@ -56,8 +39,6 @@ class QuestionChannelError extends Error {
   }
 }
 
-// ── 每会话状态机 ──
-
 interface PendingEntry extends PendingEntryBase {
   sessionId: string;
   request: UserQuestionRequest;
@@ -65,16 +46,14 @@ interface PendingEntry extends PendingEntryBase {
   reject: (err: Error) => void;
   /** 当前这题的句柄；取消、交还或替换时按题放弃 */
   handle?: AskHandle;
-  /** 当前正在问的问题在 request.questions 的下标 */
   index: number;
-  /** 已收集的答案 */
   collected: UserQuestionAnswer[];
   /** 交回宿主 answerer（渠道释放时用；非 QQ 会话没有这一步） */
   handoff?: () => Promise<UserQuestionResult>;
 }
 
 export class QuestionChannel {
-  /** 待答问题：sessionId → 状态机（不再按 chatKey，切走 current 不会撞 key） */
+  /** 按会话保存，切走当前会话不会撞键 */
   private readonly pending = new PendingRegistry<string, PendingEntry>();
   private readonly outbound: Pick<OutboundPort, 'ask' | 'text'>;
   private readonly config: QuestionChannelConfigLike;
@@ -93,11 +72,6 @@ export class QuestionChannel {
     this.present = present;
   }
 
-  /**
-   * 已获取会话的问答请求入口。
-   *
-   * 投递失败不退回宿主：问题留在待答队列里，通道恢复或下一条入站消息时重发。
-   */
   public handleRequest(
     request: UserQuestionRequest,
     next: () => Promise<UserQuestionResult>,
@@ -115,7 +89,7 @@ export class QuestionChannel {
     }
   }
 
-  /** 会话回收时清理其待答问题，避免 pending 悬挂导致 Promise 与闭包泄漏 */
+  /** 取消该会话当前待答问题，避免 Promise 与闭包悬挂 */
   public cancelPending(sessionId: string): void {
     const entry = this.pending.remove(sessionId);
     if (entry === undefined) return;
@@ -123,10 +97,8 @@ export class QuestionChannel {
   }
 
   /**
-   * 渠道释放时把待答问题交回宿主（Web 端仍能弹窗）。
-   *
-   * 不 await：Web 端可能很久之后才回答，卸载 / 释放流程不能卡在这里。
-   * 已答过的题不保留，宿主会从头重问整组——与投递失败退回宿主时的行为一致。
+   * 渠道释放时把待答问题交回宿主（Web 端仍能弹窗），不等回答：
+   * Web 端可能很久才答，卸载 / 释放不能被卡住；已答过的题不保留，宿主会从头重问整组。
    */
   public handoffPending(sessionId: string): void {
     const entry = this.pending.remove(sessionId);
@@ -143,29 +115,27 @@ export class QuestionChannel {
     });
   }
 
-  /** 该会话是否有待答问题（`/to` 判断走答案通道还是普通 prompt） */
   public hasPending(sessionId: string): boolean {
     return this.pending.has(sessionId);
   }
 
-  /** 显式答复指定会话（`/to #id -- <答案>`），不依赖 current */
+  /** 显式答复指定会话，不依赖当前会话 */
   public answer(sessionId: string, text: string): boolean {
     const entry = this.pending.get(sessionId);
     if (!entry || !text) return false;
     return entry.handle?.submit(text) ?? false;
   }
 
-  /** 走 QQ 通道：先登记待答，再投递首题 */
   private askViaQQ(
     sessionId: string,
     request: UserQuestionRequest,
     nextFn?: () => Promise<UserQuestionResult>,
   ): Promise<UserQuestionResult> {
-    // 会话回收/取消可能在发送前发生：signal 已 abort 则直接失败，避免悬挂
+    // 发送前 signal 已 abort 则直接失败，避免登记后悬挂
     if (request.signal?.aborted) {
       return Promise.reject(new QuestionChannelError('ask_user_question was aborted before delivery', ASK_ABORTED));
     }
-    // 同会话已有待答问题（理论上不会发生：回合阻塞在第一个问题上）→ 拒绝旧的
+    // 同会话旧问题被新问题取代时拒绝旧的，避免其 Promise 悬挂
     const prev = this.pending.remove(sessionId);
     if (prev) {
       prev.reject(new QuestionChannelError('superseded by a new question', ASK_ABORTED));
@@ -195,10 +165,8 @@ export class QuestionChannel {
   }
 
   /**
-   * 投递当前这题，并等 Ask 的终态。
-   *
-   * 卡片进队列（网络中断）时 Ask 保持挂起，恢复后重发；被平台判死（拦截 /
-   * 超长）时题目送不到，如实结束整组，不让宿主永久等待。
+   * 投递当前这题并等终态：进队列（网络中断）时保持挂起，恢复后由发送层重发；
+   * 被平台判死或超时则结束整组，不让宿主永久等待。
    */
   private async deliver(entry: PendingEntry): Promise<void> {
     const sessionId = entry.sessionId;
@@ -244,7 +212,6 @@ export class QuestionChannel {
         return;
       }
       case 'cancelled': {
-        // 只有 dispose 会走到这里；按未作答结束
         this.pending.delete(sessionId);
         detachAbort(entry);
         entry.reject(new QuestionChannelError('ask_user_question was cancelled before the user answered', ASK_ABORTED));
@@ -253,13 +220,11 @@ export class QuestionChannel {
     }
   }
 
-  /** 推进状态机：收集答案 → 有下一题则发送，否则 resolve 全部答案 */
   private advance(entry: PendingEntry, sessionId: string, answer: UserQuestionAnswer): void {
     entry.collected.push(answer);
     entry.index += 1;
 
     if (entry.index < entry.request.questions.length) {
-      // 下一题发不出去也留在 pending：整组等用户回答，不因为一次投递失败就中断
       void this.deliver(entry);
       return;
     }
@@ -271,10 +236,8 @@ export class QuestionChannel {
   }
 
   /**
-   * 回放当前这题（\/pull）：只重发投递，不动状态机。
-   *
-   * 题目与请求 id 都不变，所以旧卡与新卡上的按钮都还能点；渲染走与首题完全
-   * 相同的路径，回放出去的就是同一道题。
+   * 回放当前这题（\/pull）：只重发同一题的卡片，不动状态机；请求 id 不变，
+   * 旧、新卡上的按钮都仍可点。
    */
   public replayPending(sessionId: string): void {
     this.pending.replay(sessionId);

@@ -1,4 +1,3 @@
-// 平台端口契约：投递层只认这组接口；QQ 专属实现与错误分类在平台层。
 import type { Frame } from './content.ts';
 import type { DropReason } from '../features/index.ts';
 
@@ -9,9 +8,8 @@ export type ChannelFault = Exclude<DropReason, 'expired' | 'overflow'>;
 export interface PlatformPort {
   readonly capacity: number;
   send(frame: Frame): Promise<void>;
-  /** 点击者校验：只有绑定用户能驱动交互 */
+  /** 只有绑定用户能驱动交互。 */
   isOwner(clicker: string | undefined): boolean;
-  /** 平台错误 → 通道语义；投递层不认识平台错误码。 */
   classify(err: unknown): ChannelFault;
   /** 这类故障是否告知用户、怎么说；undefined 表示不告知。 */
   noticeFor(fault: ChannelFault): string | undefined;

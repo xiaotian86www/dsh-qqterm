@@ -1,13 +1,7 @@
 /**
- * 端内绑定页路由 — /qqterm/bind
+ * 端内绑定页路由。
  *
- * 注册在 dsh-host-webserver（ctx.webServer）的具名路由：
- * - Web 模式：页面同源直接访问
- * - Desktop：渲染进程的 fetch 经 IPC 桥自动附加 Host 认证转发
- *
- * 响应只含 task 级短时效数据（二维码 URL/SVG）与脱敏的 appId；
- * appSecret 绝不出现在任何响应中。manual 提交走与扫码一致的
- * persist 路径（写入 profile patch → HMR 重载生效）。
+ * 响应只含绑定流程的短时效数据（二维码 URL/SVG）与脱敏的 appId；appSecret 绝不出现在任何响应中。
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Context } from '@deepseek-ai/cordis';
@@ -23,7 +17,6 @@ import { errorMessage } from '../errors.ts';
 import { readJsonBody, sendJson, trusted } from './route-http.ts';
 import { registerConfigRoute, type ConfigRoutesOptions } from './config-routes.ts';
 
-// 协议单一来源：根级 bind-protocol.ts（类型 + 路径常量，客户端共用）
 export { BIND_CONFIG_PATH, BIND_MANUAL_PATH, BIND_REFRESH_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH };
 export type { BindStateWire };
 
@@ -77,15 +70,6 @@ export interface BindRoutesOptions extends ConfigRoutesOptions {
 /** manual 请求体大小上限（appId + appSecret 远小于此值） */
 const MAX_MANUAL_BODY_BYTES = 4096;
 
-/**
- * 注册绑定路由（状态查询 / 刷新二维码 / 手动凭据）。
- *
- * @param webServer - ctx.webServer
- * @param service - 绑定状态机；已绑定 fiber 传 null（无扫码流程）
- * @param logger - 日志
- * @param options - 行为注入（bound 态回显、manual 处理）
- * @returns 注销函数（与插件 fiber 生命周期绑定）
- */
 export function registerBindRoutes(
   webServer: WebServerLike,
   service: BindingService | null,
@@ -126,11 +110,8 @@ export function registerBindRoutes(
 }
 
 /**
- * 把绑定路由挂到 webServer 上（服务可选）。
- *
- * webServer 只有 web / Desktop 组合包提供，CLI / headless / SDK profile 没有。
- * 用 ctx.inject 订阅：服务到位时注册，离开或替换时 Cordis 拆掉子 fiber 的
- * effect 自动注销。没有该服务的部署照常扫码，只少端内页面这一条通道。
+ * webServer 只有 web / Desktop 组合包提供。用 ctx.inject 订阅：服务到位时注册，
+ * 离开或替换时 Cordis 拆掉子 fiber 的 effect 自动注销；没有该服务的部署照常扫码，只少端内页面。
  */
 export function mountBindRoutes(
   ctx: Context,
@@ -187,7 +168,7 @@ function handleRefresh(req: IncomingMessage, res: ServerResponse, service: Bindi
   sendJson(res, 200, { phase: 'starting' });
 }
 
-/** 校验手动提交的凭据形态（不打印内容）；owner 可选，留空则拒绝所有人 */
+/** 校验手动提交的凭据形态（不打印内容）。 */
 function parseCredentials(body: unknown): SetupCredentials | null {
   if (typeof body !== 'object' || body === null) return null;
   const record = body as Record<string, unknown>;

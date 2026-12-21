@@ -1,57 +1,32 @@
 # 开发与本地调试
 
-这份文档面向想修改 `dsh-qqterm`、从源码运行或临时调试它的开发者。安装和使用请先看 [README](../README.md)；必须遵守的工程约束见 [AGENTS.md](../AGENTS.md)，系统结构见 [架构文档](./architecture.md)，版本变化见 [CHANGELOG](../CHANGELOG.md)。
+面向修改 `dsh-qqterm`、从源码运行或临时调试它的开发者。安装和使用看 [README](../README.md)，必须遵守的约束看 [AGENTS.md](../AGENTS.md)，系统结构与端口归属看 [架构文档](./architecture.md)，版本变化看 [CHANGELOG](../CHANGELOG.md)。
 
-## 环境与构建
+## 构建与验证的边界
 
-使用 Node.js 22.12 或更高版本、pnpm 和仓库声明的工具链：
+安装依赖后，`pnpm build` 完成服务端的类型检查与构建，再打客户端 bundle，产出 `lib/index.js` 与 `lib/client.js`。它不检查客户端类型：改动 `src/client/` 后还要运行 `pnpm typecheck:client`。`pnpm dev` 以 watch 模式持续编译服务端到 `lib/`，同样不重建客户端；客户端改动用 `pnpm build:client` 或完整的 `pnpm build` 重新打包。
 
-```bash
-pnpm install
-pnpm build
-```
+提交前运行 `pnpm check`。它先查分层，再构建并跑测试；`pnpm check --client` 会再加客户端类型检查。发布前的门禁与产物约束以 [AGENTS.md](../AGENTS.md) 为准；`pnpm run lint` 没有 ESLint 配置，不是门禁。
 
-`pnpm build` 会做类型检查并打包，产出 `lib/index.js` 与 `lib/client.js`。提交时 `lib/` 下的 JavaScript 要一并提交（插件开箱即用），类型声明与 sourcemap 不入库。
+`pnpm deploy:dev` 与 `pnpm deploy:web` 只接受干净的 `main`，会拉取当前上游、按需同步依赖、跑门禁，再把带时间戳的 tgz 快照装进 `dev` 或 `web` profile。安装的是快照，仓库后续改动不会自动进入它；重新部署后怎样让宿主加载，见 AGENTS 的 Profile 约束。
 
-## 常用命令
+## 用 `--patch` 临时加载源码
 
-| 命令 | 作用 |
-|---|---|
-| `pnpm build` | 类型检查并构建服务端与客户端入口 |
-| `pnpm build:client` | 只重建客户端入口 |
-| `pnpm dev` | 以 watch 模式跑类型检查；改了客户端仍需手动构建 |
-| `pnpm test` | 用 Vitest 跑测试 |
-| `pnpm check` | 本地门禁：分层检查、构建、测试；加 `--client` 再跑客户端类型检查 |
-| `pnpm typecheck:client` | 客户端类型检查 |
-| `pnpm deploy:dev` | 在 `main` 的干净工作树上快进拉取、构建、测试，打本地 tgz 快照并装进开发 profile `dev` |
-| `pnpm deploy:web` | 同上，但装进 `web` profile |
-| `pnpm run lint` | 仓库没有 ESLint 配置，不是门禁 |
-
-改客户端后，完整验证还需要 `pnpm typecheck:client`。发布前的门禁和约束以 [AGENTS.md](../AGENTS.md) 为准。
-
-## 从本地路径或临时配置运行
-
-### 本地路径安装
-
-把当前目录装进一个开发 profile：
+[`cordis.dev.yml`](../cordis.dev.yml) 是直接挂载源码的开发 overlay。它通过 `__FROM_ENV__` 读取当前进程的 `QQBOT_APPID` 与 `QQBOT_SECRET`，并挂载 debug 日志插件。把文档命令和该文件里的源码路径都换成这台机器上的真实绝对路径，再在 DSH 源码目录启动：
 
 ```bash
-npx @deepseek-ai/dsh plugin --profile qqterm add /path/to/dsh-qqterm
+export QQBOT_APPID="你的AppID" QQBOT_SECRET="你的AppSecret"
+pnpm dsh web --patch /absolute/path/to/dsh-qqterm/cordis.dev.yml
 ```
 
-这适合开发验证。主 profile 建议安装已发布版本或冻结的 tgz 快照，不要让长期使用的 profile 指向会持续构建的开发目录。`pnpm deploy:dev` 会把本地快照装进 `dev` profile；仓库改动不会自动进入已安装的快照，提交后需重新运行它，再通过 `/plugins reload` 应用（组合里没有 hmr 时重启宿主，改了客户端还要刷新页面）。
+该 overlay 只对这次启动生效，不会被其他 profile 复用；若 profile 已装同名插件，它会先禁用 bundle 层的 `qqterm`，只加载 `qqterm-dev`。
 
-### 用 `--patch` 临时调试
+## 本地链接安装（仅独立开发 profile）
 
-不用安装进 profile，直接把仓库里的临时补丁配置交给 DSH Web 启动：
+要从磁盘上的 checkout 反复构建并验证安装形态，可以建一个专用开发 profile：
 
 ```bash
-export QQBOT_APPID="xxx" QQBOT_SECRET="xxx"
-npx @deepseek-ai/dsh web --patch /path/to/dsh-qqterm/cordis.dev.yml
+npx @deepseek-ai/dsh plugin --profile qqterm-dev add /absolute/path/to/dsh-qqterm
 ```
 
-这种方式适合临时调试，不会被其他 profile 复用。
-
-## 测试约定
-
-测试放在顶层 `tests/`，文件名一律 `*.spec.ts`。测试不访问真实的 `~/.dsh`、真实凭据或外网，需要文件与状态时使用临时目录，必要时 mock 文件系统和 logger。具体分层与文案约束见 [AGENTS.md](../AGENTS.md)。
+从目录添加会建立指向 checkout 的链接；它不能用于主 profile（主 profile 的安装边界见 [AGENTS.md](../AGENTS.md)）。需要冻结快照时用 `pnpm deploy:dev` 或 `pnpm deploy:web`。

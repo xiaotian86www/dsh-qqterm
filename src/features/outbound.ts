@@ -1,6 +1,3 @@
-/**
- * 出站路由 — session/event → QQ 消息；功能层只按事件顺序提交，不重试、不改写内容。
- */
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import type { OutboundPort } from './ports.ts';
@@ -244,7 +241,6 @@ class OutboundRouter {
     const deliverer = this.deliverer;
     try {
       if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
-        // 不要把它包进 order 的任务里：任务内部再进同一条链会等自己。
         this.reportFailure(record, failure, retries);
       }
       if (files.length > 0 && deliverer !== undefined) {

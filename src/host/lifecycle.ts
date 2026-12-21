@@ -4,16 +4,14 @@ export interface HostExecutingLike {
   exit?: <R>(callback: () => R) => R;
 }
 
-/** 在指定 executing 上下文之外执行。 */
 export function outsideTransactionOf<T>(executing: HostExecutingLike | undefined, run: () => T): T {
   if (executing === undefined || typeof executing.exit !== 'function') return run();
   return executing.exit(run);
 }
 
 /**
- * 在宿主 HMR 事务上下文之外执行。
- * 宿主的「正在应用变更」标记是 AsyncLocalStorage；长生命周期对象（socket、定时器）
- * 应避免继承它，否则后续写配置会被宿主判成嵌套事务。hmr 不存在时按原样执行。
+ * 在宿主 HMR 事务上下文之外执行。宿主的「正在应用变更」标记是 AsyncLocalStorage；
+ * 长生命周期对象（socket、定时器）继承它，后续写配置会被宿主判成嵌套事务。
  */
 export function outsideHmrTransaction<T>(ctxLike: unknown, run: () => T): T {
   let executing: HostExecutingLike | undefined;
@@ -35,7 +33,6 @@ export interface HostLifecycleOptions {
   onStop: () => Promise<void> | void;
 }
 
-/** 把长生命周期启动/停止挂到宿主 effect 上；HMR 事务隔离留在宿主层。 */
 export function attachHostLifecycle(ctx: unknown, options: HostLifecycleOptions): void {
   (ctx as { effect(fn: () => (() => Promise<void> | void) | void, name?: string): void })
     .effect(() => {

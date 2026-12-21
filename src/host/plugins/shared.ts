@@ -10,7 +10,7 @@ import { createSettledWatch, type SettledState } from '../state-watch.ts';
 import { errorText } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
 
-/** 结果轮询间隔（reconcile 通常在一秒内落盘） */
+/** 结果轮询间隔 */
 const NOTICE_POLL_MS = 2_000;
 /** 超过这个时长的记录不再当作「进行中」，也不再补发陈旧通知 */
 export const NOTICE_STALE_MS = 600_000;

@@ -197,7 +197,6 @@ interface SessionQueryLike {
   inspectSession?<T>(sessionId: string, read: (session: unknown) => T): Promise<T>;
 }
 
-/** 插件必须跟着改状态的宿主事件 */
 /** ctx.sessionTitle 的最小写契约（只要 rename；读标题走 sessionQuery） */
 interface SessionTitleLike {
   rename(session: unknown, title: string): { title?: unknown } | undefined;
@@ -206,14 +205,12 @@ interface SessionTitleLike {
 /**
  * ctx.sessionController 的最小读契约（只用到 list）。
  *
- * 可选：只有 web 组合包挂载该服务，不在 qqterm 的 inject 里。`list()` 返回
- * Web 侧栏同一份会话摘要：`updatedAt = max(createdAt, lastPromptAt)`，其中
- * `lastPromptAt` 是投影 `sessionListMetadata` 记录的最近一条人类消息时间。
+ * 可选：只有 web 组合包挂载该服务。`list()` 返回 Web 侧栏同一份会话摘要：
+ * `updatedAt = max(createdAt, lastPromptAt)`，其中 `lastPromptAt` 来自投影
+ * `sessionListMetadata` 记录的最近一条人类消息时间。
  *
- * 保留软读而不是删掉：base 里没有等价数据（会话 header 只有 createdAt，该投影
- * 由 controller 自己注册），自己逐会话读事件日志取 `user/message` 的 `time`
- * 在 `/sessions` 上等于每次命令扫全量日志。缺服务时只丢排序与 blank，
- * 列表本身照常返回。
+ * 之所以软读而不是自己读日志：base 没有等价数据，逐会话取 `user/message`
+ * 的 `time` 等于每次 `/sessions` 扫全量日志。缺服务只丢排序与 blank，列表照常返回。
  */
 interface SessionControllerLike {
   list?(request: object, signal?: AbortSignal): Promise<{ items?: readonly unknown[] } | undefined>;
@@ -412,10 +409,8 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
   const query = host.sessionQuery;
   const titleService = host.sessionTitle;
   /**
-   * 每次现读，不在构造期定死：组合包注册服务与插件 apply 是并发的。
-   *
-   * 构造这一刻服务可能还没提供，存成常量就会把「此刻没有」固化成「整台部署
-   * 永远没有」，归档入口再不出现；软依赖一律在使用点现查。
+   * 每次现读，不在构造期定死：组合包注册服务与插件 apply 并发，服务可能晚到；
+   * 存成常量会把「此刻没有」固化成「永远没有」，归档入口再不出现。
    */
   const registryNow = (): WorkspaceRegistryLike | undefined => optionalWorkspaceRegistry(ctx);
   /** 按会话 id 取活 agent；拿不到就不假装有会话 */

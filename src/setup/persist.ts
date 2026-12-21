@@ -18,7 +18,6 @@ import { parseDocument, isMap, isSeq, isScalar, YAMLMap, type Document, type YAM
 import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 
-/** 凭据结果 */
 export interface SetupCredentials {
   appId: string;
   appSecret: string;
@@ -34,7 +33,6 @@ const PARSE_OPTIONS: { customTags: Array<{ tag: string; resolve: (value: string)
 /** 剖析错误：fail-closed 语义（调用方拒绝写入、保留原文件） */
 class PatchFormatError extends Error {}
 
-/** 插件在 patch 文件中的条目 id */
 const ENTRY_ID = 'qqterm';
 
 /** 乐观并发重试次数（外部进程在读写窗口内改动的兜底；同进程写者被同步执行天然串行） */
@@ -46,24 +44,18 @@ type PersistLogger = Pick<Logger, 'info' | 'warn'>;
 interface EditContext {
   config: YAMLMap;
   attached: boolean;
-  /** 把（编辑后的）config 作为新的 qqterm 条目追加进文档 */
   appendEntry(): void;
 }
 
-/** 编辑结果：false = 文档无需变更（幂等，不写不触 mtime）；true = 变更或强制写回 */
 type EditResult = boolean;
 
 /**
- * 对 cordis.patch.yml 做一次「读 → 原地编辑 → 原子写 → 验证」的事务。
+ * 对 cordis.patch.yml 做一次事务性编辑：同步执行，单线程保证读-改-写不会被同进程的
+ * 其他写者（宿主设置流程）交错；重试与读回校验兜底外部进程的并发改动。
  *
- * 同步执行（无 await）：JS 单线程保证读-改-写不会被同进程的其他写者
- * （宿主设置流程）交错；重试与读回校验兜底外部进程的并发改动。
- *
- * @param dir - profile 目录
- * @param edit - 编辑函数（必须可重入：乐观重试会在重新解析的文档上再次执行）
- * @param options.force - 无条件写回（解绑场景靠 mtime 触发宿主 HMR）
- * @param verify - 写入后读回校验：返回 false 则回滚
- * @param log - 日志
+ * @param edit 必须可重入：乐观重试会在重新解析的文档上再次执行
+ * @param options.force 无条件写回（解绑场景靠 mtime 触发宿主 HMR）
+ * @param verify 返回 false 则回滚
  */
 function editProfilePatch(
   dir: string,
@@ -76,18 +68,15 @@ function editProfilePatch(
   mkdirSync(dir, { recursive: true });
 
   for (let attempt = 1; ; attempt++) {
-    // 1. 读取 + 解析（非法内容抛 PatchFormatError → fail-closed）
     const before = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : '';
     const doc = parseProfilePatch(before);
     const otherIdsBefore = collectEntryIds(doc);
 
-    // 2. 原地编辑
     const changed = applyEdit(doc, edit);
     if (!changed && !options.force) return true;
 
     const next = doc.toString({ lineWidth: 0 });
 
-    // 3. 乐观校验：解析期间文件被外部改动 → 重读重试
     const current = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : '';
     if (current !== before) {
       if (attempt < WRITE_ATTEMPTS) continue;
@@ -95,7 +84,6 @@ function editProfilePatch(
       return false;
     }
 
-    // 4. 原子写：同目录临时文件 + rename（同分区保证原子）
     const tmpPath = `${patchPath}.qqterm.tmp`;
     try {
       writeFileSync(tmpPath, next, 'utf8');
@@ -105,7 +93,6 @@ function editProfilePatch(
       throw err;
     }
 
-    // 5. 读回验证：其他条目集合不变 + 本插件条目符合预期；失败回滚原内容
     try {
       const writtenDoc = parseProfilePatch(readFileSync(patchPath, 'utf8'));
       if (collectEntryIds(writtenDoc).join('\n') !== otherIdsBefore.join('\n')) {

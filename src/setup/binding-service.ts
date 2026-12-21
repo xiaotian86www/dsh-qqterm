@@ -1,10 +1,8 @@
 /**
  * QQ Bot 绑定服务 — 扫码状态机（宿主内唯一事实源）
  *
- * - 协议轮询只在宿主执行（appSecret 解密后绝不出宿主进程）
- * - 端内绑定页（bind-routes）只读投影本服务状态
- * - 生命周期可取消（HMR / 插件卸载时 abort 轮询，不留孤儿任务）
- * - refresh() 仅废弃当前二维码任务并重建（用户点击「刷新二维码」）
+ * 协议轮询只在宿主执行：appSecret 解密后绝不出宿主进程。
+ * 生命周期随插件卸载 / HMR 一起取消，不留孤儿轮询。
  */
 import { startQrConnect } from '@tencent-connect/qqbot-connector';
 import type { QrConnectCallbacks, QrConnectCredentials, QrConnectOptions } from '@tencent-connect/qqbot-connector';
@@ -17,21 +15,18 @@ import { errorMessage } from '../errors.ts';
 /** connector 连接函数签名（可注入便于测试） */
 export type ConnectFn = (callbacks: QrConnectCallbacks, options?: QrConnectOptions) => () => void;
 
-/** 绑定状态机相位 */
 export type BindPhase =
   | { kind: 'idle' }
   | { kind: 'waiting'; url: string; qrSvg?: string; issuedAt: number }
   | { kind: 'saving' }
   | { kind: 'failed'; reason: string };
 
-/** HTTP 路由序列化形态（线上协议，供端内绑定页消费） */
 export type BindStateWire =
   | { phase: 'starting' }
   | { phase: 'waiting'; url: string; qrSvg?: string; issuedAt: number }
   | { phase: 'saving' }
   | { phase: 'failed'; reason: string };
 
-/** 构造参数 */
 export interface BindingServiceOptions {
   /** 调用来源标识，拼入二维码 URL */
   source: string;
@@ -42,12 +37,6 @@ export interface BindingServiceOptions {
   renderQr?: typeof renderQrSvgDataUrl;
 }
 
-/**
- * 单个绑定会话的状态机。
- *
- * start() 幂等；refresh() 通过 abort 当前 connectOnce 使 run 循环
- * 重建绑定任务（新二维码）；dispose() 终止一切轮询。
- */
 export class BindingService {
   private phase: BindPhase = { kind: 'idle' };
   private readonly listeners = new Set<() => void>();
@@ -70,12 +59,10 @@ export class BindingService {
     this.renderQrFn = options.renderQr ?? renderQrSvgDataUrl;
   }
 
-  /** 当前相位（路由轮询读取） */
   get currentPhase(): BindPhase {
     return this.phase;
   }
 
-  /** 状态订阅（预留给 SSE 推送等增强） */
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
@@ -86,7 +73,6 @@ export class BindingService {
     this.presenters.push(presenter);
   }
 
-  /** 序列化为线上协议 */
   wireState(): BindStateWire {
     switch (this.phase.kind) {
       case 'idle':
@@ -100,7 +86,6 @@ export class BindingService {
     }
   }
 
-  /** 启动绑定流程（幂等） */
   start(): Promise<SetupCredentials | null> {
     if (this.startPromise === null) {
       this.startPromise = this.run().finally(() => {
@@ -110,7 +95,7 @@ export class BindingService {
     return this.startPromise;
   }
 
-  /** 用户请求刷新：废弃当前二维码任务，run 循环会重建 */
+  /** 废弃当前二维码任务，由 run 循环重建新码。 */
   refresh(): void {
     if (this.disposed || this.startPromise === null) return;
     console.log('正在刷新二维码…\n');
@@ -146,7 +131,7 @@ export class BindingService {
         this.setPhase({ kind: 'saving' });
         return credentials;
       }
-      // null = refresh 触发的重启或空凭据软失败，循环重建新二维码任务
+      // null = refresh 中止了当前二维码任务，继续循环重建；dispose 由循环条件兜底
     }
     return null;
   }

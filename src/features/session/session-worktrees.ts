@@ -11,18 +11,15 @@ import {
 } from './worktree.ts';
 import { samePath } from './workspace.ts';
 
-/** 会话创建过的一棵检出（宿主 worktree 投影的一项） */
 interface WorktreeCreationLike {
   worktree: CreatedWorktreeLike;
   owned: boolean;
 }
 
-/** 宿主 worktree projection 的状态（键 'worktree'） */
 interface WorktreeProjectionLike {
   created?: readonly WorktreeCreationLike[];
 }
 
-/** 工作树 / 团队在会话日志里的投影；不持有会话记录，也不决定会话生命周期 */
 export class SessionWorktrees {
   constructor(
     private readonly host: Pick<HostPort, 'worktrees' | 'headOf' | 'sessionDirectory' | 'agentTeams'>,
@@ -38,26 +35,23 @@ export class SessionWorktrees {
     return this.host.agentTeams() !== undefined;
   }
 
-  /** 建树预检：目录不在任何 Git 仓库里时不算可建树 */
   availableAt(directory: string): boolean {
     if (!this.available()) return true;
     return mainRepositoryRoot(directory) !== undefined;
   }
 
-  /** 会话创建时的目录（= header.cwd），工作区挂载与建树都按它算 */
+  /** 工作区挂载与建树都以会话创建时的 header.cwd 为准，不跟运行目录 */
   headerCwd(agent: DshAgent): string | undefined {
     const header = (agent.session as { header?: { cwd?: unknown } } | undefined)?.header;
     return typeof header?.cwd === 'string' && header.cwd !== '' ? header.cwd : undefined;
   }
 
-  /** 新会话要不要开在工作树里：要就返回建树的基点（主仓库根） */
   base(directory: string, wanted: boolean): string | undefined {
     if (!wanted) return undefined;
     if (!this.available()) return undefined;
     return mainRepositoryRoot(directory);
   }
 
-  /** 读 chatDir 的 HEAD 提交；读不到就建不了树，本次会话不创建 */
   async headFor(directory: string): Promise<{ commit: string; branch?: string }> {
     const head = await this.host.headOf(directory);
     if (head === undefined) {
@@ -67,7 +61,6 @@ export class SessionWorktrees {
     return head;
   }
 
-  /** 会话日志里的工作树投影（创建顺序）；没有该投影返回空数组 */
   creations(agent: DshAgent): readonly WorktreeCreationLike[] {
     try {
       const state = this.projections().stateOf(agent.id, 'worktree') as WorktreeProjectionLike | undefined;
@@ -78,7 +71,6 @@ export class SessionWorktrees {
     }
   }
 
-  /** 恢复会话的工作目录：树被归档清理删掉时就地重建 */
   async restore(agent: DshAgent, directory: string): Promise<string> {
     const worktrees = this.host.worktrees();
     if (worktrees === undefined) return directory;
@@ -99,7 +91,6 @@ export class SessionWorktrees {
     }
   }
 
-  /** 会话所在的工作树（/status 用）；没有投影返回 undefined */
   of(record: SessionRecord): WorktreeInfo | undefined {
     const creations = this.creations(record.agent);
     if (creations.length === 0) return undefined;
@@ -113,7 +104,7 @@ export class SessionWorktrees {
       : { branch: picked.branch, baseCommit: picked.baseCommit, path: picked.path };
   }
 
-  /** 会话是否在团队模式（/status 用）：读会话日志投影，不依赖 agentTeams 服务 */
+  /** 团队模式读会话日志投影，不依赖当前 agentTeams 服务是否可用 */
   teamEnabled(record: SessionRecord): boolean | undefined {
     try {
       const state = this.projections().stateOf(record.sessionId, 'agentTeam') as
@@ -127,12 +118,11 @@ export class SessionWorktrees {
     }
   }
 
-  /** 已获取会话有没有工作树（归档回执用）；冷会话查不到，按没有处理 */
   has(record: SessionRecord): boolean {
     return this.creations(record.agent).length > 0;
   }
 
-  /** 让刚建好的会话进入团队模式（/new --team）；失败不回滚会话 */
+  /** 开启失败不回滚会话，原因交给调用方告知 */
   async enableTeam(agent: DshAgent, key: string): Promise<string | undefined> {
     const teams = this.host.agentTeams();
     if (teams === undefined) return '团队服务不可用';

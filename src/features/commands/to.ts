@@ -1,15 +1,6 @@
 /**
- * `/to <会话> -- <文本>` — 向指定会话发 prompt，或在它等答案时提交答案。
- *
- * 目标可以是当前会话、已获取的会话，或只在磁盘上的会话——最后一种先按 id 接回来
- * 再发（与 `/sessions resume` 同一条路）。命令不改 current：发完仍回到原来的
- * 会话，输出照样回 QQ（非 current 带来源行与回复链接）。
- *
  * 目标正在等 `ask_user_question` 时，文本必须走答案通道，不能当新 prompt
- * 排在问题后面——否则永远答不上。空文本进入「下一条消息作为回答」模式。
- *
- * 正文有两种写法：一段参数（有空格就用引号包起来），或 `--` 之后的整段原样。
- * 没包引号又有多段、或以 `-` 开头的词，按参数错误回绝。
+ * 排在问题后面——否则永远答不上。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs, usageHint } from './args.ts';
@@ -37,30 +28,18 @@ const USAGE = [
   '没有正文时写 `/to <会话> --`：只带引用，或进入「下一条消息作为回答」模式',
 ].join('\n');
 
-/** 正文被切成多段时回绝：要么包引号，要么写在 `--` 之后 */
 const BODY_FORMAT = `⚠️ 正文只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('to')}`;
 
-/** 展示用 id：`#` + 8 位短 id */
 function displayId(id: string): string {
   return `#${shortSessionId(id)}`;
 }
 
-/** /to 的参数：目标 + 一段正文，或 `--` 之后的整段正文 */
 const TO_SPEC: CommandSpec = { command: 'to', terminator: true };
 
-/** 目标缺失 */
 const MISSING_TARGET = `⚠️ 缺少会话${usageHint('to')}`;
 
 type ToParse = { ok: true; target: string; text: string } | { ok: false; error: string };
 
-/**
- * 取会话与正文：一段参数，或 `--` 之后的整段。
- *
- * `/to #id`（或 `/to #id --`）是空正文，留给「只带引用」与「下一条消息作为回答」；
- * `/to #id 你好` 与 `/to #id "你好 世界"` 是同一段参数；`--` 之后整段原样（空格、
- * 换行、引号都不动）。没包引号又有多段、或正文以 `-` 开头，都按参数错误回绝。
- * 目标、正文与 `--` 一律交给同一份 parseArgs，不在命令里另写切词规则。
- */
 function parseToArgs(raw: string): ToParse {
   let parsed: CommandArgs;
   try {
@@ -87,14 +66,12 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
     acceptsQuote: true,
     usage: USAGE,
     handler: async (cmdCtx) => {
-      // 目标是一个位置参数，正文是一段参数或 `--` 之后的整段：回复链接已经带好
-      // `--`，点开补正文即可
       const parsed = parseToArgs(cmdCtx.raw ?? '');
       if (!parsed.ok) return parsed.error;
       const targetArg = parsed.target;
       const text = parsed.text;
 
-      // 带引用的命令：引用取不到就什么都不发
+      // 引用取不到就什么都不发
       const taken = takeQuote(cmdCtx);
       if (typeof taken === 'string') return taken;
       const quote = taken;
@@ -105,11 +82,10 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
       const target: { id: string; title?: string } = { id: resolved.target.sessionId };
       await manager.fillSessionTitles([target]);
       const sessionId = target.id;
-      // 名字：列表里有就用列表的标题，否则从已获取会话的日志里捞一次
       const title = target.title ?? manager.sessionTitle(sessionId);
       const label = sessionTargetLabel(sessionId, title);
 
-      // 目标在等回答时，这条文本是答案不是新 prompt：答案不接受引用，整条拒绝
+      // 等回答时文本是答案：答案不接受引用，整条拒绝
       if (manager.isAwaitingAnswer(sessionId) && quote !== undefined) {
         return '⚠️ 不支持带引用的答案';
       }

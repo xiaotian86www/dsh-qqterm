@@ -1,10 +1,3 @@
-/**
- * Preset 命令：/preset — 查看或切换 agent preset
- *
- * preset 由核心 agent-preset-registry 持有。当前值与默认值分开：不带参数只看
- * 两者；有会话时 preset 已经落在会话上，当前值不能改，只能改默认值；没有会话
- * 时当前值是下一条消息要用的待定值，可以单独设置。
- */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
@@ -20,8 +13,6 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'preset',
     group: '模型与权限',
-    // 管理类指令：私聊可用，但仅限绑定用户（复用审批的 owner 语义）
-    // agentPresets 可能晚于插件挂载；每次现查，不在构造期固化缺失
     available: () => manager.presetsAvailable(),
     description: '查看或切换 preset',
     usage: [
@@ -32,7 +23,6 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
       '`/preset <id> --default` 设置默认 preset（没有会话时同时设置当前 preset）',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      // SDK 的命令表是注册期快照：能力翻转到不可用时由 handler 自己按未知指令回绝
       if (!manager.presetsAvailable()) return unavailableCommandReply(cmdCtx, 'preset');
       let parsed: ReturnType<typeof parseArgs>;
       try {
@@ -42,7 +32,6 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
         throw err;
       }
 
-      // 无参数：当前 + 默认两行，再接可点击的 preset
       if (parsed.words.length === 0) {
         const presets = await manager.listPresets();
         if (presets.length === 0) {
@@ -59,7 +48,7 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
         ];
         for (const p of presets) {
           const display = p.name ? `${p.name} (${p.id})` : p.id;
-          // 有会话时当前值已固定，列表只能改默认值；没有会话时列表改的是待定当前值
+          // 有会话时当前值不可改，列表链接改默认值；无会话时改待定当前值
           const command = view.hasSession ? `/preset ${p.id} --default` : `/preset ${p.id}`;
           const checked = view.hasSession ? p.id === view.default : p.id === view.current;
           lines.push(commandLinkRaw(command, `/preset ${display}${checked ? ' ✅' : ''}`));
@@ -113,14 +102,12 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
         if (outcome.defaultError !== undefined) {
           lines.push(`⚠️ 默认 preset 没写成: ${outcome.defaultError}`);
         }
-        // 只改了当前值时，给一条能直接补写默认值的链接
         if (!writeDefault && resolved !== view.default) {
           lines.push('', defaultActionLink(`/preset ${resolved} --default`));
         }
         return lines.join('\n');
       }
 
-      // 有会话时只可能改默认值（当前值在会话创建时已落定）
       if (defaultChanged) {
         lines.push(`✅ 默认 preset 已切换: ${resolved}`);
         lines.push('> 💡 对新建会话生效');

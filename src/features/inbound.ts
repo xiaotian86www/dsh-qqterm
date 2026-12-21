@@ -1,16 +1,3 @@
-/**
- * 入站功能 — 把一条 QQ 私聊消息变成当前会话的提示词
- *
- * 插件只接收 C2C 私聊。内容分四层交给 agent：
- * 1. 正文（文本 + 语音转录）
- * 2. 引用块
- * 3. 媒体元数据（本地路径、语音 ASR、引用附件）
- * 4. 会话归属由会话层决定，这里只接收已落定的 SessionRecord；其它已获取会话
- *    由 /sessions、/to 与问答通道驱动，不从这条普通消息路径直接写。
- *
- * 本文件只认 ports.ts 的 InboundMessage，不碰 SDK 类型：
- * 平台字段的换算在 gateway/inbound-adapter.ts，发送在 transport/。
- */
 import { queuedPromptReceipt, steeredPromptReceipt } from './session-source.ts';
 import type { SessionManager } from './session/session-manager.ts';
 import type { SessionRecord } from './session/types.ts';
@@ -61,7 +48,6 @@ export async function handleInbound(
 ): Promise<void> {
   logger.info(`Processing: sessionId=${record.sessionId} body="${agentBody.slice(0, 200)}"`);
 
-  // ── 构建 UserMessage → 交给宿主 ──
   // submitPrompt 统一决定排队还是插话（读宿主 ui-conversation.busyEnter），并记下
   // 消息 id 与落点。这里绝不能 await whenIdle()：入站合并队列以 QQ 用户为键，
   // 处理函数挂到本轮结束会把同一个人的所有消息串成一条队列——正在生成的会话会挡住
@@ -80,11 +66,6 @@ export async function handleInbound(
   }
 }
 
-// ══════════════════════════════════════════════════════════════
-// Body Assembly（c2c + quote + attachments）
-// ══════════════════════════════════════════════════════════════
-
-/** 组装 agentBody — AI 实际看到的完整上下文 */
 function assembleAgentBody(
   text: string,
   attachments: readonly Attachment[],
@@ -102,7 +83,6 @@ function assembleAgentBody(
   return dynamicCtx ? `${dynamicCtx}${userMessage}` : userMessage;
 }
 
-/** 判断消息是否为空：无文本/语音/附件。 */
 function isEmptyMessage(
   userContent: string,
   attachments: readonly Attachment[] | undefined,
@@ -111,7 +91,6 @@ function isEmptyMessage(
   return !attachments || attachments.length === 0;
 }
 
-/** Layer 1: 用户文本内容 + 语音转录 + 附件类型标签（媒体路径由 buildDynamicCtx 提供） */
 function buildUserContent(text: string, attachments: readonly Attachment[]): string {
   const parts: string[] = [];
 
@@ -124,14 +103,14 @@ function buildUserContent(text: string, attachments: readonly Attachment[]): str
     parts.push(`[Voice message${durationTag}] ${att.transcript}`);
   }
 
-  // 附件类型标签（媒体路径由 buildDynamicCtx 提供，这里只提示「带了什么」）
+  // 这里只列附件类型标签，媒体路径在 buildDynamicCtx 补
   const tags = buildAttachmentTags(attachments);
   if (tags) parts.push(tags);
 
   return parts.join('\n');
 }
 
-/** Layer 3: 媒体元数据上下文（本地路径 + 语音 ASR + 引用附件） */
+/** 媒体元数据上下文（本地路径 + 语音转写 + 引用附件） */
 function buildDynamicCtx(attachments: readonly Attachment[], quote?: Quote): string {
   const lines: string[] = [];
   const voices = attachments.filter(att => att.kind === 'voice');
@@ -158,10 +137,6 @@ function buildDynamicCtx(attachments: readonly Attachment[], quote?: Quote): str
   return lines.length > 0 ? lines.join('\n') + '\n\n' : '';
 }
 
-/**
- * 附件类型标签（Layer 1 用户消息主体里的轻量提示）。
- * 只标注「带了什么类型的附件」，去重；媒体本地路径在 buildDynamicCtx 提供。
- */
 function buildAttachmentTags(attachments: readonly Attachment[]): string {
   const labels: Record<string, string> = {
     image: '[图片]',

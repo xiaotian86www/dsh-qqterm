@@ -1,11 +1,3 @@
-/**
- * 杂项命令
- *
- * - /steer：把一条排队消息改成插话（不中止当前生成）
- * - /unqueue：取消一条排队消息（不中止当前生成）
- * - /stop：中止当前生成并停止其后台任务；`/stop <id>` 对指定会话（没获取的也算存在）；
- *   `/stop all` 对全部已获取会话
- */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 
@@ -19,9 +11,6 @@ import { ArgError, parseArgs, parseRest, usageHint } from './args.ts';
 import { openTargetSession } from './sessions.ts';
 import { unavailableCommandReply } from './availability.ts';
 
-/**
- * 停止成功的回执（无目标或 all 用）：生成与后台任务各算一项，都没有时回警示。
- */
 function stopActivityReceipt(outcome: { cancelled: boolean; jobs: number }): string {
   if (outcome.cancelled) {
     return outcome.jobs > 0
@@ -33,11 +22,6 @@ function stopActivityReceipt(outcome: { cancelled: boolean; jobs: number }): str
     : '⚠️ 当前没有进行中的生成或后台任务';
 }
 
-/**
- * 指定会话的停止回执：`⛔ 已中止「标题」，并停止 N 个后台任务 · #短id`。
- *
- * 取不到标题时只给 id；标题经 `sourceTitle` 压成一行并截断，避免撑破反馈行数。
- */
 function stoppedTargetReceipt(
   manager: SessionManager,
   record: SessionRecord,
@@ -56,7 +40,6 @@ function stoppedTargetReceipt(
     : `⚠️ 没有进行中的生成或后台任务 · ${id}`;
 }
 
-/** /stop — 中止当前生成并停止后台任务；`/stop <id>` 指定会话；`/stop all` 全体 */
 export function stopCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'stop',
@@ -80,8 +63,7 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
         // 没有会话就没有可停的生成或任务；空闲会话仍可能有后台任务，不能只看 running
         if (record === undefined) return '⚠️ 当前没有进行中的生成或后台任务';
 
-        // cancel 会让当前轮以 turn/end (kind=interrupted) 收尾，
-        // 出站侧据此收尾本轮并投递已生成内容；任务停止由宿主的 jobs 注册表处理。
+        // cancel 由宿主以 turn/end 收尾当前轮，出站侧据此结束本轮；任务停止由宿主的 jobs 注册表处理。
         return stopActivityReceipt(manager.stopSessionActivity(record.sessionId));
       }
 
@@ -107,11 +89,6 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
   };
 }
 
-/**
- * /steer 与 /unqueue 共用的目标解析。
- *
- * 0 段取当前会话；1-2 段取目标会话与消息 id。两段以上在调用方回绝。
- */
 async function resolveQueuedTarget(
   manager: SessionManager,
   words: readonly string[],
@@ -134,17 +111,10 @@ async function resolveQueuedTarget(
   };
 }
 
-/**
- * /steer — 把一条仍在排队的 prompt 改成插话（下一步消费）
- *
- * 只改落点，不中止当前生成、不写当前指针。消息 id 由排队回执带过来，
- * 手输时省略则取该会话最近一条排队消息。
- */
 export function steerCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'steer',
     group: '生成控制',
-    // sessionController 可能晚于插件挂载；每次现查，不在构造期固化缺失
     available: () => manager.canMutateQueue(),
     description: '插话排队消息',
     usage: [
@@ -157,7 +127,6 @@ export function steerCommand({ manager }: CommandDeps): SlashCommand {
       '只把这条消息改成插话，不中止当前生成；目标用 8 位短 id',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      // SDK 的命令表是注册期快照：能力翻转到不可用时由 handler 自己按未知指令回绝
       if (!manager.canMutateQueue()) return unavailableCommandReply(cmdCtx, 'steer');
       let parsed;
       try {
@@ -215,17 +184,10 @@ export function steerCommand({ manager }: CommandDeps): SlashCommand {
   };
 }
 
-/**
- * /unqueue — 取消一条仍在排队的 prompt
- *
- * 只删这一条，不中止当前生成、不写当前指针。消息 id 由排队回执带过来；
- * 手输时省略则取消该会话最近一条排队消息。
- */
 export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'unqueue',
     group: '生成控制',
-    // sessionController 可能晚于插件挂载；每次现查，不在构造期固化缺失
     available: () => manager.canMutateQueue(),
     description: '取消排队消息',
     usage: [
@@ -238,7 +200,6 @@ export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
       '只删这一条，不中止当前生成；目标用 8 位短 id',
     ].join('\n'),
     handler: async (cmdCtx) => {
-      // SDK 的命令表是注册期快照：能力翻转到不可用时由 handler 自己按未知指令回绝
       if (!manager.canMutateQueue()) return unavailableCommandReply(cmdCtx, 'unqueue');
       let parsed;
       try {

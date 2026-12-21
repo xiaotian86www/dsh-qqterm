@@ -1,10 +1,3 @@
-/**
- * dsh-qqterm — QQ Bot IM channel plugin for deepseek-harness
- *
- * Cordis 插件入口。将 QQ 消息平台作为 dsh 的前端协议驱动。
- * 网关组装（中间件编排 + 事件 + 出站 + 生命周期）见 src/gateway/；
- * 凭据绑定编排（扫码状态机 + 端内绑定页路由）见 src/setup/。
- */
 import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type QQTermConfig } from './config.ts';
 import { bootstrapGateway } from './gateway/index.ts';
@@ -16,7 +9,7 @@ import { listPanelCommands } from './platform/index.ts';
 import type { PanelCommandWire } from './panel-protocol.ts';
 import { errorMessage } from './errors.ts';
 
-/** 解析环境变量占位配置：显式配置优先，空值或占位符回退到环境变量。 */
+/** 显式配置优先；空值或占位符才回退到环境变量。 */
 function resolveEnv(configValue: string, envKey: string): string {
   if (configValue && configValue !== '__FROM_ENV__' && !configValue.startsWith('process.env')) {
     return configValue;
@@ -24,16 +17,7 @@ function resolveEnv(configValue: string, envKey: string): string {
   return process.env[envKey] ?? '';
 }
 
-// ── Cordis 插件元数据 ──
 export const name = 'qqterm';
-// 四个 web 专属服务不入 inject，按部署可选：
-// - agentPresets：缺它时 /preset 整条不注册、建会话不挂 preset；
-// - sessionController：能力不依赖它，/model、/reasoning 直接写 dsh-agent 的
-//   agent.model.select，只有 adapter 软读一次 list() 取 /sessions 的排序时间；
-// - webServer：只有 web / Desktop 有 dsh-host-webserver，端内绑定页经 ctx.inject
-//   可选挂载，缺服务时扫码只走终端 / 浏览器降级通道；
-// - workspaceRegistry：缺它时 /sessions 仍按目录分组，只有路径、没有归档，
-//   归档子命令按未知子命令处理。
 export const inject = [
   'agents',
   'llm',
@@ -44,26 +28,22 @@ export const inject = [
   'sessionTitle',
   'permissionPresets',
   'settings',
-  // 宿主斜杠命令登记簿（dsh-base 的 dsh-commands）：/compact 的判定与执行都走它
-  // 能力是否存在，不经过 web 的 preset 服务。
+  // 宿主斜杠命令登记簿：/compact 的判定与执行都走它。
   'commands',
   'tools',
   'attachments',
   // 会话目录（defaultDirectory / get）由 dsh-base 的 working-directory 提供：
   // 若按可选服务软读，Cordis 代理会在属性未注入时直接抛错，可选链兜不住。
   'workingDirectory',
-  // 插件安装 / 更新（/plugins）：web / desktop / CLI profile 由 dsh-base 提供；
-  // 服务缺失时插件保持 inactive，不写「能力不可用」的降级分支。
+  // 插件安装 / 更新（/plugins）；web / desktop / CLI profile 由 dsh-base 提供。
   'pluginManager',
 ];
 export const Config = ConfigSchema;
 
 export type { QQTermConfig } from './config.ts';
 
-/** 扫码成功后等待宿主热重载的宽限时间；超时则本 fiber 直接启动网关 */
 const HMR_GRACE_MS = 2000;
 
-// ── 插件主体 ──
 export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   const agents = (ctx as unknown as Record<string, unknown>).agents as DshAgentRegistry;
   const logger = (ctx as unknown as Record<string, unknown>).logger as Logger;
@@ -86,7 +66,6 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
     panelCommands = () => listPanelCommands({ visible: visibleCommands });
   };
 
-  // ── 凭据缺失时唤起扫码绑定 ──
   if (!appId || !appSecret) {
     logger.info('凭据未配置，启动扫码绑定...');
 
@@ -150,11 +129,9 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
         logger.error(`扫码绑定流程异常: ${errorMessage(err)}`);
       });
 
-    // apply 立即完成，插件 fiber 进入 ACTIVE，Host ready 不再被阻塞
     return;
   }
 
-  // 已绑定：注册常驻路由（状态回显 + 手动编辑/更换凭据 + 配置编辑）
   setup.registerBoundCredentialRoutes(ctx, logger, appId, { ...config }, currentPanelCommands, profileDir);
 
   const resolvedConfig: QQTermConfig = { ...config, appId, appSecret };

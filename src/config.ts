@@ -1,6 +1,3 @@
-/**
- * dsh-qqterm 插件配置 Schema
- */
 import Schema from '@deepseek-ai/schemastery';
 
 export interface AccessControlConfig {
@@ -11,9 +8,9 @@ export interface AccessControlConfig {
 export interface MediaConfig {
   /** 是否启用富媒体理解（图片/视频下载 + 工具分析） */
   enabled: boolean;
-  /** 富媒体下载大小上限（MB），默认 200 */
+  /** 下载大小上限（MB） */
   maxMB: number;
-  /** 富媒体存活时长（小时，TTL），默认 24，0 = 永不过期 */
+  /** 存活时长（小时）；0 = 永不过期 */
   ttlHours: number;
 }
 
@@ -27,8 +24,7 @@ export interface SendFileConfig {
 
 /**
  * 指令面板默认展示的常用命令（主名，不含斜杠）。
- *
- * 面板最多 20 项；steer / unqueue 属于进阶操作，留给用户按需勾选。
+ * steer / unqueue 属于进阶操作，留给用户按需勾选。
  */
 export const DEFAULT_PANEL_COMMANDS = [
   'new', 'sessions', 'status', 'model', 'reasoning', 'compact', 'clear', 'stop', 'to',
@@ -72,26 +68,17 @@ export const DEFAULT_SHELL: string =
     : '/bin/sh';
 
 /**
- * `exec.shellArgs` 的平台默认值：与默认 shell 配套，用来执行一条命令字符串。
- *
- * Windows 的 cmd 用 `/d /s /c`；POSIX shell 用 `-c` 收一条脚本字符串。两者都只吃
- * 一条命令，插件不拆解命令内容。
- *
- * 同样只写进 Schema 默认值；运行时按配置字面用，空就是空，不按 shell 另推一套。
+ * `exec.shellArgs` 的平台默认值：只写进 Schema 默认值；运行时按配置字面用，空就是空，
+ * 不按所选 shell 另推一套。两种 shell 都只吃一条命令，插件不拆解命令内容。
  */
 export const DEFAULT_SHELL_ARGS: string[] =
   process.platform === 'win32' ? ['/d', '/s', '/c'] : ['-c'];
 
-/** 本地命令执行配置：`/run` 用的 shell（根目录固定为宿主进程当前目录，不配置） */
+/** 本地命令执行配置：`/run` 用的 shell */
 export interface ExecConfig {
   /** 执行 `/run` 用的 shell；默认按平台写进配置（Windows 的 cmd.exe，其它 /bin/sh），空 = 空（执行前报错） */
   shell: string;
-  /**
-   * 传给 shell 的参数模板，`{command}` 原位展开成整条命令。
-   *
-   * 默认值按平台写进配置（cmd 是 `/d /s /c`，其它是 `-c`），运行时按字面用：换
-   * shell 或清空都不再另算，要改就改这里。
-   */
+  /** 传给 shell 的参数模板，`{command}` 原位展开成整条命令。 */
   shellArgs: string[];
 }
 
@@ -120,7 +107,7 @@ export interface QQTermConfig {
   panel: PanelConfig;
   /** 自定义菜单（单聊窗口底部的固定按钮） */
   menu: MenuConfig;
-  /** 本地命令执行（`/run` 的 shell；根目录固定为宿主进程当前目录） */
+  /** 本地命令执行（`/run` 的 shell） */
   exec: ExecConfig;
   /** 改动清单（`/diff #<会话>` 列文件用） */
   gitSummary: GitSummaryConfig;
@@ -131,7 +118,7 @@ export const AccessControlSchema: Schema<AccessControlConfig> = Schema.object({
   owner: Schema.string().default('').description('唯一允许的用户（QQ OpenID），空=拒绝所有人'),
 });
 
-/** 指令面板子 Schema（独立导出：config 路由的服务端校验与设置页共用） */
+/** 指令面板子 Schema（独立导出：config 路由的服务端校验复用） */
 export const PanelConfigSchema: Schema<PanelConfig> = Schema.object({
   enabled: Schema.boolean().default(true).description('是否展示指令面板，关闭后移除本插件创建的面板'),
   commands: Schema.array(Schema.string()).default([...DEFAULT_PANEL_COMMANDS]).description('展示在指令面板的命令名（不带斜杠）；默认预置常用命令，显式空数组=不展示，总开关关闭或没有选任何命令时移除本插件创建的面板'),

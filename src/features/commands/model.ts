@@ -1,9 +1,3 @@
-/**
- * 模型命令：/model — 查看或切换模型
- *
- * 当前值与默认值分开：不带参数只看两者；带模型只改当前；再加 `--default`
- * 才同时改部署默认值。没有会话时「当前」是下一条消息要用的待定值。
- */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
@@ -20,7 +14,6 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'model',
     group: '模型与权限',
-    // 管理类指令：私聊可用，但仅限绑定用户（与 /preset 同构）
     description: '查看或切换模型',
     usage: [
       '### 📖 /model 用法',
@@ -38,7 +31,6 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
         throw err;
       }
 
-      // 无参数：当前 + 默认两行，再接可点击的模型列表
       if (parsed.words.length === 0) {
         const models = await manager.listAvailableModels();
         const view = manager.getModelSettings();
@@ -58,7 +50,7 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
         if (models.length > 0) {
           lines.push('', '**可用模型**');
 
-          // 参考 /sessions：按 provider 分组，组标题承担 provider，行内只留短名
+          // 按 provider 分组，组标题承担 provider，行内只留短名
           const grouped = new Map<string, typeof models>();
           for (const m of models) {
             const bucket = grouped.get(m.provider);
@@ -69,7 +61,6 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
           for (const [provider, entries] of grouped) {
             lines.push('', `**${provider}**`);
             for (const m of entries) {
-              // 列表链接只改当前值；要改默认值得再加 --default
               const isCurrent = view.current.provider === m.provider && view.current.model === m.id;
               const suffix = isCurrent ? ' ✅' : '';
               lines.push(
@@ -111,7 +102,6 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
         return `❌ 模型切换失败: ${outcome.message ?? '未知错误'}`;
       }
 
-      // 切换后视图随结果带回：不再在命令里先读一遍当前/默认
       const view = outcome.view ?? manager.getModelSettings();
       const target = `${outcome.provider}/${outcome.model}`;
       const sameRoute = (route: ModelRoute): boolean =>
@@ -136,7 +126,6 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
         lines.push(`⚠️ 默认模型没写成: ${outcome.defaultError}`);
       }
 
-      // 只改了当前值时，给一条能直接补写默认值的链接
       if (!writeDefault && !sameRoute(view.default)) {
         lines.push('', defaultActionLink(`/model ${target} --default`));
       }
@@ -146,13 +135,11 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
   };
 }
 
-/** 列表内展示名：provider 已由分组标题给出，这里只留别名或 id */
 function shortModelName(id: string, name?: string): string {
   const alias = name?.trim();
   return alias && alias !== id ? alias : id;
 }
 
-/** 当前/默认模型的展示：列表里有别名就用别名，匹配不到时退回完整路由 */
 function modelDisplay(route: ModelRoute, models: Array<{ provider: string; id: string; name?: string }>): string {
   const matched = models.find((m) => m.provider === route.provider && m.id === route.model);
   return matched

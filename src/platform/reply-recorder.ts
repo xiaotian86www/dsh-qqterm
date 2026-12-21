@@ -1,9 +1,4 @@
-/**
- * 入站凭证记录中间件 — 每条经过访问控制的消息都登记 msgId。
- *
- * 必须放在入站入口之前：命令消息也会走到 bot.on('message')，只在事件处理器里
- * 记录会漏掉命令回复的被动凭证。
- */
+/** 必须放在入站入口之前：命令消息也会走到 bot.on('message')，只在事件处理器里记录会漏掉命令回复的被动凭证。 */
 import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import type { ReplyStore } from './reply-store.ts';
 

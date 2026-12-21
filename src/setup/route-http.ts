@@ -1,6 +1,3 @@
-/**
- * 端内路由共用的 HTTP 小工具：来源校验、JSON 响应与有上限的请求体读取。
- */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export function trusted(req: IncomingMessage): boolean {

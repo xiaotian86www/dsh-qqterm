@@ -71,8 +71,8 @@ export function createHostModelPort(ctx: Context, logger?: AdapterLogger): Model
     /**
      * 模型支持的思考强度档位
      *
-     * 宿主没挂 llm 服务、provider 不提供元数据、或模型本身不支持思考时返回
-     * undefined——调用方据此显示「不支持」，而不是猜一组档位。
+     * provider 不提供元数据、或模型没有可用档位时返回 undefined——
+     * 调用方据此显示「不支持」，而不是猜一组档位。
      */
     async reasoningInfo(route: ModelRoute): Promise<ReasoningInfo | undefined> {
       const service = llm();
@@ -104,11 +104,7 @@ export function createHostModelPort(ctx: Context, logger?: AdapterLogger): Model
         return undefined;
       }
     },
-    /**
-     * 列出所有可用模型
-     *
-     * 走 ctx.llm 服务动态发现；单个 provider 失败只跳过该 provider。
-     */
+    /** 单个 provider 的模型列表读取失败只跳过该 provider。 */
     async listModels(): Promise<ModelEntry[]> {
       const service = llm();
       const entries: ModelEntry[] = [];
