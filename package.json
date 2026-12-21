@@ -86,7 +86,7 @@
         "0.2.2-rc.1": "compatible",
         "0.2.2-rc.3": "compatible"
       },
-      "note": "0.2.2-rc.1 与 0.2.2-rc.3 均已验收：必需 / 可选服务清单与缺失行为见 README「设计原则」；压缩由会话绑定的 agent preset 提供，不进 inject。客户端依赖 settings.section 席位契约与 dsh.client 模块系统，宿主大版本升级后请重新验收席位行为。"
+      "note": "0.2.2-rc.1 与 0.2.2-rc.3 均已验收：必需 / 可选服务清单与缺失行为见 docs/architecture.md「4.1 依赖服务」；压缩由会话绑定的 agent preset 提供，不进 inject。客户端依赖 settings.section 席位契约与 dsh.client 模块系统，宿主大版本升级后请重新验收席位行为。"
     }
   },
   "dependencies": {
