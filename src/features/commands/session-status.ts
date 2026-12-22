@@ -95,10 +95,15 @@ async function renderStatus(
       : activity === 'waiting'
         ? `${WAITING_MARK} 等待 ${waiting.join('、')}结束`
         : '空闲';
-    const jobsSuffix = activity === 'running' && jobs > 0
-      ? `（后台任务 ${jobs} 个正在运行）`
-      : '';
-    lines.push(`**状态**: ${state}${jobsSuffix}`);
+    // 生成中也并入后台任务与子会话数，不让用户以为只有主会话在跑
+    const alongside = activity === 'running'
+      ? [
+        ...(jobs > 0 ? [`后台任务 ${jobs} 个正在运行`] : []),
+        ...(children > 0 ? [`子会话 ${children} 个正在生成`] : []),
+      ]
+      : [];
+    const alongsideSuffix = alongside.length > 0 ? `（${alongside.join('、')}）` : '';
+    lines.push(`**状态**: ${state}${alongsideSuffix}`);
     if (activity === 'running' && progress) {
       const retry = renderRetry(progress);
       if (retry) lines.push(retry);
