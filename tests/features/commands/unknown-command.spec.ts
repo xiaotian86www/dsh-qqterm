@@ -6,7 +6,7 @@ import {
   suggestCommand,
 } from '../../../src/features/commands/unknown-command.ts';
 
-const COMMANDS = ['new', 'reset', 'clear', 'compact', 'goal', 'sessions', 'session', 'to', 'ls', 'model', 'reasoning', 'think', 'cost', 'status', 'preset', 'permission', 'stop', 'help'];
+const COMMANDS = ['new', 'reset', 'clear', 'compact', 'sessions', 'session', 'to', 'ls', 'model', 'reasoning', 'think', 'cost', 'status', 'preset', 'permission', 'stop', 'help'];
 
 describe('parseCommandCandidate（只把明确的指令形态当指令）', () => {
   it('识别半角与全角前缀', () => {
