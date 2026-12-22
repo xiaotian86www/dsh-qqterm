@@ -12,7 +12,7 @@ import type { Logger } from '../../../src/types.ts';
 import type { CommandDeps } from '../../../src/features/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../../src/features/commands/session.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
-import { sessionDiffLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../../src/features/session-source.ts';
+import { sessionDiffLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink, sessionTasksLink } from '../../../src/features/session-source.ts';
 import type { Quote } from '../../../src/features/inbound.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -27,8 +27,8 @@ const config = ConfigSchema({
 // 停止入口恒定给，点开由 /stop 自己回答有没有在进行中的活；
 // 前台入口带新会话短 id，旧回执点开仍作用于那个会话。
 const foregroundLinks = (sessionId: string): string =>
-  `${sessionReplyLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)}`;
-const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionDiffLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
+  `${sessionReplyLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionTasksLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)}`;
+const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionTasksLink('session-abcdef123')} · ${sessionDiffLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
 
 const WORKSPACE = { ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false };
 

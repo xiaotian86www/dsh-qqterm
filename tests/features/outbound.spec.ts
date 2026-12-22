@@ -106,6 +106,7 @@ const sourceOf = (id: string, title = '未命名会话'): string => `> \`#${id}\
 const footerOf = (id: string): string =>
   `<qqbot-cmd-input text="/to #${id} -- " show="回复"/>`
   + ` · <qqbot-cmd-input text="/status #${id}" show="状态"/>`
+  + ` · <qqbot-cmd-input text="/tasks #${id}" show="任务"/>`
   + ` · ${diffLinkOf(id)}`
   + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="切换"/>`
   + ` · <qqbot-cmd-input text="/stop #${id}" show="停止"/>`;

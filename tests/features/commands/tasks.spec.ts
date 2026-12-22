@@ -7,11 +7,26 @@ import type { SessionManager, SessionRecord, SessionTaskList } from '../../../sr
 import type { Logger } from '../../../src/types.ts';
 import { tasksCommand } from '../../../src/features/commands/tasks.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
+import {
+  sessionDiffLink,
+  sessionPullLink,
+  sessionReplyLink,
+  sessionResumeLink,
+  sessionStatusLink,
+  sessionStopLink,
+  sessionTasksLink,
+} from '../../../src/features/session-source.ts';
 
 const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
 const OTHER = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const sendText = async () => {};
+const CURRENT_LINKS = `
+
+${sessionReplyLink(CURRENT)} · ${sessionPullLink(CURRENT)} · ${sessionStatusLink(CURRENT)} · ${sessionTasksLink(CURRENT)} · ${sessionDiffLink(CURRENT)} · ${sessionStopLink(CURRENT)}`;
+const OTHER_LINKS = `
+
+${sessionReplyLink(OTHER)} · ${sessionPullLink(OTHER)} · ${sessionStatusLink(OTHER)} · ${sessionTasksLink(OTHER)} · ${sessionDiffLink(OTHER)} · ${sessionResumeLink(OTHER)} · ${sessionStopLink(OTHER)}`;
 
 function record(sessionId: string, title?: string): SessionRecord {
   return { sessionId, agent: { session: { snapshotEvents: () => [] } } } as unknown as SessionRecord;
@@ -41,6 +56,8 @@ function makeManager(options: {
       return options.currentTasks ?? options.tasks;
     }),
     sessionTitle: vi.fn((sessionId: string) => options.titles?.[sessionId]),
+    isCurrentSession: vi.fn((sessionId: string) => sessionId === current?.sessionId),
+    sessionReferencesAvailable: vi.fn(() => false),
     openSessionTarget: vi.fn(async (raw: string) => {
       if (options.failOpen === true) return { ok: false as const, stage: 'resolve' as const, error: `不认识这个会话: ${raw}` };
       if (raw.includes('04de1556') && other !== undefined) {
@@ -82,19 +99,19 @@ describe('/tasks 命令', () => {
       titles: { [CURRENT]: '当前任务' },
     });
     expect(out).toBe([
-      '### 📋 任务列表（6 个）',
+      '### 📋 任务（6 个）',
       '',
       '**会话**: 「当前任务」 · `#9d2c4410`',
       '**任务树**: 发布新版本',
-      '**进度**: 已完成 2 · 进行中 1 · 待开始 1 · 已暂停 1 · 已阻塞 1',
+      '**进度**: 已完成 2 个',
       '',
-      '1. 收尾 · 已完成',
-      '2. 调研 · 进行中',
-      '3. 读代码 · 已完成',
-      '4. 写方案 · 待开始',
-      '5. 等审批 · 已阻塞',
-      '6. 暂停项 · 已暂停',
-    ].join('\n'));
+      '1. 收尾 · ✅',
+      '2. 调研 · ⚡',
+      '3. 读代码 · ✅',
+      '4. 写方案 · ⏳',
+      '5. 等审批 · ⛔',
+      '6. 暂停项 · ⏸️',
+    ].join('\n') + CURRENT_LINKS);
   });
 
   it('展示待办清单并保留原顺序', async () => {
@@ -110,23 +127,23 @@ describe('/tasks 命令', () => {
       },
     });
     expect(out).toBe([
-      '### 📋 任务列表（3 个）',
+      '### 📋 任务（3 个）',
       '',
       '**会话**: `#9d2c4410`',
-      '**进度**: 已完成 1 · 进行中 1 · 待开始 1',
+      '**进度**: 已完成 1 个',
       '',
-      '1. 写测试 · 待开始',
-      '2. 跑测试 · 进行中',
-      '3. 提交 · 已完成',
-    ].join('\n'));
+      '1. 写测试 · ⏳',
+      '2. 跑测试 · ⚡',
+      '3. 提交 · ✅',
+    ].join('\n') + CURRENT_LINKS);
   });
 
   it('没有活动会话或没有任务时只提示还没有任务', async () => {
-    expect(await run('')).toBe('### 📋 任务列表（0 个）\n\n还没有任务');
+    expect(await run('')).toBe('### 📋 任务（0 个）\n\n还没有任务');
     expect(await run('', { current: record(CURRENT), tasks: { kind: 'empty', tasks: [] } }))
-      .toBe('### 📋 任务列表（0 个）\n\n**会话**: `#9d2c4410`\n\n还没有任务');
+      .toBe('### 📋 任务（0 个）\n\n**会话**: `#9d2c4410`\n\n还没有任务' + CURRENT_LINKS);
     expect(await run('', { current: record(CURRENT), tasks: { kind: 'timeline', title: '', tasks: [] } }))
-      .toBe('### 📋 任务列表（0 个）\n\n**会话**: `#9d2c4410`\n\n还没有任务');
+      .toBe('### 📋 任务（0 个）\n\n**会话**: `#9d2c4410`\n\n还没有任务' + CURRENT_LINKS);
   });
 
   it('指定冷会话时先接回并分页，翻页链接带上会话', async () => {
@@ -139,15 +156,18 @@ describe('/tasks 命令', () => {
       tasks,
       titles: { [OTHER]: '另一个任务' },
     });
-    expect(out).toContain('### 📋 任务列表（12 个）');
+    expect(out).toContain('### 📋 任务（12 个）');
     expect(out).toContain('**会话**: 「另一个任务」 · `#04de1556`');
-    expect(out).toContain('11. 任务 11 · 待开始');
-    expect(out).toContain('12. 任务 12 · 待开始');
-    expect(out).not.toContain('1. 任务 1 · 待开始');
+    expect(out).toContain('11. 任务 11 · ⏳');
+    expect(out).toContain('12. 任务 12 · ⏳');
+    expect(out).not.toContain('1. 任务 1 · ⏳');
     expect(out).toContain('上一页');
     expect(out).toContain('第 2/2 页');
     expect(out).toContain('/tasks #04de1556 1');
     expect(out).not.toContain('/tasks #04de1556 3');
+    // 底部快捷入口排在翻页条之后，并指向这个会话的切换与停止。
+    expect(out.endsWith(OTHER_LINKS)).toBe(true);
+    expect(out.indexOf('上一页')).toBeLessThan(out.indexOf('show="回复"'));
   });
 
   it('当前会话翻页使用不带会话的页码命令', async () => {
@@ -159,6 +179,9 @@ describe('/tasks 命令', () => {
     expect(out).toContain('第 1/2 页');
     expect(out).toContain('/tasks 2');
     expect(out).not.toContain('/tasks 0');
+    expect(out.endsWith(CURRENT_LINKS)).toBe(true);
+    expect(out.indexOf('show="下一页"')).toBeLessThan(out.indexOf('show="回复"'));
+    expect(out).not.toContain('show="切换"');
   });
 
   it('页码越界给出回到第 1 页的入口', async () => {
@@ -169,6 +192,7 @@ describe('/tasks 命令', () => {
     const out = await run('3', { current: record(CURRENT), tasks });
     expect(out).toContain('⚠️ 第 3 页没有内容（共 1 页）');
     expect(out).toContain('/tasks 1');
+    expect(out.endsWith(CURRENT_LINKS)).toBe(true);
   });
 
   it('拒绝非数字页码和多余参数，并给用法入口', async () => {

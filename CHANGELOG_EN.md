@@ -24,6 +24,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - Media (images, files) now share the text failure policy: one retry on network errors, queuing while the channel is unavailable, and an honest result for content failures; retry and outcome live in one place in the delivery layer.
 
 - In `/sessions`, each session's quick actions now sit on their own line, so their position no longer shifts with title length.
+- Every `/tasks` row now uses only a status icon — `✅` done, `⚡` in progress, `⏳` pending, `⏸️` paused, or `⛔` blocked — instead of an icon plus a text label.
 
 ### Removed
 
@@ -34,6 +35,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 ### Added
 
 - `/tasks [page]` and `/tasks <id> [page]`: view the current or specified session's task tree or todo list, preferring the timeline when present, 10 items per page.
+
+- Session quick actions gain a "Tasks" link (`/tasks #<short id>`): `/status`, `/sessions`, `/new`, `/to`, unarchive receipts, and the footer of non-current session messages all link to that session's task list; `/tasks` receipts now end with the same reply, replay, status, diff, switch, and stop shortcuts.
 
 - Changes are now checked on demand: the end-of-turn change list is no longer pushed automatically. `/diff` with no argument shows the current session's working-tree changes, `/diff #<short id>` shows those of a given session, and `/diff <path>` still shows a single file. Assistant messages, the shortcut rows on receipts such as `/new`, and `/sessions` rows gain a "Diff" link. `gitSummary.maxFiles` caps the list; diff bodies no longer show `@@` hunk headers, and fence languages are left as written.
 
