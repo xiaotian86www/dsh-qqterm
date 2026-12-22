@@ -1,4 +1,5 @@
 export { SessionManager } from './session-manager.ts';
+export type { SessionTask, SessionTaskList, SessionTaskStatus } from './session-tasks.ts';
 export { WorktreeError, worktreeErrorText, worktreeReceipt, sessionOpenedHead } from './worktree.ts';
 export type { WorktreeReceiptFacts } from './worktree.ts';
 export type {

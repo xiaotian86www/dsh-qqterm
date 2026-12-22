@@ -4,6 +4,7 @@ import { SessionWorktrees } from './session-worktrees.ts';
 import { SessionPermissions } from './session-permissions.ts';
 import { SessionModelSettings } from './session-model-settings.ts';
 import { SessionListing } from './session-listing.ts';
+import { readSessionTaskList, type SessionTaskList } from './session-tasks.ts';
 import { translateSessionReferences } from './session-reference.ts';
 import type { SessionPrefs } from './prefs.ts';
 import {
@@ -1166,6 +1167,15 @@ export class SessionManager {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
     return this.worktrees.teamEnabled(record);
+  }
+
+  /** 只读当前生效的会话投影：任务列表不落插件自己的缓存，宿主换轮后这里立即跟着变。 */
+  taskListOf(sessionId?: string): SessionTaskList | undefined {
+    const record = this.getSessionRecord(sessionId);
+    if (record === undefined) return undefined;
+    return readSessionTaskList(this.sessionProjections, record.sessionId, (key, err) => {
+      this.logger.debug(`task projection unavailable: key=${key} ${errorMessage(err)}`);
+    });
   }
 
   hasWorktree(sessionId: string): boolean {
