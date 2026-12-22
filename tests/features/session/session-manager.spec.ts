@@ -1756,7 +1756,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace(repo);
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
 
     const opened = await manager.getOrCreateResult();
     const record = opened.record;
@@ -1799,8 +1799,8 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
     await manager.changeChatWorkspace(repo);
-    manager.setPendingWorktree(true);
-    manager.setPendingTeam(true);
+    await manager.setWorktreeMode(true);
+    await manager.setTeamMode(true);
 
     await manager.remove();
 
@@ -1824,12 +1824,29 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace(repo);
 
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
     expect(manager.getWorktreeSettings()).toEqual({ hasSession: false, current: true });
 
     await manager.getOrCreate();
     expect(manager.getWorktreeSettings()).toEqual({ hasSession: true, current: true });
     expect(manager.getTeamSettings()).toEqual({ hasSession: true, current: false });
+  });
+
+  it('有当前会话时 /worktree 回绝，不改工作树状态与待定值；清指针后可重新预设', async () => {
+    const repo = makeRepo();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
+    await manager.changeChatWorkspace(repo);
+    await manager.getOrCreate();
+    expect(manager.getWorktreeSettings()).toEqual({ hasSession: true, current: false });
+
+    expect(manager.setWorktreeMode(true)).toBe('不支持修改当前会话的工作树');
+    expect(manager.getWorktreeSettings()).toEqual({ hasSession: true, current: false });
+    expect(manager.pendingWorktreeEnabled()).toBe(false);
+
+    await manager.remove();
+    expect(manager.setWorktreeMode(true)).toBeUndefined();
+    expect(manager.pendingWorktreeEnabled()).toBe(true);
   });
 
   it('读不到 HEAD 时工作区信息没有分支字段，其余照旧', async () => {
@@ -1869,7 +1886,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace(repo);
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
 
     const first = await manager.getOrCreate().then(() => undefined, (err: unknown) => err);
     expect(first).toBeInstanceOf(WorktreeError);
@@ -1900,7 +1917,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace(repo);
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
 
     const failed = await manager.getOrCreate()
       .then(() => undefined, (err: unknown) => err);
@@ -1923,7 +1940,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const manager = createManagerWithCtx(registry, absentCtx());
     await manager.changeChatWorkspace(repo);
     // 服务缺失时 /new 会把 --worktree 当未知参数；这里直接 arm，验证兜底不建、也不提部署差异
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
 
     const opened = await manager.getOrCreateResult();
 
@@ -1949,7 +1966,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     // 树路径不是工作区：换成主仓库，新会话从主仓库开新树
     const changed = await manager.changeChatWorkspace(oldTree);
     expect(changed.ok && changed.path).toBe(repo);
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
 
     await manager.getOrCreate();
 
@@ -1985,7 +2002,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { ctx, create } = worktreeCtx();
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace(plain);
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
 
     const failed = await manager.getOrCreate()
       .then(() => undefined, (err: unknown) => err);
@@ -2012,7 +2029,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { ctx, create } = worktreeCtx({ create: async () => materializeTree(tree) });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace(repo);
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
     await manager.remove();
 
     await manager.getOrCreate();
@@ -2034,7 +2051,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { ctx, create } = worktreeCtx({ create: async () => tree });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace(repo);
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
     await manager.getOrCreate();
 
     await manager.resetCurrentSession();
@@ -2056,7 +2073,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { ctx, create } = worktreeCtx({ create: async () => tree, head: null });
     const manager = createManagerWithCtx(registry, ctx);
     await manager.changeChatWorkspace(repo);
-    manager.setPendingWorktree(true);
+    await manager.setWorktreeMode(true);
 
     const failure = await manager.getOrCreate().catch((err: unknown) => err);
 
@@ -2343,9 +2360,10 @@ describe('canMutateQueue / steerQueued — 委托宿主 sessionController.update
 // ── /new 的待定开关：显式参数优先，没给就取 pending ──
 
 /** 宿主 agentTeams 替身：setEnabled 记进 agentTeam 投影，teamEnabled 才读得到 */
-function teamCtx() {
+function teamCtx(options: { failWith?: string } = {}) {
   const enabled = new Set<string>();
   const setEnabled = vi.fn(async (agent: { id: string }, value: boolean) => {
+    if (options.failWith !== undefined) throw new Error(options.failWith);
     if (value) enabled.add(agent.id);
     else enabled.delete(agent.id);
   });
@@ -2370,7 +2388,7 @@ describe('getOrCreate — 新会话取待定开关', () => {
     const { ctx, setEnabled } = teamCtx();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, ctx);
-    manager.setPendingTeam(true);
+    await manager.setTeamMode(true);
 
     const record = await manager.getOrCreate();
 
@@ -2383,7 +2401,7 @@ describe('getOrCreate — 新会话取待定开关', () => {
     const { ctx, setEnabled } = teamCtx();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, ctx);
-    manager.setPendingTeam(true);
+    await manager.setTeamMode(true);
     const first = await manager.getOrCreate();
 
     await manager.remove();
@@ -2392,6 +2410,37 @@ describe('getOrCreate — 新会话取待定开关', () => {
     expect(second.sessionId).not.toBe(first.sessionId);
     expect(setEnabled).toHaveBeenCalledTimes(1);
     expect(manager.teamEnabled()).toBe(false);
+  });
+
+  it('有当前会话时 /team 切换该会话，不改新会话待定值', async () => {
+    const { ctx, setEnabled } = teamCtx();
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManagerWithCtx(registry, ctx);
+    const record = await manager.getOrCreate();
+    expect(setEnabled).not.toHaveBeenCalled();
+
+    expect(await manager.setTeamMode(true)).toBeUndefined();
+    expect(setEnabled).toHaveBeenLastCalledWith(record.agent, true, undefined);
+    expect(manager.getTeamSettings()).toEqual({ hasSession: true, current: true });
+    expect(manager.pendingTeamEnabled()).toBe(false);
+
+    expect(await manager.setTeamMode(false)).toBeUndefined();
+    expect(setEnabled).toHaveBeenLastCalledWith(record.agent, false, undefined);
+    expect(manager.getTeamSettings()).toEqual({ hasSession: true, current: false });
+    expect(manager.pendingTeamEnabled()).toBe(false);
+  });
+
+  it('切换当前会话团队模式失败时返回原因，会话状态与待定值不变', async () => {
+    const reason = 'change Team mode from the root Session';
+    const { ctx, setEnabled } = teamCtx({ failWith: reason });
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManagerWithCtx(registry, ctx);
+    const record = await manager.getOrCreate();
+
+    expect(await manager.setTeamMode(true)).toBe(reason);
+    expect(setEnabled).toHaveBeenLastCalledWith(record.agent, true, undefined);
+    expect(manager.getTeamSettings()).toEqual({ hasSession: true, current: false });
+    expect(manager.pendingTeamEnabled()).toBe(false);
   });
 
   it('没给 --dir 时新会话落在待定工作区', async () => {

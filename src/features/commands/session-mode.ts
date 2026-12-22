@@ -13,7 +13,8 @@ interface FlagMode {
   offText: string;
   available: (manager: SessionManager) => boolean;
   view: (manager: SessionManager) => FlagView;
-  setEnabled: (manager: SessionManager, enabled: boolean) => void;
+  setEnabled: (manager: SessionManager, enabled: boolean) => Promise<string | undefined> | string | undefined;
+  scopeNote: string;
 }
 
 interface FlagView {
@@ -27,22 +28,24 @@ const MODES: Record<'worktree' | 'team', FlagMode> = {
     icon: '🌳',
     title: '工作树',
     description: '查看或设置工作树',
-    onText: '新会话开在独立工作树',
-    offText: '新会话不开工作树',
+    onText: '下一个新会话开在独立工作树',
+    offText: '下一个新会话不开工作树',
     available: (manager) => manager.worktreesAvailable(),
     view: (manager) => manager.getWorktreeSettings(),
-    setEnabled: (manager, enabled) => manager.setPendingWorktree(enabled),
+    setEnabled: (manager, enabled) => manager.setWorktreeMode(enabled),
+    scopeNote: '默认关，不能改默认',
   },
   team: {
     name: 'team',
     icon: '👥',
     title: '团队模式',
     description: '查看或设置团队模式',
-    onText: '新会话开团队模式',
-    offText: '新会话不开团队模式',
+    onText: '开团队模式',
+    offText: '关团队模式',
     available: (manager) => manager.teamsAvailable(),
     view: (manager) => manager.getTeamSettings(),
-    setEnabled: (manager, enabled) => manager.setPendingTeam(enabled),
+    setEnabled: (manager, enabled) => manager.setTeamMode(enabled),
+    scopeNote: '有会话时切当前会话，没有会话时对新会话生效；默认关，不能改默认',
   },
 };
 
@@ -60,7 +63,7 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
       `\`/${mode.name} on\` ${mode.onText}`,
       `\`/${mode.name} off\` ${mode.offText}`,
       '',
-      '设置只影响新会话，不改当前会话；默认关，不能改默认',
+      mode.scopeNote,
     ].join('\n'),
     handler: async (cmdCtx) => {
       if (!mode.available(manager)) return unavailableCommandReply(cmdCtx, mode.name);
@@ -81,7 +84,6 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
           `**当前**: ${view.current ? '开' : '关'}`,
           '**默认**: 关',
         ];
-        if (view.hasSession) lines.push('', '> 💡 仅对新会话生效');
         lines.push(
           '',
           commandLinkRaw(`/${mode.name} on`, `/${mode.name} 开${view.current ? ' ✅' : ''}`),
@@ -95,11 +97,9 @@ function flagCommand(deps: CommandDeps, mode: FlagMode): SlashCommand {
       }
 
       const next = parsed.words[0] === 'on';
-      mode.setEnabled(manager, next);
-      const head = `✅ 已${next ? '开启' : '关闭'}${mode.title}`;
-      // 有会话时改的是之后新建的会话，需说明作用范围
-      if (manager.currentSessionId() === undefined) return head;
-      return `${head}\n\n> 💡 仅对新会话生效`;
+      const error = await mode.setEnabled(manager, next);
+      if (error !== undefined) return `❌ ${mode.title}切换失败: ${error}`;
+      return `✅ 已${next ? '开启' : '关闭'}${mode.title}`;
     },
   };
 }
