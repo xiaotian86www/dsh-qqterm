@@ -292,14 +292,25 @@ describe('/status（有会话）', () => {
     expect(text).not.toContain('**状态**: 空闲');
   });
 
-  it('生成中与后台任务同时在跑时生成优先，仍给任务数', async () => {
-    const text = await run(makeManager({ agentStatus: 'running', liveJobs: 1 }));
-    expect(text).toContain('**状态**: ⚡ 生成中（后台任务 1 个正在运行）');
-    expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
-    expect(text).not.toContain('**后台任务**:');
+ it('生成中与后台任务同时在跑时生成优先，仍给任务数', async () => {
+   const text = await run(makeManager({ agentStatus: 'running', liveJobs: 1 }));
+   expect(text).toContain('**状态**: ⚡ 生成中（后台任务 1 个正在运行）');
+   expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
+   expect(text).not.toContain('**后台任务**:');
+ });
+
+  it('生成中时把子会话数并入状态值', async () => {
+    const text = await run(makeManager({ agentStatus: 'running', runningChildren: 2 }));
+    expect(text).toContain('**状态**: ⚡ 生成中（子会话 2 个正在生成）');
+    expect(text).not.toContain('**子会话**:');
   });
 
-  it('没有后台任务时状态行不带后缀', async () => {
+  it('生成中且后台任务与子会话同时在跑时两项都并进状态值', async () => {
+    const text = await run(makeManager({ agentStatus: 'running', liveJobs: 1, runningChildren: 2 }));
+    expect(text).toContain('**状态**: ⚡ 生成中（后台任务 1 个正在运行、子会话 2 个正在生成）');
+  });
+
+ it('没有后台任务时状态行不带后缀', async () => {
     const text = await run(makeManager());
     expect(text).toContain('**状态**: 空闲');
     expect(text).not.toContain('后台任务');
