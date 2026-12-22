@@ -436,8 +436,8 @@ describe('getOrCreate — E2 并发改写映射', () => {
     });
     expect(execute).toHaveBeenCalledWith(record.agent, '/compact', [], expect.anything());
 
-    await manager.runHostCommand(record.sessionId, 'goal', ['ship it', 'now']);
-    expect(execute).toHaveBeenLastCalledWith(record.agent, '/goal ship it now', [], expect.anything());
+    await manager.runHostCommand(record.sessionId, 'host-command', ['ship it', 'now']);
+    expect(execute).toHaveBeenLastCalledWith(record.agent, '/host-command ship it now', [], expect.anything());
   });
 
   it('error kind 原样带回，插件不翻成败', async () => {
