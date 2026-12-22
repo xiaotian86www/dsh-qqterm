@@ -3,7 +3,6 @@ import { createCommandRegistry, type CommandRegistry } from './availability.ts';
 import type { OutboundPort } from '../ports.ts';
 import { newCommand, resetCommand, compactCommand } from './session.ts';
 import { teamCommand, worktreeCommand } from './session-mode.ts';
-import { goalCommand } from './goal.ts';
 import { sessionsCommand } from './sessions.ts';
 import { toCommand } from './to.ts';
 import { pullCommand } from './pull.ts';
@@ -30,7 +29,6 @@ export function buildCommandRegistry(deps: CommandDeps): CommandRegistry {
     teamCommand(deps),
     resetCommand(deps),
     compactCommand(deps),
-    goalCommand(deps),
     sessionsCommand(deps),
     toCommand(deps),
     pullCommand(deps),

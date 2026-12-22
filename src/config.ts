@@ -28,7 +28,7 @@ export interface SendFileConfig {
  */
 export const DEFAULT_PANEL_COMMANDS = [
   'new', 'sessions', 'status', 'model', 'reasoning', 'compact', 'clear', 'stop', 'to',
-  'goal', 'ls', 'get', 'run', 'cost', 'preset', 'permission', 'retry', 'plugins', 'help',
+  'ls', 'get', 'run', 'cost', 'preset', 'permission', 'retry', 'plugins', 'help',
 ] as const;
 
 /** 指令面板配置 */
