@@ -8,6 +8,10 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- `/team on|off` now enables or disables team mode directly on the current session (the same switch as the web UI, effective on the next turn); without a current session it still presets the next new session. When the host rejects the switch, the reply states the reason and leaves the session and the preset unchanged.
+
+- `/worktree on|off` now rejects the change when there is a current session (changing the current session's worktree is not supported), leaving both the session and the next-session preset untouched; without a current session it still presets the next new session. `/worktree` view and setting replies no longer show a "new sessions only" hint.
+
 - File path links on session-bound `/diff` receipts now carry the session: lists and single-file receipts for the current session or `/diff #<session>` use `/diff #<short id> <relative path>` (or an absolute path while keeping the short id when the path cannot be safely relativized), opening that file against the session's working directory; `/diff #<session> <path>` also shows a single file in that session's workspace.
 
 - Directory and file entries from `/ls #<session>` and rewritten `/get` file links in messages now also keep `#<short id>` when the path cannot be safely relativized (using an absolute path), instead of falling back to commands without a session.

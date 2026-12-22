@@ -1,5 +1,5 @@
 /**
- * /worktree 与 /team：查看、设置「新会话」的两个开关。
+ * /worktree 与 /team：查看、设置「新会话」的两个开关，以及有会话时切换当前会话的团队模式。
  *
  * manager 用替身，只验证「参数 → 调用 → 文案」；开关的生命周期（建会话消费、
  * /new 与 /clear 不清）由 session-manager.spec.ts 覆盖。
@@ -32,17 +32,23 @@ interface StubOptions {
   worktrees?: boolean;
   teams?: boolean;
   hasSession?: boolean;
+  /** 切换团队模式时宿主返回的错误 */
+  teamError?: string;
 }
 
 function makeManager(options: StubOptions = {}) {
   const hasSession = options.hasSession ?? false;
+  const setWorktreeMode = vi.fn((_enabled: boolean): string | undefined =>
+    hasSession ? '不支持修改当前会话的工作树' : undefined,
+  );
+  const setTeamMode = vi.fn(async (_enabled: boolean): Promise<string | undefined> => options.teamError);
   return {
     worktreesAvailable: vi.fn(() => options.worktrees ?? true),
     teamsAvailable: vi.fn(() => options.teams ?? true),
     getWorktreeSettings: vi.fn(() => ({ hasSession, current: options.worktree ?? false })),
     getTeamSettings: vi.fn(() => ({ hasSession, current: options.team ?? false })),
-    setPendingWorktree: vi.fn(),
-    setPendingTeam: vi.fn(),
+    setWorktreeMode,
+    setTeamMode,
     currentSessionId: vi.fn(() => (hasSession ? 'session-1' : undefined)),
   } as unknown as SessionManager;
 }
@@ -102,10 +108,10 @@ describe('/worktree（查看）', () => {
     expect(text).not.toContain('仅对新会话生效');
   });
 
-  it('有会话时当前取会话状态，并说明设置只对新会话生效', async () => {
+  it('有会话时当前取会话状态，不提示仅对新会话生效', async () => {
     const text = await run('worktree', makeManager({ hasSession: true, worktree: true }));
     expect(text).toContain('**当前**: 开');
-    expect(text).toContain('> 💡 仅对新会话生效');
+    expect(text).not.toContain('仅对新会话生效');
     expect(text).toContain('/worktree 开 ✅');
     expect(text).not.toContain('关 ✅');
   });
@@ -119,21 +125,46 @@ describe('/team（查看）', () => {
     expect(text).toContain('text="/team off"');
     expect(text).toContain('/team 开 ✅');
   });
+
+  it('有会话时显示会话的当前值，不提示仅对新会话生效', async () => {
+    const text = await run('team', makeManager({ hasSession: true, team: true }));
+    expect(text).toContain('**当前**: 开');
+    expect(text).toContain('/team 开 ✅');
+    expect(text).not.toContain('/team 关 ✅');
+    expect(text).not.toContain('仅对新会话生效');
+  });
 });
 
 describe('/worktree 与 /team（设置）', () => {
   it('on / off 各写各的开关', async () => {
     const manager = makeManager();
     expect(await run('worktree', manager, 'on')).toBe('✅ 已开启工作树');
-    expect(manager.setPendingWorktree).toHaveBeenCalledWith(true);
+    expect(manager.setWorktreeMode).toHaveBeenCalledWith(true);
 
-    expect(await run('team', manager, 'off')).toBe('✅ 已关闭团队模式');
-    expect(manager.setPendingTeam).toHaveBeenCalledWith(false);
+    const text = await run('team', manager, 'off');
+    expect(text).toBe('✅ 已关闭团队模式');
+    expect(manager.setTeamMode).toHaveBeenCalledWith(false);
   });
 
-  it('有会话时说明只对新会话生效', async () => {
-    const text = await run('worktree', makeManager({ hasSession: true }), 'off');
-    expect(text).toBe('✅ 已关闭工作树\n\n> 💡 仅对新会话生效');
+  it('有会话时 /worktree 拒绝修改并只回原因，不提示仅对新会话生效', async () => {
+    const manager = makeManager({ hasSession: true });
+    expect(await run('worktree', manager, 'off')).toBe('❌ 工作树切换失败: 不支持修改当前会话的工作树');
+    expect(await run('worktree', manager, 'on')).toBe('❌ 工作树切换失败: 不支持修改当前会话的工作树');
+    expect(manager.setWorktreeMode).toHaveBeenCalledWith(false);
+    expect(manager.setWorktreeMode).toHaveBeenLastCalledWith(true);
+  });
+
+  it('有会话时 /team 切换当前会话，不提示仅对新会话生效', async () => {
+    const manager = makeManager({ hasSession: true });
+    expect(await run('team', manager, 'on')).toBe('✅ 已开启团队模式');
+    expect(manager.setTeamMode).toHaveBeenCalledWith(true);
+    expect(await run('team', manager, 'off')).toBe('✅ 已关闭团队模式');
+    expect(manager.setTeamMode).toHaveBeenLastCalledWith(false);
+  });
+
+  it('切换团队模式失败时只回原因', async () => {
+    const manager = makeManager({ hasSession: true, teamError: 'change Team mode from the root Session' });
+    expect(await run('team', manager, 'on')).toBe('❌ 团队模式切换失败: change Team mode from the root Session');
   });
 
   it('只认 on / off，其它值回用法', async () => {
@@ -141,8 +172,8 @@ describe('/worktree 与 /team（设置）', () => {
     expect(await run('worktree', manager, 'maybe')).toBe('⚠️ 用法: /worktree on|off');
     expect(await run('worktree', manager, 'on off')).toBe('⚠️ 用法: /worktree on|off');
     expect(await run('team', manager, 'ON')).toBe('⚠️ 用法: /team on|off');
-    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
-    expect(manager.setPendingTeam).not.toHaveBeenCalled();
+    expect(manager.setWorktreeMode).not.toHaveBeenCalled();
+    expect(manager.setTeamMode).not.toHaveBeenCalled();
   });
 });
 
@@ -154,7 +185,7 @@ describe('/worktree 与 /team（能力缺失）', () => {
     expect(worktreeText).toContain('/worktree');
     expect(teamText).toContain('/team');
     expect(worktreeText).not.toContain('### 🌳 工作树');
-    expect(manager.setPendingWorktree).not.toHaveBeenCalled();
-    expect(manager.setPendingTeam).not.toHaveBeenCalled();
+    expect(manager.setWorktreeMode).not.toHaveBeenCalled();
+    expect(manager.setTeamMode).not.toHaveBeenCalled();
   });
 });
