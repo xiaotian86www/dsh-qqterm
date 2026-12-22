@@ -122,17 +122,17 @@ export class SessionWorktrees {
     return this.creations(record.agent).length > 0;
   }
 
-  /** 开启失败不回滚会话，原因交给调用方告知 */
-  async enableTeam(agent: DshAgent, key: string): Promise<string | undefined> {
+  /** 切换失败不回滚会话，原因交给调用方告知 */
+  async setTeamEnabled(agent: DshAgent, enabled: boolean, key: string): Promise<string | undefined> {
     const teams = this.host.agentTeams();
     if (teams === undefined) return '团队服务不可用';
     try {
-      await teams.setEnabled(agent.id, true);
-      this.logger.info(`team mode enabled: key=${key}`);
+      await teams.setEnabled(agent.id, enabled);
+      this.logger.info(`team mode ${enabled ? 'enabled' : 'disabled'}: key=${key}`);
       return undefined;
     } catch (err) {
       const message = errorMessage(err);
-      this.logger.warn(`team enable failed: key=${key} ${message}`);
+      this.logger.warn(`team mode switch failed: key=${key} ${message}`);
       return message;
     }
   }

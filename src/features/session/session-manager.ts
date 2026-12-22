@@ -358,16 +358,27 @@ export class SessionManager {
     return this.pendingSession.worktree;
   }
 
-  setPendingWorktree(enabled: boolean): void {
+  /** 工作树只能随下一条消息的新会话建立；有当前会话时回绝，不改待定值 */
+  setWorktreeMode(enabled: boolean): string | undefined {
+    if (this.getSessionRecord() !== undefined) return '不支持修改当前会话的工作树';
     this.pendingSession.worktree = enabled;
+    return undefined;
   }
 
   pendingTeamEnabled(): boolean {
     return this.pendingSession.team;
   }
 
-  setPendingTeam(enabled: boolean): void {
-    this.pendingSession.team = enabled;
+  /** 有会话时改当前会话，否则留给下一条消息建的会话；失败只回原因，不改待定值 */
+  async setTeamMode(enabled: boolean): Promise<string | undefined> {
+    const record = this.getSessionRecord();
+    if (record === undefined) {
+      this.pendingSession.team = enabled;
+      return undefined;
+    }
+    return this.serializeSelection(record.sessionId, () =>
+      this.worktrees.setTeamEnabled(record.agent, enabled, record.sessionId),
+    );
   }
 
   /**
@@ -437,7 +448,7 @@ export class SessionManager {
    * 团队工具。失败不回滚会话，原因带回回执。
    */
   private async enableTeam(agent: DshAgent, key: string): Promise<string | undefined> {
-    return this.worktrees.enableTeam(agent, key);
+    return this.worktrees.setTeamEnabled(agent, true, key);
   }
 
   async listPresets(): Promise<PresetEntry[]> { return this.modelSettings.listPresets(); }

@@ -309,7 +309,7 @@ export interface HostWorkspacePort {
   /**
    * 团队服务（只有挂载了 dsh-agent-team 的组合提供）。
    *
-   * 同样每次现读：`/new --team` 在会话建好后调它开团队模式。
+   * 同样每次现读：`/team` 有会话时切换当前会话，`/new --team` 在会话建好后开团队模式。
    */
   agentTeams(): TeamServiceLike | undefined;
   /**
@@ -505,8 +505,8 @@ export interface WorktreeServiceLike {
 /**
  * agentTeams 服务最小契约（对齐 dsh-agent-team TeamService）。
  *
- * 只用 setEnabled：让根会话的团队模式落进会话日志。缺服务时 `/new --team`
- * 按未知参数处理，`/status` 的团队行走日志投影、不受影响。
+ * 只用 setEnabled：切换根会话的团队模式并落进会话日志。缺服务时 `/team`
+ * 按未知指令、`/new --team` 按未知参数处理；`/status` 的团队行走日志投影、不受影响。
  */
 export interface TeamServiceLike {
   setEnabled(sessionId: string, enabled: boolean, signal?: AbortSignal): Promise<void>;
