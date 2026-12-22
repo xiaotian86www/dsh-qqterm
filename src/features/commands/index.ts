@@ -10,6 +10,7 @@ import { modelCommand } from './model.ts';
 import { reasoningCommand } from './reasoning.ts';
 import { costCommand } from './cost.ts';
 import { sessionStatusCommand } from './session-status.ts';
+import { tasksCommand } from './tasks.ts';
 import { presetCommand } from './preset.ts';
 import { permissionCommand } from './permission.ts';
 import { retryCommand } from './retry.ts';
@@ -33,6 +34,7 @@ export function buildCommandRegistry(deps: CommandDeps): CommandRegistry {
     toCommand(deps),
     pullCommand(deps),
     sessionStatusCommand(deps),
+    tasksCommand(deps),
     stopCommand(deps),
     steerCommand(deps),
     unqueueCommand(deps),
