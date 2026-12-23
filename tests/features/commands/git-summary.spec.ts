@@ -79,4 +79,33 @@ describe('renderGitSummary', () => {
     expect(text).toContain(`text="/diff #04de1556 ${join('src', 'transport', 'outbound.ts')}"`);
     expect(text).toContain(`text="/get #04de1556 ${join('src', 'transport', 'outbound.ts')}"`);
   });
+
+  it('文件在会话工作目录外时，/diff 与完整文件都不带会话', () => {
+    const sessionId = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+    const repo = 'D:/workspace/projects/dsh-qqbot';
+    const sessionDir = 'D:/workspace/other';
+    const absolute = join(repo, 'src/transport/outbound.ts');
+    const text = renderGitSummary({ root: repo, files: [file('src/transport/outbound.ts')] }, {
+      maxFiles: 20,
+      isFile: () => true,
+      session: { id: sessionId, directory: sessionDir },
+    }) ?? '';
+    expect(text).toContain(`text="/diff ${absolute}"`);
+    expect(text).toContain(`text="/get ${absolute}"`);
+    expect(text).not.toContain('#04de1556');
+  });
+
+  it('文件路径无法安全相对化时，/diff 与完整文件也不带会话', () => {
+    const sessionId = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+    const repo = 'D:/workspace/projects/dsh-qqbot';
+    const absolute = join(repo, "'quoted.ts");
+    const text = renderGitSummary({ root: repo, files: [file("'quoted.ts")] }, {
+      maxFiles: 20,
+      isFile: () => true,
+      session: { id: sessionId, directory: repo },
+    }) ?? '';
+    expect(text).toContain(`text="/diff ${absolute}"`);
+    expect(text).toContain(`text="/get ${absolute}"`);
+    expect(text).not.toContain('#04de1556');
+  });
 });

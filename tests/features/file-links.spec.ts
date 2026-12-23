@@ -10,11 +10,13 @@ import { join } from 'node:path';
 import { createSessionLinkRewriter, diffCommandFor, getCommandFor, rewriteLocalFileLinks } from '../../src/features/file-links.ts';
 
 let root = '';
+let outside = '';
 let file = '';
 let dir = '';
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'qqterm-links-'));
+  outside = mkdtempSync(join(tmpdir(), 'qqterm-links-outside-'));
   file = join(root, 'report.txt');
   dir = join(root, 'sub');
   writeFileSync(file, 'x');
@@ -23,6 +25,7 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
+  rmSync(outside, { recursive: true, force: true });
 });
 
 /** 期望的按钮：路径原样进 text，show 是链接文字 */
@@ -123,12 +126,23 @@ describe('rewriteLocalFileLinks', () => {
       .toBe(button(file, 'report.txt'));
   });
 
-  it('路径无法安全相对化时仍用带会话的绝对路径', () => {
+  it('路径无法安全相对化时用不带会话的绝对路径', () => {
     const quoted = join(root, "'report.txt");
     writeFileSync(quoted, 'x');
     const sessionId = 'session-04de1556-abcd';
     expect(rewriteLocalFileLinks(`[report.txt](<${quoted}>)`, root, sessionId))
-      .toBe(`<qqbot-cmd-input text="/get #04de1556 ${quoted}" show="report.txt"/>`);
+      .toBe(button(quoted, 'report.txt'));
+  });
+
+  it('文件在会话目录外时不带会话，直接用绝对路径', () => {
+    const external = join(outside, 'report.txt');
+    writeFileSync(external, 'x');
+    const sessionId = 'session-04de1556-abcd';
+    expect(rewriteLocalFileLinks(`[report.txt](<${external}>)`, root, sessionId))
+      .toBe(button(external, 'report.txt'));
+    expect(getCommandFor(external, root, sessionId)).toBe(`/get ${external}`);
+    expect(getCommandFor(join(root, '..', 'elsewhere.txt'), root, sessionId))
+      .toBe(`/get ${join(root, '..', 'elsewhere.txt')}`);
   });
 });
 
@@ -159,9 +173,15 @@ describe('diffCommandFor', () => {
     expect(diffCommandFor(absolute, root, 'abc')).toBe(`/diff ${absolute}`);
   });
 
-  it('路径无法安全相对化时仍用带会话的绝对路径', () => {
+  it('路径无法安全相对化时用不带会话的绝对路径', () => {
     const sessionId = 'session-04de1556-abcd';
     const absolute = join(root, '"quoted".txt');
-    expect(diffCommandFor(absolute, root, sessionId)).toBe(`/diff #04de1556 ${absolute}`);
+    expect(diffCommandFor(absolute, root, sessionId)).toBe(`/diff ${absolute}`);
+  });
+
+  it('路径在会话目录外时不带会话', () => {
+    const sessionId = 'session-04de1556-abcd';
+    const external = join(outside, 'report.txt');
+    expect(diffCommandFor(external, root, sessionId)).toBe(`/diff ${external}`);
   });
 });

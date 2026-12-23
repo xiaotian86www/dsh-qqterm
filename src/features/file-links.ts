@@ -43,12 +43,16 @@ export function resolveLocalFile(rawTarget: string, cwd: string | undefined): st
   return absolute;
 }
 
-/** 路径相对会话目录且能安全拼回命令时给相对路径；无法安全相对化返回 undefined */
-export function sessionRelativePath(absolute: string, cwd: string): string | undefined {
+/** 相对会话目录的路径；在会话目录外（含跨盘）返回 undefined */
+function relativeInsideSession(absolute: string, cwd: string): string | undefined {
   const rel = relative(cwd, absolute);
+  if (isAbsolute(rel) || rel.split(/[\\/]/, 1)[0] === '..') return undefined;
+  return rel;
+}
+
+function safeRelative(rel: string): string | undefined {
   const unsafe = rel === ''
     || rel === '.'
-    || isAbsolute(rel)
     || /[\r\n]|^\s|\s$/.test(rel)
     || /^["']/.test(rel)
     || rel === '~'
@@ -56,24 +60,36 @@ export function sessionRelativePath(absolute: string, cwd: string): string | und
   return unsafe ? undefined : rel;
 }
 
-/** `/get` 命令：指定会话、目录已知且短 id 够长时带会话（能安全相对化就用相对路径）；否则用绝对路径。 */
-export function getCommandFor(absolute: string, cwd: string | undefined, sessionId: string | undefined): string {
-  const plain = `/get ${absolute}`;
+/** 路径位于会话目录内且能安全拼回命令时给相对路径；目录外或无法安全相对化返回 undefined */
+export function sessionRelativePath(absolute: string, cwd: string): string | undefined {
+  const rel = relativeInsideSession(absolute, cwd);
+  return rel === undefined ? undefined : safeRelative(rel);
+}
+
+/** 路径能用安全相对路径表达时才带会话短 id；目录外或无法安全相对化时用不带会话的绝对路径。 */
+export function sessionPathCommand(
+  kind: 'get' | 'ls' | 'diff',
+  absolute: string,
+  cwd: string | undefined,
+  sessionId: string | undefined,
+): string {
+  const plain = `/${kind} ${absolute}`;
   if (sessionId === undefined || cwd === undefined) return plain;
   const short = shortSessionId(sessionId);
   if (short.length < 4) return plain;
   const rel = sessionRelativePath(absolute, cwd);
-  return `/get #${short} ${rel ?? absolute}`;
+  if (rel === undefined) return plain;
+  return `/${kind} #${short} ${rel}`;
+}
+
+/** `/get` 命令：指定会话、目录已知且路径能安全相对化时带会话；否则用不带会话的绝对路径。 */
+export function getCommandFor(absolute: string, cwd: string | undefined, sessionId: string | undefined): string {
+  return sessionPathCommand('get', absolute, cwd, sessionId);
 }
 
 /** `/diff` 命令：同 getCommandFor 的会话与路径选择，优先按该会话的工作目录相对化。 */
 export function diffCommandFor(absolute: string, cwd: string | undefined, sessionId: string | undefined): string {
-  const plain = `/diff ${absolute}`;
-  if (sessionId === undefined || cwd === undefined) return plain;
-  const short = shortSessionId(sessionId);
-  if (short.length < 4) return plain;
-  const rel = sessionRelativePath(absolute, cwd);
-  return `/diff #${short} ${rel ?? absolute}`;
+  return sessionPathCommand('diff', absolute, cwd, sessionId);
 }
 
 function rewriteText(part: string, cwd: string | undefined, sessionId: string | undefined): string {
