@@ -32,6 +32,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Removed
 
+- Automatic deliverable sending is gone: files declared via `present` are no longer sent to QQ at the end of a turn, the `sendFile` configuration is removed, and `/pull` replays only text and images.
+
 - Removed `/goal`: the host's long-term goal command is no longer forwarded.
 
 - Removed `/rename`: renaming a session now goes through `/sessions rename <id> <title>`, which opens a cold session first.
@@ -48,7 +50,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - The `/sessions` footer offers an "All workspaces" shortcut (including the empty state), jumping straight to the workspace overview; when archived sessions exist, "Archived" sits on the same line.
 
-- `/pull --count <count>` (`-n`): replay several of the most recent items at once (1–20). A pending approval or question counts as the newest item, with the remaining slots filled by recent assistant messages; items are sent oldest first, and deliverable files declared in the same turn are sent only once.
+- `/pull --count <count>` (`-n`): replay several of the most recent items at once (1–20). A pending approval or question counts as the newest item, with the remaining slots filled by recent assistant messages; items are sent oldest first.
 
 - Choose which commands appear in the command panel: the "Command panel" settings section gains a master switch (`panel.enabled`) and lists currently visible commands with one switch each, stored in `panel.commands`; new configurations default to 18 common commands (`new`, `sessions`, `status`, `model`, `reasoning`, `compact`, `clear`, `stop`, `to`, `ls`, `get`, `run`, `cost`, `preset`, `permission`, `retry`, `plugins`, `help`), and an explicit empty list shows none. The separate auto-sync switch is gone: every connection syncs once. Turning the panel off or leaving the list empty deletes the panel created by this plugin so stale content does not linger; the panel still holds 20 items max: the settings page allows at most 20 checked commands and disables unchecked switches once the limit is reached.
 

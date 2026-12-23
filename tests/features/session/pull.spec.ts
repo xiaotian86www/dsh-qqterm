@@ -124,26 +124,6 @@ describe('pickPullUnits', () => {
     expect(unit.content[0]).toMatchObject({ type: 'text', text: '上一轮' });
   });
 
-  it('带上这条消息所在轮次声明的交付文件，不跨轮次', () => {
-    const unit = pickOne(
-      snapshot([
-        ev(1, 'turn/start', { turn: 1 }),
-        assistant(2, [{ type: 'text', text: '早期消息' }]),
-        ev(3, 'turn/end', { turn: 1 }),
-        ev(4, 'turn/start', { turn: 2 }),
-        assistant(5, [{ type: 'text', text: '文件在这里' }]),
-        ev(6, 'deliverables/presented', { turn: 2, callId: 'c1', files: [{ path: '/repo/a.txt' }, { path: '/repo/b.md', description: '说明' }] }),
-        ev(7, 'turn/end', { turn: 2 }),
-      ]),
-    );
-
-    if (unit?.kind !== 'message') throw new Error('expected message');
-    expect(unit.files).toEqual([
-      { path: '/repo/a.txt' },
-      { path: '/repo/b.md', description: '说明' },
-    ]);
-  });
-
   it('审批与消息并存时先重发审批，且只按最后一个未关闭轮次判定', () => {
     const unit = pickOne(
       snapshot([
@@ -193,23 +173,6 @@ describe('pickPullUnits', () => {
     );
 
     expect(shape(units)).toEqual(['上一条', '正要执行', '审批']);
-  });
-
-  it('同一轮声明的交付文件只挂在较新的消息上，回放时不重复发', () => {
-    const units = pickPullUnits(
-      snapshot([
-        ev(1, 'turn/start', { turn: 1 }),
-        assistant(2, [{ type: 'text', text: '先一句' }], 1),
-        assistant(3, [{ type: 'text', text: '后一句' }], 1),
-        ev(4, 'deliverables/presented', { turn: 1, callId: 'c1', files: [{ path: '/repo/a.txt' }] }),
-        ev(5, 'turn/end', { turn: 1 }),
-      ]),
-      2,
-    );
-
-    expect(units).toHaveLength(2);
-    expect(units[0]).toMatchObject({ kind: 'message', files: [] });
-    expect(units[1]).toMatchObject({ kind: 'message', files: [{ path: '/repo/a.txt' }] });
   });
 
   it('待回答算最新一条，同样能再往前补消息', () => {

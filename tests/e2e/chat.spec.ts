@@ -57,7 +57,7 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
     sendImage: async () => {},
   });
   const present = createSessionPresenter(sessionViewOf(manager));
-  const outbound = createOutboundRouter(manager, sender.port, host.config, host.logger, undefined, present);
+  const outbound = createOutboundRouter(manager, sender.port, host.config, host.logger, present);
   outbound.install(hostPort);
   return { host, bot, manager };
 }

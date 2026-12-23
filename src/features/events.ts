@@ -56,25 +56,12 @@ export interface RetryEvent {
   failure?: { code: string; message: string };
 }
 
-export interface PresentedFileRef {
-  path: string;
-  description?: string;
-}
-
-export interface DeliverablesPresentedEvent {
-  type: 'deliverables/presented';
-  turn: number;
-  callId: string;
-  files: PresentedFileRef[];
-}
-
 export type OutboundEvent =
   | MessageEvent
   | ToolCallEvent
   | ToolResultEvent
   | TurnEndEvent
-  | RetryEvent
-  | DeliverablesPresentedEvent;
+  | RetryEvent;
 
 function parseRetryFailure(raw: unknown): { code: string; message: string } | undefined {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
@@ -130,21 +117,6 @@ export function parseEvent(raw: RawSessionEvent): OutboundEvent | undefined {
         ...(typeof data.delayMs === 'number' ? { delayMs: data.delayMs } : {}),
         ...(failure !== undefined ? { failure } : {}),
       };
-    }
-
-    case 'deliverables/presented': {
-      const data = raw.data as { turn?: unknown; callId?: unknown; files?: unknown };
-      if (typeof data.turn !== 'number' || typeof data.callId !== 'string' || !data.callId) return undefined;
-      if (!Array.isArray(data.files) || data.files.length === 0) return undefined;
-      const files: PresentedFileRef[] = [];
-      for (const file of data.files) {
-        if (file === null || typeof file !== 'object' || Array.isArray(file)) return undefined;
-        const { path, description } = file as { path?: unknown; description?: unknown };
-        if (typeof path !== 'string' || !path) return undefined;
-        if (description !== undefined && typeof description !== 'string') return undefined;
-        files.push(description === undefined ? { path } : { path, description });
-      }
-      return { type: 'deliverables/presented', turn: data.turn, callId: data.callId, files };
     }
 
     default:

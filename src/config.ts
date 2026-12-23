@@ -14,14 +14,6 @@ export interface MediaConfig {
   ttlHours: number;
 }
 
-/** 附件投递配置（present 交付物发送；入站下载见 media） */
-export interface SendFileConfig {
-  /** 是否把 present 声明的交付文件在轮末发送到当前会话 */
-  sendPresentedFiles: boolean;
-  /** 单轮最多投递的交付文件数 */
-  maxFiles: number;
-}
-
 /**
  * 指令面板默认展示的常用命令（主名，不含斜杠）。
  * steer / unqueue 属于进阶操作，留给用户按需勾选。
@@ -101,8 +93,6 @@ export interface QQTermConfig {
   debug: boolean;
   /** 富媒体理解（图片/视频） */
   media: MediaConfig;
-  /** 附件投递（present 交付物发送；入站下载见 media） */
-  sendFile: SendFileConfig;
   /** 指令面板（把当前指令写进 QQ 指令面板） */
   panel: PanelConfig;
   /** 自定义菜单（单聊窗口底部的固定按钮） */
@@ -140,10 +130,6 @@ export const ConfigSchema: Schema<QQTermConfig> = Schema.object({
     maxMB: Schema.number().default(200).description('富媒体下载大小上限(MB)'),
     ttlHours: Schema.number().default(24).description('富媒体存活时长(小时)，0=永不过期'),
   }).description('富媒体理解配置'),
-  sendFile: Schema.object({
-    sendPresentedFiles: Schema.boolean().default(true).description('是否将 present 声明的交付文件发送到当前会话'),
-    maxFiles: Schema.number().default(4).description('单轮最多投递的交付文件数（小于 1 按 1 处理）'),
-  }).description('附件投递配置'),
   panel: PanelConfigSchema,
   menu: Schema.object({
     autoSync: Schema.boolean().default(true).description('机器人就绪后自动同步自定义菜单'),

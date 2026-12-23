@@ -3,7 +3,6 @@ import type { Logger } from '../types.ts';
 import type { OutboundPort } from './ports.ts';
 import { sessionDiffLink, type SessionPresenter, type SessionView } from './session-source.ts';
 import { formatToolResult, type ToolResultData } from './tool-presenter.ts';
-import type { DeliverablesDeliverer } from './deliverables.ts';
 import type { SessionManager } from './session/session-manager.ts';
 import type { SessionRecord } from './session/types.ts';
 import {
@@ -25,9 +24,7 @@ import {
   type ToolCallEvent,
   type ToolResultEvent,
   type TurnEndEvent,
-  type DeliverablesPresentedEvent,
   type MessageContentBlock,
-  type PresentedFileRef,
   type RawSessionEvent,
   type RetryEvent,
 } from './events.ts';
@@ -44,7 +41,6 @@ export interface OutboundFeature {
 
 export interface ReplayDelivery {
   content: readonly MessageContentBlock[];
-  files: readonly PresentedFileRef[];
 }
 
 interface ToolCallRecord {
@@ -56,14 +52,11 @@ const SILENT_TURN_ERROR_CODES = new Set(['STREAM_CLOSED']);
 
 class OutboundRouter {
   private readonly toolCalls = new Map<string, ToolCallRecord>();
-  private readonly presentedFiles = new Map<string, PresentedFileRef[]>();
-  private readonly presentedCalls = new Map<string, Set<string>>();
   private readonly retryCounts = new Map<string, RetryEvent>();
   private readonly manager: SessionManager;
   private readonly sender: Pick<OutboundPort, 'text' | 'file' | 'image'>;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
-  private readonly deliverer: Pick<DeliverablesDeliverer, 'deliver'> | undefined;
   private readonly present: SessionPresenter;
 
   public constructor(
@@ -71,14 +64,12 @@ class OutboundRouter {
     sender: Pick<OutboundPort, 'text' | 'file' | 'image'>,
     config: QQTermConfig,
     logger: Logger,
-    deliverer: Pick<DeliverablesDeliverer, 'deliver'> | undefined,
     present: SessionPresenter,
   ) {
     this.manager = manager;
     this.sender = sender;
     this.config = config;
     this.logger = logger;
-    this.deliverer = deliverer;
     this.present = present;
   }
 
@@ -110,9 +101,6 @@ class OutboundRouter {
       case 'tool/result':
         this.onToolResult(record, event);
         break;
-      case 'deliverables/presented':
-        this.onPresented(sessionId, event);
-        break;
       case 'turn/end':
         this.onTurnEnd(sessionId, record, event);
         break;
@@ -142,8 +130,6 @@ class OutboundRouter {
       });
       if (event?.type === 'assistant/message') this.onMessage(record, event);
     }
-    if (delivery.files.length === 0 || this.deliverer === undefined) return;
-    this.fire('files', this.deliverer.deliver(record.sessionId, [...delivery.files]));
   }
 
   private queueSegments(record: SessionRecord, segments: readonly MessageSegment[]): void {
@@ -177,12 +163,6 @@ class OutboundRouter {
     }
   }
 
-  private fire(what: string, work: Promise<unknown>): void {
-    void work.catch((err: unknown) => {
-      this.logger.error(`qqterm: ${what} failed: ${errorMessage(err)}`);
-    });
-  }
-
   private onToolCall(event: ToolCallEvent): void {
     this.toolCalls.set(event.callId, { name: event.name, args: event.arguments });
   }
@@ -205,46 +185,22 @@ class OutboundRouter {
     this.send(record, text);
   }
 
-  private onPresented(sessionId: string, event: DeliverablesPresentedEvent): void {
-    if (this.config.sendFile?.sendPresentedFiles === false) return;
-    let calls = this.presentedCalls.get(sessionId);
-    if (calls === undefined) {
-      calls = new Set();
-      this.presentedCalls.set(sessionId, calls);
-    }
-    if (calls.has(event.callId)) return;
-    calls.add(event.callId);
-    const files = this.presentedFiles.get(sessionId) ?? [];
-    files.push(...event.files);
-    this.presentedFiles.set(sessionId, files);
-  }
-
-  // 外层轮次失败不撤销已完成的声明（宿主契约），失败轮的文件仍投递。
   private onTurnEnd(sessionId: string, record: SessionRecord, event: TurnEndEvent): void {
-    const files = this.presentedFiles.get(sessionId) ?? [];
-    this.presentedFiles.delete(sessionId);
-    this.presentedCalls.delete(sessionId);
-
     const failure = extractTurnError(event.reason);
     const retries = this.retryCounts.get(sessionId)?.retry ?? 0;
     this.retryCounts.delete(sessionId);
-    void this.finishTurn(sessionId, record, files, failure, retries);
+    void this.finishTurn(sessionId, record, failure, retries);
   }
 
   private async finishTurn(
     sessionId: string,
     record: SessionRecord,
-    files: readonly PresentedFileRef[],
     failure: { code: string; message: string } | undefined,
     retries: number,
   ): Promise<void> {
-    const deliverer = this.deliverer;
     try {
       if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
         this.reportFailure(record, failure, retries);
-      }
-      if (files.length > 0 && deliverer !== undefined) {
-        this.fire('files', deliverer.deliver(record.sessionId, [...files]));
       }
       this.logger.debug(`qqterm: turn/end sessionId=${sessionId}`);
     } catch (err) {
@@ -293,7 +249,6 @@ export function createOutboundRouter(
   sender: Pick<OutboundPort, 'text' | 'file' | 'image'>,
   config: QQTermConfig,
   logger: Logger,
-  deliverer: Pick<DeliverablesDeliverer, 'deliver'> | undefined,
   present: SessionPresenter,
 ): OutboundFeature {
   const router = new OutboundRouter(
@@ -301,7 +256,6 @@ export function createOutboundRouter(
     sender,
     config,
     logger,
-    deliverer,
     present,
   );
   const feature: OutboundFeature = {

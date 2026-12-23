@@ -53,7 +53,6 @@ function createConfig(overrides?: Partial<QQTermConfig>): QQTermConfig {
 function setup(opts?: {
   record?: SessionRecord | undefined;
   config?: QQTermConfig;
-  deliverer?: { deliver: ReturnType<typeof vi.fn> };
   current?: boolean;
   retryChannel?: { offer: ReturnType<typeof vi.fn> };
   /** 图片转发器（不传则不转发 image 块） */
@@ -95,9 +94,7 @@ function setup(opts?: {
     sendImage: async (bytes) => { await opts?.images?.send(bytes); },
   });
   const present = createSessionPresenter(sessionViewOf(manager));
-  const outbound = createOutboundRouter(
-    manager, outboundSender.port, config, logger, opts?.deliverer as never, present,
-  );
+  const outbound = createOutboundRouter(manager, outboundSender.port, config, logger, present);
   return { outbound, sender: outboundSender.control, bot, record, outbox, sendFile };
 }
 
@@ -298,7 +295,7 @@ describe('OutboundRouter: 工具结果开关', () => {
   });
 });
 
-describe('OutboundRouter: deliverables/presented', () => {
+describe('OutboundRouter: 轮末处理与重试提示', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -308,9 +305,8 @@ describe('OutboundRouter: deliverables/presented', () => {
   });
   const turnEnd = { type: 'turn/end', data: { reason: { kind: 'stop' } } };
 
-  it('轮末投递声明的文件：正文与文件各自排队，不互相阻塞', async () => {
-    const deliver = vi.fn().mockResolvedValue(undefined);
-    const { outbound, bot, record } = setup({ deliverer: { deliver } });
+  it('轮末不自动发送声明的交付文件', async () => {
+    const { outbound, bot } = setup();
 
     outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/report.xlsx' }]));
     outbound.routeSessionEvent('sess-qq', {
@@ -322,103 +318,8 @@ describe('OutboundRouter: deliverables/presented', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(deliver).toHaveBeenCalledTimes(1);
-    expect(deliver).toHaveBeenCalledWith(record.sessionId, [{ path: '/tmp/report.xlsx' }]);
-    // 顺序由会话队列保证（每个文件一项媒体内容）；这里只确认正文与投递都发生了
     expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
-  });
-
-  it('同 callId 去重：事件重放不重复投递', async () => {
-    const deliver = vi.fn().mockResolvedValue(undefined);
-    const { outbound, record } = setup({ deliverer: { deliver } });
-
-    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent('sess-qq', presentedEvent('c2', [{ path: '/tmp/b.png' }]));
-    outbound.routeSessionEvent('sess-qq', turnEnd);
-    await vi.advanceTimersByTimeAsync(0);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(deliver).toHaveBeenCalledTimes(1);
-    expect(deliver).toHaveBeenCalledWith(record.sessionId, [{ path: '/tmp/a.png' }, { path: '/tmp/b.png' }]);
-  });
-
-  it('assistant/message 不等在途文本：文件投递各自由会话队列排在正文之后', async () => {
-    let resolveText: (() => void) | undefined;
-    const textTask = new Promise<void>((resolve) => { resolveText = resolve; });
-    const bot: QQBotSender = {
-      sendMarkdown: vi.fn(() => textTask),
-    };
-    const record = createRecord(c2cTarget);
-    const manager = {
-      findBySessionId: vi.fn(() => record),
-      isCurrentSession: vi.fn(() => true),
-      directoryForAgent: vi.fn(() => undefined),
-      workspaceRegistryAvailable: vi.fn(() => false),
-    } as unknown as SessionManager;
-    const deliver = vi.fn().mockResolvedValue(undefined);
-    const logger = createLogger();
-    const config = createConfig();
-    const outboxForTest = new Outbox({ logger });
-    outboxForTest.wire({ classify: classifyDeliveryError });
-    const outboundSender = createOutbound(logger);
-    outboundSender.wire({
-      chat: createPlatformPort(bot, { owner: config.access.owner }),
-      outbox: outboxForTest,
-      sendFile: async () => 'sent',
-      sendImage: async () => {},
-    });
-    const present = createSessionPresenter(sessionViewOf(manager));
-    const outbound = createOutboundRouter(manager, outboundSender.port, config, logger, { deliver } as never, present);
-
-    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent('sess-qq', {
-      type: 'assistant/message',
-      data: { message: { content: [{ type: 'text', text: 'reply' }] } },
-    });
-    outbound.routeSessionEvent('sess-qq', turnEnd);
-    await Promise.resolve();
-    await Promise.resolve();
-    // 投递器只管把每个文件交给发送端口；正文在途时文件任务在会话队列里排队
-    expect(deliver).toHaveBeenCalledTimes(1);
-
-    resolveText?.();
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-  });
-
-  it('配置关闭时不投递', async () => {
-    const deliver = vi.fn().mockResolvedValue(undefined);
-    const { outbound } = setup({
-      config: createConfig({ sendFile: { sendPresentedFiles: false, maxFiles: 4 } as QQTermConfig['sendFile'] }),
-      deliverer: { deliver },
-    });
-
-    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent('sess-qq', turnEnd);
-    await vi.advanceTimersByTimeAsync(0);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(deliver).not.toHaveBeenCalled();
-  });
-
-  it('异常结束的轮次仍投递已声明的文件（宿主契约：失败不撤销声明）', async () => {
-    const deliver = vi.fn().mockResolvedValue(undefined);
-    const { outbound, bot } = setup({ deliverer: { deliver } });
-
-    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent('sess-qq', {
-      type: 'turn/end',
-      data: { reason: { kind: 'error', error: { code: 'E_BROKEN', message: 'boom' } } },
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, expect.stringContaining('❌ 本轮失败'));
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, expect.stringContaining('E_BROKEN'));
-    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, expect.stringContaining('final reply'));
   });
 
   it('可重试失败交给重发通道，不再直出原始 code + JSON', async () => {
@@ -503,17 +404,6 @@ describe('OutboundRouter: deliverables/presented', () => {
     expect(bot.sendMarkdown).not.toHaveBeenCalledWith(c2cTarget, expect.stringContaining('/retry'));
   });
 
-  it('未提供投递器时静默跳过（老环境降级）', async () => {
-    const { outbound, bot } = setup();
-
-    outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/a.png' }]));
-    outbound.routeSessionEvent('sess-qq', turnEnd);
-    await vi.advanceTimersByTimeAsync(0);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(bot.sendMarkdown).not.toHaveBeenCalled();
-  });
 });
 
 describe('OutboundRouter assistant/message 图片', () => {
