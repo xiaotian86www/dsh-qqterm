@@ -10,7 +10,6 @@ import { SessionManager } from './session/index.ts';
 import type { SessionInteractions } from './session/session-manager.ts';
 import { createSessionPresenter, type SessionPresenter } from './session-source.ts';
 import { createOutboundRouter, sessionViewOf } from './outbound.ts';
-import { DeliverablesDeliverer } from './deliverables.ts';
 import { buildCommandRegistry } from './commands/index.ts';
 import type { CommandRegistry } from './commands/availability.ts';
 import type { SlashCommand } from './commands/types.ts';
@@ -159,7 +158,7 @@ function assemble(
   };
   manager = new SessionManager(host, agents, config, logger, prefs, fallbackWorkspacePath, interactions);
   const basePresent = createSessionPresenter(sessionViewOf(manager));
-  // 提问、审批、重试、交付物等正文不一定走 outbound 路由，但本地文件链接也要按会话改写；
+  // 提问、审批、重试等正文不一定走 outbound 路由，但本地文件链接也要按会话改写；
   // 只要会话已获取，即使暂时解析不出目录，绝对路径链接仍会改写。
   const rewriteSessionLinks = createSessionLinkRewriter(manager);
   present = (sessionId, markdown, withFooter) =>
@@ -167,8 +166,7 @@ function assemble(
   const sendText: OutboundPort['text'] = (text, ttlMs) => {
     outbound.text(rewriteSessionLinks(manager.currentSessionId(), text), ttlMs);
   };
-  const deliverables = new DeliverablesDeliverer(outbound, config, logger, present);
-  const replay = createOutboundRouter(manager, outbound, config, logger, deliverables, present);
+  const replay = createOutboundRouter(manager, outbound, config, logger, present);
   const commands = buildCommandRegistry({
     manager,
     logger,

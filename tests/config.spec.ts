@@ -31,7 +31,6 @@ describe('ConfigSchema 访问控制（唯一绑定用户）', () => {
     const cfg = ConfigSchema({ appId: 'x' });
     expect(cfg.retryOffer).toEqual({ enabled: true });
     expect(cfg.media).toEqual({ enabled: true, maxMB: 200, ttlHours: 24 });
-    expect(cfg.sendFile.maxFiles).toBe(4);
     expect(cfg.panel.enabled).toBe(true);
     expect(cfg.panel.commands).toEqual([...DEFAULT_PANEL_COMMANDS]);
     expect(cfg.menu.autoSync).toBe(true);

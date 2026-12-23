@@ -182,7 +182,7 @@ describe('/pull', () => {
     expect(manager.pullSnapshot).toHaveBeenCalledWith(TARGET);
   });
 
-  it('消息连同交付文件交给同一条出站链', async () => {
+  it('只回放消息内容，不再附带交付文件', async () => {
     const manager = makeManager({
       current: CURRENT,
       record: record(),
@@ -199,7 +199,6 @@ describe('/pull', () => {
 
     expect(replayDelivery).toHaveBeenCalledWith(record(), {
       content: [{ type: 'text', text: '正文' }],
-      files: [{ path: '/repo/a.txt' }],
     });
     expect(result).toBeUndefined();
   });

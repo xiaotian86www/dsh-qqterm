@@ -4,7 +4,7 @@
  * 待办审批 / 提问只在会话 live 且本轮未结束时才算数：冷会话的日志在读出时会被
  * 宿主补齐崩溃尾巴（turn 视为已关闭），读到的一半审批本来也点不了。
  */
-import type { MessageContentBlock, PresentedFileRef } from '../events.ts';
+import type { MessageContentBlock } from '../events.ts';
 
 export interface PullEventLike {
   seq: number;
@@ -27,7 +27,7 @@ export interface PullSnapshot {
 export type PullUnit =
   | { kind: 'approval' }
   | { kind: 'question' }
-  | { kind: 'message'; content: MessageContentBlock[]; files: PresentedFileRef[] };
+  | { kind: 'message'; content: MessageContentBlock[] };
 
 type Data = Record<string, unknown>;
 
@@ -82,36 +82,10 @@ function renderable(content: readonly MessageContentBlock[]): boolean {
   });
 }
 
-/** 消息之后、同一轮次内的交付文件声明（遇轮次边界即停） */
-function filesAfter(events: readonly PullEventLike[], index: number): PresentedFileRef[] {
-  const files: PresentedFileRef[] = [];
-  for (let i = index + 1; i < events.length; i += 1) {
-    const type = events[i]!.type;
-    if (type === 'turn/start' || type === 'turn/end') break;
-    if (type !== 'deliverables/presented') continue;
-    const list = dataOf(events[i]!).files;
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      if (item === null || typeof item !== 'object') continue;
-      const file = item as { path?: unknown; description?: unknown };
-      if (typeof file.path !== 'string' || file.path === '') continue;
-      files.push({
-        path: file.path,
-        ...(typeof file.description === 'string' ? { description: file.description } : {}),
-      });
-    }
-  }
-  return files;
-}
-
-/**
- * 从新到旧收集 assistant 消息；交付文件按路径去重并挂在较新的消息上，
- * 保证一次回放里每个文件只发一次。
- */
+/** 从新到旧收集有可回放内容的 assistant 消息。 */
 function recentMessages(events: readonly PullEventLike[], limit: number): PullUnit[] {
   const units: PullUnit[] = [];
   if (limit <= 0) return units;
-  const seenFiles = new Set<string>();
   for (let i = events.length - 1; i >= 0 && units.length < limit; i -= 1) {
     if (events[i]!.type !== 'assistant/message') continue;
     const message = dataOf(events[i]!).message;
@@ -120,12 +94,7 @@ function recentMessages(events: readonly PullEventLike[], limit: number): PullUn
     if (!Array.isArray(content)) continue;
     const blocks = content as MessageContentBlock[];
     if (!renderable(blocks)) continue;
-    const files = filesAfter(events, i).filter((file) => {
-      if (seenFiles.has(file.path)) return false;
-      seenFiles.add(file.path);
-      return true;
-    });
-    units.push({ kind: 'message', content: blocks, files });
+    units.push({ kind: 'message', content: blocks });
   }
   return units;
 }
