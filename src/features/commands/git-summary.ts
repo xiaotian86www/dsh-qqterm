@@ -4,7 +4,7 @@ import { commandLinkRaw } from '../format/inline.ts';
 import { diffCommandFor, getCommandFor } from '../file-links.ts';
 import { changeKind, type ChangeKind, type ChangedFile, type WorktreeState } from './git-status.ts';
 
-/** 回执链接的会话作用域：按该会话此刻的工作目录把绝对路径变成相对路径 */
+/** 回执链接的会话作用域：只有目标在该会话此刻的工作目录内且能安全相对化时才带会话短 id 与相对路径 */
 export interface GitSummarySession {
   id: string;
   directory: string;

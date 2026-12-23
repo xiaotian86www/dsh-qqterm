@@ -1,14 +1,13 @@
 /**
  * 目录条目都是可点击命令：目录填 `/ls <路径>`、文件填 `/get <路径>`。
  * 不给 `.` / `..`：QQ 里它们渲染成的按钮太小，点起来费劲。
- * 未指定会话时用绝对路径，点进任何一层都稳；指定会话时沿用 `#<会话>` 加相对路径，
- * 点开仍落在同一会话的工作目录。
+ * 未指定会话、目标在会话目录外或无法安全相对化时用不带会话的绝对路径，点进任何一层都稳；
+ * 目标在会话目录内且能安全相对化时沿用 `#<会话>` 加相对路径，点开仍落在同一会话的工作目录。
  */
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { parseRest } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
-import { sessionRelativePath } from '../file-links.ts';
-import { shortSessionId } from '../session/session-id.ts';
+import { sessionPathCommand } from '../file-links.ts';
 import { resolveSessionDirectory, takeSessionPrefix } from './session-cwd.ts';
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -31,7 +30,7 @@ type Listing =
   | { ok: false; reason: 'missing' | 'not-directory' | 'denied' };
 
 interface ListingScope {
-  readonly session: string;
+  readonly sessionId: string;
   readonly base: string;
 }
 
@@ -52,7 +51,7 @@ export function lsCommand({ shell, manager, logger }: CommandDeps): SlashCommand
         if (!resolved.ok) return resolved.text;
         base = resolved.directory;
         arg = parseRest(prefix.rest);
-        scope = { session: `#${shortSessionId(resolved.sessionId)}`, base };
+        scope = { sessionId: resolved.sessionId, base };
       }
       const text = renderListing(arg, base, scope);
 
@@ -103,9 +102,7 @@ function isDirectoryLink(parent: string, name: string): boolean {
 }
 
 function entryCommand(kind: 'ls' | 'get', path: string, scope: ListingScope | undefined): string {
-  if (scope === undefined) return `/${kind} ${path}`;
-  const rel = sessionRelativePath(path, scope.base);
-  return `/${kind} ${scope.session} ${rel ?? path}`;
+  return sessionPathCommand(kind, path, scope?.base, scope?.sessionId);
 }
 
 function renderListing(arg: string, base: string, scope?: ListingScope): string {

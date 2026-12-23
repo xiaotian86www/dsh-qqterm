@@ -12,9 +12,9 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `/worktree on|off` now rejects the change when there is a current session (changing the current session's worktree is not supported), leaving both the session and the next-session preset untouched; without a current session it still presets the next new session. `/worktree` view and setting replies no longer show a "new sessions only" hint.
 
-- File path links on session-bound `/diff` receipts now carry the session: lists and single-file receipts for the current session or `/diff #<session>` use `/diff #<short id> <relative path>` (or an absolute path while keeping the short id when the path cannot be safely relativized), opening that file against the session's working directory; `/diff #<session> <path>` also shows a single file in that session's workspace.
+- File path links on session-bound `/diff` receipts now carry the session only when the file is inside that session's working directory and can be safely relativized: lists and single-file receipts for the current session or `/diff #<session>` use `/diff #<short id> <relative path>`, opening that file against the session's working directory; files outside the directory or paths that cannot be safely relativized use an absolute path without a session. `/diff #<session> <path>` also shows a single file in that session's workspace.
 
-- Directory and file entries from `/ls #<session>` and rewritten `/get` file links in messages now also keep `#<short id>` when the path cannot be safely relativized (using an absolute path), instead of falling back to commands without a session.
+- Directory and file entries from `/ls #<session>` and rewritten `/get` file links in messages now keep `#<short id>` only when the target is inside that session's working directory and can be safely relativized; targets outside the directory or paths that cannot be safely relativized use an absolute path without a session.
 
 - The usage link in argument errors is now a clickable command that fills in `/help <command>`.
 

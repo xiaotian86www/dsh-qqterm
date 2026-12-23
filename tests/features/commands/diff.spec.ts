@@ -364,6 +364,24 @@ describe('/diff #会话 / 当前会话', () => {
     expect(text).toContain('+b');
   });
 
+  it('带会话看工作目录外的文件时，/diff 与完整文件都不带会话', async () => {
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src', 'a.ts'), 'b\n');
+    const target = join(root, 'src', 'a.ts');
+    const text = await run(
+      fakeGit({
+        root,
+        status: ' M src/a.ts\0',
+        diff: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b',
+      }),
+      `#04de1556 ${target}`,
+      sessionRepoManager(id, other),
+    );
+    expect(text).toContain(`text="/diff ${target}"`);
+    expect(text).toContain(`text="/get ${target}"`);
+    expect(text).not.toContain('#04de1556');
+  });
+
   it('会话工作区没有改动时如实说没有', async () => {
     const text = await run(fakeGit({ root, status: '' }), '#04de1556', sessionRepoManager(id, root));
     expect(text).toBe('✅ 该会话没有未提交的改动');

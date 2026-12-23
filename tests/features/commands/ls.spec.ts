@@ -209,14 +209,25 @@ describe('/ls（指定会话）', () => {
     expect(text).toContain(buttonText(`/get #04de1556 ${join('space dir', 'note.txt')}`, 'note.txt'));
   });
 
-  it('条目路径无法安全相对化时仍带会话短 id 与绝对路径', async () => {
+  it('条目路径无法安全相对化时不带会话短 id，直接用绝对路径', async () => {
     const quotedDir = join(sessionDir, "'quoted dir");
     const quotedFile = join(sessionDir, "'quoted.txt");
     mkdirSync(quotedDir);
     writeFileSync(quotedFile, 'x');
     const text = await run('#04de1556', 'user1', sessionManager(sessionDir));
-    expect(text).toContain(buttonText(`/ls #04de1556 ${quotedDir}`, "'quoted dir"));
-    expect(text).toContain(buttonText(`/get #04de1556 ${quotedFile}`, "'quoted.txt"));
+    expect(text).toContain(buttonText(`/ls ${quotedDir}`, "'quoted dir"));
+    expect(text).toContain(buttonText(`/get ${quotedFile}`, "'quoted.txt"));
+    expect(text).not.toContain(`/ls #04de1556 ${quotedDir}`);
+    expect(text).not.toContain(`/get #04de1556 ${quotedFile}`);
+  });
+
+  it('会话目录外的目标，条目用绝对路径且不带会话', async () => {
+    const manager = sessionManager(sessionDir);
+    const text = await run(`#04de1556 ${root}`, 'user1', manager);
+    expect(text).toContain(`### 📁 ${basename(root)} · \`${root}\``);
+    expect(text).toContain(buttonText(`/ls ${join(root, 'alpha')}`, 'alpha'));
+    expect(text).toContain(buttonText(`/get ${join(root, 'gamma.txt')}`, 'gamma.txt'));
+    expect(text).not.toContain('#04de1556');
   });
 
   it('找不到会话或读不到工作目录时如实回执，不列目录', async () => {
