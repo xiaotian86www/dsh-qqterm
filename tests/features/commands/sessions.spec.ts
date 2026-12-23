@@ -245,7 +245,7 @@ describe('/sessions 列表', () => {
     expect(text).not.toContain('**当前**');
   });
 
-  it('行尾给回复、回放、差异、状态、停止与归档入口', async () => {
+  it('行尾给回复、回放、状态、任务、差异、停止与归档入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 'session-aaaa1111', title: '生成中的', running: true, live: true }),
@@ -267,6 +267,7 @@ describe('/sessions 列表', () => {
       '<qqbot-cmd-input text="/to #aaaa1111 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="/pull #aaaa1111" show="回放"/>'
         + ' · <qqbot-cmd-input text="/status #aaaa1111" show="⚡ 状态"/>'
+        + ' · <qqbot-cmd-input text="/tasks #aaaa1111" show="任务"/>'
         + ' · <qqbot-cmd-input text="/diff #aaaa1111" show="差异"/>'
         + ' · <qqbot-cmd-input text="/stop #aaaa1111" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive #aaaa1111" show="归档"/>',
@@ -278,6 +279,7 @@ describe('/sessions 列表', () => {
     expect(nextLineOf('#bbbb2222')).toContain('text="/pull #bbbb2222" show="回放"');
     expect(nextLineOf('#bbbb2222')).toContain('text="/diff #bbbb2222" show="差异"');
     expect(nextLineOf('#bbbb2222')).toContain('text="/status #bbbb2222" show="状态"');
+    expect(nextLineOf('#bbbb2222')).toContain('text="/tasks #bbbb2222" show="任务"');
     expect(nextLineOf('#bbbb2222')).toContain('text="/stop #bbbb2222" show="停止"');
     expect(nextLineOf('#bbbb2222')).toContain('text="/sessions archive #bbbb2222" show="归档"');
   });
@@ -1445,6 +1447,7 @@ describe('/sessions unarchive', () => {
     expect(text).toContain(
       '\n\n<qqbot-cmd-input text="/to #22222222 -- " show="回复"/> · '
       + '<qqbot-cmd-input text="/pull #22222222" show="回放"/> · '
+      + '<qqbot-cmd-input text="/tasks #22222222" show="任务"/> · '
       + '<qqbot-cmd-input text="/diff #22222222" show="差异"/> · '
       + '<qqbot-cmd-input text="/sessions resume #22222222" show="切换"/>',
     );
@@ -1464,6 +1467,7 @@ describe('/sessions unarchive', () => {
       '\n\n<qqbot-cmd-input text="/to #22222222 -- " show="回复"/> · '
       + '<qqbot-cmd-input text="@session:#22222222 " show="引用"/> · '
       + '<qqbot-cmd-input text="/pull #22222222" show="回放"/> · '
+      + '<qqbot-cmd-input text="/tasks #22222222" show="任务"/> · '
       + '<qqbot-cmd-input text="/diff #22222222" show="差异"/> · '
       + '<qqbot-cmd-input text="/sessions resume #22222222" show="切换"/>',
     );

@@ -46,6 +46,10 @@ export function sessionStatusLink(sessionId: string, label = '状态'): string {
   return commandLink(`/status #${shortSessionId(sessionId)}`, label);
 }
 
+export function sessionTasksLink(sessionId: string, label = '任务'): string {
+  return commandLink(`/tasks #${shortSessionId(sessionId)}`, label);
+}
+
 export function sessionPullLink(sessionId: string, label = '回放'): string {
   return commandLink(`/pull #${shortSessionId(sessionId)}`, label);
 }
@@ -128,6 +132,7 @@ export function sessionLinkRow(
   if (options.referenceable) links.push(sessionReferenceLink(sessionId));
   if (options.pull) links.push(sessionPullLink(sessionId));
   if (options.inspectable) links.push(sessionStatusLink(sessionId, options.statusLabel ?? '状态'));
+  links.push(sessionTasksLink(sessionId));
   links.push(sessionDiffLink(sessionId));
   if (options.resumable ?? true) links.push(sessionResumeLink(sessionId));
   if (options.stoppable ?? true) links.push(sessionStopLink(sessionId));

@@ -1,7 +1,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionTaskList, SessionTaskStatus, SessionManager } from '../session/index.ts';
 import type { SessionRecord } from '../session/index.ts';
-import { sessionTargetLabel } from '../session-source.ts';
+import { sessionLinkRow, sessionTargetLabel } from '../session-source.ts';
 import { cleanInline, actionRow } from '../format/inline.ts';
 import { ArgError, parseArgs, usageHint } from './args.ts';
 import { openTargetSession, shortId } from './sessions.ts';
@@ -15,15 +15,13 @@ const USAGE = [
   '`/tasks <id> [页码]` 查看指定会话的任务列表',
 ].join('\n');
 
-const STATUS_LABEL: Record<SessionTaskStatus, string> = {
-  done: '已完成',
-  active: '进行中',
-  pending: '待开始',
-  paused: '已暂停',
-  blocked: '已阻塞',
+const STATUS_EMOJI: Record<SessionTaskStatus, string> = {
+  done: '✅',
+  active: '⚡',
+  pending: '⏳',
+  paused: '⏸️',
+  blocked: '⛔',
 };
-
-const STATUS_ORDER: readonly SessionTaskStatus[] = ['done', 'active', 'pending', 'paused', 'blocked'];
 
 function taskTitle(raw: string): string {
   return cleanInline(raw) || '未命名任务';
@@ -31,13 +29,8 @@ function taskTitle(raw: string): string {
 
 function progressLine(list: SessionTaskList): string | undefined {
   if (list.tasks.length === 0) return undefined;
-  const counts = new Map<SessionTaskStatus, number>();
-  for (const task of list.tasks) counts.set(task.status, (counts.get(task.status) ?? 0) + 1);
-  const parts = STATUS_ORDER.flatMap((status) => {
-    const count = counts.get(status);
-    return count === undefined ? [] : [`${STATUS_LABEL[status]} ${count}`];
-  });
-  return `**进度**: ${parts.join(' · ')}`;
+  const done = list.tasks.filter((task) => task.status === 'done').length;
+  return `**进度**: 已完成 ${done} 个`;
 }
 
 function pageCommand(target: string | undefined, page: number): string {
@@ -45,14 +38,25 @@ function pageCommand(target: string | undefined, page: number): string {
 }
 
 export function renderTaskList(
-  manager: Pick<SessionManager, 'sessionTitle'>,
+  manager: Pick<SessionManager, 'sessionTitle' | 'isCurrentSession' | 'sessionReferencesAvailable'>,
   record: SessionRecord | undefined,
   list: SessionTaskList,
   page: number,
   target: string | undefined,
 ): string {
   const total = list.tasks.length;
-  const lines: string[] = [`### 📋 任务列表（${total} 个）`, ''];
+  const lines: string[] = [`### 📋 任务（${total} 个）`, ''];
+  const footer = record === undefined
+    ? []
+    : [
+        '',
+        sessionLinkRow(record.sessionId, {
+          inspectable: true,
+          referenceable: manager.sessionReferencesAvailable(),
+          pull: true,
+          resumable: !manager.isCurrentSession(record.sessionId),
+        }),
+      ];
   if (record !== undefined) {
     const title = manager.sessionTitle(record.sessionId);
     lines.push(`**会话**: ${sessionTargetLabel(record.sessionId, title)}`);
@@ -66,21 +70,24 @@ export function renderTaskList(
   }
   if (total === 0) {
     lines.push('还没有任务');
+    lines.push(...footer);
     return lines.join('\n');
   }
 
   const pages = pageCount(total);
   if (page < 1 || page > pages) {
-    return pageOutOfRange(page, pages, (next) => pageCommand(target, next));
+    const notice = pageOutOfRange(page, pages, (next) => pageCommand(target, next));
+    return footer.length === 0 ? notice : `${notice}\n${footer.join('\n')}`;
   }
   const shown = pageSlice(list.tasks, page);
   // 每个任务在整份列表里的序号，翻页后继续递增，读者能知道自己在计划中的位置。
   const offset = (shown.page - 1) * PAGE_SIZE;
   for (const [index, task] of shown.shown.entries()) {
-    lines.push(`${offset + index + 1}. ${taskTitle(task.title)} · ${STATUS_LABEL[task.status]}`);
+    lines.push(`${offset + index + 1}. ${taskTitle(task.title)} · ${STATUS_EMOJI[task.status]}`);
   }
   const nav = pageLinks(shown.page, shown.pages, (next) => pageCommand(target, next));
   if (nav.length > 0) lines.push('', actionRow(...nav));
+  lines.push(...footer);
   return lines.join('\n');
 }
 
