@@ -145,6 +145,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Fixed
 
+- On Windows, image and file links in assistant replies and messages are still resolved as drive paths when an extra separator precedes the drive letter (such as `</D:/...>`): existing images are sent to QQ as usual and file links still produce `/get` commands instead of being left in the text because the file was not found.
 - `/status` no longer re-lists every persisted session to count running child sessions; it only reads live agents, so the receipt no longer slows down noticeably with many sessions.
 - `/to`, `/status`, `/pull`, and `/diff` no longer read every session's title and worktree record when resolving an id — only the target's; receipts no longer slow down noticeably with many sessions.
 

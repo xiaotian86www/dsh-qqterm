@@ -39,6 +39,12 @@ describe('rewriteLocalFileLinks', () => {
     expect(rewriteLocalFileLinks(text, root)).toBe(`报告在 ${button(file, 'report.txt')}`);
   });
 
+  it.runIf(process.platform === 'win32')('Windows 盘符前多出的分隔符仍按盘符路径改写', () => {
+    const drivePath = file.replace(/\\/g, '/');
+    expect(rewriteLocalFileLinks(`[report.txt](</${drivePath}>)`, root))
+      .toBe(button(drivePath, 'report.txt'));
+  });
+
   it('相对路径按会话工作目录解析', () => {
     expect(rewriteLocalFileLinks('[report.txt](report.txt)', root)).toBe(button(file, 'report.txt'));
   });
