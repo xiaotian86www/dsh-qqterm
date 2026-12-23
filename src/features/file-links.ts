@@ -7,6 +7,9 @@ import { shortSessionId } from './session/session-id.ts';
 
 const LOCAL_PATH = /^(?:[\/\\]|\.{1,2}[\/\\]|[a-z]:[\/\\])/i;
 
+/** Markdown 尖括号目标里的 Windows 盘符路径可能带多余前导分隔符，如 `</D:/...>`。 */
+const SLASHED_WINDOWS_DRIVE = /^[\/\\]+(?=[a-z]:[\/\\])/i;
+
 const LINK = /\[([^\]\n]*)\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
 
 const INLINE_CODE = /`[^`\n]*`/g;
@@ -23,16 +26,18 @@ export function resolveLocalFile(rawTarget: string, cwd: string | undefined): st
   const path = (hash === -1 ? target : target.slice(0, hash)).trim();
   if (path === '') return undefined;
 
+  // Windows 会把盘符前多出的分隔符当成当前盘根目录下的同名目录，去掉尖括号后便找不到文件。
+  const local = process.platform === 'win32' ? path.replace(SLASHED_WINDOWS_DRIVE, '') : path;
 
-  if (!LOCAL_PATH.test(path)) {
-    if (cwd === undefined || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith('//')) return undefined;
+  if (!LOCAL_PATH.test(local)) {
+    if (cwd === undefined || /^[a-z][a-z0-9+.-]*:/i.test(local) || local.startsWith('//')) return undefined;
   }
 
   let absolute: string;
-  if (path === '~') absolute = homedir();
-  else if (path.startsWith('~/') || path.startsWith('~\\')) absolute = resolve(homedir(), path.slice(2));
-  else if (isAbsolute(path)) absolute = path;
-  else if (cwd !== undefined) absolute = resolve(cwd, path);
+  if (local === '~') absolute = homedir();
+  else if (local.startsWith('~/') || local.startsWith('~\\')) absolute = resolve(homedir(), local.slice(2));
+  else if (isAbsolute(local)) absolute = local;
+  else if (cwd !== undefined) absolute = resolve(cwd, local);
   else return undefined;
 
   try {

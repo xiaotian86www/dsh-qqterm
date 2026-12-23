@@ -78,6 +78,15 @@ describe('splitMarkdownImages', () => {
     ]);
   });
 
+  it.runIf(process.platform === 'win32')('Windows 盘符前多出的分隔符仍识别为本地图片', () => {
+    const drivePath = join(dir, 'a.png').replace(/\\/g, '/');
+    expect(splitMarkdownImages(`前 ![a](</${drivePath}>) 后`, dir)).toEqual([
+      { kind: 'text', text: '前 ' },
+      { kind: 'image-file', paths: [drivePath] },
+      { kind: 'text', text: ' 后' },
+    ]);
+  });
+
   it('相邻图片归一组', () => {
     const text = '![a](a.png)\n![b](sub/b.webp)';
 
