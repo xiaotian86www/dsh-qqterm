@@ -79,17 +79,17 @@ async function run(raw: string, options: Parameters<typeof makeManager>[0] = {})
 }
 
 describe('/tasks 命令', () => {
-  it('展示当前会话的任务树，按深度优先展开并标出状态', async () => {
+  it('展示当前会话的任务树，按层级编号并标出状态', async () => {
     const tasks: SessionTaskList = {
       kind: 'timeline',
       title: '发布新版本',
       tasks: [
-        { title: '收尾', status: 'done' },
-        { title: '调研', status: 'active' },
-        { title: '读代码', status: 'done' },
-        { title: '写方案', status: 'pending' },
-        { title: '等审批', status: 'blocked' },
-        { title: '暂停项', status: 'paused' },
+        { title: '收尾', status: 'done', depth: 0 },
+        { title: '调研', status: 'active', depth: 0 },
+        { title: '读代码', status: 'done', depth: 1 },
+        { title: '写方案', status: 'pending', depth: 1 },
+        { title: '等审批', status: 'blocked', depth: 2 },
+        { title: '暂停项', status: 'paused', depth: 0 },
       ],
     };
     const out = await run('', {
@@ -107,11 +107,32 @@ describe('/tasks 命令', () => {
       '',
       '1. 收尾 · ✅',
       '2. 调研 · ⚡',
-      '3. 读代码 · ✅',
-      '4. 写方案 · ⏳',
-      '5. 等审批 · ⛔',
-      '6. 暂停项 · ⏸️',
+      '2.1. 读代码 · ✅',
+      '2.2. 写方案 · ⏳',
+      '2.2.1. 等审批 · ⛔',
+      '3. 暂停项 · ⏸️',
     ].join('\n') + CURRENT_LINKS);
+  });
+
+  it('任务树翻页时子任务仍按整棵树的层级编号，不从头计数', async () => {
+    const tasks: SessionTaskList = {
+      kind: 'timeline',
+      title: '分页树',
+      tasks: [
+        { title: '根任务', status: 'active', depth: 0 },
+        ...Array.from({ length: 10 }, (_, index) => ({
+          title: `子任务 ${index + 1}`,
+          status: 'pending' as const,
+          depth: 1,
+        })),
+      ],
+    };
+    const first = await run('1', { current: record(CURRENT), tasks });
+    expect(first).toContain('1. 根任务 · ⚡');
+    expect(first).toContain('1.9. 子任务 9 · ⏳');
+    const second = await run('2', { current: record(CURRENT), tasks });
+    expect(second).toContain('1.10. 子任务 10 · ⏳');
+    expect(second).not.toContain('\n10. 子任务 10');
   });
 
   it('展示待办清单并保留原顺序', async () => {
@@ -120,9 +141,9 @@ describe('/tasks 命令', () => {
       tasks: {
         kind: 'todo',
         tasks: [
-          { title: '写测试', status: 'pending' },
-          { title: '跑测试', status: 'active' },
-          { title: '提交', status: 'done' },
+          { title: '写测试', status: 'pending', depth: 0 },
+          { title: '跑测试', status: 'active', depth: 0 },
+          { title: '提交', status: 'done', depth: 0 },
         ],
       },
     });
@@ -149,7 +170,7 @@ describe('/tasks 命令', () => {
   it('指定冷会话时先接回并分页，翻页链接带上会话', async () => {
     const tasks: SessionTaskList = {
       kind: 'todo',
-      tasks: Array.from({ length: 12 }, (_, index) => ({ title: `任务 ${index + 1}`, status: 'pending' as const })),
+      tasks: Array.from({ length: 12 }, (_, index) => ({ title: `任务 ${index + 1}`, status: 'pending' as const, depth: 0 })),
     };
     const out = await run(`#04de1556 2`, {
       other: record(OTHER),
@@ -173,7 +194,7 @@ describe('/tasks 命令', () => {
   it('当前会话翻页使用不带会话的页码命令', async () => {
     const tasks: SessionTaskList = {
       kind: 'todo',
-      tasks: Array.from({ length: 11 }, (_, index) => ({ title: `任务 ${index + 1}`, status: 'pending' as const })),
+      tasks: Array.from({ length: 11 }, (_, index) => ({ title: `任务 ${index + 1}`, status: 'pending' as const, depth: 0 })),
     };
     const out = await run('1', { current: record(CURRENT), tasks });
     expect(out).toContain('第 1/2 页');
@@ -187,7 +208,7 @@ describe('/tasks 命令', () => {
   it('页码越界给出回到第 1 页的入口', async () => {
     const tasks: SessionTaskList = {
       kind: 'todo',
-      tasks: [{ title: '唯一任务', status: 'pending' }],
+      tasks: [{ title: '唯一任务', status: 'pending', depth: 0 }],
     };
     const out = await run('3', { current: record(CURRENT), tasks });
     expect(out).toContain('⚠️ 第 3 页没有内容（共 1 页）');

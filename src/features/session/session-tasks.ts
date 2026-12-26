@@ -6,6 +6,8 @@ export type SessionTaskStatus = 'pending' | 'active' | 'paused' | 'blocked' | 'd
 export interface SessionTask {
   title: string;
   status: SessionTaskStatus;
+  /** 在任务树里的层级，顶层为 0；待办没有层级，恒为 0。 */
+  depth: number;
 }
 
 export type SessionTaskList =
@@ -41,15 +43,15 @@ function readTimeline(raw: unknown): SessionTaskList | undefined {
   }
   const tasks: SessionTask[] = [];
   const visited = new Set<string>();
-  const walk = (parent: string | null): void => {
+  const walk = (parent: string | null, depth: number): void => {
     for (const item of children.get(parent) ?? []) {
       if (visited.has(item.id)) continue;
       visited.add(item.id);
-      tasks.push({ title: item.title, status: item.status });
-      walk(item.id);
+      tasks.push({ title: item.title, status: item.status, depth });
+      walk(item.id, depth + 1);
     }
   };
-  walk(null);
+  walk(null, 0);
   return {
     kind: 'timeline',
     title: typeof tree.title === 'string' ? tree.title : '',
@@ -67,7 +69,7 @@ function readTodo(raw: unknown): SessionTaskList | undefined {
     else if (item.status === 'in_progress') status = 'active';
     else if (item.status === 'completed') status = 'done';
     else continue;
-    tasks.push({ title: item.content, status });
+    tasks.push({ title: item.content, status, depth: 0 });
   }
   return { kind: 'todo', tasks };
 }
