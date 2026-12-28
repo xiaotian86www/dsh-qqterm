@@ -60,9 +60,9 @@ function hostCtxServices() {
       resolveModelInfo: async () => ({}),
     },
     sessionProjections: {
-      stateOf: (session: { id?: string } | undefined) => {
+      getProjections: (session: { id?: string } | undefined) => {
         const selected = session?.id === undefined ? undefined : agentSelections.get(session.id);
-        return selected === undefined ? undefined : { lastUsed: selected };
+        return { values: selected === undefined ? {} : { modelSelection: { lastUsed: selected, next: selected } } };
       },
     },
     agentDefaultModel: {
@@ -113,7 +113,7 @@ function fakeAgent(id: string): DshAgent {
     id,
     ctx: {} as Context,
     status: 'idle',
-    session: { id, snapshotEvents: () => [] },
+    session: { id, readEvents: async () => [] },
     cancel: vi.fn(),
     followup: vi.fn(),
     whenIdle: vi.fn(async () => {}),
@@ -982,7 +982,7 @@ interface EffortHost {
  * ctx 替身：llm 元数据 + 宿主的会话选择 / 部署默认选择
  *
  * - fakeAgent 的 `agent.model.select` 把会话选择记进 `state.pending`（下一轮生效）
- * - `sessionProjections.stateOf` 给出 modelSelection 的 pending / lastUsed
+ * - `sessionProjections.getProjections` 给出 modelSelection 的 lastUsed / next
  * - `agentDefaultModel.currentSelection` 给出部署默认选择
  */
 function effortCtx(
@@ -1020,7 +1020,13 @@ function effortCtx(
         return info ? { reasoning: info } : {};
       },
     },
-    sessionProjections: { stateOf: () => state },
+    sessionProjections: {
+      getProjections: () => ({
+        values: {
+          modelSelection: { lastUsed: state.lastUsed, next: state.pending ?? state.lastUsed },
+        },
+      }),
+    },
     agentDefaultModel: {
       currentSelection: () => state.saved,
       saveSelection: async (next: HostSelectionState) => { state.saved = next; },
@@ -1301,7 +1307,7 @@ describe('restoreCurrentSession — 启动恢复上次会话', () => {
 
     expect(outcome).toEqual({ kind: 'ok', sessionId: 'session-current' });
     expect(registry.resume).toHaveBeenCalledWith(expect.objectContaining({ resumeSessionId: 'session-current' }));
-    expect(manager.getStatus()).toMatchObject({ active: true, sessionId: 'session-current' });
+    expect(await manager.getStatus()).toMatchObject({ active: true, sessionId: 'session-current' });
   });
 
   it('盘上已不存在：不 resume、不创建，清除死指针并返回 none', async () => {
@@ -1328,7 +1334,7 @@ describe('restoreCurrentSession — 启动恢复上次会话', () => {
     expect(outcome).toMatchObject({ kind: 'failed', sessionId: 'session-current', locked: true });
     // 不重建：同 id 重建会把会话写进两个 project 目录
     expect(registry.create).not.toHaveBeenCalled();
-    expect(manager.getStatus()).toMatchObject({ active: false });
+    expect(await manager.getStatus()).toMatchObject({ active: false });
   });
 });
 
@@ -1373,7 +1379,7 @@ describe('workspace/session-archived — 外部归档清指针', () => {
 
     expect(held.agent.cancel).toHaveBeenCalled();
     expect(held.dispose).toHaveBeenCalled();
-    expect(manager.getStatus()).toMatchObject({ active: false });
+    expect(await manager.getStatus()).toMatchObject({ active: false });
   });
 
   it('宿主派发事件：监听器同步清掉指针', async () => {
@@ -1593,7 +1599,7 @@ describe('getTurnProgress — 生成中的现场', () => {
       agent: {
         ...fakeAgent(resumeSessionId),
         status: 'running',
-        session: { id: resumeSessionId, snapshotEvents: () => events },
+        session: { id: resumeSessionId, readEvents: async () => events },
       } as DshAgent,
       dispose: vi.fn(async () => {}),
     }));
@@ -1610,7 +1616,7 @@ describe('getTurnProgress — 生成中的现场', () => {
     const manager = progressManager(events);
     await manager.getOrCreate();
 
-    const progress = manager.getTurnProgress();
+    const progress = await manager.getTurnProgress();
     expect(progress).toMatchObject({ step: 2, waiting: 'tool', toolName: 'read' });
     expect(progress?.elapsedMs).toBeGreaterThanOrEqual(65_000);
   });
@@ -1628,7 +1634,7 @@ describe('getTurnProgress — 生成中的现场', () => {
     const manager = progressManager(events);
     await manager.getOrCreate();
 
-    const progress = manager.getTurnProgress();
+    const progress = await manager.getTurnProgress();
     expect(progress).toMatchObject({ step: 1, waiting: 'model', retry: { attempt: 2, delayMs: 5000 } });
     expect(progress?.waitingSince).toBe(resultAt);
     expect(progress?.toolName).toBeUndefined();
@@ -1645,7 +1651,7 @@ describe('getTurnProgress — 生成中的现场', () => {
     const manager = progressManager(events);
     await manager.getOrCreate();
 
-    expect(manager.getTurnProgress()?.retry).toBeUndefined();
+    expect((await manager.getTurnProgress())?.retry).toBeUndefined();
   });
 
   it('本轮已结束或日志缺时间时返回 undefined', async () => {
@@ -1655,7 +1661,7 @@ describe('getTurnProgress — 生成中的现场', () => {
     ];
     const manager = progressManager(closed);
     await manager.getOrCreate();
-    expect(manager.getTurnProgress()).toBeUndefined();
+    expect(await manager.getTurnProgress()).toBeUndefined();
   });
 });
 
@@ -1728,7 +1734,19 @@ function worktreeCtx(options: WorktreeOptions = {}) {
         ?? (session as { header?: { cwd?: string } } | undefined)?.header?.cwd,
     },
     sessionProjections: {
-      stateOf: (_session: unknown, key: string) => options.projection?.(key),
+      getProjections: (_session: unknown, keys?: readonly string[]) => {
+        const values: Record<string, unknown> = {};
+        for (const key of keys ?? ['worktree']) {
+          const value = options.projection?.(key);
+          if (value === undefined) continue;
+          if (key === 'worktree' && typeof value === 'object' && Array.isArray((value as { created?: unknown }).created)) {
+            values.worktree = (value as { created: unknown[] }).created;
+          } else {
+            values[key] = value;
+          }
+        }
+        return { values };
+      },
     },
     worktrees: { create, restore },
   };
@@ -2371,8 +2389,11 @@ function teamCtx(options: { failWith?: string } = {}) {
     ...hostCtxServices(),
     agentTeams: { setEnabled },
     sessionProjections: {
-      stateOf: (session: { id?: string } | undefined, key: string) =>
-        key === 'agentTeam' && session?.id !== undefined ? { enabled: enabled.has(session.id) } : undefined,
+      getProjections: (session: { id?: string } | undefined, keys?: readonly string[]) => ({
+        values: keys?.includes('agentTeam') === true && session?.id !== undefined
+          ? { agentTeam: { enabled: enabled.has(session.id) } }
+          : {},
+      }),
     },
   };
   const ctx = {

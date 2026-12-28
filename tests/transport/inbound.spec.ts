@@ -52,7 +52,7 @@ function makeRecord(sessionId: string, status: 'idle' | 'running' = 'running'): 
     id: sessionId,
     ctx: {} as never,
     status,
-    session: { id: sessionId, snapshotEvents: () => [] },
+    session: { id: sessionId, readEvents: async () => [] },
     cancel: vi.fn(),
     followup,
     steer: vi.fn(),

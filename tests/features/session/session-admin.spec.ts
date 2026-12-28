@@ -53,7 +53,7 @@ function fakeAgent(id: string, cwd?: string): DshAgent {
     status: 'idle',
     session: {
       id,
-      snapshotEvents: () => [],
+      readEvents: async () => [],
       ...(cwd === undefined ? {} : { header: { id, cwd } }),
     },
     cancel: vi.fn(),
@@ -70,7 +70,7 @@ function fakeHandle(id: string, cwd?: string): DshAgentHandle {
 function hostServices() {
   return {
     llm: { listProviders: () => [{ id: 'p', name: 'p' }], listModels: async () => [], resolveModelInfo: async () => ({}) },
-    sessionProjections: { stateOf: () => undefined },
+    sessionProjections: { getProjections: () => ({ values: {} }) },
     sessionController: {
       selectModel: async (request: { provider: string; model: string; reasoningEffort?: string }) => ({
         selected: {
@@ -133,6 +133,8 @@ function createCtx(options: {
   recency?: Record<string, number>;
   /** 模拟宿主 worktree 投影：会话 id → created[]（/sessions 列表的工作树标记用） */
   worktrees?: Record<string, readonly unknown[]>;
+  /** 模拟宿主 sessionQuery.readSession 可读到的日志（/pull 取事件用） */
+  sessionEvents?: Record<string, readonly unknown[]>;
 }): Context {
   const sessions = options.sessions ?? [];
   const byId = new Map(sessions.map((session) => [session.id, session]));
@@ -148,8 +150,11 @@ function createCtx(options: {
         status: 'fulfilled' as const,
         value: { session: { id }, title: { title: `标题-${id.slice(-4)}` } },
       })),
-      // 冷会话也能就地读投影，不 attach
-      inspectSession: async <T,>(id: string, read: (session: { id: string }) => T): Promise<T> => read({ id }),
+      readSession: async (id: string) => ({ events: options.sessionEvents?.[id] ?? [] }),
+      observeSession: async (id: string) => {
+        const worktree = options.worktrees?.[id];
+        return { projections: { values: worktree === undefined ? {} : { worktree } } };
+      },
     }
     : undefined;
 
@@ -190,14 +195,12 @@ function createCtx(options: {
       })),
     }),
   };
-  const worktreeState = (session: unknown): { created: readonly unknown[] } | undefined => {
+  const worktreeState = (session: unknown): readonly unknown[] | undefined => {
     const id = (session as { id?: string } | undefined)?.id;
-    const created = id === undefined ? undefined : options.worktrees?.[id];
-    return created === undefined ? undefined : { created };
+    return id === undefined ? undefined : options.worktrees?.[id];
   };
   const projections = {
-    stateOf: (session: unknown, key: string) => (key === 'worktree' ? worktreeState(session) : undefined),
-    snapshot: (session: unknown, keys?: readonly string[]) => {
+    getProjections: (session: unknown, keys?: readonly string[]) => {
       if (keys !== undefined && !keys.includes('worktree')) return { values: {} };
       const state = worktreeState(session);
       return { values: state === undefined ? {} : { worktree: state } };
@@ -556,7 +559,7 @@ describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
     await readableManager.fillSessionDetails(plainEntries);
     expect(plainEntries[0]?.worktree).toBe(false);
 
-    // 宿主没给 inspectSession：查不到就保持 undefined，渲染层按没有处理
+    // 宿主没给 observeSession：查不到就保持 undefined，渲染层按没有处理
     const unreadable = createCtx({
       withQuery: false,
       sessions: [{ id: plainId, cwd: WORKSPACE(), createdAt: 1 }],
@@ -1030,6 +1033,59 @@ describe('changeChatWorkspace（换工作区）', () => {
     const createCall = registry.create.mock.calls.at(-1)?.[0] as { meta?: { cwd?: string } } | undefined;
     expect(createCall?.meta?.cwd).toBe(other);
     expect(registryStub?.['create']).toHaveBeenCalledWith(other);
+  });
+});
+
+describe('/pull 的待答问题判定', () => {
+  const TARGET = 'session-pull-target';
+  const events = [{ seq: 1, type: 'turn/start', data: { turn: 1 } }];
+
+  function livePullRegistry() {
+    const agent = fakeAgent(TARGET);
+    const { registry } = createRegistry();
+    registry.get.mockImplementation((sessionId: string) => (sessionId === TARGET ? agent : undefined));
+    return { registry };
+  }
+
+  it('本进程仍持有待答问题时，即使日志已到达待答阶段也标记为可回放', async () => {
+    const { registry } = livePullRegistry();
+    const ctx = createCtx({
+      sessions: [{ id: TARGET, cwd: WORKSPACE() }],
+      withQuery: true,
+      sessionEvents: { [TARGET]: events },
+    });
+    const hasPendingQuestion = vi.fn(() => true);
+    const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ hasPendingQuestion }));
+
+    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, live: true, awaitingQuestion: true });
+    expect(hasPendingQuestion).toHaveBeenCalledWith(TARGET);
+  });
+
+  it('题已交回宿主或本地已结算时，即使会话仍 live 也不再标记待答', async () => {
+    const { registry } = livePullRegistry();
+    const ctx = createCtx({
+      sessions: [{ id: TARGET, cwd: WORKSPACE() }],
+      withQuery: true,
+      sessionEvents: { [TARGET]: events },
+    });
+    const hasPendingQuestion = vi.fn(() => false);
+    const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ hasPendingQuestion }));
+
+    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, live: true, awaitingQuestion: false });
+    expect(hasPendingQuestion).toHaveBeenCalledWith(TARGET);
+  });
+
+  it('冷会话不读本地待答状态', async () => {
+    const ctx = createCtx({
+      sessions: [{ id: TARGET, cwd: WORKSPACE() }],
+      withQuery: true,
+      sessionEvents: { [TARGET]: events },
+    });
+    const hasPendingQuestion = vi.fn(() => true);
+    const { manager } = createManager(ctx, createRegistry().registry, createLogger(), makeInteractions({ hasPendingQuestion }));
+
+    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, live: false, awaitingQuestion: false });
+    expect(hasPendingQuestion).not.toHaveBeenCalled();
   });
 });
 

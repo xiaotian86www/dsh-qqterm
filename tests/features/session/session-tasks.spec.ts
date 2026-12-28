@@ -5,8 +5,7 @@ import type { SessionProjectionsLike } from '../../../src/features/host-port.ts'
 
 function projections(values: Record<string, unknown>, thrown: Record<string, Error> = {}): SessionProjectionsLike {
   return {
-    snapshot: () => undefined,
-    stateOf: (_sessionId: string, key: string) => {
+    projection: (_sessionId: string, key: string) => {
       const error = thrown[key];
       if (error !== undefined) throw error;
       return values[key];

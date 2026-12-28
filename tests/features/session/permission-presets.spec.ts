@@ -26,7 +26,7 @@ function fakeAgent(id: string): DshAgent {
     id,
     ctx: {} as Context,
     status: 'idle',
-    session: { id, snapshotEvents: () => [] },
+    session: { id, readEvents: async () => [] },
     cancel: vi.fn(),
     followup: vi.fn(),
     whenIdle: vi.fn(async () => {}),
@@ -78,7 +78,7 @@ function createLogger(): Logger {
 function hostServices() {
   return {
     llm: { listProviders: () => [{ id: 'p', name: 'p' }], listModels: async () => [], resolveModelInfo: async () => ({}) },
-    sessionProjections: { stateOf: () => undefined },
+    sessionProjections: { getProjections: () => ({ values: {} }) },
     sessionController: {
       selectModel: async (request: { provider: string; model: string; reasoningEffort?: string }) => ({
         selected: {

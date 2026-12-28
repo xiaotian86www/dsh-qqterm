@@ -82,7 +82,7 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
       const target: { id: string; title?: string } = { id: resolved.target.sessionId };
       await manager.fillSessionTitles([target]);
       const sessionId = target.id;
-      const title = target.title ?? manager.sessionTitle(sessionId);
+      const title = target.title ?? await manager.sessionTitle(sessionId);
       const label = sessionTargetLabel(sessionId, title);
 
       // 等回答时文本是答案：答案不接受引用，整条拒绝

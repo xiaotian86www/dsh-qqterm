@@ -127,14 +127,10 @@ function assemble(
     hasPendingQuestion: (sessionId) => questionChannel.hasPending(sessionId),
     answerQuestion: (sessionId, text) => questionChannel.answer(sessionId, text),
     replayApproval: (sessionId) => {
-      if (!approvalChannel.hasPending(sessionId)) return false;
-      approvalChannel.replayPending(sessionId);
-      return true;
+      return approvalChannel.replayPending(sessionId);
     },
     replayQuestion: (sessionId) => {
-      if (!questionChannel.hasPending(sessionId)) return false;
-      questionChannel.replayPending(sessionId);
-      return true;
+      return questionChannel.replayPending(sessionId);
     },
     offerRetry: (sessionId, lastPrompt, failure, retries) =>
       retryChannel.offer(sessionId, lastPrompt, failure, retries),

@@ -9,6 +9,8 @@ export interface PendingEntryBase {
   handle?: AskHandle;
   signal?: AbortSignal;
   onAbort?: () => void;
+  /** 当前卡片仍在署名时，回放等它真正交给投递层 */
+  ready?: Promise<void>;
 }
 
 export function attachAbort(
@@ -62,5 +64,12 @@ export class PendingRegistry<K, V extends PendingEntryBase> {
     this.items.clear();
   }
 
-  replay(key: K): void { this.items.get(key)?.handle?.replay(); }
+  async replay(key: K): Promise<boolean> {
+    const entry = this.items.get(key);
+    if (entry === undefined) return false;
+    await entry.ready;
+    if (this.items.get(key) !== entry || entry.handle === undefined) return false;
+    entry.handle.replay();
+    return true;
+  }
 }

@@ -81,8 +81,8 @@ export class ApprovalChannel {
    * 回放当前审批（\/pull）：只重发同一请求的卡片，挂起项与请求 id 不变；
    * 旧、新卡上的按钮都仍可点；审批必须有按钮才能作答，不给纯文本兜底。
    */
-  public replayPending(sessionId: string): void {
-    this.pending.replay(sessionId);
+  public replayPending(sessionId: string): Promise<boolean> {
+    return this.pending.replay(sessionId);
   }
 
   private park(
@@ -103,23 +103,45 @@ export class ApprovalChannel {
         resolve('cancelled');
       });
       this.pending.set(sessionId, entry);
+      void this.deliver(sessionId, request, entry);
+    });
+  }
+
+  private async deliver(
+    sessionId: string,
+    request: ApprovalRequest,
+    entry: PendingApproval,
+  ): Promise<void> {
+    let ready!: () => void;
+    entry.ready = new Promise<void>((resolve) => { ready = resolve; });
+    try {
+      const markdown = await this.present(sessionId, buildApprovalText(request, request.command), false);
+      if (this.pending.get(sessionId) !== entry) return;
       const handle = this.ask.ask({
         sessionId,
-        markdown: this.present(sessionId, buildApprovalText(request, request.command), false),
+        markdown,
         options: buildApprovalOptions(),
         multiSelect: false,
         allowCustom: false,
       });
       entry.handle = handle;
-      void handle.response.then((response) => {
-        if (this.pending.get(sessionId) !== entry) return;
-        this.pending.delete(sessionId);
-        detachAbort(entry);
-        const outcome = outcomeOf(response);
-        this.logger.info(`qqterm: approval decided via QQ sessionId=${sessionId} outcome=${outcome}`);
-        entry.resolve(outcome);
-      });
-    });
+      ready();
+      const response = await handle.response;
+      if (this.pending.get(sessionId) !== entry) return;
+      this.pending.delete(sessionId);
+      detachAbort(entry);
+      const outcome = outcomeOf(response);
+      this.logger.info(`qqterm: approval decided via QQ sessionId=${sessionId} outcome=${outcome}`);
+      entry.resolve(outcome);
+    } catch (err) {
+      if (this.pending.get(sessionId) !== entry) return;
+      this.pending.delete(sessionId);
+      detachAbort(entry);
+      this.logger.error(`qqterm: approval could not be delivered sessionId=${sessionId}: ${errorMessage(err)}`);
+      entry.resolve('unavailable');
+    } finally {
+      ready();
+    }
   }
 
 }

@@ -27,7 +27,7 @@ function record(
     agent: {
       status,
       cancel: vi.fn(),
-      session: { id: sessionId, snapshotEvents: () => events },
+      session: { id: sessionId, readEvents: async () => events },
     },
   } as unknown as SessionRecord;
   return { value };
@@ -51,10 +51,10 @@ function makeManager(over: {
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
     listWorkspaceGroups: vi.fn(async () => over.groups
       ?? [{ sessions: (over.acquired ?? []).map((record) => ({ id: record.sessionId })) }]),
-    sessionTitle: vi.fn((id: string) => {
+    sessionTitle: vi.fn(async (id: string) => {
       const matched = [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
         .find((record) => record.sessionId === id);
-      const events = matched?.agent.session.snapshotEvents() ?? [];
+      const events = (await matched?.agent.session.readEvents()) ?? [];
       const last = [...events].reverse().find((event) => event.type === 'session/title');
       return typeof last?.data?.title === 'string' ? last.data.title : undefined;
     }),

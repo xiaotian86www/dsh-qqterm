@@ -24,7 +24,6 @@ export type {
   CreatedWorktreeLike,
   HostApprovalOutcome,
   HostApprovalRequest,
-  HostPendingQuestion,
   HostPort,
   HostSelection,
   HostSessionEvent,

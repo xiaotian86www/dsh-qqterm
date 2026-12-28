@@ -11,12 +11,79 @@ describe('host adapter', () => {
     vi.unstubAllGlobals();
   });
 
-  it('sessionEvents：读宿主 snapshotEvents()', () => {
+  it('投影读取：仅对活会话读 getProjections，缺失、失败和解绑都不冒充状态', () => {
+    const session = { header: { id: 's1' } };
+    let live = true;
+    const getProjections = vi.fn(() => ({ values: {}, meta: { team: { error: true } } }));
+    const adapter = createHostAdapter(makeCtx({
+      agents: { get: () => (live ? { id: 'a1', session } : undefined) },
+      sessionProjections: { getProjections },
+    }));
+
+    expect(adapter.sessionProjections().projection('s1', 'team')).toBeUndefined();
+    expect(getProjections).toHaveBeenCalledWith(session, ['team']);
+    expect(adapter.sessionProjections().projection('s1', 'todos')).toBeUndefined();
+
+    live = false;
+    getProjections.mockClear();
+    expect(adapter.sessionProjections().projection('s1', 'todos')).toBeUndefined();
+    expect(getProjections).not.toHaveBeenCalled();
+  });
+
+  it('投影读取：工作树只把宿主发布的数组还原成日志状态', () => {
+    const created = [{ worktree: { path: '/w', branch: 'b' }, owned: true }];
+    const values = { worktree: created };
+    const adapter = createHostAdapter(makeCtx({
+      agents: { get: () => ({ id: 'a1', session: { id: 's1' } }) },
+      sessionProjections: { getProjections: () => ({ values }) },
+    }));
+
+    expect(adapter.sessionProjections().projection('s1', 'worktree')).toEqual({ created });
+    values.worktree = { created } as never;
+    expect(adapter.sessionProjections().projection('s1', 'worktree')).toBeUndefined();
+  });
+
+  it('投影读取：模型选择从最近与下一次选择还原待定状态', () => {
+    let selected: unknown;
+    const adapter = createHostAdapter(makeCtx({
+      agents: { get: () => ({ id: 'a1', session: { id: 's1' } }) },
+      sessionProjections: {
+        getProjections: () => ({
+          values: { modelSelection: selected },
+        }),
+      },
+    }));
+    const a = { provider: 'p', model: 'a' };
+    const b = { provider: 'p', model: 'b', reasoningEffort: 'high' };
+    const selections: Record<string, unknown> = {
+      pending: { lastUsed: a, next: b },
+      effort: { lastUsed: a, next: { ...a, reasoningEffort: 'low' } },
+      settled: { lastUsed: b, next: b },
+      initial: { lastUsed: null, next: a },
+      empty: { lastUsed: null, next: null },
+    };
+
+    selected = selections.pending;
+    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({ lastUsed: a, pending: b });
+    selected = selections.effort;
+    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({
+      lastUsed: a,
+      pending: { ...a, reasoningEffort: 'low' },
+    });
+    selected = selections.settled;
+    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({ lastUsed: b, pending: null });
+    selected = selections.initial;
+    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({ lastUsed: null, pending: a });
+    selected = selections.empty;
+    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({ lastUsed: null, pending: null });
+  });
+
+  it('sessionEvents：异步读取宿主会话事件', async () => {
     const events = [{ type: 'a', seq: 0 }];
     const adapter = createHostAdapter(makeCtx({
-      agents: { get: () => ({ session: { snapshotEvents: () => events } }) },
+      agents: { get: () => ({ session: { readEvents: async () => events } }) },
     }));
-    expect(adapter.sessionEvents('s1')).toBe(events);
+    expect(await adapter.sessionEvents('s1')).toBe(events);
   });
 
   it('sessionHeader：取 stat().header（agentPreset 在 header 顶层）', async () => {
@@ -292,46 +359,54 @@ describe('workspaceRegistry 可选', () => {
 });
 
 describe('会话有没有工作树（sessionWorktree）', () => {
-  const session = { id: 's1' };
-
-  it('投影里有建树记录 → true，读的是 worktree 这一个投影', async () => {
-    const snapshot = vi.fn(() => ({ values: { worktree: { created: [{ worktree: { path: '/tmp/t', branch: 'b' } }] } } }));
-    const inspectSession = vi.fn(async (_id: string, read: (value: { id: string }) => unknown) => read(session));
-    const adapter = createHostAdapter(makeCtx({
-      sessionProjections: { snapshot },
-      sessionQuery: { inspectSession },
+  it('从 observeSession 的 worktree 数组判断建树记录，并在读完后释放租约', async () => {
+    const dispose = vi.fn();
+    const observeSession = vi.fn(async () => ({
+      projections: { values: { worktree: [{ worktree: { path: '/tmp/t', branch: 'b' } }] } },
+      [Symbol.dispose]: dispose,
     }));
+    const adapter = createHostAdapter(makeCtx({ sessionQuery: { observeSession } }));
 
     expect(await adapter.sessionWorktree('s1')).toBe(true);
-    expect(inspectSession).toHaveBeenCalledWith('s1', expect.any(Function));
-    expect(snapshot).toHaveBeenCalledWith(session, ['worktree']);
+    expect(observeSession).toHaveBeenCalledWith('s1', { projectionMode: 'all' });
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 
   it('投影里没有建树记录 → false', async () => {
     const adapter = createHostAdapter(makeCtx({
-      sessionProjections: { snapshot: () => ({ values: { worktree: { created: [] } } }) },
-      sessionQuery: { inspectSession: async (_id: string, read: (value: { id: string }) => unknown) => read(session) },
+      sessionQuery: { observeSession: async () => ({ projections: { values: { worktree: [] } } }) },
     }));
 
     expect(await adapter.sessionWorktree('s1')).toBe(false);
   });
 
-  it('缺服务、缺 inspectSession 或读失败都回 undefined（不抛）', async () => {
-    const read = async (_id: string, fn: (value: { id: string }) => unknown) => fn(session);
-    const noProjections = createHostAdapter(makeCtx({ sessionQuery: { inspectSession: read } }));
-    expect(await noProjections.sessionWorktree('s1')).toBeUndefined();
+  it('缺 observeSession、没有该投影或读失败都回 undefined（不抛）', async () => {
+    const noObserve = createHostAdapter(makeCtx({ sessionQuery: {} }));
+    expect(await noObserve.sessionWorktree('s1')).toBeUndefined();
 
-    const noInspect = createHostAdapter(makeCtx({
-      sessionProjections: { snapshot: () => ({ values: { worktree: { created: [{}] } } }) },
-      sessionQuery: {},
+    const noWorktree = createHostAdapter(makeCtx({
+      sessionQuery: { observeSession: async () => ({ projections: { values: {} } }) },
     }));
-    expect(await noInspect.sessionWorktree('s1')).toBeUndefined();
+    expect(await noWorktree.sessionWorktree('s1')).toBeUndefined();
 
     const failing = createHostAdapter(makeCtx({
-      sessionProjections: { snapshot: () => ({ values: { worktree: { created: [{}] } } }) },
-      sessionQuery: { inspectSession: async () => { throw new Error('EIO'); } },
+      sessionQuery: { observeSession: async () => { throw new Error('EIO'); } },
     }));
     expect(await failing.sessionWorktree('s1')).toBeUndefined();
+  });
+
+  it('读投影抛错时仍释放租约', async () => {
+    const dispose = vi.fn();
+    const observation = {
+      get projections(): never { throw new Error('EIO'); },
+      [Symbol.dispose]: dispose,
+    };
+    const adapter = createHostAdapter(makeCtx({
+      sessionQuery: { observeSession: async () => observation },
+    }));
+
+    expect(await adapter.sessionWorktree('s1')).toBeUndefined();
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -796,10 +871,10 @@ describe('jobs（可选服务）', () => {
       await adapter.commands().execute('s1', '/status', [], new AbortController().signal);
       expect(commands.execute).toHaveBeenCalledWith(agent, '/status', [], expect.any(AbortSignal));
 
-      const sessionProjections = { snapshot: vi.fn(() => undefined), stateOf: vi.fn(() => undefined) };
+      const sessionProjections = { getProjections: vi.fn(() => ({ values: { worktree: [] } })) };
       services.sessionProjections = sessionProjections;
-      adapter.sessionProjections().snapshot('s1', ['worktree']);
-      expect(sessionProjections.snapshot).toHaveBeenCalledWith(session, ['worktree']);
+      expect(adapter.sessionProjections().projection('s1', 'worktree')).toEqual({ created: [] });
+      expect(sessionProjections.getProjections).toHaveBeenCalledWith(session, ['worktree']);
 
       const agentDefaultModel = {
         currentSelection: () => ({ provider: 'p', model: 'm' }),
@@ -902,7 +977,7 @@ describe('请求与事件边界（HostPort 适配）', () => {
     const nextApproval = vi.fn(async () => 'allowed-once');
     await approval!.handler(
       {
-        agent: { id: 'sess-qq', session: { snapshotEvents: () => events } },
+        agent: { id: 'sess-qq', session: { readEvents: async () => events } },
         toolName: 'bash',
         callId: 'c1',
         reason: '列目录',

@@ -7,6 +7,30 @@ const TITLE_MAX = 20;
 
 export const UNNAMED_SESSION_TITLE = '未命名会话';
 
+export interface SessionTitleEventLike {
+  type?: string;
+  data?: { title?: unknown };
+}
+
+export interface SessionTitleRecordLike {
+  agent: { session: { readEvents(): Promise<readonly unknown[]> } };
+}
+
+export async function sessionTitleOf(record: SessionTitleRecordLike): Promise<string | undefined> {
+  try {
+    let title: string | undefined;
+    for (const raw of await record.agent.session.readEvents()) {
+      const event = raw as SessionTitleEventLike | null | undefined;
+      if (event?.type === 'session/title' && typeof event.data?.title === 'string' && event.data.title.trim() !== '') {
+        title = event.data.title;
+      }
+    }
+    return title;
+  } catch {
+    return undefined;
+  }
+}
+
 function cleanTitle(raw: string): string {
   return raw
     .replace(/[\r\n]+/g, ' ')
@@ -146,54 +170,6 @@ export function sessionTargetLabel(sessionId: string, title?: string): string {
   return name === '' ? id : `「${name}」 · ${id}`;
 }
 
-interface TitleCache {
-  count: number;
-  index: number;
-  title?: string;
-}
-
-export interface SessionTitleEventLike {
-  type: string;
-  data?: unknown;
-}
-
-export interface SessionTitleRecordLike {
-  agent: { session: { snapshotEvents(): readonly SessionTitleEventLike[] } };
-}
-
-const titleCache = new WeakMap<SessionTitleRecordLike, TitleCache>();
-
-export function sessionTitleOf(record: SessionTitleRecordLike): string | undefined {
-  let events: readonly SessionTitleEventLike[] = [];
-  try {
-    events = record.agent.session.snapshotEvents();
-  } catch {
-    return undefined;
-  }
-
-  const cached = titleCache.get(record);
-  if (cached !== undefined && cached.count === events.length) return cached.title;
-
-  // 快照只追加；长度回退（重放/替换）时从头重扫
-  const incremental = cached !== undefined && cached.count < events.length;
-  let start = incremental ? cached.index + 1 : 0;
-  let index = incremental ? cached.index : -1;
-  let title = incremental ? cached.title : undefined;
-
-  for (let i = start; i < events.length; i++) {
-    const event = events[i];
-    if (event?.type !== 'session/title') continue;
-    const value = (event.data as { title?: unknown } | undefined)?.title;
-    if (typeof value === 'string' && value.trim() !== '') {
-      title = value;
-      index = i;
-    }
-  }
-
-  titleCache.set(record, { count: events.length, index, title });
-  return title;
-}
-
 export function decorateSessionMessage(
   text: string,
   sessionId: string,
@@ -216,7 +192,7 @@ export function decorateSessionMessage(
 
 export interface SessionView {
   isCurrent(sessionId: string): boolean;
-  titleOf(sessionId: string): string | undefined;
+  titleOf(sessionId: string): Promise<string | undefined>;
   canArchive(): boolean;
   canReference?(): boolean;
 }
@@ -225,10 +201,10 @@ export interface SessionView {
  * 会话署名：默认带尾部动作，卡片传 withFooter=false；当前会话不加来源头，尾部动作与其他会话一致。
  * 由装配处提供给投递层；投递层不判断当前、标题或归档能力。
  */
-export type SessionPresenter = (sessionId: string, markdown: string, withFooter?: boolean) => string;
+export type SessionPresenter = (sessionId: string, markdown: string, withFooter?: boolean) => Promise<string>;
 
 export function createSessionPresenter(view: SessionView): SessionPresenter {
-  return (sessionId, markdown, withFooter = true) => {
+  return async (sessionId, markdown, withFooter = true) => {
     if (view.isCurrent(sessionId)) {
       if (!withFooter) return markdown;
       const body = markdown.trim();
@@ -243,7 +219,7 @@ export function createSessionPresenter(view: SessionView): SessionPresenter {
     return decorateSessionMessage(
       markdown,
       sessionId,
-      view.titleOf(sessionId),
+      await view.titleOf(sessionId),
       view.canArchive(),
       view.canReference?.() ?? false,
       withFooter,

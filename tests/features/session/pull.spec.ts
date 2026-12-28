@@ -12,7 +12,7 @@ function ev(seq: number, type: string, data?: unknown): PullEventLike {
 }
 
 function snapshot(events: PullEventLike[], over: Partial<PullSnapshot> = {}): PullSnapshot {
-  return { events, live: true, questions: [], ...over };
+  return { events, live: true, awaitingQuestion: false, ...over };
 }
 
 /** 默认只回放一条时的判定 */
@@ -64,7 +64,7 @@ describe('pickPullUnits', () => {
   it('没有待审批时优先重发还在等回答的问题', () => {
     const unit = pickOne(
       snapshot([ev(1, 'turn/start', { turn: 1 }), assistant(2, [{ type: 'text', text: '要选一个' }])], {
-        questions: [{ callId: 'q1', questions: [{}] }],
+        awaitingQuestion: true,
       }),
     );
 
@@ -80,7 +80,7 @@ describe('pickPullUnits', () => {
           ev(3, 'turn/end', { turn: 1, reason: 'completed' }),
           assistant(4, [{ type: 'text', text: '收尾' }]),
         ],
-        { questions: [{ callId: 'q1', questions: [{}] }] },
+        { awaitingQuestion: true },
       ),
     );
 
@@ -95,7 +95,7 @@ describe('pickPullUnits', () => {
           ev(2, 'approval/asked', { id: 'ap1', toolName: 'bash' }),
           assistant(3, [{ type: 'text', text: '半截' }]),
         ],
-        { live: false, questions: [{ callId: 'q1', questions: [{}] }] },
+        { live: false, awaitingQuestion: true },
       ),
     );
 
@@ -184,7 +184,7 @@ describe('pickPullUnits', () => {
           ev(3, 'turn/start', { turn: 2 }),
           assistant(4, [{ type: 'text', text: '要选一个' }], 2),
         ],
-        { questions: [{ callId: 'q1', questions: [{}] }] },
+        { awaitingQuestion: true },
       ),
       2,
     );

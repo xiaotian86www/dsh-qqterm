@@ -15,7 +15,7 @@ export function retryCommand({ manager, sendText }: CommandDeps): SlashCommand {
       const outcome = await manager.retryLastPrompt();
       if (outcome.ok) {
         if (outcome.placement === 'started') return '✅ 已重发上一条消息';
-        const title = manager.sessionTitle(outcome.sessionId);
+        const title = await manager.sessionTitle(outcome.sessionId);
         const current = manager.isCurrentSession(outcome.sessionId);
         const text = outcome.placement === 'queued'
           ? queuedPromptReceipt(

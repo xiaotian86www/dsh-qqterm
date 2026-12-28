@@ -82,7 +82,7 @@ export function readSessionTaskList(
 ): SessionTaskList {
   const read = (key: string): unknown => {
     try {
-      return projections.stateOf(sessionId, key);
+      return projections.projection(sessionId, key);
     } catch (error) {
       onUnavailable?.(key, error);
       return undefined;

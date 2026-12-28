@@ -63,7 +63,7 @@ export class SessionWorktrees {
 
   creations(agent: DshAgent): readonly WorktreeCreationLike[] {
     try {
-      const state = this.projections().stateOf(agent.id, 'worktree') as WorktreeProjectionLike | undefined;
+      const state = this.projections().projection(agent.id, 'worktree') as WorktreeProjectionLike | undefined;
       return Array.isArray(state?.created) ? state.created : [];
     } catch (err) {
       this.logger.debug(`worktree projection unavailable: ${errorMessage(err)}`);
@@ -107,7 +107,7 @@ export class SessionWorktrees {
   /** 团队模式读会话日志投影，不依赖当前 agentTeams 服务是否可用 */
   teamEnabled(record: SessionRecord): boolean | undefined {
     try {
-      const state = this.projections().stateOf(record.sessionId, 'agentTeam') as
+      const state = this.projections().projection(record.sessionId, 'agentTeam') as
         | { enabled?: boolean }
         | undefined;
       if (state === undefined) return undefined;

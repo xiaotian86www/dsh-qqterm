@@ -133,7 +133,7 @@ describe('RetryChannel.offer', () => {
     const sent: SentMessage[] = [];
     const record = makeRecord();
     const { channel, resend } = createChannel(sent, { failKeyboard: true });
-    expect(channel.offer(record.sessionId, record.lastPrompt, failure, 2)).toBe(true);
+    expect(await channel.offer(record.sessionId, record.lastPrompt, failure, 2)).toBe(true);
     await sleep(10);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.text).toContain('❌ 本轮失败');

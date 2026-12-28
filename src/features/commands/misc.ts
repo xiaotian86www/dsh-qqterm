@@ -22,14 +22,14 @@ function stopActivityReceipt(outcome: { cancelled: boolean; jobs: number }): str
     : '⚠️ 当前没有进行中的生成或后台任务';
 }
 
-function stoppedTargetReceipt(
+async function stoppedTargetReceipt(
   manager: SessionManager,
   record: SessionRecord,
   outcome: { cancelled: boolean; jobs: number },
-): string {
+): Promise<string> {
   const id = `#${shortSessionId(record.sessionId)}`;
   if (outcome.cancelled) {
-    const title = manager.sessionTitle(record.sessionId);
+    const title = await manager.sessionTitle(record.sessionId);
     const head = title === undefined ? '⛔ 已中止' : `⛔ 已中止「${sourceTitle(title)}」`;
     return outcome.jobs > 0
       ? `${head}，并停止 ${outcome.jobs} 个后台任务 · ${id}`
@@ -84,7 +84,7 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
       const opened = await openTargetSession(manager, arg, '停止');
       if (!opened.ok) return opened.text;
       const { record } = opened;
-      return stoppedTargetReceipt(manager, record, manager.stopSessionActivity(record.sessionId));
+      return await stoppedTargetReceipt(manager, record, manager.stopSessionActivity(record.sessionId));
     },
   };
 }
@@ -170,7 +170,7 @@ export function steerCommand({ manager }: CommandDeps): SlashCommand {
       if (outcome.ok) {
         const text = steeredPromptReceipt(
           record.sessionId,
-          manager.sessionTitle(record.sessionId),
+          await manager.sessionTitle(record.sessionId),
           manager.isCurrentSession(record.sessionId),
         );
         return text;
@@ -239,7 +239,7 @@ export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
       if (outcome.ok) {
         const text = unqueuedPromptReceipt(
           record.sessionId,
-          manager.sessionTitle(record.sessionId),
+          await manager.sessionTitle(record.sessionId),
           manager.isCurrentSession(record.sessionId),
         );
         return text;

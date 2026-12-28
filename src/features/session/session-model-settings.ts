@@ -506,7 +506,7 @@ export class SessionModelSettings {
 
   selectionState(agent: DshAgent): SelectionState | undefined {
     try {
-      const state = this.projections().stateOf(agent.id, 'modelSelection') as SelectionState | undefined;
+      const state = this.projections().projection(agent.id, 'modelSelection') as SelectionState | undefined;
       return state ?? undefined;
     } catch (err) {
       this.logger.debug(

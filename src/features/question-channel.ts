@@ -176,47 +176,61 @@ export class QuestionChannel {
     const withButtons = options.length > 0 && question.multiSelect !== true;
     // 有效期与提问超时同源：超时之后这张卡已经答不了，送到也没有意义
     const ttlMs = this.config.askTimeoutMs > 0 ? this.config.askTimeoutMs : undefined;
-    const handle = this.outbound.ask({
-      sessionId,
-      markdown: this.present(sessionId, formatQuestion(question, withButtons, sessionId), false),
-      options,
-      multiSelect: question.multiSelect === true,
-      allowCustom: true,
-      ...(ttlMs === undefined ? {} : { ttlMs }),
-    });
-    entry.handle = handle;
-    const response = await handle.response;
-    // 期间被取消 / 换题：终态已经由那条路径处理
-    if (this.pending.get(sessionId) !== entry) return;
+    let ready!: () => void;
+    entry.ready = new Promise<void>((resolve) => { ready = resolve; });
+    try {
+      const markdown = await this.present(sessionId, formatQuestion(question, withButtons, sessionId), false);
+      if (this.pending.get(sessionId) !== entry) return;
+      const handle = this.outbound.ask({
+        sessionId,
+        markdown,
+        options,
+        multiSelect: question.multiSelect === true,
+        allowCustom: true,
+        ...(ttlMs === undefined ? {} : { ttlMs }),
+      });
+      entry.handle = handle;
+      ready();
+      const response = await handle.response;
+      // 期间被取消 / 换题：终态已经由那条路径处理
+      if (this.pending.get(sessionId) !== entry) return;
 
-    switch (response.state) {
-      case 'answered': {
-        this.advance(entry, sessionId, {
-          id: question.id,
-          selected: [...response.answer.values],
-          ...(response.answer.custom === undefined ? {} : { custom: response.answer.custom }),
-        });
-        return;
+      switch (response.state) {
+        case 'answered': {
+          this.advance(entry, sessionId, {
+            id: question.id,
+            selected: [...response.answer.values],
+            ...(response.answer.custom === undefined ? {} : { custom: response.answer.custom }),
+          });
+          return;
+        }
+        case 'timeout': {
+          this.pending.delete(sessionId);
+          detachAbort(entry);
+          entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
+          void this.sendNotice(sessionId, '⚠️ 提问已超时，未收到回答。');
+          return;
+        }
+        case 'not-asked': {
+          this.pending.delete(sessionId);
+          detachAbort(entry);
+          entry.reject(new QuestionChannelError('ask_user_question could not be delivered', ASK_ABORTED));
+          return;
+        }
+        case 'cancelled': {
+          this.pending.delete(sessionId);
+          detachAbort(entry);
+          entry.reject(new QuestionChannelError('ask_user_question was cancelled before the user answered', ASK_ABORTED));
+          return;
+        }
       }
-      case 'timeout': {
-        this.pending.delete(sessionId);
-        detachAbort(entry);
-        this.outbound.text(this.present(sessionId, '⚠️ 提问已超时，未收到回答。'));
-        entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
-        return;
-      }
-      case 'not-asked': {
-        this.pending.delete(sessionId);
-        detachAbort(entry);
-        entry.reject(new QuestionChannelError('ask_user_question could not be delivered', ASK_ABORTED));
-        return;
-      }
-      case 'cancelled': {
-        this.pending.delete(sessionId);
-        detachAbort(entry);
-        entry.reject(new QuestionChannelError('ask_user_question was cancelled before the user answered', ASK_ABORTED));
-        return;
-      }
+    } catch (err) {
+      if (this.pending.get(sessionId) !== entry) return;
+      this.pending.delete(sessionId);
+      detachAbort(entry);
+      entry.reject(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      ready();
     }
   }
 
@@ -239,7 +253,15 @@ export class QuestionChannel {
    * 回放当前这题（\/pull）：只重发同一题的卡片，不动状态机；请求 id 不变，
    * 旧、新卡上的按钮都仍可点。
    */
-  public replayPending(sessionId: string): void {
-    this.pending.replay(sessionId);
+  public replayPending(sessionId: string): Promise<boolean> {
+    return this.pending.replay(sessionId);
+  }
+
+  private async sendNotice(sessionId: string, body: string): Promise<void> {
+    try {
+      this.outbound.text(await this.present(sessionId, body));
+    } catch (err) {
+      this.logger.error(`qqterm: question notice could not be delivered sessionId=${sessionId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }

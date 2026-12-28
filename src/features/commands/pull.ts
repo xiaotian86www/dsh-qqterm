@@ -110,7 +110,7 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
 
       const units = pickPullUnits(snapshot, count);
       if (units.length === 0) {
-        const title = manager.sessionTitle(sessionId) || titleHint || UNNAMED_SESSION_TITLE;
+        const title = await manager.sessionTitle(sessionId) || titleHint || UNNAMED_SESSION_TITLE;
         return `${EMPTY} · ${sessionTargetLabel(sessionId, title)}`;
       }
 
@@ -124,11 +124,11 @@ export function pullCommand({ manager, replay, logger }: CommandDeps): SlashComm
         for (const unit of units) {
           switch (unit.kind) {
             case 'approval': {
-              if (!manager.replayApproval(sessionId)) return STALE_APPROVAL;
+              if (!await manager.replayApproval(sessionId)) return STALE_APPROVAL;
               break;
             }
             case 'question': {
-              if (!manager.replayQuestion(sessionId)) return STALE_QUESTION;
+              if (!await manager.replayQuestion(sessionId)) return STALE_QUESTION;
               break;
             }
             case 'message': {

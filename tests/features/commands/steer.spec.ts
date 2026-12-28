@@ -42,7 +42,7 @@ function record(sessionId: string, options: RecordOptions = {}) {
     agent: {
       status: options.status ?? 'running',
       cancel: vi.fn(),
-      session: { id: sessionId, snapshotEvents: () => events },
+      session: { id: sessionId, readEvents: async () => events },
       inbox: {
         nextTurn: (options.nextTurn ?? []).map((id) => ({ id })),
         nextStep: (options.nextStep ?? []).map((id) => ({ id })),
@@ -91,10 +91,10 @@ function makeManager(over: {
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
     steerQueued: vi.fn(async () => over.steer ?? { ok: true as const }),
     isCurrentSession: vi.fn((id: string) => over.current?.sessionId === id),
-    sessionTitle: vi.fn((id: string) => {
+    sessionTitle: vi.fn(async (id: string) => {
       const matched = [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
         .find((record) => record.sessionId === id);
-      const events = matched?.agent.session.snapshotEvents() ?? [];
+      const events = (await matched?.agent.session.readEvents()) ?? [];
       const last = [...events].reverse().find((event) => event.type === 'session/title');
       return typeof last?.data?.title === 'string' ? last.data.title : undefined;
     }),
