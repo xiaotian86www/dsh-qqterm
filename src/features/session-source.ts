@@ -210,6 +210,7 @@ export function decorateSessionMessage(
     archivable,
     inspectable: true,
     referenceable,
+    pull: true,
   })}`;
 }
 
@@ -221,14 +222,24 @@ export interface SessionView {
 }
 
 /**
- * 非当前会话署名：默认带尾部动作，卡片传 withFooter=false。
+ * 会话署名：默认带尾部动作，卡片传 withFooter=false；当前会话不加来源头，尾部动作与其他会话一致。
  * 由装配处提供给投递层；投递层不判断当前、标题或归档能力。
  */
 export type SessionPresenter = (sessionId: string, markdown: string, withFooter?: boolean) => string;
 
 export function createSessionPresenter(view: SessionView): SessionPresenter {
   return (sessionId, markdown, withFooter = true) => {
-    if (view.isCurrent(sessionId)) return markdown;
+    if (view.isCurrent(sessionId)) {
+      if (!withFooter) return markdown;
+      const body = markdown.trim();
+      if (body === '') return markdown;
+      return `${body}\n\n${sessionLinkRow(sessionId, {
+        archivable: view.canArchive(),
+        inspectable: true,
+        referenceable: view.canReference?.() ?? false,
+        pull: true,
+      })}`;
+    }
     return decorateSessionMessage(
       markdown,
       sessionId,

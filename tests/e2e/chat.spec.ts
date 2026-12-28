@@ -24,7 +24,8 @@ const { createOutboundRouter, sessionViewOf } = await import('../../src/features
 const { createOutbound } = await import('../../src/transport/send.ts');
 const { createPlatformPort, classifyDeliveryError } = await import('../../src/platform/platform-port.ts');
 const { Outbox } = await import('../../src/transport/outbox.ts');
-const { sessionDiffLink, createSessionPresenter } = await import('../../src/features/session-source.ts');
+const { sessionLinkRow, createSessionPresenter } = await import('../../src/features/session-source.ts');
+const { shortSessionId } = await import('../../src/features/session/session-id.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
 const { SessionPrefsStore } = await import('../../src/persistence/session-prefs-store.ts');
 const { fakeQQBot } = await import('../fixtures/qq.ts');
@@ -127,7 +128,7 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(agent, TURN_END);
     await settle();
 
-    expect(bot.texts()).toEqual([`你好，我是助手\n\n${sessionDiffLink(record!.sessionId)}`]);
+    expect(bot.texts()).toEqual([`你好，我是助手\n\n${sessionLinkRow(record!.sessionId, { pull: true, inspectable: true })}`]);
     // 发给说话的人，且当前会话不加来源头
     expect(bot.sent[0]!.target).toEqual({ scope: 'c2c', targetId: OWNER });
   });
@@ -150,6 +151,41 @@ describe('QQ 消息全链路', () => {
     const joined = texts.join('');
     expect([...joined].filter(char => char === 'A')).toHaveLength(limit);
     expect([...joined].filter(char => char === 'B')).toHaveLength(1000);
+  });
+
+  it('当前会话消息带完整尾部入口，切到别的会话后原消息仍指向原会话', async () => {
+    const { host, bot, manager } = setup();
+    await inbound(host, manager, bot, '你好');
+    const original = manager.getSessionRecord()!;
+    const originalAgent = original.agent as Agent;
+
+    host.sessionEvent(originalAgent, assistant('来自原当前会话'));
+    host.sessionEvent(originalAgent, TURN_END);
+    await settle();
+
+    const originalText = `来自原当前会话\n\n${sessionLinkRow(original.sessionId, { pull: true, inspectable: true })}`;
+    expect(bot.texts()).toEqual([originalText]);
+    for (const command of ['/to #', '/pull #', '/sessions resume #']) {
+      expect(originalText).toContain(command);
+    }
+
+    const other = fakeAgent('session-abcdef123456');
+    host.agents.add(other);
+    expect((await manager.sendTo(other.id, '在吗')).ok).toBe(true);
+    expect((await manager.switchSession(other.id)).ok).toBe(true);
+    expect(manager.isCurrentSession(original.sessionId)).toBe(false);
+    expect(manager.isCurrentSession(other.id)).toBe(true);
+
+    host.sessionEvent(other, assistant('来自新当前会话'));
+    host.sessionEvent(other, TURN_END);
+    await settle();
+
+    const texts = bot.texts();
+    expect(texts[0]).toBe(originalText);
+    expect(texts[1]).toContain('来自新当前会话');
+    expect(texts[1]).toContain('#abcdef12');
+    expect(texts[1]).not.toContain(`#${shortSessionId(original.sessionId)}`);
+    host.dispose();
   });
 
   it('非当前会话的回复带来源头与「回复 / 切换」链接', async () => {
@@ -187,15 +223,15 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(agent, assistant('第一条重试后送达'));
     await settle();
 
-    expect(bot.texts()).toEqual([`第一条重试后送达\n\n${sessionDiffLink(record.sessionId)}`]);
+    expect(bot.texts()).toEqual([`第一条重试后送达\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true })}`]);
 
     host.sessionEvent(agent, assistant('第二条正常'));
     host.sessionEvent(agent, TURN_END);
     await settle();
 
     expect(bot.texts()).toEqual([
-      `第一条重试后送达\n\n${sessionDiffLink(record.sessionId)}`,
-      `第二条正常\n\n${sessionDiffLink(record.sessionId)}`,
+      `第一条重试后送达\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true })}`,
+      `第二条正常\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true })}`,
     ]);
     expect(manager.currentSessionId()).toBe(record.sessionId);
     host.dispose();
