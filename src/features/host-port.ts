@@ -134,15 +134,9 @@ export interface HostRequestHandlers {
   ): Promise<HostApprovalOutcome>;
 }
 
-/** 宿主问答题投影里仍在等的一项 */
-export interface HostPendingQuestion {
-  callId: string;
-  questions: readonly unknown[];
-}
-
 export interface HostSessionPort {
-  /** 会话事件读取（宿主 snapshotEvents） */
-  sessionEvents(sessionId: string): readonly unknown[];
+  /** 会话事件读取（宿主 readEvents） */
+  sessionEvents(sessionId: string): Promise<readonly unknown[]>;
   /**
    * 读一条会话的完整日志（克隆、经回放校验；不 attach、不 resume、不争写所有权）。
    *
@@ -150,13 +144,6 @@ export interface HostSessionPort {
    * 「这次读不到」，不据此重建会话。
    */
   sessionLog(sessionId: string): Promise<readonly HostSessionEvent[] | undefined>;
-  /**
-   * 宿主问答题投影里仍在等的问题（只读一次切面，不缓存）。
-   *
-   * 只对 live 会话有意义：冷会话的请求早已随进程消失。缺投影服务或读取
-   * 失败返回 undefined，由调用方按「没有待答」处理。
-   */
-  pendingQuestions(sessionId: string): Promise<readonly HostPendingQuestion[] | undefined>;
   /** 会话 header 读取（取 agentPreset 等）；会话不存在、服务缺失或读取失败返回 undefined */
   sessionHeader(sessionId: string): Promise<SessionHeaderLike | undefined>;
   /**
@@ -183,8 +170,8 @@ export interface HostSessionPort {
   /**
    * 会话有没有建过工作树（日志里 worktree 投影的 created 非空）。
    *
-   * 经 `sessionQuery.inspectSession` 读取，冷会话也能答且不 attach。投影服务或
-   * inspectSession 缺失、会话不存在、读取失败都返回 undefined——调用方只当
+   * 经 `sessionQuery.observeSession` 读取并释放观测租约，冷会话也能答且不 attach。
+   * 读取接口缺失、会话不存在、读取失败都返回 undefined——调用方只当
    * 「这次查不到」，不据此改会话状态。
    */
   sessionWorktree(sessionId: string): Promise<boolean | undefined>;
@@ -514,14 +501,10 @@ export interface TeamServiceLike {
 /**
  * ctx.sessionProjections 的最小契约。
  *
- * 同一个服务有两副读法：`snapshot` 一次取多个键的值（问答题投影），`stateOf` 取
- * 单个键（模型选择、工作树、团队状态）。两者都从这里出，不各留一份类型。
+ * 投影经宿主已注册的可见视图读取；适配层还原 QQ 需要的日志状态形状。
  */
 export interface SessionProjectionsLike {
-  snapshot(sessionId: string, keys?: readonly string[]): {
-    values?: Record<string, unknown>;
-  } | undefined;
-  stateOf(sessionId: string, key: string): unknown;
+  projection(sessionId: string, key: string): unknown;
 }
 
 /** ctx.commands 的最小契约（/compact 的判定与执行都走它） */

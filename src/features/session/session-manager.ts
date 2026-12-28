@@ -130,14 +130,14 @@ interface PendingSession {
 export interface SessionInteractions {
   hasPendingQuestion(sessionId: string): boolean;
   answerQuestion(sessionId: string, text: string): boolean;
-  replayApproval(sessionId: string): boolean;
-  replayQuestion(sessionId: string): boolean;
+  replayApproval(sessionId: string): Promise<boolean>;
+  replayQuestion(sessionId: string): Promise<boolean>;
   offerRetry(
     sessionId: string,
     lastPrompt: string | undefined,
     failure: { readonly code: string; readonly message: string },
     retries: number,
-  ): boolean;
+  ): Promise<boolean>;
   offerConfirmation(action: SessionConfirmAction, run: () => Promise<string>): void;
   cancelPending(sessionId: string): void;
   handoffPending(sessionId: string): void;
@@ -519,9 +519,9 @@ export class SessionManager {
     return this.findBySessionId(sessionId)?.agent.status === 'running';
   }
 
-  sessionTitle(sessionId: string): string | undefined {
+  async sessionTitle(sessionId: string): Promise<string | undefined> {
     const record = this.findBySessionId(sessionId);
-    return record === undefined ? undefined : sessionTitleOf(record);
+    return record === undefined ? undefined : await sessionTitleOf(record);
   }
 
   presentToolResult(sessionId: string, name: string, rawArgs: string, data: unknown): unknown {
@@ -638,7 +638,7 @@ export class SessionManager {
     return sessionId === undefined ? undefined : this.findBySessionId(sessionId);
   }
 
-  getStatus(sessionId?: string): SessionStatus {
+  async getStatus(sessionId?: string): Promise<SessionStatus> {
     const record = this.getSessionRecord(sessionId);
     const route = this.getEffectiveModel(sessionId);
 
@@ -648,7 +648,7 @@ export class SessionManager {
       provider: route?.provider,
       model: route?.model,
       preset: record?.agentPreset,
-      messageCount: this.countMessages(record),
+      messageCount: await this.countMessages(record),
     };
   }
 
@@ -665,12 +665,12 @@ export class SessionManager {
     return runningDescendantCount(record.sessionId, this.agents);
   }
 
-  getTokenUsage(sessionId?: string): TokenUsageStats {
+  async getTokenUsage(sessionId?: string): Promise<TokenUsageStats> {
     const record = this.getSessionRecord(sessionId);
     const stats: TokenUsageStats = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     if (!record) return stats;
 
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events) return stats;
 
     for (const event of events) {
@@ -687,12 +687,12 @@ export class SessionManager {
     return stats;
   }
 
-  getContextUsage(sessionId?: string): SessionContextUsage {
+  async getContextUsage(sessionId?: string): Promise<SessionContextUsage> {
     const record = this.getSessionRecord(sessionId);
     const usage: SessionContextUsage = {};
     if (!record) return usage;
 
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events || events.length === 0) return usage;
 
     for (let i = events.length - 1; i >= 0; i--) {
@@ -723,11 +723,11 @@ export class SessionManager {
    * 只读事件流现算，不加生命周期：找不到未结束的 turn 时返回 undefined（刚结束，
    * 或日志被压缩过）。
    */
-  getTurnProgress(sessionId?: string): SessionTurnProgress | undefined {
+  async getTurnProgress(sessionId?: string): Promise<SessionTurnProgress | undefined> {
     const record = this.getSessionRecord(sessionId);
     if (!record) return undefined;
 
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events || events.length === 0) return undefined;
 
     let startIndex = -1;
@@ -824,11 +824,11 @@ export class SessionManager {
     return { elapsedMs, step, waiting: 'model', waitingSince, retry };
   }
 
-  exportMarkdown(): string {
+  async exportMarkdown(): Promise<string> {
     const record = this.getSessionRecord();
     if (!record) return '';
 
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events || events.length === 0) return '';
 
     const lines: string[] = [`# QQ 会话导出\n`, `> session: ${record.sessionId}\n`];
@@ -846,9 +846,9 @@ export class SessionManager {
     return lines.join('\n');
   }
 
-  private countMessages(record: SessionRecord | undefined): number {
+  private async countMessages(record: SessionRecord | undefined): Promise<number> {
     if (!record) return 0;
-    const events = this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
     if (!events) return 0;
 
     let count = 0;
@@ -1265,10 +1265,11 @@ export class SessionManager {
       entries = (await this.listVisibleSessions()).map((session) => ({ id: session.id }));
     } catch (err) {
       this.logger.warn(`session list unavailable while resolving target: ${errorMessage(err)}`);
-      entries = this.listAcquiredSessions().map((record) => {
-        const title = sessionTitleOf(record);
-        return { id: record.sessionId, ...(title === undefined ? {} : { title }) };
-      });
+      entries = [];
+      for (const record of this.listAcquiredSessions()) {
+        const title = await sessionTitleOf(record);
+        entries.push({ id: record.sessionId, ...(title === undefined ? {} : { title }) });
+      }
     }
 
     const matched = matchSessionTarget(entries, raw);
@@ -1353,8 +1354,7 @@ export class SessionManager {
     const events = await this.host.sessionLog(sessionId);
     if (events === undefined) return undefined;
     const live = this.hasLiveSession(sessionId);
-    const questions = live ? (await this.host.pendingQuestions(sessionId)) ?? [] : [];
-    return { events, live, questions };
+    return { events, live, awaitingQuestion: live && this.isAwaitingAnswer(sessionId) };
   }
 
   /** 不预先铸 id：否则 `/sessions` 会显示一条点「恢复」必然失败的当前项 */
@@ -1483,11 +1483,11 @@ export class SessionManager {
     return false;
   }
 
-  public replayApproval(sessionId: string): boolean {
+  public async replayApproval(sessionId: string): Promise<boolean> {
     return this.interactions?.replayApproval(sessionId) ?? false;
   }
 
-  public replayQuestion(sessionId: string): boolean {
+  public async replayQuestion(sessionId: string): Promise<boolean> {
     return this.interactions?.replayQuestion(sessionId) ?? false;
   }
 
@@ -1495,8 +1495,8 @@ export class SessionManager {
     record: SessionRecord,
     failure: { readonly code: string; readonly message: string },
     retries: number,
-  ): boolean {
-    return this.interactions?.offerRetry(record.sessionId, record.lastPrompt, failure, retries) ?? false;
+  ): Promise<boolean> {
+    return this.interactions?.offerRetry(record.sessionId, record.lastPrompt, failure, retries) ?? Promise.resolve(false);
   }
 
   /** 无会话可误伤时直接执行；确认前会话变了就不执行 */

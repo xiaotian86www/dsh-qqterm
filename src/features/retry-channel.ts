@@ -26,6 +26,7 @@ interface PendingRetry extends PendingEntryBase {
 export class RetryChannel {
   /** 同一会话只留最新一张待确认卡 */
   private readonly pending = new PendingRegistry<string, PendingRetry>();
+  private readonly generations = new Map<string, number>();
   private readonly outbound: Pick<OutboundPort, 'ask' | 'text'>;
   private readonly config: RetryChannelConfigLike;
   private readonly logger: Logger;
@@ -57,37 +58,48 @@ export class RetryChannel {
    * @returns true = 由本通道接手（卡片没送到时改发普通失败文案）；false = 没有可重发原文 /
    *          未启用，调用方自己发普通失败文案。
    */
-  public offer(
+  public async offer(
     sessionId: string,
     lastPrompt: string | undefined,
     failure: TurnFailureInfo,
     retries: number,
-  ): boolean {
+  ): Promise<boolean> {
     if (!this.enabled) return false;
     if (lastPrompt === undefined || lastPrompt.trim() === '') return false;
 
     const prompt = lastPrompt;
     // 上一张卡还挂着：直接作废，避免两张卡都能点
-    this.cancelPending(sessionId);
+    const generation = this.bump(sessionId);
+    this.pending.remove(sessionId);
+
+    let markdown: string;
+    try {
+      markdown = await this.present(sessionId, formatRetryOffer(failure, retries), false);
+    } catch (err) {
+      this.logger.error(`qqterm: retry offer could not be presented sessionId=${sessionId}: ${errorMessage(err)}`);
+      return false;
+    }
+    // 等待署名期间被新卡、会话回收或卸载作废；调用方已交出这张卡的处理权
+    if (this.generations.get(sessionId) !== generation) return true;
 
     const entry: PendingRetry = { sessionId, lastPrompt: prompt };
     this.pending.set(sessionId, entry);
     const handle = this.outbound.ask({
       sessionId,
-      markdown: this.present(sessionId, formatRetryOffer(failure, retries), false),
+      markdown,
       options: buildRetryOptions(),
       multiSelect: false,
       allowCustom: false,
     });
     entry.handle = handle;
-    void handle.response.then((response) => {
+    void handle.response.then(async (response) => {
       // 被新卡作废 / 会话回收 / 卸载：终态已由那条路径处理
       if (this.pending.get(sessionId) !== entry) return;
       this.pending.delete(sessionId);
       switch (response.state) {
         case 'answered': {
           if (response.answer.values[0] === 'discard') {
-            this.send(sessionId, '✅ 已放弃重发');
+            await this.send(sessionId, '✅ 已放弃重发');
             return;
           }
           void this.resend(entry.sessionId, entry.lastPrompt);
@@ -95,28 +107,32 @@ export class RetryChannel {
         }
         case 'not-asked': {
           // 卡片没送到：这轮失败仍要告诉用户，改发普通失败文案。
-          this.send(sessionId, formatTurnFailure(failure, true));
+          await this.send(sessionId, formatTurnFailure(failure, true));
           return;
         }
         default:
           return;
       }
+    }).catch((err: unknown) => {
+      this.logger.error(`qqterm: retry response handling failed sessionId=${sessionId}: ${errorMessage(err)}`);
     });
     return true;
   }
 
   /** 取消该会话当前待确认的重发（新卡顶替、会话回收时用） */
   public cancelPending(sessionId: string): void {
+    this.bump(sessionId);
     this.pending.remove(sessionId);
   }
 
   public uninstall(): void {
+    for (const sessionId of this.generations.keys()) this.bump(sessionId);
     this.pending.clear();
   }
 
   private async resend(sessionId: string, prompt: string): Promise<void> {
     if (prompt.trim() === '') {
-      this.send(sessionId, '⚠️ 找不到上一条消息');
+      await this.send(sessionId, '⚠️ 找不到上一条消息');
       return;
     }
     try {
@@ -125,20 +141,30 @@ export class RetryChannel {
         const message = outcome.message
           ?? (outcome.reason === 'no-session' ? `会话不存在: ${sessionId}` : '找不到上一条消息');
         this.logger.error(`qqterm: retry followup failed sessionId=${sessionId}: ${message}`);
-        this.send(sessionId, `⚠️ 重发失败: ${message}`);
+        await this.send(sessionId, `⚠️ 重发失败: ${message}`);
         return;
       }
     } catch (err) {
       const message = errorMessage(err);
       this.logger.error(`qqterm: retry followup failed sessionId=${sessionId}: ${message}`);
-      this.send(sessionId, `⚠️ 重发失败: ${message}`);
+      await this.send(sessionId, `⚠️ 重发失败: ${message}`);
       return;
     }
     this.logger.info(`qqterm: prompt resent via retry button sessionId=${sessionId}`);
-    this.send(sessionId, '✅ 已重发上一条消息');
+    await this.send(sessionId, '✅ 已重发上一条消息');
   }
 
-  private send(sessionId: string, body: string): void {
-    this.outbound.text(this.present(sessionId, body));
+  private bump(sessionId: string): number {
+    const generation = (this.generations.get(sessionId) ?? 0) + 1;
+    this.generations.set(sessionId, generation);
+    return generation;
+  }
+
+  private async send(sessionId: string, body: string): Promise<void> {
+    try {
+      this.outbound.text(await this.present(sessionId, body));
+    } catch (err) {
+      this.logger.error(`qqterm: retry notice could not be delivered sessionId=${sessionId}: ${errorMessage(err)}`);
+    }
   }
 }

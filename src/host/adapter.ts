@@ -17,8 +17,8 @@ import type {
   CommandsRegistryLike,
   HostApprovalOutcome,
   HostApprovalRequest,
-  HostPendingQuestion,
   HostPort,
+  HostSelection,
   HostSessionEvent,
   HostSessionInfo,
   HostUserQuestion,
@@ -91,8 +91,10 @@ interface RawCommandsRegistryLike {
 }
 
 interface RawSessionProjectionsLike {
-  snapshot(session: unknown, keys?: readonly string[]): ReturnType<SessionProjectionsLike['snapshot']>;
-  stateOf(session: unknown, key: string): unknown;
+  getProjections(session: unknown, keys?: readonly string[]): {
+    values?: Record<string, unknown>;
+    meta?: Record<string, { error?: boolean }>;
+  };
 }
 
 /** 工具注册表最小契约：只取结构化展示能力 */
@@ -187,14 +189,21 @@ interface SessionPersistenceLike {
   stat(id: string): Promise<{ header?: SessionHeaderLike } | undefined>;
 }
 
-/** ctx.sessionQuery 的最小契约（列表、批量标题、完整日志、一次性只读） */
+interface SessionObservationLike {
+  projections?: { values?: Readonly<Record<string, unknown>> };
+  [key: symbol]: unknown;
+}
+
+const observationDispose = (Symbol as unknown as { dispose?: symbol }).dispose;
+
+/** ctx.sessionQuery 的最小契约（列表、批量标题、完整日志、观测租约） */
 interface SessionQueryLike {
   listSessions(signal?: AbortSignal): Promise<readonly unknown[]>;
   readTitleSnapshots(ids: readonly string[]): Promise<readonly unknown[]>;
   /** 完整日志：克隆 + 回放校验，不使会话变 live */
   readSession?(sessionId: string): Promise<{ events?: readonly unknown[] } | undefined>;
-  /** 准备会话（冷会话也不 attach）后同步取一次值；getter 不得 retain Session */
-  inspectSession?<T>(sessionId: string, read: (session: unknown) => T): Promise<T>;
+  /** 准备会话并返回投影快照；冷会话也不 attach，用完必须释放 */
+  observeSession?(sessionId: string, options?: { projectionMode?: 'all' | 'none' }): Promise<SessionObservationLike>;
 }
 
 /** ctx.sessionTitle 的最小写契约（只要 rename；读标题走 sessionQuery） */
@@ -329,7 +338,7 @@ const COMMAND_CLIP = 500;
 interface RawApprovalRequestLike {
   agent?: {
     id?: unknown;
-    session?: { snapshotEvents?(): readonly unknown[] };
+    session?: { readEvents?(): Promise<readonly unknown[]> };
   };
   toolName?: unknown;
   callId?: unknown;
@@ -342,9 +351,14 @@ interface RawApprovalRequestLike {
  * 对齐 TUI/web 的 `commandOf` 语义；宿主 live session 可能不存在，拿不到只表示
  * 无法回显命令原文，不影响审批继续。
  */
-function approvalCommandOf(request: RawApprovalRequestLike): string | undefined {
+async function approvalCommandOf(request: RawApprovalRequestLike): Promise<string | undefined> {
   if (request.callId === undefined) return undefined;
-  const events = request.agent?.session?.snapshotEvents?.();
+  let events: readonly unknown[];
+  try {
+    events = await request.agent?.session?.readEvents?.() ?? [];
+  } catch {
+    return undefined;
+  }
   if (!Array.isArray(events)) return undefined;
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i] as {
@@ -384,10 +398,10 @@ function normalizeQuestionRequest(raw: unknown): HostUserQuestionRequest {
   };
 }
 
-function normalizeApprovalRequest(raw: unknown): HostApprovalRequest {
+async function normalizeApprovalRequest(raw: unknown): Promise<HostApprovalRequest> {
   const request = (raw ?? {}) as RawApprovalRequestLike;
   const sessionId = request.agent?.id;
-  const command = approvalCommandOf(request);
+  const command = await approvalCommandOf(request);
   return {
     toolName: typeof request.toolName === 'string' ? request.toolName : '',
     ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId } : {}),
@@ -427,19 +441,22 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     const attachments = (ctx as unknown as { attachments?: AttachmentReaderLike }).attachments;
     return createEventImagePreparer(attachments, logger)(event);
   };
-  /** 单会话是否建过工作树；投影服务、inspectSession 缺失或读取失败都按查不到处理 */
+  /** 单会话是否建过工作树；只能从宿主校验后的投影值（worktree wire 数组）判断 */
   const readSessionWorktree = async (sessionId: string): Promise<boolean | undefined> => {
-    const projections = optionalService<RawSessionProjectionsLike>(ctx, 'sessionProjections');
-    if (projections === undefined || typeof query.inspectSession !== 'function') return undefined;
+    if (typeof query.observeSession !== 'function') return undefined;
+    let observation: SessionObservationLike | undefined;
     try {
-      return await query.inspectSession<boolean>(sessionId, (session) => {
-        const snapshot = projections.snapshot(session, ['worktree']);
-        const created = (snapshot?.values?.worktree as { created?: unknown } | undefined)?.created;
-        return Array.isArray(created) && created.length > 0;
-      });
+      observation = await query.observeSession(sessionId, { projectionMode: 'all' });
+      const created = observation.projections?.values?.worktree;
+      return Array.isArray(created) ? created.length > 0 : undefined;
     } catch (err) {
       logger?.warn?.(`host adapter: sessionProjections.worktree 失败: ${errorMessage(err)}`);
       return undefined;
+    } finally {
+      if (observation !== undefined && observationDispose !== undefined) {
+        const dispose = observation[observationDispose];
+        if (typeof dispose === 'function') dispose.call(observation);
+      }
     }
   };
 
@@ -508,9 +525,15 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       return capabilities();
     },
 
-    sessionEvents(sessionId) {
-      const session = liveSession(sessionId) as { snapshotEvents?: () => readonly unknown[] } | undefined;
-      return session?.snapshotEvents?.() ?? [];
+    async sessionEvents(sessionId) {
+      const session = liveSession(sessionId) as { readEvents?: () => Promise<readonly unknown[]> } | undefined;
+      try {
+        const events = await session?.readEvents?.();
+        return Array.isArray(events) ? events : [];
+      } catch (err) {
+        logger?.warn?.(`host adapter: sessionEvents(${sessionId}) 读取失败: ${errorMessage(err)}`);
+        return [];
+      }
     },
 
     async sessionHeader(sessionId) {
@@ -549,29 +572,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
         }));
       } catch (err) {
         logger?.warn?.(`host adapter: sessionQuery.readSession 失败: ${errorMessage(err)}`);
-        return undefined;
-      }
-    },
-
-    async pendingQuestions(sessionId) {
-      const projections = optionalService<RawSessionProjectionsLike>(ctx, 'sessionProjections');
-      if (projections === undefined || typeof query.inspectSession !== 'function') return undefined;
-      try {
-        return await query.inspectSession<HostPendingQuestion[]>(sessionId, (session) => {
-          const snapshot = projections.snapshot(session, ['userQuestions']);
-          const view = snapshot?.values?.userQuestions as { active?: unknown } | undefined;
-          if (!Array.isArray(view?.active)) return [];
-          const waiting: HostPendingQuestion[] = [];
-          for (const item of view.active) {
-            if (item === null || typeof item !== 'object') continue;
-            const entry = item as { callId?: unknown; questions?: unknown };
-            if (typeof entry.callId !== 'string' || !Array.isArray(entry.questions)) continue;
-            waiting.push({ callId: entry.callId, questions: entry.questions });
-          }
-          return waiting;
-        });
-      } catch (err) {
-        logger?.warn?.(`host adapter: sessionProjections.snapshot 失败: ${errorMessage(err)}`);
         return undefined;
       }
     },
@@ -918,7 +918,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       }, { global: true, prepend: true });
       eventTarget.on('approval/request', (req: unknown, next: unknown) => {
         const nextFn = next as () => Promise<HostApprovalOutcome>;
-        return handlers.approval(normalizeApprovalRequest(req), () => nextFn());
+        return normalizeApprovalRequest(req).then(request => handlers.approval(request, () => nextFn()));
       }, { global: true, prepend: true });
     },
 
@@ -1016,17 +1016,41 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       const raw = optionalService<RawSessionProjectionsLike>(ctx, 'sessionProjections');
       if (raw === undefined) throw new Error('sessionProjections service unavailable');
       return {
-        snapshot: (sessionId, keys) => {
+        projection: (sessionId, key) => {
           const session = liveSession(sessionId);
-          return session === undefined ? undefined : raw.snapshot(session, keys);
-        },
-        stateOf: (sessionId, key) => {
-          const session = liveSession(sessionId);
-          return session === undefined ? undefined : raw.stateOf(session, key);
+          if (session === undefined) return undefined;
+          const snapshot = raw.getProjections(session, [key]);
+          if (snapshot.meta?.[key]?.error === true) return undefined;
+          const value = snapshot.values?.[key];
+          if (value === undefined) return undefined;
+          if (key === 'worktree') return Array.isArray(value) ? { created: value } : undefined;
+          if (key === 'modelSelection') return modelSelectionState(value);
+          return value;
         },
       };
     },
     ...createHostModelPort(ctx, logger),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function sameSelection(left: HostSelection, right: HostSelection): boolean {
+  return left.provider === right.provider
+    && left.model === right.model
+    && left.reasoningEffort === right.reasoningEffort;
+}
+
+/** 宿主只发布下一次选择；还原 QQ 对尚未被请求消费的待定选择与最近选择的区分。 */
+function modelSelectionState(value: unknown): unknown {
+  if (!isRecord(value)) return undefined;
+  const lastUsed = isRecord(value.lastUsed) ? value.lastUsed as unknown as HostSelection : null;
+  const next = isRecord(value.next) ? value.next as unknown as HostSelection : null;
+  return {
+    lastUsed,
+    pending: next !== null && (lastUsed === null || !sameSelection(lastUsed, next)) ? next : null,
   };
 }
 

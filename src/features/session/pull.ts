@@ -12,16 +12,12 @@ export interface PullEventLike {
   data?: unknown;
 }
 
-export interface PullQuestionLike {
-  callId: string;
-  questions: readonly unknown[];
-}
-
 export interface PullSnapshot {
   events: readonly PullEventLike[];
   /** 读日志时该会话在本进程是否 live */
   live: boolean;
-  questions: readonly PullQuestionLike[];
+  /** QQ 当前仍持有该会话的待答问题，因而是可以重发的那一道 */
+  awaitingQuestion: boolean;
 }
 
 export type PullUnit =
@@ -110,7 +106,7 @@ export function pickPullUnits(snapshot: PullSnapshot, limit = 1): PullUnit[] {
     const open = openTurnStart(snapshot.events);
     if (open !== undefined) {
       if (hasPendingApproval(snapshot.events, open)) newestFirst.push({ kind: 'approval' });
-      else if (snapshot.questions.length > 0) newestFirst.push({ kind: 'question' });
+      else if (snapshot.awaitingQuestion) newestFirst.push({ kind: 'question' });
     }
   }
   if (newestFirst.length < count) {

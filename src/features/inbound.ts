@@ -58,7 +58,7 @@ export async function handleInbound(
   // 排队 / 插话的回执是提示，不挡返回：发不出去只记日志，消息已经交给宿主
   if (submitted.placement !== 'started') {
     const current = manager.isCurrentSession(record.sessionId);
-    const title = manager.sessionTitle(record.sessionId);
+    const title = await manager.sessionTitle(record.sessionId);
     const receipt = submitted.placement === 'queued'
       ? queuedPromptReceipt(record.sessionId, title, submitted.messageId, current, manager.canMutateQueue())
       : steeredPromptReceipt(record.sessionId, title, current);

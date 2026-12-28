@@ -48,9 +48,9 @@ export function capturingLogger(): CapturingLogger {
   };
 }
 
-/** 宿主 agent 替身：日记（snapshotEvents）与会话事件同源，followup 只记录不执行 */
+/** 宿主 agent 替身：日记（readEvents）与会话事件同源，followup 只记录不执行 */
 export interface FakeAgent extends DshAgent {
-  /** 会话事件日志（宿主 snapshotEvents 的返回物） */
+  /** 会话事件日志（宿主 readEvents 的返回物） */
   readonly events: SessionEventLike[];
   /** 所有 followup 消息（agent 实际收到的用户消息） */
   readonly followups: unknown[];
@@ -68,7 +68,7 @@ export function fakeAgent(id: string, cwd?: string): FakeAgent {
     session: {
       id,
       header: { id, createdAt: Date.now(), ...(cwd === undefined ? {} : { cwd }) },
-      snapshotEvents: () => events,
+      readEvents: async () => events,
     },
     cancel: vi.fn(),
     followup: vi.fn((message: unknown) => {
@@ -153,7 +153,7 @@ export interface HostFixture {
    * 派发一条 session/event。
    *
    * 与真实宿主一致：事件按 agent 作用域 emit，插件用 `{ global: true }` 监听才能收到
-   * 所有已获取会话的事件。事件同时进 agent 的事件日志（snapshotEvents）。
+   * 所有已获取会话的事件。事件同时进 agent 的事件日志（readEvents）。
    */
   sessionEvent(agent: FakeAgent, event: SessionEventLike): void;
   /** 释放 Context（用例结束） */
@@ -179,7 +179,7 @@ export function createHostFixture(options: HostFixtureOptions): HostFixture {
       listModels: async () => [],
       resolveModelInfo: async () => ({}),
     },
-    sessionProjections: { stateOf: () => undefined },
+    sessionProjections: { getProjections: () => ({ values: {} }) },
     agentDefaultModel: {
       currentSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-v4-flash' }),
       saveSelection: async () => {},

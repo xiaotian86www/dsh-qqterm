@@ -95,9 +95,9 @@ function makeManager(over: {
     }),
     hasLiveSession: vi.fn(() => over.live ?? true),
     findBySessionId: vi.fn(() => over.record),
-    sessionTitle: vi.fn((id: string) => {
+    sessionTitle: vi.fn(async (id: string) => {
       if (over.record?.sessionId !== id) return undefined;
-      const events = over.record.agent.session.snapshotEvents();
+      const events = await over.record.agent.session.readEvents();
       const last = [...events].reverse().find((event) => event.type === 'session/title');
       return typeof last?.data?.title === 'string' ? last.data.title : undefined;
     }),
@@ -342,7 +342,7 @@ describe('/to', () => {
       groups: groups([entry({ id: CURRENT })]),
       record: {
         sessionId: TARGET,
-        agent: { session: { snapshotEvents: () => [{ type: 'session/title', data: { title: '日志标题' } }] } },
+        agent: { session: { readEvents: async () => [{ type: 'session/title', data: { title: '日志标题' } }] } },
       } as unknown as SessionRecord,
     });
     const text = await run(manager, `${TARGET} -- hi`);

@@ -47,7 +47,7 @@ function record(): SessionRecord {
 }
 
 function snapshot(over: Partial<PullSnapshot> = {}): PullSnapshot {
-  return { events: [], live: true, questions: [], ...over };
+  return { events: [], live: true, awaitingQuestion: false, ...over };
 }
 
 function makeManager(over: {
@@ -253,7 +253,7 @@ describe('/pull', () => {
   it('待回答回放问题；通道没有这条记录时说明不在本进程', async () => {
     const asked = snapshot({
       events: [{ seq: 1, type: 'turn/start', data: { turn: 1 } }],
-      questions: [{ callId: 'q1', questions: [{}] }],
+      awaitingQuestion: true,
     });
     const absentReplay = vi.fn();
     const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, question: { hasPending: () => false, replayPending: absentReplay } });

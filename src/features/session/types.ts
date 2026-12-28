@@ -61,7 +61,7 @@ export interface DshAgent {
       readonly parentSession?: string;
       readonly origin?: string;
     };
-    snapshotEvents(): readonly SessionEventLike[];
+    readEvents(): Promise<readonly SessionEventLike[]>;
     /** 最近一次请求头，读会话实际生效的 provider/model/思考强度 */
     requestHeader?(): RequestHeaderLike | undefined;
   };

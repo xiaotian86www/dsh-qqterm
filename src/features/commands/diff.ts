@@ -162,7 +162,7 @@ async function sessionDiff(
   if (!resolved.ok) return `⚠️ ${resolved.error}`;
   const target: { id: string; title?: string } = { id: resolved.target.sessionId };
   await manager.fillSessionTitles([target]);
-  const title = target.title ?? manager.sessionTitle(target.id);
+  const title = target.title ?? await manager.sessionTitle(target.id);
   if (filePath !== '') {
     return sessionFileDiff(manager, runner, logger, target.id, title, filePath);
   }
@@ -209,7 +209,7 @@ export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger }: Comm
           gitSummaryMaxFiles,
           logger,
           currentId,
-          manager.sessionTitle(currentId),
+          await manager.sessionTitle(currentId),
         );
       }
 

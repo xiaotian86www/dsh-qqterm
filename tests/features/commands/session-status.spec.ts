@@ -66,17 +66,17 @@ function makeManager(options: StubOptions = {}) {
       sessionId: SESSION_ID,
       agent: {
         status: options.agentStatus ?? 'idle',
-        session: { snapshotEvents: () => events },
+        session: { readEvents: async () => events },
       },
     }
     : undefined;
 
-  let lookupRecord: (id?: string) => { agent?: { status?: string; session?: { snapshotEvents?: () => unknown[] } } } | undefined = () => undefined;
+  let lookupRecord: (id?: string) => { agent?: { status?: string; session?: { readEvents?: () => Promise<unknown[]> } } } | undefined = () => undefined;
   const manager = {
     sessionReferencesAvailable: vi.fn(() => options.referenceable ?? false),
     isRunningSession: vi.fn((id: string) => lookupRecord(id)?.agent?.status === 'running'),
-    sessionTitle: vi.fn((id: string) => {
-      const events = lookupRecord(id)?.agent?.session?.snapshotEvents?.() ?? [];
+    sessionTitle: vi.fn(async (id: string) => {
+      const events = (await lookupRecord(id)?.agent?.session?.readEvents?.()) ?? [];
       const titleEvent = [...events].reverse().find((event) => (event as { type?: string }).type === 'session/title') as { data?: { title?: string } } | undefined;
       return titleEvent?.data?.title;
     }),
@@ -94,8 +94,8 @@ function makeManager(options: StubOptions = {}) {
     getEffectiveModel: vi.fn(() => ({ provider: 'deepseek', model: 'deepseek-v4' })),
     listAcquiredSessions: vi.fn(() => (active ? [record] : [])),
     isCurrentSession: vi.fn(() => active),
-    getContextUsage: vi.fn(() => options.context ?? {}),
-    getTurnProgress: vi.fn(() => options.progress),
+    getContextUsage: vi.fn(async () => options.context ?? {}),
+    getTurnProgress: vi.fn(async () => options.progress),
     liveJobCount: vi.fn(() => options.liveJobs ?? 0),
     runningChildCount: vi.fn(async () => options.runningChildren ?? 0),
     getEffortView: vi.fn(async () => options.effort ?? {
@@ -154,7 +154,7 @@ function makeManager(options: StubOptions = {}) {
     }),
     switchSession: vi.fn(async () => ({ ok: true })),
   } as unknown as SessionManager;
-  lookupRecord = (id?: string) => (manager.getSessionRecord as unknown as (id?: string) => { agent?: { status?: string; session?: { snapshotEvents?: () => unknown[] } } } | undefined)(id);
+  lookupRecord = (id?: string) => (manager.getSessionRecord as unknown as (id?: string) => { agent?: { status?: string; session?: { readEvents?: () => Promise<unknown[]> } } } | undefined)(id);
   return manager;
 }
 
@@ -455,7 +455,7 @@ function makeOtherManager(): SessionManager {
     sessionId: OTHER_ID,
     agent: {
       status: 'running',
-      session: { snapshotEvents: () => [{ type: 'session/title', data: { title: '后台会话' } }] },
+      session: { readEvents: async () => [{ type: 'session/title', data: { title: '后台会话' } }] },
     },
   };
   (manager.listAcquiredSessions as unknown as ReturnType<typeof vi.fn>).mockReturnValue([
@@ -529,7 +529,7 @@ describe('/status <会话 id>', () => {
       sessionId: OTHER_ID,
       agent: {
         status: 'running',
-        session: { snapshotEvents: () => [{ type: 'session/title', data: { title: '后台会话' } }] },
+        session: { readEvents: async () => [{ type: 'session/title', data: { title: '后台会话' } }] },
       },
     };
     let opened = false;

@@ -48,13 +48,13 @@ function pageCommand(target: string | undefined, page: number): string {
   return target === undefined ? `/tasks ${page}` : `/tasks ${target} ${page}`;
 }
 
-export function renderTaskList(
+export async function renderTaskList(
   manager: Pick<SessionManager, 'sessionTitle' | 'isCurrentSession' | 'sessionReferencesAvailable'>,
   record: SessionRecord | undefined,
   list: SessionTaskList,
   page: number,
   target: string | undefined,
-): string {
+): Promise<string> {
   const total = list.tasks.length;
   const lines: string[] = [`### 📋 任务（${total} 个）`, ''];
   const footer = record === undefined
@@ -69,7 +69,7 @@ export function renderTaskList(
         }),
       ];
   if (record !== undefined) {
-    const title = manager.sessionTitle(record.sessionId);
+    const title = await manager.sessionTitle(record.sessionId);
     lines.push(`**会话**: ${sessionTargetLabel(record.sessionId, title)}`);
     if (list.kind === 'timeline') {
       const titleText = cleanInline(list.title);

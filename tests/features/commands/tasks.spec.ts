@@ -29,7 +29,7 @@ const OTHER_LINKS = `
 ${sessionReplyLink(OTHER)} · ${sessionPullLink(OTHER)} · ${sessionStatusLink(OTHER)} · ${sessionTasksLink(OTHER)} · ${sessionDiffLink(OTHER)} · ${sessionResumeLink(OTHER)} · ${sessionStopLink(OTHER)}`;
 
 function record(sessionId: string, title?: string): SessionRecord {
-  return { sessionId, agent: { session: { snapshotEvents: () => [] } } } as unknown as SessionRecord;
+  return { sessionId, agent: { session: { readEvents: async () => [] } } } as unknown as SessionRecord;
 }
 
 function makeManager(options: {
