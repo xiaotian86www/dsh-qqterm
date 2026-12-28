@@ -220,7 +220,7 @@ describe('/sessions 列表', () => {
     expect(lineOf('#cccc3333')).not.toContain('🌳');
   });
 
-  it('当前行在本页时只在行尾标 ✅，同样给回复入口', async () => {
+  it('当前行只在行尾标 ✅，同样给回复入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 'session-aaaa1111', title: '当前的', current: true }),
@@ -241,7 +241,7 @@ describe('/sessions 列表', () => {
     expect(nextLineOf('#aaaa1111')).toContain('text="/to #aaaa1111 -- " show="回复"');
     expect(nextLineOf('#bbbb2222')).toContain('text="/to #bbbb2222 -- " show="回复"');
     expect(lineOf('#bbbb2222')).not.toContain('✅');
-    // 有当前行时不再另起一行写当前
+    // 顶部不再单列当前会话
     expect(text).not.toContain('**当前**');
   });
 
@@ -339,7 +339,7 @@ describe('/sessions 列表', () => {
     expect(text).not.toContain('⚡');
   });
 
-  it('当前项不在当页时在标题下补一行，不出现恢复入口', async () => {
+  it('当前项不在当页时不在标题下补行，翻到该页才在行尾标 ✅', async () => {
     const many = Array.from({ length: 13 }, (_, i) => entry({
       id: `session-${String(i).padStart(8, '0')}`,
       createdAt: 0,
@@ -349,7 +349,7 @@ describe('/sessions 列表', () => {
     const manager = makeManager({ listWorkspaceGroups: vi.fn(async () => groupsOf(...many)) });
 
     const page1 = await run(manager, '');
-    expect(page1).toContain('**当前**: #00000012');
+    expect(page1).not.toContain('**当前**');
     expect(page1).not.toContain('show="恢复当前"');
     expect(page1).not.toContain(' ✅');
 
@@ -358,7 +358,7 @@ describe('/sessions 列表', () => {
     expect(page2.split('\n').find((line) => line.includes('#00000012'))).toContain('✅"/>');
   });
 
-  it('整份清单没有当前行时什么都不补，也不读指针', async () => {
+  it('整份清单没有当前行时不标当前，也不读指针', async () => {
     // 指针还指着旧会话，但清单里已经没有这一条：不编死 id，也不给恢复入口
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ title: '后台会话' }))),
@@ -683,7 +683,7 @@ describe('/sessions 列表', () => {
     expect(text).not.toContain('text="/sessions archive"');
   });
 
-  it('/new 之后没有当前指针：不补当前行，也不发「恢复当前」', async () => {
+  it('/new 之后没有当前指针：不标当前，也不发「恢复当前」', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ title: '后台会话' }))),
     });
