@@ -1,7 +1,7 @@
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
 import type { OutboundPort } from './ports.ts';
-import { sessionDiffLink, type SessionPresenter, type SessionView } from './session-source.ts';
+import { type SessionPresenter, type SessionView } from './session-source.ts';
 import { formatToolResult, type ToolResultData } from './tool-presenter.ts';
 import type { SessionManager } from './session/session-manager.ts';
 import type { SessionRecord } from './session/types.ts';
@@ -147,7 +147,7 @@ class OutboundRouter {
         continue;
       }
       if (segment.text.trim() === '') continue;
-      this.sender.text(this.present(record.sessionId, this.replyBody(record, segment.text, index === lastText)));
+      this.sender.text(this.present(record.sessionId, segment.text, index === lastText));
     }
   }
 
@@ -222,11 +222,6 @@ class OutboundRouter {
 
   private compose(record: SessionRecord, text: string): string {
     return rewriteLocalFileLinks(text, this.manager.directoryForAgent(record.agent), record.sessionId);
-  }
-
-  private replyBody(record: SessionRecord, text: string, withFooter: boolean): string {
-    if (!withFooter || !this.manager.isCurrentSession(record.sessionId)) return text;
-    return `${text}\n\n${sessionDiffLink(record.sessionId)}`;
   }
 
   private send(record: SessionRecord, text: string): void {

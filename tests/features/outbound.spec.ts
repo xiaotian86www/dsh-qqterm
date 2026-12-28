@@ -102,11 +102,13 @@ const diffLinkOf = (id: string): string => `<qqbot-cmd-input text="/diff #${id}"
 const sourceOf = (id: string, title = '未命名会话'): string => `> \`#${id}\` · ${title}`;
 const footerOf = (id: string): string =>
   `<qqbot-cmd-input text="/to #${id} -- " show="回复"/>`
+  + ` · <qqbot-cmd-input text="/pull #${id}" show="回放"/>`
   + ` · <qqbot-cmd-input text="/status #${id}" show="状态"/>`
   + ` · <qqbot-cmd-input text="/tasks #${id}" show="任务"/>`
   + ` · ${diffLinkOf(id)}`
   + ` · <qqbot-cmd-input text="/sessions resume #${id}" show="切换"/>`
   + ` · <qqbot-cmd-input text="/stop #${id}" show="停止"/>`;
+const currentFooterOf = footerOf;
 
 describe('OutboundRouter: 多会话标记', () => {
 
@@ -176,7 +178,7 @@ describe('OutboundRouter: 多会话标记', () => {
     );
   });
 
-  it('当前会话不加标记', async () => {
+  it('当前会话不加来源头，尾部动作与其他会话一致', async () => {
     const { outbound, bot } = setup({ current: true });
 
     outbound.routeSessionEvent('sess-qq', {
@@ -185,7 +187,7 @@ describe('OutboundRouter: 多会话标记', () => {
     });
     await Promise.resolve();
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, 'hello\n\n<qqbot-cmd-input text="/diff #sess-qq" show="差异"/>');
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `hello\n\n${currentFooterOf('sess-qq')}`);
   });
 });
 
@@ -206,7 +208,7 @@ describe('OutboundRouter: 围栏完整性', () => {
     );
   });
 
-  it('当前会话的差异入口也落在围栏外', async () => {
+  it('当前会话的尾部动作也落在围栏外', async () => {
     const { outbound, bot } = setup({ current: true });
     const body = ['```diff', '+ 新增'].join('\n');
 
@@ -216,7 +218,7 @@ describe('OutboundRouter: 围栏完整性', () => {
     });
     await Promise.resolve();
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `${body}\n\`\`\`\n\n${diffLinkOf('sess-qq')}`);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `${body}\n\`\`\`\n\n${currentFooterOf('sess-qq')}`);
   });
 });
 
@@ -269,7 +271,8 @@ describe('OutboundRouter: 工具结果开关', () => {
 
     expect(bot.sendMarkdown).toHaveBeenCalledWith(
       c2cTarget,
-      '❌ 工具 `edit` 执行失败: `a.ts`\n原因: `FsError: FS_AMBIGUOUS_EDIT` · matched 2 times',
+      '❌ 工具 `edit` 执行失败: `a.ts`\n原因: `FsError: FS_AMBIGUOUS_EDIT` · matched 2 times'
+        + `\n\n${currentFooterOf('sess-qq')}`,
     );
   });
 
@@ -281,7 +284,7 @@ describe('OutboundRouter: 工具结果开关', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, '🔧 `read` 完成\nhello');
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `🔧 \`read\` 完成\nhello\n\n${currentFooterOf('sess-qq')}`);
   });
 
   it('没记录到 tool/call 的结果直接丢弃（不猜工具名）', async () => {
@@ -424,7 +427,7 @@ describe('OutboundRouter assistant/message 图片', () => {
     // 发送链跨多个 async 层，等一个宏任务把排队的微任务全部跑完
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `看图\n\n${diffLinkOf('sess-qq')}`);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `看图\n\n${currentFooterOf('sess-qq')}`);
     expect(images.send).toHaveBeenCalledTimes(1);
     expect(images.send.mock.calls[0]).toEqual([new Uint8Array([1])]);
     const sendOrder = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
@@ -475,7 +478,7 @@ describe('OutboundRouter assistant/message 图片', () => {
 
     const markdown = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock;
     expect(markdown.calls.map((call) => call[1]))
-      .toEqual(['先看图', `图后还有话\n\n${diffLinkOf('sess-qq')}`]);
+      .toEqual(['先看图', `图后还有话\n\n${currentFooterOf('sess-qq')}`]);
     expect(images.send).toHaveBeenCalledTimes(1);
     expect(images.send.mock.invocationCallOrder[0]).toBeGreaterThan(markdown.invocationCallOrder[0]!);
     expect(images.send.mock.invocationCallOrder[0]).toBeLessThan(markdown.invocationCallOrder[1]!);
@@ -540,7 +543,7 @@ describe('OutboundRouter 本地文件链接', () => {
     expect(sendFile.mock.calls[0]?.[0]).toBe(join(dir, 'path.png'));
     const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1] as string);
     expect(sent.map((text) => text.trim()))
-      .toEqual(['图与数据', `后面还有话\n\n${diffLinkOf('sess-qq')}`]);
+      .toEqual(['图与数据', `后面还有话\n\n${currentFooterOf('sess-qq')}`]);
     expect(sent.join('')).not.toContain('![');
   });
 });
@@ -580,7 +583,7 @@ describe('OutboundRouter 投递失败', () => {
     expect(bot.sendMarkdown).toHaveBeenCalledTimes(2);
     expect(outbox.pendingCount()).toBe(0);
     expect((bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls[1]?.[1])
-      .toBe(`你好\n\n${diffLinkOf('sess-qq')}`);
+      .toBe(`你好\n\n${currentFooterOf('sess-qq')}`);
   });
 
   it('两次都失败就整条挂起，网络恢复后 flush 补发', async () => {
@@ -598,7 +601,7 @@ describe('OutboundRouter 投递失败', () => {
     await sender.flush();
 
     expect(outbox.pendingCount()).toBe(0);
-    expect(send.mock.calls.at(-1)?.[1]).toBe(`你好\n\n${diffLinkOf('sess-qq')}`);
+    expect(send.mock.calls.at(-1)?.[1]).toBe(`你好\n\n${currentFooterOf('sess-qq')}`);
   });
 
   it('分片后仍被判超长：换成提示语，不再对半重切', async () => {
