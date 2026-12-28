@@ -733,21 +733,10 @@ function renderGroups(
   }
 
   const shown = pageSlice(rows, page).shown;
-  // 当前项只从可展示的行里找：指针指向的会话已不在清单里就不显示，不编死 id
-  const current = rows.find((row) => row.entry?.current)?.entry;
-  const onPage = new Set(
-    shown.flatMap((row) => (row.entry === undefined ? [] : [row.entry.id])),
-  );
-  // 当前项不在本页时仍把运行状态标在 id 前：这里没有「状态」入口可挂，值首标记是唯一提示
-  const fields = current !== undefined && !onPage.has(current.id)
-    ? [`**当前**: ${sessionMark(sessionActivity(current.running, current.liveJobs, current.runningChildren))}${displayId(current.id)}`]
-    : [];
 
   const lines: string[] = [
     `### 🗂 全部会话（${displayable.length} 个工作区 · ${totalSessions} 个会话）`,
     '',
-    ...fields,
-    ...(fields.length > 0 ? [''] : []),
   ];
 
   let lastGroupId: string | undefined;

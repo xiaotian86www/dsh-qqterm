@@ -33,6 +33,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Removed
 
+- `/sessions` no longer lists the current session above the paged list; the current session is still marked with `✅` at the end of its row on the page where it appears.
+
 - Automatic deliverable sending is gone: files declared via `present` are no longer sent to QQ at the end of a turn, the `sendFile` configuration is removed, and `/pull` replays only text and images.
 
 - Removed `/goal`: the host's long-term goal command is no longer forwarded.
