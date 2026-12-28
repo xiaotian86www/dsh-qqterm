@@ -44,12 +44,12 @@ describe('readSessionTaskList', () => {
       kind: 'timeline',
       title: '发布新版本',
       tasks: [
-        { title: '收尾', status: 'done' },
-        { title: '调研', status: 'active' },
-        { title: '读代码', status: 'done' },
-        { title: '写方案', status: 'pending' },
-        { title: '等审批', status: 'blocked' },
-        { title: '暂停项', status: 'paused' },
+        { title: '收尾', status: 'done', depth: 0 },
+        { title: '调研', status: 'active', depth: 0 },
+        { title: '读代码', status: 'done', depth: 1 },
+        { title: '写方案', status: 'pending', depth: 1 },
+        { title: '等审批', status: 'blocked', depth: 0 },
+        { title: '暂停项', status: 'paused', depth: 0 },
       ],
     });
   });
@@ -66,9 +66,9 @@ describe('readSessionTaskList', () => {
     expect(result).toEqual({
       kind: 'todo',
       tasks: [
-        { title: '写测试', status: 'pending' },
-        { title: '跑测试', status: 'active' },
-        { title: '提交', status: 'done' },
+        { title: '写测试', status: 'pending', depth: 0 },
+        { title: '跑测试', status: 'active', depth: 0 },
+        { title: '提交', status: 'done', depth: 0 },
       ],
     });
   });
@@ -96,7 +96,7 @@ describe('readSessionTaskList', () => {
         { id: 'ok2', parent: null, title: '正常', status: 'active' },
       ] }] } },
     }), 'session-1');
-    expect(result).toEqual({ kind: 'timeline', title: '', tasks: [{ title: '正常', status: 'active' }] });
+    expect(result).toEqual({ kind: 'timeline', title: '', tasks: [{ title: '正常', status: 'active', depth: 0 }] });
   });
 
   it('单个投影读取失败时记下键并继续尝试另一个，全部没有数据才算空', () => {
@@ -104,7 +104,7 @@ describe('readSessionTaskList', () => {
     const result = readSessionTaskList(projections({
       todos: [{ content: '兜底待办', status: 'pending' }],
     }, { timeline: new Error('timeline boom') }), 'session-1', (key) => errors.push(key));
-    expect(result).toEqual({ kind: 'todo', tasks: [{ title: '兜底待办', status: 'pending' }] });
+    expect(result).toEqual({ kind: 'todo', tasks: [{ title: '兜底待办', status: 'pending', depth: 0 }] });
     expect(errors).toEqual(['timeline']);
 
     const onUnavailable = vi.fn();

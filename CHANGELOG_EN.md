@@ -29,6 +29,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - In `/sessions`, each session's quick actions now sit on their own line, so their position no longer shifts with title length.
 - Every `/tasks` row now uses only a status icon — `✅` done, `⚡` in progress, `⏳` pending, `⏸️` paused, or `⛔` blocked — instead of an icon plus a text label.
+- `/tasks` now shows task-tree hierarchy with multi-level numbering: top-level tasks are `1. `, subtasks continue their parent's number as `1.1. `, `1.1.1. `, and numbering on later pages still follows the whole tree.
 
 ### Removed
 
