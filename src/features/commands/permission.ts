@@ -113,7 +113,7 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
       const lines: string[] = [];
 
       if (currentChanged) {
-        lines.push(`✅ ${view.hasSession ? '权限已切换' : '权限已设置'}: ${label}`);
+        lines.push(`✅ 权限已设置: ${label}`);
         // 风险提示只跟当前生效的权限走，不随默认值展示
         const warning = PRESET_WARNINGS[target];
         if (warning) lines.push(warning);

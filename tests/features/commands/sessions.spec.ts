@@ -1110,12 +1110,12 @@ describe('/sessions resume', () => {
     expect(text).toBe('✅ 已切换到会话「修复登录 bug」 · `#11111111`（已取消归档）');
   });
 
-  it('已是当前会话时直接提示', async () => {
+  it('对当前会话再切换也照常回已切换到会话', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ current: true }))),
-      switchSession: vi.fn(async () => ({ ok: true, reason: 'same' })),
+      switchSession: vi.fn(async () => ({ ok: true })),
     });
-    expect(await run(manager, 'resume #11111111')).toBe('✅ 已是当前会话');
+    expect(await run(manager, 'resume #11111111')).toBe('✅ 已切换到会话「修复登录 bug」 · `#11111111`');
     expect(manager.switchSession).toHaveBeenCalledWith(entry().id);
   });
 
@@ -1282,12 +1282,14 @@ describe('/sessions archive', () => {
     expect(text).toContain('`#11111111`\n\n<qqbot-cmd-input text="/sessions unarchive #11111111" show="取消归档"/>');
   });
 
-  it('归档当前会话时提示已切到新会话', async () => {
+  it('归档当前会话照常回已归档，不再提示已切到新会话', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ current: true }))),
-      archiveSession: vi.fn(async () => ({ ok: true, remapped: 1 })),
+      archiveSession: vi.fn(async () => ({ ok: true })),
     });
-    expect(await run(manager, 'archive #11111111')).toContain('当前聊天已切到新会话');
+    const text = await run(manager, 'archive #11111111');
+    expect(text).toContain('已归档「修复登录 bug」');
+    expect(text).not.toContain('当前聊天已切到新会话');
   });
 
   it('已经归档的会话不再重复写，并提示跳过', async () => {

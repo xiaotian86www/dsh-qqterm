@@ -162,13 +162,11 @@ async function renderStatus(
   }
 
   // 停止入口恒定给：点开时是否在生成已经变了，由 /stop 自己回答
-  const current = sessionId === undefined || manager.isCurrentSession(sessionId);
   const referenceable = displaySessionId !== undefined && manager.sessionReferencesAvailable();
   lines.push('', sessionLinkRow(displaySessionId, {
     inspectable: true,
     referenceable,
     pull: true,
-    resumable: !current,
   }));
 
   return lines.join('\n');

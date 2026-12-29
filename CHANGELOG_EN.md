@@ -8,6 +8,12 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- Successful replies for changing the current value in `/model`, `/reasoning`, and `/permission` now always say "已设置" (set), no longer varying between "已切换" (switched) and "已设置" depending on whether a current session exists.
+
+- The `/preset` list view no longer differs with or without a current session: every option links to `/preset <id>` without `--default`, and `✅` always marks the current preset. With a session, clicking an option is still rejected under the rule that a session's preset cannot be changed, and the reply offers the `--default` entry.
+
+- Current-session and other-session prompts are unified further: queued / steered / unqueue / sent receipts always carry the target label, status / tasks / `/to` receipts always offer the full set of quick actions available for the target, and the `/sessions` list always marks the current row with `✅`. Resuming the already-current session still replies that the session was switched to, archiving no longer announces a switch to a new chat session, and `/clear` always asks for confirmation whether or not a session is current. The source header remains only on non-current sessions.
+
 - Replies from the current session and other sessions now share one set of footer quick links: Reply, Quote (when the cross-session reference service is available), Replay, Status, Tasks, Diff, Switch, and Stop, plus Archive when available; the current session still has no source header. Links target the session that owns the message, so after switching sessions the earlier message's footer still operates on its original session. When a reply has several text segments, the footer appears only on the last one.
 
 - `/team on|off` now enables or disables team mode directly on the current session (the same switch as the web UI, effective on the next turn); without a current session it still presets the next new session. When the host rejects the switch, the reply states the reason and leaves the session and the preset unchanged.

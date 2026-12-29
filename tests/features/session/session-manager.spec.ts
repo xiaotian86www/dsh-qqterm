@@ -1394,7 +1394,7 @@ describe('workspace/session-archived — 外部归档清指针', () => {
     expect(prefsStore().getSessionId(KEY)).toBeUndefined();
   });
 
-  it('归档当前会话：事件先清掉指针，回执仍报 remapped', async () => {
+  it('归档当前会话：事件先清掉指针，回执只报成功', async () => {
     prefsStore().setSessionId(KEY, 'session-current');
     const { ctx } = archiveCtx();
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
@@ -1403,7 +1403,7 @@ describe('workspace/session-archived — 外部归档清指针', () => {
 
     const outcome = await manager.archiveSession('session-current');
 
-    expect(outcome).toMatchObject({ ok: true, remapped: 1 });
+    expect(outcome).toEqual({ ok: true });
     expect(prefsStore().getSessionId(KEY)).toBeUndefined();
   });
 

@@ -253,7 +253,7 @@ describe('/to', () => {
     expect(state.sent.at(-1)).toBe(text);
   });
 
-  it('没有引用服务时，目标是当前会话给任务、差异与停止入口', async () => {
+  it('没有引用服务时，当前会话也照常给回复、状态、任务、差异、切换与停止入口', async () => {
     const manager = makeManager({ current: true });
 
     const text = await run(manager, '#3f2a9b1c -- 继续修登录');
@@ -261,14 +261,16 @@ describe('/to', () => {
     expect(text).toBe(
       '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
         + '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/> · '
+        + '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/> · '
         + '<qqbot-cmd-input text="/tasks #3f2a9b1c" show="任务"/> · '
         + '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/> · '
+        + '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/> · '
         + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
     );
     expect(state.sent).toHaveLength(0);
   });
 
-  it('有跨会话引用服务时，当前会话的回执也给引用入口', async () => {
+  it('有跨会话引用服务时，当前会话的回执也给引用入口与全套入口', async () => {
     const manager = makeManager({ current: true, referenceable: true });
 
     const text = await run(manager, '#3f2a9b1c -- 继续修登录');
@@ -277,13 +279,15 @@ describe('/to', () => {
       '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
         + '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/> · '
         + '<qqbot-cmd-input text="@session:#3f2a9b1c " show="引用"/> · '
+        + '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/> · '
         + '<qqbot-cmd-input text="/tasks #3f2a9b1c" show="任务"/> · '
         + '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/> · '
+        + '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/> · '
         + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
     );
   });
 
-  it('目标正在生成且核心设为插话：回执说已插话，不给入口', async () => {
+  it('目标正在生成且核心设为插话：回执说已插话并带目标标签，不给入口', async () => {
     const manager = makeManager({
       current: true,
       sendTo: { ok: true, kind: 'steered', sessionId: TARGET, messageId: 'm-1' },
@@ -291,7 +295,7 @@ describe('/to', () => {
 
     const text = await run(manager, '#3f2a9b1c -- 继续修登录');
 
-    expect(text).toBe('✅ 已插话');
+    expect(text).toBe('✅ 已插话 · 「目标会话」 · `#3f2a9b1c`');
     expect(text).not.toContain('/steer');
     expect(state.sent.at(-1)).toBe(text);
   });

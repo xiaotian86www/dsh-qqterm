@@ -284,12 +284,7 @@ export function sessionMark(activity: SessionActivity): string {
   return '';
 }
 
-interface RowOptions {
-  /** 展示当前项 `✅`（当前行在本页时开） */
-  showCurrent?: boolean;
-}
-
-function renderRow(entry: WorkspaceSession, options: RowOptions = {}): string {
+function renderRow(entry: WorkspaceSession): string {
   const body: string[] = [];
   const id = displayId(entry.id);
   body.push(entry.worktree === true ? `${id} ${WORKTREE_MARK}` : id);
@@ -297,11 +292,11 @@ function renderRow(entry: WorkspaceSession, options: RowOptions = {}): string {
   const time = formatRelativeTime(entry.updatedAt);
   if (time !== '—') body.push(time);
   // 当前项标记放行尾，与 /model、/preset 的按钮标签一致
-  const tail = options.showCurrent && entry.current ? ' ✅' : '';
+  const tail = entry.current ? ' ✅' : '';
   return `${body.join(' · ')}${tail}`;
 }
 
-/** 当前会话这一行也走同一个命令（/sessions resume 会识别「已是当前会话」）；仍用按钮是因为 QQ 把 `<qqbot-cmd-input>` 渲染成带内边距的块，纯文本行混在一起会错位。 */
+/** 当前会话这一行也走同一个命令；仍用按钮是因为 QQ 把 `<qqbot-cmd-input>` 渲染成带内边距的块，纯文本行混在一起会错位。 */
 function renderLine(entry: WorkspaceSession, label: string): string {
   return commandLink(`/sessions resume ${displayId(entry.id)}`, label);
 }
@@ -428,9 +423,7 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
             const outcome = await manager.switchSession(target.entry.id);
             if (outcome.ok) {
               const unarchived = outcome.unarchived ? '（已取消归档）' : '';
-              return outcome.reason === 'same'
-                ? `✅ 已是当前会话${unarchived}`
-                : `✅ 已切换到会话「${shortTitle(target.entry)}」 · \`${displayId(target.entry.id)}\`${unarchived}`;
+              return `✅ 已切换到会话「${shortTitle(target.entry)}」 · \`${displayId(target.entry.id)}\`${unarchived}`;
             }
             switch (outcome.reason) {
               case 'not-found':
@@ -757,7 +750,7 @@ function renderGroups(
     }
     if (entry === undefined) continue;
     if (shown[i - 1]?.group.id !== group.id) lines.push('');
-    lines.push(renderLine(entry, renderRow(entry, { showCurrent: true })));
+    lines.push(renderLine(entry, renderRow(entry)));
     lines.push(quickLinks(entry, archivable, referenceable));
   }
 
@@ -884,8 +877,6 @@ function renderArchiveResults(
   for (const note of skipped) lines.push(`· ${note}`);
   for (const error of errors) lines.push(`⚠️ ${error}`);
 
-  const remapped = results.reduce((sum, item) => sum + (item.outcome.remapped ?? 0), 0);
-  if (remapped > 0) lines.push('', '当前聊天已切到新会话');
   // 全部失败时回到操作前的列表；有成功项才去目标列表
   const allFailed = okCount === 0;
   const footer = verb === 'archive'
@@ -902,7 +893,6 @@ function renderArchive(entry: NamedSession, outcome: ArchiveSessionOutcome): str
 
   const lines = [`🗄 已归档「${shortTitle(entry)}」 · \`${displayId(entry.id)}\``];
   if (outcome.alreadyArchived) lines.push('它本来就在归档里');
-  if ((outcome.remapped ?? 0) > 0) lines.push('当前聊天已切到新会话');
   lines.push('', commandLink(`/sessions unarchive ${displayId(entry.id)}`, '取消归档'));
   return lines.join('\n');
 }

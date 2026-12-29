@@ -103,16 +103,14 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
           case 'queued':
           case 'steered': {
             // 排队 / 插话回执带有效期，必须当场交给发送层
-            const current = manager.isCurrentSession(sessionId);
             const body = outcome.kind === 'queued'
               ? queuedPromptReceipt(
                 sessionId,
                 title,
                 outcome.messageId,
-                current,
                 manager.canMutateQueue(),
               )
-              : steeredPromptReceipt(sessionId, title, current);
+              : steeredPromptReceipt(sessionId, title);
             sendText(body, RECEIPT_TTL_MS);
             return;
           }
@@ -124,12 +122,9 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
             break;
         }
         // 消息已经交给目标会话：下一步无非是再发一条、切过去看，或停下来。
-        const current = manager.isCurrentSession(sessionId);
         const links = sessionLinkRow(sessionId, {
-          // 当前会话的回执已经说明消息交给谁了，不再重复给「状态」入口。
-          inspectable: !current,
+          inspectable: true,
           referenceable: manager.sessionReferencesAvailable(),
-          resumable: !current,
         });
         return `${receipt}\n\n${links}`;
       }

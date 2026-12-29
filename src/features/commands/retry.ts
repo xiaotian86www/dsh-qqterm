@@ -16,16 +16,14 @@ export function retryCommand({ manager, sendText }: CommandDeps): SlashCommand {
       if (outcome.ok) {
         if (outcome.placement === 'started') return '✅ 已重发上一条消息';
         const title = await manager.sessionTitle(outcome.sessionId);
-        const current = manager.isCurrentSession(outcome.sessionId);
         const text = outcome.placement === 'queued'
           ? queuedPromptReceipt(
             outcome.sessionId,
             title,
             outcome.messageId,
-            current,
             manager.canMutateQueue(),
           )
-          : steeredPromptReceipt(outcome.sessionId, title, current);
+          : steeredPromptReceipt(outcome.sessionId, title);
         sendText(text, RECEIPT_TTL_MS);
         return;
       }

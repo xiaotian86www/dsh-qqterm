@@ -232,14 +232,14 @@ describe('/model（切换）', () => {
       { provider: 'openrouter', model: 'deepseek-v4-flash' },
       { writeDefault: false },
     );
-    expect(text).toBe('✅ 模型已切换: openrouter/deepseek-v4-flash');
+    expect(text).toBe('✅ 模型已设置: openrouter/deepseek-v4-flash');
   });
 
   it('只改当前值时给「设为默认」链接，不带 --default 不改默认', async () => {
     const manager = makeManager();
     const text = await run(manager, 'openrouter/deepseek-v4-flash');
 
-    expect(text).toContain('✅ 模型已切换: openrouter/deepseek-v4-flash');
+    expect(text).toContain('✅ 模型已设置: openrouter/deepseek-v4-flash');
     expect(text).toContain('text="/model openrouter/deepseek-v4-flash --default" show="设为默认"');
   });
 
@@ -260,7 +260,7 @@ describe('/model（切换）', () => {
       { provider: 'openrouter', model: 'deepseek-v4-flash' },
       { writeDefault: true },
     );
-    expect(text).toBe('✅ 模型已切换: openrouter/deepseek-v4-flash\n✅ 默认模型已切换: openrouter/deepseek-v4-flash');
+    expect(text).toBe('✅ 模型已设置: openrouter/deepseek-v4-flash\n✅ 默认模型已切换: openrouter/deepseek-v4-flash');
   });
 
   it('当前值没变、只改默认值时只回默认行', async () => {
@@ -302,7 +302,7 @@ describe('/model（切换）', () => {
       'openrouter/deepseek-v4-flash --default',
     );
     expect(text).toBe([
-      '✅ 模型已切换: openrouter/deepseek-v4-flash',
+      '✅ 模型已设置: openrouter/deepseek-v4-flash',
       '✅ 默认模型已切换: openrouter/deepseek-v4-flash',
       '⚠️ 默认模型没写成: settings 只读',
     ].join('\n'));

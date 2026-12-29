@@ -421,7 +421,7 @@ export interface BusySession {
 
 export interface SwitchSessionOutcome {
   ok: boolean;
-  reason?: 'same' | 'not-found' | 'locked' | 'archived' | 'failed';
+  reason?: 'not-found' | 'locked' | 'archived' | 'failed';
   message?: string;
   /** 目标会话原先已归档，本次恢复时顺带取消了归档 */
   unarchived?: boolean;
@@ -480,8 +480,6 @@ export interface ArchiveSessionOutcome {
   /** not-found = 会话不存在；busy = 有工作停不下来；unavailable = 部署没有工作区服务 */
   reason?: 'not-found' | 'busy' | 'failed' | 'unavailable';
   message?: string;
-  /** 因指向该会话而被改写的 per-chat 映射数（归档当前会话时 > 0） */
-  remapped?: number;
   /** 归档前是否已经处于归档状态（幂等命中，未产生写入） */
   alreadyArchived?: boolean;
   /** 取消归档前本来就没有归档（幂等命中，未产生写入） */

@@ -1499,15 +1499,14 @@ export class SessionManager {
     return this.interactions?.offerRetry(record.sessionId, record.lastPrompt, failure, retries) ?? Promise.resolve(false);
   }
 
-  /** 无会话可误伤时直接执行；确认前会话变了就不执行 */
+  /** 先发确认卡；确认前当前会话变了就不执行，避免作用到换过的会话 */
   public async confirmAction(
     action: SessionConfirmAction,
     run: () => Promise<string>,
   ): Promise<string | void> {
     const currentId = this.currentSessionId();
-    const risky = currentId !== undefined || (action === 'reset-all' && this.size > 0);
     const interactions = this.interactions;
-    if (interactions === undefined || !risky) return run();
+    if (interactions === undefined) return run();
     interactions.offerConfirmation(action, async () => {
       if (currentId !== undefined && this.currentSessionId() !== currentId) {
         return '⚠️ 当前会话已变化，重新发一次命令。';
@@ -1910,8 +1909,6 @@ export class SessionManager {
       }
     }
 
-    const wasCurrent = this.currentSessionId(key) === sessionId;
-
     const existing = this.findBySessionId(sessionId);
     if (existing) {
       this.touch(existing);
@@ -1920,9 +1917,7 @@ export class SessionManager {
         this.setChatDir(this.headerCwd(existing.agent) ?? this.host.sessionDirectory(sessionId) ?? this.chatDirectory());
       }
       this.logger.info(`session switched (already acquired): key=${key} sessionId=${sessionId}`);
-      return wasCurrent
-        ? (unarchived ? { ok: true, reason: 'same', unarchived: true } : { ok: true, reason: 'same' })
-        : (unarchived ? { ok: true, unarchived: true } : { ok: true });
+      return unarchived ? { ok: true, unarchived: true } : { ok: true };
     }
 
     let agent: DshAgent;
@@ -1985,9 +1980,7 @@ export class SessionManager {
     if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
     this.logger.info(`session switched: key=${key} sessionId=${sessionId} acquired=${handle ? 'owned' : 'borrowed'}`);
-    return wasCurrent
-      ? (unarchived ? { ok: true, reason: 'same', unarchived: true } : { ok: true, reason: 'same' })
-      : (unarchived ? { ok: true, unarchived: true } : { ok: true });
+    return unarchived ? { ok: true, unarchived: true } : { ok: true };
   }
 
   async handleSessionArchived(sessionId: string): Promise<void> {
@@ -2025,17 +2018,12 @@ export class SessionManager {
     }
 
 
-    let remapped = 0;
     if (wasCurrent) {
-      remapped = 1;
       this.clearCurrent(key);
     }
 
-    this.logger.info(`session archived: id=${sessionId} remapped=${remapped}`);
-    return {
-      ok: true,
-      ...(remapped > 0 ? { remapped } : {}),
-    };
+    this.logger.info(`session archived: id=${sessionId} clearedCurrent=${wasCurrent}`);
+    return { ok: true };
   }
 
   async unarchiveSession(sessionId: string): Promise<ArchiveSessionOutcome> {

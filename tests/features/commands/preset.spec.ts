@@ -92,20 +92,21 @@ beforeEach(() => {
 });
 
 describe('/preset（查看）', () => {
-  it('有会话时显示当前与默认，列表链接只改默认值', async () => {
+  it('有会话时显示当前与默认，列表链接不带 --default、✅ 标当前值', async () => {
     const text = await run(makeManager({ current: 'alpha', default: 'beta' }));
 
     expect(text).toContain('**当前**: alpha');
     expect(text).toContain('**默认**: beta');
-    expect(text).toContain('text="/preset beta --default" show="/preset Beta (beta) ✅"');
-    expect(text).toContain('text="/preset alpha --default" show="/preset Alpha (alpha)"');
+    expect(text).toContain('text="/preset alpha" show="/preset Alpha (alpha) ✅"');
+    expect(text).toContain('text="/preset beta" show="/preset Beta (beta)"');
     expect(text).not.toContain('可用 preset');
   });
 
-  it('没有会话时链接改当前值，✅ 跟着当前值走', async () => {
+  it('没有会话时列表链接与 ✅ 和有会话时一致，✅ 标当前值', async () => {
     const text = await run(makeManager({ noSession: true, current: 'alpha', default: 'beta' }));
 
     expect(text).toContain('**当前**: alpha');
+    expect(text).toContain('**默认**: beta');
     expect(text).toContain('text="/preset alpha" show="/preset Alpha (alpha) ✅"');
     expect(text).toContain('text="/preset beta" show="/preset Beta (beta)"');
   });
@@ -119,7 +120,7 @@ describe('/preset（查看）', () => {
 
     expect(text).toContain('**当前**: gamma');
     expect(text).toContain('**默认**: gamma');
-    expect(text).toContain('text="/preset gamma --default" show="/preset gamma ✅"');
+    expect(text).toContain('text="/preset gamma" show="/preset gamma ✅"');
   });
 });
 
