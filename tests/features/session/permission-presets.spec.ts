@@ -92,7 +92,12 @@ function hostServices() {
     sessionPersistence: { stat: async () => undefined },
     sessionQuery: { listSessions: async () => [], readTitleSnapshots: async () => [] },
     sessionTitle: { rename: () => ({}) },
-    workspaceRegistry: { list: () => [], create: async () => ({ path: '/', attachSession: async () => {} }) },
+    workspaceRegistry: {
+      list: () => [],
+      environments: { mainDirectory: () => '/' },
+      resolveBySession: () => undefined,
+      create: async () => ({ id: 'w-root', defaultEnvironmentId: 'env-root', attachSession: async () => {} }),
+    },
     agentPresets: { serviceFor: () => undefined },
     compaction: {},
   };

@@ -74,7 +74,9 @@ function hostCtxServices() {
     sessionTitle: { rename: () => ({}) },
     workspaceRegistry: {
       list: () => [],
-      create: async () => ({ path: '/', attachSession: async () => {} }),
+      environments: { mainDirectory: () => '/' },
+      resolveBySession: () => undefined,
+      create: async () => ({ id: 'w-root', defaultEnvironmentId: 'env-root', attachSession: async () => {} }),
     },
     agentPresets: { serviceFor: () => undefined },
     commands: { find: () => undefined, execute: async () => undefined },
@@ -203,7 +205,9 @@ function archiveCtx(options: { archived?: string[] } = {}) {
   const archived = new Set(options.archived ?? []);
   const registry = {
     list: () => [],
-    create: async () => ({ path: '/', attachSession: async () => {} }),
+    environments: { mainDirectory: () => '/' },
+    resolveBySession: () => undefined,
+    create: async () => ({ id: 'w-root', defaultEnvironmentId: 'env-root', attachSession: async () => {} }),
     archivedSessionIds: archived,
     pinnedSessionIds: new Set<string>(),
     archiveSession: vi.fn(async (id: string) => {
@@ -567,9 +571,18 @@ describe('getOrCreate — 会话创建/恢复后挂载到对应工作区', () =>
     } as unknown as Context;
   }
 
-  it('创建会话后挂载到该会话的工作目录（cwd 与 meta.cwd 同源，避免 attachSession 校验失败）', async () => {
-    const ws = { path: join(env.home, 'workspace'), attachSession: vi.fn().mockResolvedValue(undefined) };
-    const workspaceRegistry = { create: vi.fn().mockResolvedValue(ws) };
+  it('创建会话后挂载到该会话的工作目录（cwd 与 meta.cwd 同源，按主目录找到工作区）', async () => {
+    const ws = {
+      id: 'w-workspace',
+      defaultEnvironmentId: 'env-workspace',
+      attachSession: vi.fn().mockResolvedValue(undefined),
+    };
+    const workspaceRegistry = {
+      list: () => [],
+      environments: { mainDirectory: () => join(env.home, 'workspace') },
+      resolveBySession: vi.fn(() => undefined),
+      create: vi.fn().mockResolvedValue(ws),
+    };
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, workspaceCtx(workspaceRegistry));
 
@@ -584,8 +597,17 @@ describe('getOrCreate — 会话创建/恢复后挂载到对应工作区', () =>
 
   it('恢复会话时同样挂载（升级后老会话在下一次创建记录时补挂）', async () => {
     prefsStore().setSessionId(KEY, 'session-current');
-    const ws = { path: join(env.home, 'workspace'), attachSession: vi.fn().mockResolvedValue(undefined) };
-    const workspaceRegistry = { create: vi.fn().mockResolvedValue(ws) };
+    const ws = {
+      id: 'w-workspace',
+      defaultEnvironmentId: 'env-workspace',
+      attachSession: vi.fn().mockResolvedValue(undefined),
+    };
+    const workspaceRegistry = {
+      list: () => [],
+      environments: { mainDirectory: () => join(env.home, 'workspace') },
+      resolveBySession: vi.fn(() => undefined),
+      create: vi.fn().mockResolvedValue(ws),
+    };
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, workspaceCtx(workspaceRegistry));
 

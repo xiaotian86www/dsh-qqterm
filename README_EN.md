@@ -32,7 +32,7 @@ It ships no model and is not another assistant: it lets you use DSH’s models, 
 ### Requirements
 
 - **Node.js 22.12 or newer.**
-- **DeepSeek Harness.** This release has been verified with DSH `0.2.2-rc.1` and `0.2.2-rc.3`.
+- **DeepSeek Harness.** This release has been verified with DSH `0.4.0-rc.1`.
 - **A QQ bot.** Create one on the QQ Open Platform. It must support Bot API v2; you will need its AppID and AppSecret.
 
 ### Option 1: Install from the DSH desktop app (recommended)
