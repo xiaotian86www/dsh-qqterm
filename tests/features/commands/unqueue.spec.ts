@@ -164,7 +164,7 @@ describe('/unqueue 当前会话', () => {
     const current = record(CURRENT, { nextTurn: ['m-1', 'm-2'] });
     const manager = makeManager({ current });
 
-    expect(await run(manager)).toBe('✅ 已取消排队');
+    expect(await run(manager)).toBe('✅ 已取消排队 · `#9d2c4410`');
     expect(manager.removeQueued).toHaveBeenCalledWith(CURRENT, 'm-2');
     expect(current.agent.cancel).not.toHaveBeenCalled();
   });
@@ -173,7 +173,7 @@ describe('/unqueue 当前会话', () => {
     const current = record(CURRENT, { status: 'idle', nextTurn: ['m-1'] });
     const manager = makeManager({ current });
 
-    expect(await run(manager)).toBe('✅ 已取消排队');
+    expect(await run(manager)).toBe('✅ 已取消排队 · `#9d2c4410`');
     expect(manager.removeQueued).toHaveBeenCalledWith(CURRENT, 'm-1');
   });
 

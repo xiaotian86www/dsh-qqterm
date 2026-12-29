@@ -122,7 +122,7 @@ describe('/permission（切换）', () => {
       'workspace-write',
       { writeDefault: false },
     );
-    expect(text).toBe('✅ 权限已切换: 工作区内修改 (workspace-write)');
+    expect(text).toBe('✅ 权限已设置: 工作区内修改 (workspace-write)');
   });
 
   it('只改当前值时给「设为默认」链接', async () => {
@@ -167,7 +167,7 @@ describe('/permission（切换）', () => {
     });
     const text = await run(manager, 'auto');
     expect(text.split('\n')).toEqual([
-      '✅ 权限已切换: 自动审查 (auto)',
+      '✅ 权限已设置: 自动审查 (auto)',
       '⚠️ 不启用沙箱，每次工具调用先由模型预审（额外消耗 token）',
       '> 💡 仅对当前会话有效，不改默认权限预设',
     ]);
@@ -188,7 +188,7 @@ describe('/permission（切换）', () => {
     });
     const text = await run(manager, 'workspace-write --default');
     expect(text).toBe([
-      '✅ 权限已切换: 工作区内修改 (workspace-write)',
+      '✅ 权限已设置: 工作区内修改 (workspace-write)',
       '✅ 默认权限已切换: 工作区内修改 (workspace-write)',
     ].join('\n'));
   });
@@ -202,7 +202,7 @@ describe('/permission（切换）', () => {
       }),
       'workspace-write --default',
     );
-    expect(text).toContain('✅ 权限已切换: 工作区内修改 (workspace-write)');
+    expect(text).toContain('✅ 权限已设置: 工作区内修改 (workspace-write)');
     expect(text).toContain('⚠️ 默认权限没写成: settings 只读');
   });
 

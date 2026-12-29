@@ -49,7 +49,7 @@ function pageCommand(target: string | undefined, page: number): string {
 }
 
 export async function renderTaskList(
-  manager: Pick<SessionManager, 'sessionTitle' | 'isCurrentSession' | 'sessionReferencesAvailable'>,
+  manager: Pick<SessionManager, 'sessionTitle' | 'sessionReferencesAvailable'>,
   record: SessionRecord | undefined,
   list: SessionTaskList,
   page: number,
@@ -65,7 +65,6 @@ export async function renderTaskList(
           inspectable: true,
           referenceable: manager.sessionReferencesAvailable(),
           pull: true,
-          resumable: !manager.isCurrentSession(record.sessionId),
         }),
       ];
   if (record !== undefined) {

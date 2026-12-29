@@ -134,7 +134,7 @@ describe('/reasoning（切换）', () => {
     });
     const text = await run(manager, 'max');
     expect(manager.selectEffort).toHaveBeenCalledWith('max', { writeDefault: false });
-    expect(text).toBe('✅ 思考强度已切换: 最高 (max)');
+    expect(text).toBe('✅ 思考强度已设置: 最高 (max)');
   });
 
   it('没有会话时回执用「已设置」', async () => {
@@ -163,7 +163,7 @@ describe('/reasoning（切换）', () => {
     });
     const text = await run(manager, 'max --default');
     expect(manager.selectEffort).toHaveBeenCalledWith('max', { writeDefault: true });
-    expect(text).toBe('✅ 思考强度已切换: 最高 (max)\n✅ 默认思考强度已切换: 最高 (max)');
+    expect(text).toBe('✅ 思考强度已设置: 最高 (max)\n✅ 默认思考强度已切换: 最高 (max)');
   });
 
   it('目标就是当前档位时返回「已是当前」', async () => {
@@ -181,7 +181,7 @@ describe('/reasoning（切换）', () => {
     });
     const text = await run(manager, 'default');
     expect(manager.selectEffort).toHaveBeenCalledWith(undefined, { writeDefault: false });
-    expect(text).toContain('✅ 思考强度已切换: 模型默认');
+    expect(text).toContain('✅ 思考强度已设置: 模型默认');
   });
 
   it('已经是默认时回「已是当前」', async () => {
@@ -221,7 +221,7 @@ describe('/reasoning（切换）', () => {
       'max --default',
     );
     expect(text).toBe([
-      '✅ 思考强度已切换: 最高 (max)',
+      '✅ 思考强度已设置: 最高 (max)',
       '✅ 默认思考强度已切换: 最高 (max)',
       '⚠️ 默认思考强度没写成: settings 只读',
     ].join('\n'));

@@ -164,7 +164,7 @@ describe('/steer 当前会话', () => {
     const current = record(CURRENT, { nextTurn: ['m-1', 'm-2'] });
     const manager = makeManager({ current });
 
-    expect(await run(manager)).toBe('✅ 已插话');
+    expect(await run(manager)).toBe('✅ 已插话 · `#9d2c4410`');
     expect(manager.steerQueued).toHaveBeenCalledWith(CURRENT, 'm-2');
     expect(current.agent.cancel).not.toHaveBeenCalled();
   });
@@ -209,7 +209,7 @@ describe('/steer 指定会话与消息', () => {
 
     expect(await run(manager, '04de1556')).toBe('✅ 已插话 · 「修登录」 · `#04de1556`');
     expect(manager.steerQueued).toHaveBeenCalledWith(OTHER, 'm-1');
-    expect(manager.isCurrentSession).toHaveBeenCalledWith(OTHER);
+    expect(manager.isCurrentSession).not.toHaveBeenCalled();
   });
 
   it('给消息 id 时只插那一条，不取最近的', async () => {

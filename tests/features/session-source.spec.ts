@@ -236,32 +236,32 @@ describe('createSessionPresenter', () => {
 });
 
 describe('排队 / 插话 / 取消回执', () => {
-  it('当前会话排队：首行只说正在排队，空行后给可点的插话与取消入口', () => {
-    expect(queuedPromptReceipt('session-04de1556', undefined, 'm-1', true, true))
-      .toBe('✅ 正在排队\n\n'
+  it('排队回执一律带目标标签，有改写能力时空行后给可点的插话与取消入口', () => {
+    expect(queuedPromptReceipt('session-04de1556', undefined, 'm-1', true))
+      .toBe('✅ 正在排队 · `#04de1556`\n\n'
         + '<qqbot-cmd-input text="/steer #04de1556 m-1" show="插话"/>'
         + ' · <qqbot-cmd-input text="/unqueue #04de1556 m-1" show="取消"/>');
   });
 
-  it('别的会话排队：带上标题与短 id 署名', () => {
-    expect(queuedPromptReceipt('session-04de1556', '修登录', 'm-1', false, false))
+  it('排队回执带标题与短 id 署名', () => {
+    expect(queuedPromptReceipt('session-04de1556', '修登录', 'm-1', false))
       .toBe('✅ 正在排队 · 「修登录」 · `#04de1556`');
   });
 
-  it('没有排队改写能力时不带链接，也不解释部署差异', () => {
-    expect(queuedPromptReceipt('session-04de1556', undefined, 'm-1', true, false))
-      .toBe('✅ 正在排队');
+  it('没有排队改写能力时不带链接，仍带目标标签，也不解释部署差异', () => {
+    expect(queuedPromptReceipt('session-04de1556', undefined, 'm-1', false))
+      .toBe('✅ 正在排队 · `#04de1556`');
   });
 
-  it('插话回执：当前只说效果，别的会话带署名', () => {
-    expect(steeredPromptReceipt('session-04de1556', undefined, true)).toBe('✅ 已插话');
-    expect(steeredPromptReceipt('session-04de1556', '修登录', false))
+  it('插话回执：无论哪个会话都带目标标签', () => {
+    expect(steeredPromptReceipt('session-04de1556', undefined)).toBe('✅ 已插话 · `#04de1556`');
+    expect(steeredPromptReceipt('session-04de1556', '修登录'))
       .toBe('✅ 已插话 · 「修登录」 · `#04de1556`');
   });
 
-  it('取消回执：当前只说已取消，别的会话带署名', () => {
-    expect(unqueuedPromptReceipt('session-04de1556', undefined, true)).toBe('✅ 已取消排队');
-    expect(unqueuedPromptReceipt('session-04de1556', '修登录', false))
+  it('取消回执：无论哪个会话都带目标标签', () => {
+    expect(unqueuedPromptReceipt('session-04de1556', undefined)).toBe('✅ 已取消排队 · `#04de1556`');
+    expect(unqueuedPromptReceipt('session-04de1556', '修登录'))
       .toBe('✅ 已取消排队 · 「修登录」 · `#04de1556`');
   });
 

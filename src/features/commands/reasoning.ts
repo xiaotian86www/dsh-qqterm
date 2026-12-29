@@ -107,7 +107,7 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
       const lines: string[] = [];
 
       if (currentChanged) {
-        lines.push(`✅ ${view.hasSession ? '思考强度已切换' : '思考强度已设置'}: ${display}`);
+        lines.push(`✅ 思考强度已设置: ${display}`);
       }
       if (defaultChanged) {
         lines.push(`✅ 默认思考强度已切换: ${display}`);

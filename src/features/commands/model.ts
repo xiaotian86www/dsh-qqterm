@@ -111,7 +111,7 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
       const lines: string[] = [];
 
       if (currentChanged) {
-        lines.push(`✅ ${view.hasSession ? '模型已切换' : '模型已设置'}: ${target}`);
+        lines.push(`✅ 模型已设置: ${target}`);
       }
       if (defaultChanged) {
         lines.push(`✅ 默认模型已切换: ${target}`);

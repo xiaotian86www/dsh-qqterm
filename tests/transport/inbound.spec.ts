@@ -137,7 +137,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
     await pending;
   });
 
-  it('核心设为插话：回执说已插话，并仍立即返回', async () => {
+  it('核心设为插话：回执说已插话并带目标标签，并仍立即返回', async () => {
     const { record } = makeRecord('session-a');
     const manager = managerOf([record], 'steered', false);
     const sendText = vi.fn(async (_body: string) => {});
@@ -145,7 +145,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
     await deliver(manager, sendText, '继续');
 
     expect(record.agent.followup).toHaveBeenCalledTimes(1);
-    expect(sendText.mock.calls[0]?.[0]).toBe('✅ 已插话');
+    expect(sendText.mock.calls[0]?.[0]).toBe('✅ 已插话 · `#a`');
   });
 
   it('空闲会话的消息马上进 followup，不被另一个生成中的会话挡住', async () => {

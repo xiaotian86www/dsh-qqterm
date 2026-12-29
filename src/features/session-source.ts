@@ -103,12 +103,9 @@ export function queuedPromptReceipt(
   sessionId: string,
   title: string | undefined,
   messageId: string,
-  current: boolean,
   canMutate: boolean,
 ): string {
-  const first = current
-    ? '✅ 正在排队'
-    : `✅ 正在排队 · ${sessionTargetLabel(sessionId, title)}`;
+  const first = `✅ 正在排队 · ${sessionTargetLabel(sessionId, title)}`;
   if (!canMutate) return first;
   return `${first}\n\n${actionRow(sessionSteerLink(sessionId, messageId), sessionUnqueueLink(sessionId, messageId))}`;
 }
@@ -116,27 +113,21 @@ export function queuedPromptReceipt(
 export function steeredPromptReceipt(
   sessionId: string,
   title: string | undefined,
-  current: boolean,
 ): string {
-  return current
-    ? '✅ 已插话'
-    : `✅ 已插话 · ${sessionTargetLabel(sessionId, title)}`;
+  return `✅ 已插话 · ${sessionTargetLabel(sessionId, title)}`;
 }
 
 export function unqueuedPromptReceipt(
   sessionId: string,
   title: string | undefined,
-  current: boolean,
 ): string {
-  return current
-    ? '✅ 已取消排队'
-    : `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}`;
+  return `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}`;
 }
 
 export function sessionLinkRow(
   sessionId: string | undefined,
   options: {
-    /** 给出归档入口；调用方按当前性与归档能力决定是否传 */
+    /** 给出归档入口；调用方按归档能力与场景决定是否传 */
     archivable?: boolean;
     inspectable?: boolean;
     referenceable?: boolean;

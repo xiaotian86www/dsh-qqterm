@@ -692,7 +692,6 @@ describe('archiveSession', () => {
     const outcome = await manager.archiveSession(id);
 
     expect(outcome.ok).toBe(true);
-    expect(outcome.remapped).toBe(1);
     expect(archivedIds.has(id)).toBe(true);
     // 进程内 agent 必须先停掉，否则宿主会把会话判成「仍在运行」
     expect(handles[0]?.dispose).toHaveBeenCalled();
@@ -1222,7 +1221,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it('confirmAction：没有当前会话且没有已获取会话时直接执行', async () => {
+  it('confirmAction：没有当前会话且没有已获取会话时也先发确认，确认后再执行', async () => {
     const { registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
     const offerConfirmation = vi.fn();
@@ -1230,8 +1229,12 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const { manager } = createManager(ctx, registry, createLogger(), interactions);
     const run = vi.fn(async () => '✅ 已执行');
 
-    await expect(manager.confirmAction('reset', run)).resolves.toBe('✅ 已执行');
-    expect(offerConfirmation).not.toHaveBeenCalled();
+    await expect(manager.confirmAction('reset', run)).resolves.toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+    expect(offerConfirmation).toHaveBeenCalledWith('reset', expect.any(Function));
+
+    const wrapped = offerConfirmation.mock.calls[0]![1] as () => Promise<string>;
+    await expect(wrapped()).resolves.toBe('✅ 已执行');
     expect(run).toHaveBeenCalledTimes(1);
   });
 

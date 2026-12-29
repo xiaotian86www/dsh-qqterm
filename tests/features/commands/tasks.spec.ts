@@ -23,7 +23,7 @@ const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi
 const sendText = async () => {};
 const CURRENT_LINKS = `
 
-${sessionReplyLink(CURRENT)} · ${sessionPullLink(CURRENT)} · ${sessionStatusLink(CURRENT)} · ${sessionTasksLink(CURRENT)} · ${sessionDiffLink(CURRENT)} · ${sessionStopLink(CURRENT)}`;
+${sessionReplyLink(CURRENT)} · ${sessionPullLink(CURRENT)} · ${sessionStatusLink(CURRENT)} · ${sessionTasksLink(CURRENT)} · ${sessionDiffLink(CURRENT)} · ${sessionResumeLink(CURRENT)} · ${sessionStopLink(CURRENT)}`;
 const OTHER_LINKS = `
 
 ${sessionReplyLink(OTHER)} · ${sessionPullLink(OTHER)} · ${sessionStatusLink(OTHER)} · ${sessionTasksLink(OTHER)} · ${sessionDiffLink(OTHER)} · ${sessionResumeLink(OTHER)} · ${sessionStopLink(OTHER)}`;
@@ -191,7 +191,7 @@ describe('/tasks 命令', () => {
     expect(out.indexOf('上一页')).toBeLessThan(out.indexOf('show="回复"'));
   });
 
-  it('当前会话翻页使用不带会话的页码命令', async () => {
+  it('当前会话翻页使用不带会话的页码命令，尾部同样带切换入口', async () => {
     const tasks: SessionTaskList = {
       kind: 'todo',
       tasks: Array.from({ length: 11 }, (_, index) => ({ title: `任务 ${index + 1}`, status: 'pending' as const, depth: 0 })),
@@ -202,7 +202,7 @@ describe('/tasks 命令', () => {
     expect(out).not.toContain('/tasks 0');
     expect(out.endsWith(CURRENT_LINKS)).toBe(true);
     expect(out.indexOf('show="下一页"')).toBeLessThan(out.indexOf('show="回复"'));
-    expect(out).not.toContain('show="切换"');
+    expect(out).toContain('show="切换"');
   });
 
   it('页码越界给出回到第 1 页的入口', async () => {
