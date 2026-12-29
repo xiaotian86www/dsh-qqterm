@@ -330,7 +330,11 @@ function optionalSessionController(ctx: Context): SessionControllerLike | undefi
  * 同样走 `ctx.get`；拿不到时列表仍按会话目录分组，只是没有工作区名、置顶与归档。
  */
 function optionalWorkspaceRegistry(ctx: Context): WorkspaceRegistryLike | undefined {
-  return optionalService<WorkspaceRegistryLike>(ctx, 'workspaceRegistry');
+  const registry = optionalService<WorkspaceRegistryLike>(ctx, 'workspaceRegistry');
+  if (registry === null || typeof registry !== 'object') return undefined;
+  if (typeof registry.list !== 'function') return undefined;
+  if (typeof registry.environments?.mainDirectory !== 'function') return undefined;
+  return registry;
 }
 
 const COMMAND_CLIP = 500;
@@ -501,18 +505,27 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     }
   };
 
-  /** registry.list() 收窄成纯数据快照；异常降级为空列表 */
+  /** registry.list() 收窄成纯数据快照；目录取默认环境主目录，坏记录跳过并 warn */
   const workspaceList = (): WorkspaceInfo[] => {
     const registry = registryNow();
     if (registry === undefined) return [];
     try {
       return registry.list().flatMap((workspace) => {
-        if (typeof workspace?.path !== 'string' || typeof workspace.id !== 'string') return [];
+        if (typeof workspace?.id !== 'string' || typeof workspace.defaultEnvironmentId !== 'string'
+          || workspace.defaultEnvironmentId === '') return [];
+        let dir: string;
+        try {
+          dir = registry.environments.mainDirectory(workspace.defaultEnvironmentId);
+        } catch (err) {
+          logger?.warn?.(`host adapter: workspace ${workspace.id} 主目录不可用: ${errorMessage(err)}`);
+          return [];
+        }
+        if (typeof dir !== 'string' || dir === '') return [];
         const sessionIds = Array.isArray(workspace.sessionIds) ? workspace.sessionIds : [];
-        const title = typeof workspace.title === 'string' && workspace.title !== ''
+        const title = typeof workspace.title === 'string' && workspace.title.trim() !== ''
           ? workspace.title
-          : basename(workspace.path);
-        return [{ id: workspace.id, title, path: workspace.path, sessionIds: [...sessionIds] }];
+          : basename(dir);
+        return [{ id: workspace.id, title, path: dir, sessionIds: [...sessionIds] }];
       });
     } catch (err) {
       logger?.warn?.(`host adapter: workspaceRegistry.list 失败: ${errorMessage(err)}`);
@@ -593,10 +606,12 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       const registry = registryNow();
       if (registry === undefined) return;
       try {
+        // 归属只记账：已归属的会话不再按 cwd 重挂，否则宿主拒绝并告警
+        if (registry.resolveBySession(sessionId) !== undefined) return;
         // 不传 title：宿主按目录最后一段生成显示名（一般规律）
         const workspace = await registry.create(cwd);
         await workspace.attachSession(sessionId);
-        logger?.debug?.(`host adapter: attached session ${sessionId} to workspace ${workspace.path ?? cwd}`);
+        logger?.debug?.(`host adapter: attached session ${sessionId} to workspace ${workspace.id}`);
       } catch (err) {
         // 仅影响侧边栏展示，绝不打断消息处理；但属异常（cwd 不匹配/目录缺失等），warn 留痕
         logger?.warn?.(`host adapter: workspace attach failed for ${sessionId}: ${errorMessage(err)}`);

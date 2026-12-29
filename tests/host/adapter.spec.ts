@@ -205,7 +205,10 @@ describe('host adapter', () => {
 describe('会话归档（workspaceRegistry）', () => {
   function makeRegistry(over: Record<string, unknown> = {}) {
     return {
-      create: vi.fn(async () => ({ path: '/proj', attachSession: async () => {} })),
+      create: vi.fn(async () => ({ id: 'w-proj', defaultEnvironmentId: 'env-proj', attachSession: async () => {} })),
+      list: vi.fn(() => []),
+      environments: { mainDirectory: vi.fn(() => '/proj') },
+      resolveBySession: vi.fn(() => undefined),
       archivedSessionIds: ['session-a'],
       archiveSession: vi.fn(async () => {}),
       unarchiveSession: vi.fn(async () => {}),
@@ -303,7 +306,12 @@ describe('workspaceRegistry 可选', () => {
   });
 
   it('服务只能经 ctx.get 拿到（属性访问抛错）时仍按已提供处理', async () => {
-    const registry = { archivedSessionIds: ['s1'], pinnedSessionIds: ['s2'] };
+    const registry = {
+      archivedSessionIds: ['s1'],
+      pinnedSessionIds: ['s2'],
+      list: () => [],
+      environments: { mainDirectory: () => '' },
+    };
     const ctx = makeCtx() as unknown as Record<string, unknown>;
     ctx.get = (name: string) => (name === 'workspaceRegistry' ? registry : undefined);
     Object.defineProperty(ctx, 'workspaceRegistry', {
@@ -328,9 +336,10 @@ describe('workspaceRegistry 可选', () => {
       archivedSessionIds: ['s1'],
       pinnedSessionIds: [],
       list: () => [],
+      environments: { mainDirectory: () => '/proj' },
       archiveSession: vi.fn(async () => {}),
       unarchiveSession: vi.fn(async () => {}),
-      create: vi.fn(async () => ({ path: '/proj', attachSession: async () => {} })),
+      create: vi.fn(async () => ({ id: 'w-proj', defaultEnvironmentId: 'env-proj', attachSession: async () => {} })),
     };
     services.workspaceRegistry = registry;
 
@@ -589,28 +598,140 @@ describe('会话改名（sessionTitle）', () => {
   });
 });
 
+describe('workspaceList', () => {
+  function makeLogger() {
+    return { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+  }
+
+  it('从默认环境解析主目录，标题为空时回退目录名', () => {
+    const mainDirectory = vi.fn((id: string) => (id === 'env-a' ? '/real/proj' : '/real/other'));
+    const registry = {
+      list: vi.fn(() => [
+        { id: 'w-a', defaultEnvironmentId: 'env-a', title: '项目', sessionIds: ['s1'] },
+        { id: 'w-b', defaultEnvironmentId: 'env-b', title: '  ' },
+      ]),
+      environments: { mainDirectory },
+    };
+    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }));
+
+    expect(adapter.workspaceList()).toEqual([
+      { id: 'w-a', title: '项目', path: '/real/proj', sessionIds: ['s1'] },
+      { id: 'w-b', title: 'other', path: '/real/other', sessionIds: [] },
+    ]);
+    expect(mainDirectory).toHaveBeenCalledWith('env-a');
+    expect(mainDirectory).toHaveBeenCalledWith('env-b');
+  });
+
+  it('主目录解析失败的工作区跳过并 warn，其余照常返回', () => {
+    const logger = makeLogger();
+    const registry = {
+      list: vi.fn(() => [
+        { id: 'w-bad', defaultEnvironmentId: 'env-bad' },
+        { id: 'w-ok', defaultEnvironmentId: 'env-ok', title: '正常' },
+      ]),
+      environments: {
+        mainDirectory: vi.fn((id: string) => {
+          if (id === 'env-bad') throw new Error('unknown environment');
+          return '/real/ok';
+        }),
+      },
+    };
+    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }), logger);
+
+    expect(adapter.workspaceList()).toEqual([{ id: 'w-ok', title: '正常', path: '/real/ok', sessionIds: [] }]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('形状不对的工作区记录直接跳过', () => {
+    const registry = {
+      list: vi.fn(() => [{}, { id: 'w-empty', defaultEnvironmentId: '' }, null]),
+      environments: { mainDirectory: vi.fn(() => '/real/proj') },
+    };
+    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }));
+
+    expect(adapter.workspaceList()).toEqual([]);
+    expect(registry.environments.mainDirectory).not.toHaveBeenCalled();
+  });
+
+  it('服务缺少 environments.mainDirectory 时按缺失处理', () => {
+    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: { list: () => [] } }));
+
+    expect(adapter.workspaceRegistry()).toBeUndefined();
+    expect(adapter.workspaceList()).toEqual([]);
+  });
+
+  it('list() 抛错时返回空数组并 warn', () => {
+    const logger = makeLogger();
+    const registry = {
+      list: vi.fn(() => { throw new Error('EIO'); }),
+      environments: { mainDirectory: vi.fn(() => '/real/proj') },
+    };
+    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }), logger);
+
+    expect(adapter.workspaceList()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalled();
+  });
+});
+
 describe('attachSessionToWorkspace', () => {
   function makeLogger() {
     return { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
   }
 
+  function makeRegistry(over: Record<string, unknown> = {}) {
+    return {
+      create: vi.fn().mockResolvedValue({
+        id: 'w-proj',
+        defaultEnvironmentId: 'env-proj',
+        title: 'proj',
+        attachSession: vi.fn().mockResolvedValue(undefined),
+      }),
+      resolveBySession: vi.fn(() => undefined),
+      list: vi.fn(() => []),
+      environments: { mainDirectory: vi.fn(() => '/proj') },
+      ...over,
+    };
+  }
+
   it('把会话挂载到 cwd 对应的工作区（标题交给宿主按目录名生成）', async () => {
-    const ws = { path: '/proj', title: 'proj', attachSession: vi.fn().mockResolvedValue(undefined) };
-    const registry = { create: vi.fn().mockResolvedValue(ws) };
+    const ws = {
+      id: 'w-proj',
+      defaultEnvironmentId: 'env-proj',
+      title: 'proj',
+      attachSession: vi.fn().mockResolvedValue(undefined),
+    };
+    const registry = makeRegistry({ create: vi.fn().mockResolvedValue(ws) });
     const logger = makeLogger();
     const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }), logger);
 
     await adapter.attachSessionToWorkspace('sess-1', '/proj');
 
     // 不再传自定义标题：宿主的自动标题 = 目录名
+    expect(registry.resolveBySession).toHaveBeenCalledWith('sess-1');
     expect(registry.create).toHaveBeenCalledWith('/proj');
     expect(ws.attachSession).toHaveBeenCalledWith('sess-1');
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.debug).toHaveBeenCalledWith('host adapter: attached session sess-1 to workspace w-proj');
+  });
+
+  it('会话已归属工作区时跳过，不再 create/attach', async () => {
+    const ws = { id: 'w-old', defaultEnvironmentId: 'env-old', attachSession: vi.fn() };
+    const registry = makeRegistry({ resolveBySession: vi.fn(() => ws) });
+    const logger = makeLogger();
+    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }), logger);
+
+    await adapter.attachSessionToWorkspace('sess-1', '/proj');
+
+    expect(registry.resolveBySession).toHaveBeenCalledWith('sess-1');
+    expect(registry.create).not.toHaveBeenCalled();
+    expect(ws.attachSession).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('registry 无 create() 时 warn 并跳过', async () => {
     const logger = makeLogger();
-    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: {} }), logger);
+    const registry = makeRegistry({ create: undefined });
+    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }), logger);
 
     await expect(adapter.attachSessionToWorkspace('sess-1', '/proj')).resolves.toBeUndefined();
     expect(logger.warn).toHaveBeenCalled();
@@ -618,7 +739,7 @@ describe('attachSessionToWorkspace', () => {
 
   it('create() 失败时吞掉异常并 warn', async () => {
     const logger = makeLogger();
-    const registry = { create: vi.fn().mockRejectedValue(new Error('not a directory')) };
+    const registry = makeRegistry({ create: vi.fn().mockRejectedValue(new Error('not a directory')) });
     const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }), logger);
 
     await expect(adapter.attachSessionToWorkspace('sess-1', '/proj')).resolves.toBeUndefined();
@@ -627,8 +748,12 @@ describe('attachSessionToWorkspace', () => {
 
   it('attachSession() 失败时吞掉异常并 warn', async () => {
     const logger = makeLogger();
-    const ws = { path: '/proj', attachSession: vi.fn().mockRejectedValue(new Error('cwd mismatch')) };
-    const registry = { create: vi.fn().mockResolvedValue(ws) };
+    const ws = {
+      id: 'w-proj',
+      defaultEnvironmentId: 'env-proj',
+      attachSession: vi.fn().mockRejectedValue(new Error('session owned')),
+    };
+    const registry = makeRegistry({ create: vi.fn().mockResolvedValue(ws) });
     const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }), logger);
 
     await expect(adapter.attachSessionToWorkspace('sess-1', '/proj')).resolves.toBeUndefined();
@@ -637,7 +762,9 @@ describe('attachSessionToWorkspace', () => {
 
   it('create() 返回不含 attachSession 的对象时 warn（接口演进防护）', async () => {
     const logger = makeLogger();
-    const registry = { create: vi.fn().mockResolvedValue({ path: '/proj' }) };
+    const registry = makeRegistry({
+      create: vi.fn().mockResolvedValue({ id: 'w-proj', defaultEnvironmentId: 'env-proj' }),
+    });
     const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }), logger);
 
     await expect(adapter.attachSessionToWorkspace('sess-1', '/proj')).resolves.toBeUndefined();

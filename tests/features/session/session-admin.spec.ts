@@ -166,14 +166,27 @@ function createCtx(options: {
   };
   const registry = {
     create: vi.fn(async (path: string) => ({
+      id: `w-${basename(path)}`,
+      defaultEnvironmentId: `env-${basename(path)}`,
       path,
       title: basename(path),
       attachSession: async () => {},
     })),
     list: vi.fn(() => (options.workspaces ?? []).map((workspace) => ({
       ...workspace,
+      defaultEnvironmentId: `env-${workspace.id}`,
       sessionIds: workspace.sessionIds ?? [],
     }))),
+    environments: {
+      mainDirectory: vi.fn((id: string) => {
+        const found = (options.workspaces ?? []).find((workspace) => `env-${workspace.id}` === id);
+        return found?.path ?? '';
+      }),
+    },
+    resolveBySession: vi.fn((sessionId: string) => {
+      const found = (options.workspaces ?? []).find((workspace) => (workspace.sessionIds ?? []).includes(sessionId));
+      return found === undefined ? undefined : { ...found, attachSession: async () => {} };
+    }),
     get archivedSessionIds(): readonly string[] {
       return [...archivedIds];
     },

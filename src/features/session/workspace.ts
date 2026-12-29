@@ -1,15 +1,26 @@
 import { basename, isAbsolute, resolve } from 'node:path';
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import type { Logger } from '../../types.ts';
 import type { SessionPrefs } from './prefs.ts';
 import type { HostPort } from '../host-port.ts';
 import type { WorkspaceInfo, ChangeWorkspaceOutcome } from './types.ts';
 import { worktreeSourceRoot } from './worktree.ts';
 
+/** 存在的路径取物理路径（宿主主目录是 realpath），不存在时按字面 resolve */
+function canonicalPath(path: string): string {
+  let value = path;
+  try {
+    value = realpathSync.native(path);
+  } catch {
+    // 路径不存在或不可读：保持字面值，由调用方按普通比较处理
+  }
+  return resolve(value).replace(/[\\/]+$/, '');
+}
+
 export function samePath(a: string, b: string): boolean {
   if (a === '' || b === '') return false;
-  const left = resolve(a).replace(/[\\/]+$/, '');
-  const right = resolve(b).replace(/[\\/]+$/, '');
+  const left = canonicalPath(a);
+  const right = canonicalPath(b);
   return process.platform === 'win32'
     ? left.toLowerCase() === right.toLowerCase()
     : left === right;

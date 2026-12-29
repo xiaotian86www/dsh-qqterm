@@ -1075,8 +1075,7 @@ export class SessionManager {
     if (workspace) this.setChatDir(workspace);
 
     // 宿主只在客户端 session.create RPC 时挂载会话，插件建的会话要幂等补挂，不阻塞消息。
-    // 必须传 header.cwd：attachSession 校验它等于工作区路径，传树路径会凭空多出一个以树名命名的
-    // 工作区。
+    // 必须传 header.cwd：工作区按主目录解析，传树路径会凭空多出一个以树名命名的工作区。
     const attachCwd = this.headerCwd(agent) ?? directory;
     if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
 

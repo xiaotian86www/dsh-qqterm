@@ -32,7 +32,7 @@ QQ 超级终端（`dsh-qqterm`）是一个 [DeepSeek Harness](https://github.com
 ### 准备
 
 - **Node.js 22.12 或更高版本**。
-- **DeepSeek Harness**：本版本已在 DSH `0.2.2-rc.1` 与 `0.2.2-rc.3` 上验收。
+- **DeepSeek Harness**：本版本已在 DSH `0.4.0-rc.1` 上验收。
 - **一个 QQ 机器人**：在 QQ 开放平台创建，支持 Bot API v2，拿到 AppID 和 AppSecret。
 
 ### 方式一：DSH 桌面端安装（推荐）

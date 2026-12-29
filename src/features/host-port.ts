@@ -255,7 +255,7 @@ export interface HostWorkspacePort {
    * 将会话挂载到其 cwd 对应的工作区（侧边栏可见性）。
    *
    * 全部 fail-soft：create/attach 失败或宿主接口演进（无 attachSession）→ warn，绝不抛出。
-   * `attachSession` 幂等，创建与恢复路径都可安全调用；升级后老会话自动补挂。
+   * 会话已归属某工作区时跳过：归属只认记账，不随 cwd 改变；创建与恢复路径都可安全调用。
    *
    * 不传标题：工作区显示名交给宿主按目录名生成（一般规律，不写死显示名）。
    */
@@ -345,6 +345,7 @@ export interface HostPort extends ModelPort, HostSessionPort, HostWorkspacePort,
 export interface WorkspaceInfo {
   id: string;
   title: string;
+  /** 工作区默认环境的主目录（宿主 environments.mainDirectory） */
   path: string;
   /** 该工作区的会话记账（顺序即侧边栏顺序） */
   sessionIds: readonly string[];
@@ -430,8 +431,9 @@ export interface SessionHeaderLike {
 /** 工作区实体最小契约（对齐 dsh-workspace Workspace） */
 export interface WorkspaceLike {
   /** 稳定记录 id（uuid） */
-  readonly id?: string;
-  readonly path?: string;
+  readonly id: string;
+  /** 默认环境 id；主目录经 registry.environments.mainDirectory 解析 */
+  readonly defaultEnvironmentId: string;
   /** 显示标题（宿主的自动标题 = 目录名） */
   readonly title?: string;
   /** 该工作区的会话记账（顺序即侧边栏顺序） */
@@ -441,10 +443,16 @@ export interface WorkspaceLike {
 
 /** workspaceRegistry 服务最小契约（对齐 dsh-workspace WorkspaceRegistry） */
 export interface WorkspaceRegistryLike {
-  /** 获取目录对应的现有工作区；不存在时创建（幂等；路径须已存在且为目录） */
+  /** 获取主目录对应的现有工作区；不存在时创建（幂等；路径须已存在且为目录） */
   create(path: string, title?: string): Promise<WorkspaceLike>;
   /** 工作区列表（按侧边栏顺序） */
   list(): readonly WorkspaceLike[];
+  /** 工作区环境存储：解析默认环境的主目录 */
+  readonly environments: {
+    mainDirectory(id: string): string;
+  };
+  /** 按会话记账查找归属的工作区 */
+  resolveBySession(sessionId: string): WorkspaceLike | undefined;
   /** registry 全局归档集（只读） */
   readonly archivedSessionIds: readonly string[];
   /** registry 全局置顶集（最近置顶在前） */
