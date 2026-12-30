@@ -154,11 +154,11 @@ let other = '';
 let cwdSpy: ReturnType<typeof vi.spyOn>;
 let command: ReturnType<typeof diffCommand>;
 
-async function run(git: GitRunner, raw: string, manager = noSessionManager()): Promise<string> {
+async function run(git: GitRunner, raw: string, manager = noSessionManager(), maxFiles = 20): Promise<string> {
   const sent: string[] = [];
   command = diffCommand({
     shell: shellFromGit(git),
-    gitSummaryMaxFiles: 20,
+    gitSummaryMaxFiles: maxFiles,
     logger,
     manager,
     sendText: async (content) => {
@@ -307,6 +307,62 @@ describe('/diff', () => {
     await run(git, 'app.ts');
     const diffCall = git.mock.calls.find((call) => call[0][0] === 'diff');
     expect(diffCall?.[0]).toContain('4b825dc642cb6eb9a060e54bf8d69288fbee4904');
+  });
+});
+
+describe('/diff 分页', () => {
+  const id = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+
+  it('改动清单按每页文件数分页，页脚给上下页入口', async () => {
+    const git = fakeGit({
+      root,
+      status: ' M a.ts\0 M b.ts\0 M c.ts\0',
+    });
+    const manager = sessionRepoManager(id, root);
+    const first = await run(git, '', manager, 2);
+    expect(first).toContain('show="a.ts"');
+    expect(first).toContain('show="b.ts"');
+    expect(first).not.toContain('show="c.ts"');
+    expect(first).toContain('text="/diff #04de1556 2"');
+    expect(first).toContain('第 1/2 页');
+    expect(first).not.toContain('上一页');
+
+    const second = await run(git, '#04de1556 2', manager, 2);
+    expect(second).toContain('show="c.ts"');
+    expect(second).not.toContain('show="a.ts"');
+    expect(second).toContain('text="/diff #04de1556 1"');
+    expect(second).toContain('第 2/2 页');
+    expect(second).not.toContain('下一页');
+  });
+
+  it('单文件改动按 300 行分页，页脚可点下一页', async () => {
+    writeFileSync(join(root, 'app.ts'), 'b\n');
+    const body = Array.from({ length: 305 }, (_, index) => `+line-${String(index + 1).padStart(3, '0')}`);
+    const diff = ['diff --git a/app.ts b/app.ts', '--- a/app.ts', '+++ b/app.ts', '@@ -1 +1 @@', ...body].join('\n');
+    const git = fakeGit({ root, status: ' M app.ts\0', diff });
+
+    const first = await run(git, 'app.ts');
+    expect(first).toContain('+line-001');
+    expect(first).toContain('+line-300');
+    expect(first).not.toContain('+line-301');
+    expect(first).toContain(`text="/diff ${join(root, 'app.ts')} 2"`);
+    expect(first).toContain('第 1/2 页');
+
+    const second = await run(git, 'app.ts 2');
+    expect(second).not.toContain('+line-001');
+    expect(second).toContain('+line-301');
+    expect(second).toContain('+line-305');
+    expect(second).toContain('第 2/2 页');
+    expect(second).toContain('上一页');
+    expect(second).not.toContain('下一页');
+  });
+
+  it('越界页码回执与回到第 1 页入口', async () => {
+    writeFileSync(join(root, 'app.ts'), 'b\n');
+    const diff = ['--- a/app.ts', '+++ b/app.ts', '@@ -1 +1 @@', '-a', '+b'].join('\n');
+    const git = fakeGit({ root, status: ' M app.ts\0', diff });
+    expect(await run(git, 'app.ts 9')).toContain('第 9 页没有内容（共 1 页）');
+    expect(await run(git, '#04de1556 9', sessionRepoManager(id, root), 2)).toContain('第 9 页没有内容');
   });
 });
 

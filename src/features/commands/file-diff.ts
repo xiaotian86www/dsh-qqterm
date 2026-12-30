@@ -73,6 +73,26 @@ export function truncateDiff(text: string): string {
   return `${lines.slice(0, kept).join('\n')}\n…（共 ${lines.length} 行，只显示前 ${kept} 行）`;
 }
 
+/** 单文件改动正文按行数与字节数切页；每页至少留一行，超长单行不拆开。 */
+export function splitDiffPages(text: string): string[] {
+  const lines = text.split('\n').filter((row) => !row.startsWith('@@'));
+  const pages: string[] = [];
+  let current: string[] = [];
+  let bytes = 0;
+  for (const line of lines) {
+    const size = Buffer.byteLength(line, 'utf8') + 1;
+    if (current.length > 0 && (current.length >= DIFF_MAX_LINES || bytes + size > DIFF_MAX_BYTES)) {
+      pages.push(current.join('\n'));
+      current = [];
+      bytes = 0;
+    }
+    current.push(line);
+    bytes += size;
+  }
+  if (current.length > 0) pages.push(current.join('\n'));
+  return pages.length > 0 ? pages : [''];
+}
+
 function addedFileDiff(absolute: string, path: string): string {
   const header = ['new file mode 100644'];
   let buffer: Buffer;
@@ -138,7 +158,7 @@ export async function fileDiff(
     kind: 'diff',
     path,
     absolute: join(root, path),
-    text: truncateDiff(text),
+    text,
     change: entry === undefined ? 'modified' : changeKind(entry),
     from: entry?.from,
   };

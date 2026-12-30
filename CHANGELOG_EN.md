@@ -8,6 +8,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- `/diff` now supports paging: the change list is paged by `gitSummary.maxFiles` files, single-file diffs by 300 lines or 12,000 bytes per page, and footers link to the previous/next page; the page number follows the path.
+
 - The plugin now hard-depends on the host's `workspaceRegistry` service (`dsh-workspace`): without it the whole plugin does not activate, and the no-registry fallbacks are gone (grouping by directory, no short ids, no archive entry, workspace targets accepting absolute paths only).
 
 - Workspace pin targets are now workspace short ids only: the short id is `$` plus the first 8 characters of the host workspace id, accepts at least 4 characters case-insensitively, and matches any unique prefix. `/sessions pin|unpin` no longer matches by title, directory name, or absolute path. Workspace headers in `/sessions`, the workspace overview, and the workspace line in `/status` show the short id, and pin links use only the short id (no entry when no short id is available).
