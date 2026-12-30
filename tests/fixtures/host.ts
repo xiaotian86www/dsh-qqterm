@@ -189,6 +189,16 @@ export function createHostFixture(options: HostFixtureOptions): HostFixture {
     sessionQuery: { listSessions: async () => [], readTitleSnapshots: async () => [] },
     sessionTitle: { rename: () => ({}) },
     workingDirectory: { defaultDirectory: workspace, get: () => workspace },
+    workspaceRegistry: {
+      list: () => [],
+      environments: { mainDirectory: () => workspace },
+      resolveBySession: () => undefined,
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+      archiveSession: async () => {},
+      unarchiveSession: async () => {},
+      create: async () => ({ id: 'ws', defaultEnvironmentId: 'env', attachSession: async () => {} }),
+    },
     commands: { find: () => undefined, execute: async () => undefined },
     permissionPresets: { names: [], optionOf: () => undefined },
   };

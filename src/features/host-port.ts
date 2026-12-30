@@ -263,15 +263,11 @@ export interface HostWorkspacePort {
   /**
    * 宿主的工作区列表（顺序即侧边栏顺序）。
    *
-   * 只读快照；部署里没有 workspaceRegistry 时返回空数组。`sessionIds` 是该
-   * 工作区的会话记账。
+   * 只读快照。`sessionIds` 是该工作区的会话记账。
    */
   workspaceList(): WorkspaceInfo[];
-  /**
-   * 工作区服务（可选）：没有这个服务时列表仍按目录路径分组，但没有工作区名、
-   * 没有置顶 / 归档，归档子命令按未知子命令处理，也不能按名字新建会话。
-   */
-  workspaceRegistry(): WorkspaceRegistryLike | undefined;
+  /** 工作区服务；必需，由注入保证存在。 */
+  workspaceRegistry(): WorkspaceRegistryLike;
   /**
    * 默认工作区目录：宿主的 `workingDirectory.defaultDirectory`（部署兜底目录，
    * 未配置时是启动目录）。
@@ -379,8 +375,8 @@ export type SessionArchiveOutcome =
   | { ok: true }
   | {
     ok: false;
-    /** not-found = 会话不存在；busy = 有工作未停；unavailable = 部署没有工作区服务 */
-    reason: 'not-found' | 'busy' | 'failed' | 'unavailable';
+    /** not-found = 会话不存在；busy = 有工作未停 */
+    reason: 'not-found' | 'busy' | 'failed';
     message?: string;
   };
 

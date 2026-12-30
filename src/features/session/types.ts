@@ -477,8 +477,8 @@ export type RetryPromptOutcome =
 /** 归档 / 取消归档结果 */
 export interface ArchiveSessionOutcome {
   ok: boolean;
-  /** not-found = 会话不存在；busy = 有工作停不下来；unavailable = 部署没有工作区服务 */
-  reason?: 'not-found' | 'busy' | 'failed' | 'unavailable';
+  /** not-found = 会话不存在；busy = 有工作停不下来 */
+  reason?: 'not-found' | 'busy' | 'failed';
   message?: string;
   /** 归档前是否已经处于归档状态（幂等命中，未产生写入） */
   alreadyArchived?: boolean;
@@ -487,6 +487,10 @@ export interface ArchiveSessionOutcome {
 }
 
 export interface WorkspaceInfo {
+  /** 宿主工作区 id */
+  id: string;
+  /** 工作区短 id：`%` 加 id 前 8 位 */
+  shortId: string;
   /** 显示标题（宿主自动标题 = 目录名） */
   title: string;
   /** 规范化目录路径 */
@@ -495,18 +499,27 @@ export interface WorkspaceInfo {
   missing: boolean;
 }
 
+/** 一个目录对应的工作区信息；目录不在 registry 里时没有 id 与短 id */
+export interface WorkspaceDetail {
+  id?: string;
+  shortId?: string;
+  title: string;
+  path: string;
+  missing: boolean;
+}
+
 /**
  * 切换工作区结果（按 `reason` 区分失败原因）
  *
  * - missing：目标目录不存在 / 不是目录；
- * - ambiguous：标题匹配到多个工作区；
- * - not-found：既不是绝对路径，也没有同名工作区；
- * - unavailable：部署里没有 workspaceRegistry，不能按名字匹配工作区。
+ * - ambiguous：短 id 前缀匹配到多个工作区；
+ * - too-short：工作区短 id 不足 4 位；
+ * - not-found：既不是绝对路径，也没有匹配的工作区短 id。
  */
 export type ChangeWorkspaceOutcome =
   | {
     ok: true;
-    /** 生效的工作区标题与绝对路径 */
+    /** 生效的目录标题与绝对路径 */
     title: string;
     path: string;
     /** 宿主还没有这个工作区，会在下一条消息时创建 */
@@ -514,12 +527,15 @@ export type ChangeWorkspaceOutcome =
   }
   | { ok: false; reason: 'missing'; path: string }
   | { ok: false; reason: 'ambiguous'; matches: string[] }
+  | { ok: false; reason: 'too-short'; arg: string }
   | { ok: false; reason: 'not-found'; arg: string }
-  | { ok: false; reason: 'unavailable'; arg: string };
+  | { ok: false; reason: 'not-absolute'; arg: string };
 
 export interface WorkspaceGroup {
   /** 工作区 id；「未分组」固定为 `ungrouped` */
   id: string;
+  /** 工作区短 id（`%` 加 8 位） */
+  shortId?: string;
   /** 宿主自动标题 = 目录名 */
   title: string;
   /** 规范化目录路径；未分组为空串 */

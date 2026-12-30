@@ -239,7 +239,7 @@ export function sessionViewOf(manager: SessionManager): SessionView {
   return {
     isCurrent: (sessionId) => manager.isCurrentSession(sessionId),
     titleOf: (sessionId) => manager.sessionTitle(sessionId),
-    canArchive: () => manager.workspaceRegistryAvailable(),
+    canArchive: () => true,
     canReference: () => manager.sessionReferencesAvailable(),
   };
 }

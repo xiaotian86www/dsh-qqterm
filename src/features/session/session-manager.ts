@@ -65,6 +65,7 @@ import type {
   HostCommandRun,
   WorkspaceGroup,
   WorkspaceInfo,
+  WorkspaceDetail,
   ChangeWorkspaceOutcome,
   SwitchSessionOutcome,
   RestoreOutcome,
@@ -241,7 +242,6 @@ export class SessionManager {
       sessionKey: () => this.sessionKey(),
       currentSessionId: (key) => this.currentSessionId(key),
       recordOf: (id) => this.records.get(id),
-      workspaceRegistryAvailable: () => this.workspaceRegistryAvailable(),
     });
     this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
     this.registerAgentDisposed();
@@ -1631,15 +1631,19 @@ export class SessionManager {
   /** 解析与预检先于动指针：目标写错或不能建树时不丢当前会话 */
   async beginNewSession(input: {
     arg: string;
+    workspace?: string;
     worktree: boolean;
     team: boolean;
   }): Promise<BeginNewSessionOutcome> {
     const key = this.sessionKey();
     const wantsWorktree = input.worktree || this.pendingSession.worktree;
+    const workspaceTarget = input.workspace ?? '';
     let workspace: ChangeWorkspaceOutcome | undefined;
     let directory: string | undefined;
-    if (input.arg !== '') {
-      const resolved = this.resolveWorkspace(input.arg);
+    if (input.arg !== '' || workspaceTarget !== '') {
+      const resolved = workspaceTarget !== ''
+        ? this.resolveWorkspace(workspaceTarget)
+        : this.resolveDirectory(input.arg);
       if (!resolved.ok) return { ok: false, workspace: resolved };
       workspace = resolved;
       directory = resolved.path;
@@ -1655,9 +1659,9 @@ export class SessionManager {
     }
 
     this.clearCurrent(key);
-    if (workspace !== undefined && workspace.ok && input.arg !== '') {
+    if (workspace !== undefined && workspace.ok && (input.arg !== '' || workspaceTarget !== '')) {
       this.setChatDir(workspace.path);
-      this.logger.info(`chat workspace changed: dir=${workspace.path}`);
+      this.logger.info(`chat directory changed: dir=${workspace.path}`);
     }
     if (input.worktree) this.pendingSession.worktree = true;
     if (input.team) this.pendingSession.team = true;
@@ -1672,6 +1676,7 @@ export class SessionManager {
    */
   async startBackgroundSession(input: {
     arg: string;
+    workspace?: string;
     worktree: boolean;
     team: boolean;
     prompt: string;
@@ -1679,10 +1684,13 @@ export class SessionManager {
     const key = this.sessionKey();
     const worktree = input.worktree || this.pendingSession.worktree;
     const team = input.team || this.pendingSession.team;
+    const workspaceTarget = input.workspace ?? '';
     let workspace: ChangeWorkspaceOutcome | undefined;
     let directory: string;
-    if (input.arg !== '') {
-      const resolved = this.resolveWorkspace(input.arg);
+    if (input.arg !== '' || workspaceTarget !== '') {
+      const resolved = workspaceTarget !== ''
+        ? this.resolveWorkspace(workspaceTarget)
+        : this.resolveDirectory(input.arg);
       if (!resolved.ok) return { ok: false, reason: 'workspace', workspace: resolved };
       workspace = resolved;
       directory = resolved.path;
@@ -1760,12 +1768,6 @@ export class SessionManager {
     return this.workspace.chatDirectory();
   }
 
-  /** 树是运行目录不是工作区：写进落点会让新会话 header.cwd 变成树路径，凭空长出一个以树名命名的
-   * 工作区 */
-  private workspaceDirOf(directory: string): string {
-    return this.workspace.workspaceDirOf(directory);
-  }
-
   private setChatDir(directory: string): void {
     this.workspace.setChatDir(directory);
   }
@@ -1788,10 +1790,10 @@ export class SessionManager {
 
 
 
-  async currentWorkspaceInfo(): Promise<{ title: string; path: string; missing: boolean } | undefined> {
+  async currentWorkspaceInfo(): Promise<WorkspaceDetail | undefined> {
     // 运行目录偏离会话自己的工作区（cd、或会话落在树里）时按运行目录算，树里的
-    // `/get a.txt` 才不会指到主仓库去；没偏离就以落点为准——`/new --dir <工作区>` 之后、
-    // 下一条消息之前，基准已经是新工作区
+    // `/get a.txt` 才不会指到主仓库去；没偏离就以落点为准——`/new --dir <目录>` 之后、
+    // 下一条消息之前，基准已经是新目录
     const record = this.currentRecord();
     const live = record === undefined ? undefined : this.host.sessionDirectory(record.sessionId);
     const workspace = record === undefined ? undefined : this.headerCwd(record.agent);
@@ -1804,38 +1806,37 @@ export class SessionManager {
   /** 工作区是创建时的 header.cwd，树会话的工作区仍是主仓库根；branch 属工作区，不是树运行目录 */
   async chatWorkspaceInfo(
     sessionId?: string,
-  ): Promise<{ title: string; path: string; missing: boolean; branch?: string } | undefined> {
+  ): Promise<(WorkspaceDetail & { branch?: string }) | undefined> {
     const record = sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
-    const directory =
-      record === undefined
-        ? this.chatDirectory()
-        : this.workspaceDirOf(this.headerCwd(record.agent) ?? this.chatDirectory());
+    const directory = record === undefined
+      ? this.chatDirectory()
+      : this.headerCwd(record.agent) ?? this.chatDirectory();
     const info = this.workspaceInfoOf(directory);
     // 目录已不存在时不再白跑一次 git：headOf 只会失败
     const branch = info.missing ? undefined : (await this.host.headOf(info.path))?.branch;
     return branch === undefined ? info : { ...info, branch };
   }
 
-  private workspaceInfoOf(directory: string): { title: string; path: string; missing: boolean } {
+  private workspaceInfoOf(directory: string): WorkspaceDetail {
     return this.workspace.workspaceInfoOf(directory);
-  }
-
-  workspaceRegistryAvailable(): boolean {
-    return this.workspace.workspaceRegistryAvailable();
   }
 
   listWorkspaceInfos(): WorkspaceInfo[] {
     return this.workspace.listWorkspaceInfos();
   }
 
+  resolveDirectory(arg: string): ChangeWorkspaceOutcome {
+    return this.workspace.resolveDirectory(arg);
+  }
+
   resolveWorkspace(arg: string): ChangeWorkspaceOutcome {
     return this.workspace.resolveWorkspace(arg);
   }
 
-  async changeChatWorkspace(
+  async changeChatDirectory(
     arg: string,
   ): Promise<ChangeWorkspaceOutcome> {
-    return this.workspace.changeChatWorkspace(arg, this.logger);
+    return this.workspace.changeChatDirectory(arg, this.logger);
   }
 
   setWorkspacePinned(workspaceId: string, pinned: boolean): void {
@@ -1901,9 +1902,7 @@ export class SessionManager {
         return {
           ok: false,
           reason: 'failed',
-          message: restored.reason === 'unavailable'
-            ? '该会话已归档，取消归档失败: 当前部署不支持取消归档'
-            : `该会话已归档，取消归档失败: ${restored.message ?? restored.reason ?? '未知原因'}`,
+          message: `该会话已归档，取消归档失败: ${restored.message ?? restored.reason ?? '未知原因'}`,
         };
       }
     }

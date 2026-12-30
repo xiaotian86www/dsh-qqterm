@@ -37,6 +37,8 @@ export const inject = [
   'workingDirectory',
   // 插件安装 / 更新（/plugins）；web / desktop / CLI profile 由 dsh-base 提供。
   'pluginManager',
+  // 工作区记账与归档由 dsh-workspace 提供：会话分组、% 短 id、归档都依赖它。
+  'workspaceRegistry',
 ];
 export const Config = ConfigSchema;
 

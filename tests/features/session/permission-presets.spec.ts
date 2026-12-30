@@ -108,12 +108,13 @@ function createCtx(
   settings: { update: ReturnType<typeof vi.fn> } = { update: vi.fn(async () => {}) },
   agents?: unknown,
 ): Context {
+  const host = hostServices();
   return {
-    ...hostServices(),
+    ...host,
     permissionPresets: permissions,
     settings,
     agents,
-    get: (name: string) => (name === 'permissionPresets' ? permissions : name === 'settings' ? settings : name === 'agents' ? agents : undefined),
+    get: (name: string) => (name === 'workspaceRegistry' ? host.workspaceRegistry : name === 'permissionPresets' ? permissions : name === 'settings' ? settings : name === 'agents' ? agents : undefined),
     on: vi.fn(),
   } as unknown as Context;
 }

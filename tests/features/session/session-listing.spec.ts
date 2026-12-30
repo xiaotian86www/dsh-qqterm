@@ -10,6 +10,9 @@ function makeListing(sessions: readonly HostSessionInfo[]) {
     archivedSessionIds: () => new Set<string>(),
     pinnedSessionIds: () => new Set<string>(),
     liveJobCounts: () => new Map<string, number>(),
+    workspaceList: () => [{
+      id: 'w1', title: 'repo', path: '/w', sessionIds: sessions.map((session) => session.id),
+    }],
     sessionTitles,
     sessionWorktrees,
   } as unknown as HostPort;
@@ -21,7 +24,6 @@ function makeListing(sessions: readonly HostSessionInfo[]) {
     sessionKey: () => 'qqterm:app:chat',
     currentSessionId: () => undefined,
     recordOf: () => undefined,
-    workspaceRegistryAvailable: () => false,
   };
   return {
     listing: new SessionListing(host, agents as never, prefs as never, worktrees as never, logger, ctx),

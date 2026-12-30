@@ -124,10 +124,11 @@ async function renderStatus(
     const missing = workspace.missing ? ' ⚠️ 目录已不存在' : '';
     // 没有工作区名（没有 registry）时只给路径，不拿末段目录名冒充
     const prefix = workspace.title === '' ? '' : `${workspace.title} · `;
+    const short = workspace.shortId === undefined ? '' : `\`${workspace.shortId}\` · `;
     const branch = workspace.branch === undefined || worktree !== undefined
       ? ''
       : ` (\`${workspace.branch}\`)`;
-    lines.push(`**工作区**: ${prefix}\`${workspace.path}\`${branch}${missing}`);
+    lines.push(`**工作区**: ${prefix}${short}\`${workspace.path}\`${branch}${missing}`);
   }
 
   if (worktree) {

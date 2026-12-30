@@ -8,6 +8,14 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- The plugin now hard-depends on the host's `workspaceRegistry` service (`dsh-workspace`): without it the whole plugin does not activate, and the no-registry fallbacks are gone (grouping by directory, no short ids, no archive entry, workspace targets accepting absolute paths only).
+
+- Workspace pin targets are now unified as an absolute path or a workspace short id: the short id is `%` plus the first 8 characters of the host workspace id, accepts at least 4 characters case-insensitively, and matches any unique prefix. `/sessions pin|unpin` no longer matches by title or directory name. Workspace headers in `/sessions`, the workspace overview, and the workspace line in `/status` show the short id, and pin links use it (falling back to the full path when no short id is available).
+
+- `/new` gains `--workspace <workspace>`: it targets the next message's workspace by workspace short id (`%` plus at least 4 characters) or absolute path, folding an absolute path back to the workspace's main directory first, and cannot be combined with `--dir`. Workspace shortcut links in `/sessions` now use `/new --workspace <short id>` (falling back to the absolute path when no short id is available).
+
+- `/new --dir` now means a working directory: it accepts only an existing absolute directory and uses it as-is, without matching workspace short ids, titles, or directory names and without folding a linked worktree directory back to the main repository root.
+
 - Successful replies for changing the current value in `/model`, `/reasoning`, and `/permission` now always say "已设置" (set), no longer varying between "已切换" (switched) and "已设置" depending on whether a current session exists.
 
 - The `/preset` list view no longer differs with or without a current session: every option links to `/preset <id>` without `--default`, and `✅` always marks the current preset. With a session, clicking an option is still rejected under the rule that a session's preset cannot be changed, and the reply offers the `--default` entry.
