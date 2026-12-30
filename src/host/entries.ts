@@ -1,8 +1,6 @@
 /**
- * Loader entry 快照
- *
- * 热重载与插件安装共用「操作前后各拍一次 fiber uid，比较哪个 entry 被换掉」的判定：
- * 两份实现一旦漂移，补发通知会时有时无——判断错的代价是「结果发不出去」或「重复发一遍」。
+ * Loader entry 快照：热重载与插件安装共用「操作前后各拍一次 fiber uid」的判定，
+ * 两份实现漂移会让补发通知时有时无（结果发不出去或重复发）。
  */
 
 /** fiber 的唯一编号；fiber 已停则为 null。 */
@@ -14,15 +12,11 @@ export interface LoaderEntryLike {
   fiber?: { uid?: EntryUid | null };
 }
 
-/** loader 的最小接口：只用来判断「换掉了哪些 entry」 */
 export interface LoaderLike {
   entries(): Iterable<LoaderEntryLike>;
 }
 
-/**
- * 当前各个 entry 的 fiber uid；拿不到 loader 时返回 undefined。
- * Cordis 分配的是数字 uid（dispose 后为 null），fiber 在跑才有值。
- */
+/** 拿不到 loader 返回 undefined；Cordis 分配数字 uid（dispose 后为 null），fiber 在跑才有值。 */
 export function entryUids(loader: LoaderLike | undefined): Map<string, EntryUid> | undefined {
   if (loader === undefined) return undefined;
   try {
@@ -58,7 +52,6 @@ export function changedEntries(
   return changed;
 }
 
-/** 指定 entry 有没有被换掉：true=换了，false=还在，undefined=判不出来 */
 export function entryReplaced(
   before: Map<string, EntryUid> | undefined,
   after: Map<string, EntryUid> | undefined,

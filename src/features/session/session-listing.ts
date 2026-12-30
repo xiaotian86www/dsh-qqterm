@@ -59,7 +59,6 @@ export class SessionListing {
     const workspacePinList = this.prefs.getWorkspacePins();
     const workspacePins = new Set(workspacePinList);
     const pinRank = new Map(workspacePinList.map((id, index) => [id, index] as const));
-    /** 置顶组按最近置顶在前，其余保持宿主顺序 */
     const withPinsFirst = (list: WorkspaceGroup[]): WorkspaceGroup[] => list
       .map((group, index) => ({ group, index }))
       .sort((left, right) => {

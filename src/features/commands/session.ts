@@ -2,6 +2,7 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, optionValue, parseArgs, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
 import {
+  looksLikeWorkspaceTarget,
   workspaceTargetFailureText,
   sessionOpenedHead,
   WorktreeError,
@@ -18,15 +19,12 @@ import { errorMessage } from '../../errors.ts';
 
 const DIR_MISSING = `⚠️ --dir 后要跟目录${usageHint('new')}`;
 
-const WORKSPACE_MISSING = `⚠️ --workspace 后要跟工作区${usageHint('new')}`;
-
-const TARGET_CONFLICT = `⚠️ --workspace 与 --dir 只能选一个${usageHint('new')}`;
+const TARGET_CONFLICT = `⚠️ 工作区与 --dir 只能选一个${usageHint('new')}`;
 
 const BACKGROUND_MISSING = `⚠️ --background 需要提示词${usageHint('new')}`;
 
 const PROMPT_FORMAT = `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}`;
 
-/** 工作区有标题用标题，否则贴完整路径。 */
 function workspaceLabelOf(info: { title: string; path: string } | undefined): string | undefined {
   if (info === undefined) return undefined;
   return info.title !== '' ? info.title : `\`${info.path}\``;
@@ -52,7 +50,6 @@ const NEW_SPEC: CommandSpec = {
   terminator: true,
   options: [
     { name: 'dir', alias: 'd', kind: 'value', missing: DIR_MISSING },
-    { name: 'workspace', kind: 'value', missing: WORKSPACE_MISSING },
     { name: 'worktree', alias: 'w' },
     { name: 'team', alias: 't' },
     { name: 'background', alias: 'b' },
@@ -81,12 +78,14 @@ export function parseNewArgs(raw: string): {
   const team = optionValue<boolean>(parsed, 'team') ?? false;
   const background = optionValue<boolean>(parsed, 'background') ?? false;
   const arg = optionValue<string>(parsed, 'dir') ?? '';
-  const workspace = optionValue<string>(parsed, 'workspace') ?? '';
+  const [first, ...others] = parsed.words;
+  const workspace = first !== undefined && looksLikeWorkspaceTarget(first) ? first : '';
+  const promptWords = workspace === '' ? parsed.words : others;
   const failed = (error: string) => ({ arg: '', workspace, worktree, team, background, prompt: undefined, error });
 
   if (arg !== '' && workspace !== '') return failed(TARGET_CONFLICT);
   if (parsed.rest !== undefined) {
-    if (parsed.words.length > 0) return failed(PROMPT_FORMAT);
+    if (promptWords.length > 0) return failed(PROMPT_FORMAT);
     return {
       arg,
       workspace,
@@ -97,14 +96,14 @@ export function parseNewArgs(raw: string): {
       error: undefined,
     };
   }
-  if (parsed.words.length > 1) return failed(PROMPT_FORMAT);
+  if (promptWords.length > 1) return failed(PROMPT_FORMAT);
   return {
     arg,
     workspace,
     worktree,
     team,
     background,
-    prompt: parsed.words[0],
+    prompt: promptWords[0],
     error: undefined,
   };
 }
@@ -122,8 +121,8 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
         '`/new` 在当前工作区新建会话，旧会话不受影响',
         '`/new <提示词>` 新建会话并把提示词发出去；有空格就用引号包起来',
         '`/new -- <提示词>` 提示词写在 `--` 之后，整段原样',
+        '`/new $<短 id> [提示词]` 在指定工作区新建',
         '`/new --dir <目录>` 在指定工作目录新建（`-d`）',
-        '`/new --workspace <工作区>` 在指定工作区新建',
         ...(manager.worktreesAvailable() ? ['`/new --worktree` 新会话开在独立工作树（`-w`）'] : []),
         ...(manager.teamsAvailable() ? ['`/new --team` 新会话开团队模式（`-t`）'] : []),
         '`/new --background <提示词>` 后台另开一条，不切走当前会话（`-b`）',
@@ -131,8 +130,8 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
         '`-t` · `-w` · `-b` 可合写（如 `-tb`），带值的 `-d` 放在组合末尾（`-wbd <目录>`）',
         '`--` 之后不再解析参数：提示词里的 `-w` 会原样带过去',
         '`--dir` 只认已存在的绝对目录',
-        '`--workspace` 认工作区短 id（`$` 开头，至少 4 位）或绝对路径',
-        '`--workspace` 与 `--dir` 只能选一个',
+        '第一段是 `$` 短 id 时按工作区处理；要当提示词就写到 `--` 之后',
+        '工作区与 `--dir` 只能选一个',
       ].join('\n');
     },
     handler: async (cmdCtx) => {

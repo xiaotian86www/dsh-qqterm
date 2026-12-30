@@ -13,7 +13,6 @@ export interface AskOption {
   readonly danger?: boolean;
 }
 
-/** 作答结果：选项值，或允许自由文本时的回答。 */
 export interface AskAnswer {
   readonly values: readonly string[];
   readonly custom?: string;
@@ -68,7 +67,6 @@ export interface OutboundPort {
    */
   file(path: string): void;
   /**
-   * 图片；bytes 是内容。
    * 投递层只按字节发送，不据此改写内容。
    */
   image(bytes: Uint8Array): void;
@@ -94,6 +92,5 @@ export interface InboundMessage {
  * id 直接配对，不进会话层。
  */
 export interface InboundPort {
-  /** 入站消息：落到某个会话，或由命令/回答消费 */
   message(message: InboundMessage): Promise<void> | void;
 }

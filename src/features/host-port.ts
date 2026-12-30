@@ -1,4 +1,3 @@
-/** 宿主端口 — 功能层对宿主能力的全部需求。 */
 import type { ModelPort, ModelSelection } from './model-port.ts';
 
 export interface AdapterLogger {
@@ -12,7 +11,6 @@ export interface AgentPresetsLike {
   readonly defaultId: string;
   resolve(id?: string): Promise<{ id: string; broken?: string }>;
   mount(agentCtx: unknown, id?: string): Promise<unknown>;
-  /** 列出所有可用 preset（isDefault 标记部署默认值） */
   list(): Promise<Array<{ id: string; name?: string; description?: string; broken?: string; isDefault?: boolean }>>;
 }
 
@@ -24,7 +22,7 @@ export interface SettingsLike {
   describe(): readonly SettingsDescriptorLike[];
 }
 
-/** 一个已注册设置命名空间的生效值（只取读 busyEnter 需要的字段） */
+/** 只取读 busyEnter 需要的字段 */
 export interface SettingsDescriptorLike {
   readonly ns: string;
   readonly value?: Record<string, unknown>;
@@ -32,15 +30,13 @@ export interface SettingsDescriptorLike {
 
 /** permission-presets 服务接口：一个预设 = 沙箱模式 + 审批策略；names 除配置表外，Auto 审查集成在线时还多一个 auto。 */
 export interface PermissionPresetsLike {
-  /** 可切换的预设名（配置表顺序 + 在线的 auto） */
   readonly names: readonly string[];
   /** 未来会话的默认预设（会话还没起来时按它展示当前值） */
   readonly defaultPreset: string;
-  /** 某会话当前生效的预设 */
   current(sessionId: string): string;
-  /** 切换某会话的沙箱模式与审批策略（未知名字抛错） */
+  /** 未知名字抛错 */
   set(sessionId: string, name: string): void;
-  /** 单条预设的展示信息（可选，缺失时按 id 展示） */
+  /** 可选；缺失时按 id 展示 */
   optionOf?(name: string): { value: string; name?: string; description?: string };
   /**
    * 宿主的权限目录投影（可选）
@@ -65,7 +61,6 @@ export interface SessionMentionCandidate {
   mention: string;
 }
 
-/** `ctx.sessionReferenceResolver` 的最小契约（可选服务）：只用「列候选 + 拿 mention」 */
 export interface SessionReferenceResolverLike {
   remoteExportCandidates(
     agent: unknown,
@@ -73,7 +68,6 @@ export interface SessionReferenceResolverLike {
     signal: AbortSignal,
   ): Promise<readonly SessionMentionCandidate[]>;
 }
-/** 会话日志的一条事件（/pull 只读这几个字段） */
 export interface HostSessionEvent {
   seq: number;
   type: string;
@@ -135,7 +129,6 @@ export interface HostRequestHandlers {
 }
 
 export interface HostSessionPort {
-  /** 会话事件读取（宿主 readEvents） */
   sessionEvents(sessionId: string): Promise<readonly unknown[]>;
   /**
    * 读一条会话的完整日志（克隆、经回放校验；不 attach、不 resume、不争写所有权）。
@@ -144,7 +137,7 @@ export interface HostSessionPort {
    * 「这次读不到」，不据此重建会话。
    */
   sessionLog(sessionId: string): Promise<readonly HostSessionEvent[] | undefined>;
-  /** 会话 header 读取（取 agentPreset 等）；会话不存在、服务缺失或读取失败返回 undefined */
+  /** 会话不存在、服务缺失或读取失败返回 undefined */
   sessionHeader(sessionId: string): Promise<SessionHeaderLike | undefined>;
   /**
    * 会话是否存在于持久化层。
@@ -237,7 +230,6 @@ export interface HostSessionPort {
    */
   /** 宿主 agent 被释放（会话结束/卸载） */
   onAgentDisposed(handler: (sessionId: string) => void): void;
-  /** 会话被宿主归档 */
   onSessionArchived(handler: (sessionId: string) => void): void;
   /** 会话日志新增事件（出站路由按事件顺序发往 QQ） */
   onSessionEvent(
@@ -392,7 +384,6 @@ export type SessionRenameOutcome =
 
 /** 宿主侧会话摘要（字段对齐 SessionHeader，供列表/删除使用） */
 export interface HostSessionInfo {
-  /** 会话 id */
   readonly id: string;
   /** 创建时间（Unix epoch ms；缺失按 0） */
   readonly createdAt: number;
@@ -436,7 +427,6 @@ export interface SessionHeaderLike {
 
 /** 工作区实体最小契约（对齐 dsh-workspace Workspace） */
 export interface WorkspaceLike {
-  /** 稳定记录 id（uuid） */
   readonly id: string;
   /** 默认环境 id；主目录经 registry.environments.mainDirectory 解析 */
   readonly defaultEnvironmentId: string;
@@ -457,9 +447,7 @@ export interface WorkspaceRegistryLike {
   readonly environments: {
     mainDirectory(id: string): string;
   };
-  /** 按会话记账查找归属的工作区 */
   resolveBySession(sessionId: string): WorkspaceLike | undefined;
-  /** registry 全局归档集（只读） */
   readonly archivedSessionIds: readonly string[];
   /** registry 全局置顶集（最近置顶在前） */
   readonly pinnedSessionIds: readonly string[];
@@ -521,7 +509,6 @@ export interface SessionProjectionsLike {
   projection(sessionId: string, key: string): unknown;
 }
 
-/** ctx.commands 的最小契约（/compact 的判定与执行都走它） */
 export interface CommandsRegistryLike {
   find(sessionId: string, name: string): unknown;
   execute(
@@ -532,5 +519,4 @@ export interface CommandsRegistryLike {
   ): Promise<{ result: { kind: 'success' | 'error'; text?: string } } | undefined>;
 }
 
-/** 会话在一次请求 / 选择里用的模型与思考强度 */
 export type HostSelection = ModelSelection;

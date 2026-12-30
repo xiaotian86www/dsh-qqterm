@@ -156,13 +156,21 @@ describe('runLocalCommand（真起进程）', () => {
   });
 
   it('超时中止进程并标注', async () => {
-    const result = await runLocalCommand(nodeShell, {
-      command: 'setTimeout(() => {}, 60_000)',
-      cwd: process.cwd(),
-      timeoutMs: 300,
-    });
-    expect(result.timedOut).toBe(true);
-    expect(result.exitCode === null || result.exitCode !== 0).toBe(true);
+    const savedPath = process.env.PATH;
+    // Windows 下 PATH 可能是 MSYS 的 POSIX 形态；超时清理不能依赖 PATH 查找 taskkill
+    if (isWindows) process.env.PATH = '/c/Windows/system32';
+    try {
+      const result = await runLocalCommand(nodeShell, {
+        command: 'setTimeout(() => {}, 60_000)',
+        cwd: process.cwd(),
+        timeoutMs: 300,
+      });
+      expect(result.timedOut).toBe(true);
+      expect(result.exitCode === null || result.exitCode !== 0).toBe(true);
+    } finally {
+      if (savedPath === undefined) delete process.env.PATH;
+      else process.env.PATH = savedPath;
+    }
   });
 
   it('超过上限只保留头尾并标注 truncated，展示文案不在 shell 层', async () => {

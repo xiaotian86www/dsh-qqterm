@@ -1,25 +1,12 @@
 /**
- * 插件热重载 — 把「应用 profile 磁盘变更」包装成一条命令能用的能力。
- *
- * 一次重载会 dispose 当前 fiber，因此有三条硬约束：
- *   1. `hmr` 只按可选服务探测（`ctx.get('hmr')`），不能进 inject：开发 profile 常把它
- *      关掉，headless 组合包也没有这个服务；而且必须每次用时再取，hmr 可能在本插件
- *      apply 之后才注册。
- *   2. 命令处理器跑在即将被销毁的 fiber 里，必须先写完状态、再回复，
- *      最后用脱离 fiber 的原生定时器调度重载。
- *   3. 重载失败不回滚（旧 fiber 已经没了），结果只能落盘，由新 fiber 读回。
- *
- * 结果通知有两条路：本插件被替换时没有「旧实例补发」的机会，由新 fiber 连上
- * （`ready` 或续传的 `resumed`）时读状态文件补上；本插件没被替换（磁盘上没变、
- * 或变的是别人）时不会有新的连接，只能由当前实例在重载结束后自己发。
- *
- * 新 fiber 连上时结论可能还没落盘：reconcile 要先 dispose 旧 fiber，而新 fiber 的网关
- * 连上很快。所以看到「有通知、没结论」要交给后台轮询（`createSettledWatch`），等 reconcile
- * 落盘即补发——读一次就放弃的话，这条「已应用变更」要等下一轮 `/plugins reload` 才可能
- * 被捞出来。命令路径不等待。
- *
- * 「到底换没换」靠重载前后比各 entry 的 fiber uid：`reconcileProfile` 的返回值
- * 里没有这个信息，而用户最想知道的恰恰是「这次到底应用了什么」。
+ * 插件热重载 — 把应用 profile 磁盘变更包装成一条命令能用的能力。
+ * 硬约束：
+ * - `hmr` 只能按可选服务每次现取（开发 profile 常关、headless 没有，且可能晚于 apply 注册），不能进 inject。
+ * - 命令处理器跑在将被销毁的 fiber 里：先写完状态、再回复，最后用脱离 fiber 的原生定时器调度重载。
+ * - 重载失败不回滚（旧 fiber 已没了），结果只能落盘由新 fiber 读回。
+ * 通知：本插件被替换时由新 fiber 连上（`ready` 或 `resumed`）读状态补发；未被替换时没有新连接，只能当前实例自己发。
+ * 新 fiber 连上时 reconcile 可能尚未落盘，有通知没结论交给后台轮询，命令路径不等待。
+ * 「换没换」靠重载前后比 entry 的 fiber uid（`reconcileProfile` 返回值不含此信息）。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { changedEntries, entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
@@ -34,7 +21,6 @@ import { createDeferredNotice } from '../plugins/shared.ts';
 /** 本插件在组合里的 entry id（bundle patch 与用户配置都按它定位，是兼容契约） */
 const ENTRY_ID = 'qqterm';
 
-/** 宿主 HMR 服务的最小接口（只用这两个方法） */
 interface HmrLike {
   runExclusive<T>(operation: () => Promise<T> | T): Promise<T>;
   reconcileProfile(requiredIds?: string[]): Promise<{ restartReason?: string }>;
@@ -42,13 +28,11 @@ interface HmrLike {
   executing?: ExecutingLike;
 }
 
-/** AsyncLocalStorage 的最小接口：只用 exit */
 interface ExecutingLike {
   exit<T>(callback: () => T): T;
 }
 
 export interface ReloaderOptions {
-  /** 状态存取：装配处注入持久层实现，单测用内存替身 */
   store: HostStatePersistence;
   /** 把结论交给功能层呈现：装配处注入；宿主只决定什么时候呈现，不渲染也不发送 */
   present: (state: ReloadState) => void;

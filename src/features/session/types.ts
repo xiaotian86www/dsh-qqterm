@@ -347,11 +347,9 @@ export interface SessionContextUsage {
 }
 
 export interface SessionTurnProgress {
-  /** 本轮已持续毫秒 */
   elapsedMs: number;
   /** 当前步骤号（宿主从 1 开始） */
   step?: number;
-  /** 正在等待：工具执行 / 模型响应 */
   waiting: 'tool' | 'model';
   /** 当前阶段开始的 Unix 毫秒时间戳 */
   waitingSince: number;
@@ -361,9 +359,7 @@ export interface SessionTurnProgress {
   retry?: {
     /** 第几次重试（从 1 开始） */
     attempt: number;
-    /** 宿主计划等待的毫秒数 */
     delayMs: number;
-    /** 重试事件发生的时间 */
     since: number;
   };
 }
@@ -399,16 +395,13 @@ export interface WorkspaceSession {
 }
 
 export interface StopActivityOutcome {
-  /** 是否中止了正在生成的轮次 */
   cancelled: boolean;
   /** 已请求停止的后台任务数（宿主真正受理的数量） */
   jobs: number;
 }
 
 export interface StopAllActivityOutcome {
-  /** 被中止生成的会话 id */
   cancelled: string[];
-  /** 已请求停止的后台任务总数 */
   jobs: number;
 }
 
@@ -474,7 +467,6 @@ export type RetryPromptOutcome =
   | ({ ok: true; sessionId: string } & PromptSubmission)
   | { ok: false; reason: 'no-session' | 'no-prompt' | 'failed'; message?: string };
 
-/** 归档 / 取消归档结果 */
 export interface ArchiveSessionOutcome {
   ok: boolean;
   /** not-found = 会话不存在；busy = 有工作停不下来 */
@@ -487,7 +479,6 @@ export interface ArchiveSessionOutcome {
 }
 
 export interface WorkspaceInfo {
-  /** 宿主工作区 id */
   id: string;
   /** 工作区短 id：`$` 加 id 前 8 位 */
   shortId: string;
@@ -511,10 +502,11 @@ export interface WorkspaceDetail {
 /**
  * 切换工作区结果（按 `reason` 区分失败原因）
  *
- * - missing：目标目录不存在 / 不是目录；
+ * - missing：目标目录不存在或不是目录；
  * - ambiguous：短 id 前缀匹配到多个工作区；
  * - too-short：工作区短 id 不足 4 位；
- * - not-found：既不是绝对路径，也没有匹配的工作区短 id。
+ * - not-found：目标为空，或没有匹配的工作区短 id；
+ * - not-absolute：目录目标不是绝对路径。
  */
 export type ChangeWorkspaceOutcome =
   | {
@@ -534,9 +526,7 @@ export type ChangeWorkspaceOutcome =
 export interface WorkspaceGroup {
   /** 工作区 id；「未分组」固定为 `ungrouped` */
   id: string;
-  /** 工作区短 id（`$` 加 8 位） */
   shortId?: string;
-  /** 宿主自动标题 = 目录名 */
   title: string;
   /** 规范化目录路径；未分组为空串 */
   path: string;

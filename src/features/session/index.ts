@@ -1,5 +1,5 @@
 export { SessionManager } from './session-manager.ts';
-export { matchWorkspaceTarget, workspaceShortId, workspaceTargetFailureText } from './workspace.ts';
+export { looksLikeWorkspaceTarget, matchWorkspaceTarget, workspaceShortId, workspaceTargetFailureText } from './workspace.ts';
 export type { WorkspaceTargetFailure } from './workspace.ts';
 export type { SessionTask, SessionTaskList, SessionTaskStatus } from './session-tasks.ts';
 export { WorktreeError, worktreeErrorText, worktreeReceipt, sessionOpenedHead } from './worktree.ts';

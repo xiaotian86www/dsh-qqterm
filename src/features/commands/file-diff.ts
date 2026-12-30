@@ -41,7 +41,7 @@ export function repoRelative(root: string, target: string): string | undefined {
 /** 文件头里只重复标题路径的行；`new file mode`、`Binary files` 这类保留 */
 const FILE_HEADER_LINE = /^(?:diff --git |index |--- |\+\+\+ )/;
 
-/** 去掉文件头里只是重复标题路径的行；只处理第一个 hunk 之前，hunk 里以 `--- ` 开头的删除行（原文是 `-- `）不能被误删。 */
+/** 只处理第一个 hunk 之前：hunk 里以 `--- ` 开头的删除行（原文是 `-- `）不能被误删。 */
 function stripFileHeaders(text: string): string {
   const lines = text.split('\n');
   const firstHunk = lines.findIndex((line) => line.startsWith('@@'));

@@ -6,7 +6,7 @@ export interface AccessControlConfig {
 }
 
 export interface MediaConfig {
-  /** 是否启用富媒体理解（图片/视频下载 + 工具分析） */
+  /** 下载并交给工具分析图片/视频 */
   enabled: boolean;
   /** 下载大小上限（MB） */
   maxMB: number;
@@ -14,44 +14,35 @@ export interface MediaConfig {
   ttlHours: number;
 }
 
-/**
- * 指令面板默认展示的常用命令（主名，不含斜杠）。
- * steer / unqueue 属于进阶操作，留给用户按需勾选。
- */
+/** steer / unqueue 属于进阶操作，留给用户按需勾选。 */
 export const DEFAULT_PANEL_COMMANDS = [
   'new', 'sessions', 'status', 'model', 'reasoning', 'compact', 'clear', 'stop', 'to',
   'ls', 'get', 'run', 'cost', 'preset', 'permission', 'retry', 'plugins', 'help',
 ] as const;
 
-/** 指令面板配置 */
 export interface PanelConfig {
-  /** 是否展示指令面板（关闭后移除本插件创建的面板） */
+  /** 关闭后移除本插件创建的面板 */
   enabled: boolean;
   /** 展示在指令面板的命令主名；[] = 一条都不展示（面板最多 20 项） */
   commands: string[];
 }
 
-/** 自定义菜单配置 */
 export interface MenuConfig {
-  /** 机器人就绪后是否自动把固定入口同步到单聊自定义菜单 */
+  /** 机器人就绪后同步到单聊自定义菜单 */
   autoSync: boolean;
 }
 
-/** 改动清单配置（`/diff #<会话>` 列文件用） */
 export interface GitSummaryConfig {
   /** 单条清单最多列出的文件数（小于 1 按 1 处理） */
   maxFiles: number;
 }
 
-/** 轮次失败后的重发询问配置 */
 export interface RetryOfferConfig {
-  /** 是否用「重发 / 放弃」卡片代替纯文本失败告知 */
+  /** 用「重发 / 放弃」卡片代替纯文本失败告知 */
   enabled: boolean;
 }
 
 /**
- * `exec.shell` 的平台默认值：Windows 用命令解释器（优先环境里的 ComSpec），其它用 `/bin/sh`。
- *
  * 只写进 Schema 默认值：配置里看得见才改得动，用户清空就是清空，运行期不再补。
  */
 export const DEFAULT_SHELL: string =
@@ -59,45 +50,31 @@ export const DEFAULT_SHELL: string =
     ? process.env.ComSpec?.trim() || 'C:\\Windows\\System32\\cmd.exe'
     : '/bin/sh';
 
-/**
- * `exec.shellArgs` 的平台默认值：只写进 Schema 默认值；运行时按配置字面用，空就是空，
- * 不按所选 shell 另推一套。两种 shell 都只吃一条命令，插件不拆解命令内容。
- */
+/** 运行期按字面使用，空就是空，不按所选 shell 另推一套。两者都只吃一条命令，插件不拆解命令内容。 */
 export const DEFAULT_SHELL_ARGS: string[] =
   process.platform === 'win32' ? ['/d', '/s', '/c'] : ['-c'];
 
-/** 本地命令执行配置：`/run` 用的 shell */
 export interface ExecConfig {
-  /** 执行 `/run` 用的 shell；默认按平台写进配置（Windows 的 cmd.exe，其它 /bin/sh），空 = 空（执行前报错） */
+  /** 空值在执行前报错 */
   shell: string;
   /** 传给 shell 的参数模板，`{command}` 原位展开成整条命令。 */
   shellArgs: string[];
 }
 
 export interface QQTermConfig {
-  /** QQ Bot AppID */
   appId: string;
-  /** QQ Bot AppSecret */
   appSecret: string;
-  /** 并发队列最大长度 */
   maxQueue: number;
   /** 待答问题超时(ms)，超时自动拒绝并提示（ask_user_question） */
   askTimeoutMs: number;
-  /** 轮次失败后的重发询问 */
   retryOffer: RetryOfferConfig;
-  /** 访问控制 */
   access: AccessControlConfig;
-  /** 是否展示工具调用结果（成功与失败都受此开关控制） */
+  /** 成功与失败结果都受此开关控制 */
   showToolResults: boolean;
-  /** 调试模式 */
   debug: boolean;
-  /** 富媒体理解（图片/视频） */
   media: MediaConfig;
-  /** 指令面板（把当前指令写进 QQ 指令面板） */
   panel: PanelConfig;
-  /** 自定义菜单（单聊窗口底部的固定按钮） */
   menu: MenuConfig;
-  /** 本地命令执行（`/run` 的 shell） */
   exec: ExecConfig;
   /** 改动清单（`/diff #<会话>` 列文件用） */
   gitSummary: GitSummaryConfig;

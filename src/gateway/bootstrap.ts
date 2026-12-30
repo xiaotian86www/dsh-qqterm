@@ -1,4 +1,4 @@
-/** 装配根：构造各层根对象 → wire 注入跨层依赖 → start 启动；构造与 wire 不启动连接或定时器。 */
+/** 装配根：构造、wire 注入跨层依赖、启动；构造与 wire 不启动连接或定时器。 */
 import type { Context } from '@deepseek-ai/cordis';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
@@ -33,7 +33,6 @@ import {
   type SlashCommand,
 } from '../features/index.ts';
 
-/** 网关组装期间可注入的回调 */
 export interface BootstrapOptions {
   /** 命令表就绪（wire 注入完成、处理器就位后立即调用；设置页据此列出命令） */
   onCommandsReady?: (visibleCommands: () => readonly SlashCommand[]) => void;
@@ -41,7 +40,7 @@ export interface BootstrapOptions {
   profileDir?: string;
 }
 
-/** 装配根的显式句柄：所有长生命周期对象都由它持有，停止顺序也由它决定。 */
+/** 装配根句柄：持有所有长生命周期对象并决定停止顺序。 */
 export class GatewayRoot {
   platform!: PlatformRuntime;
   readonly features: FeatureRuntime;
@@ -104,7 +103,7 @@ export class GatewayRoot {
     this.features = createFeatureRuntime(config, logger);
   }
 
-  /** 注入跨层依赖并接好处理器；只允许调用一次，不启动任何连接或定时器。 */
+  /** 注入跨层依赖并接好处理器；只允许调用一次。 */
   wire(): void {
     if (this.wired) throw new Error('网关已 wire');
     this.wired = true;

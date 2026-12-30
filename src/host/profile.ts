@@ -1,4 +1,3 @@
-/** 宿主侧的 profile 目录解析：优先 profileContext，缺失时按安装布局探测。 */
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +7,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const PLUGIN_ROOT = resolve(__dirname, '../..');
 
-/** 从插件安装路径推导 profile 目录；baseDir 供测试注入，缺省为插件根。 */
 export function getProfileDir(baseDir: string = PLUGIN_ROOT): string | null {
   // 必须先跨过 node_modules 边界才探测：插件包自带 cordis.patch.yml，源码 checkout 根
   // 也有同名文件，否则从 PLUGIN_ROOT 起步会命中插件自己。优先 cordis.patch.yml
@@ -108,12 +106,7 @@ function findProfileAncestor(baseDir: string, probe: (dir: string) => string | n
   return null;
 }
 
-/**
- * 当前 profile 目录
- *
- * `profileContext` 是宿主给的权威答案（含 Desktop 的 workspace 布局）；
- * 取不到时退回按安装路径探测，供单测与精简 profile 使用。
- */
+/** `profileContext` 是宿主给的权威答案（含 Desktop 的 workspace 布局）；取不到时按安装路径探测兜底。 */
 export function resolveProfileDir(ctxLike?: unknown): string | undefined {
   try {
     const profile = (ctxLike as { get?: (name: string) => unknown })?.get?.('profileContext') as

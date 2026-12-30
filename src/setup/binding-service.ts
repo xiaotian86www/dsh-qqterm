@@ -1,6 +1,4 @@
 /**
- * QQ Bot 绑定服务 — 扫码状态机（宿主内唯一事实源）
- *
  * 协议轮询只在宿主执行：appSecret 解密后绝不出宿主进程。
  * 生命周期随插件卸载 / HMR 一起取消，不留孤儿轮询。
  */
@@ -31,9 +29,7 @@ export interface BindingServiceOptions {
   /** 调用来源标识，拼入二维码 URL */
   source: string;
   logger: Logger;
-  /** connector 注入点（默认真实实现） */
   connect?: ConnectFn;
-  /** 二维码渲染注入点（默认真实实现） */
   renderQr?: typeof renderQrSvgDataUrl;
 }
 
@@ -102,7 +98,6 @@ export class BindingService {
     this.refreshCtl?.abort();
   }
 
-  /** 终止绑定（插件卸载 / HMR 接管 / 替换） */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;

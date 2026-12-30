@@ -1,8 +1,6 @@
 /**
- * 插件安装 / 更新 / 启停与热重载共用的落盘状态工具。
- *
- * 两边都可能把 qqterm 自己换掉：结论先落盘，由新 fiber 的 announce 补发；
- * 结论交给功能层呈现即算接手，未接手的通知留给下一次补发。
+ * 插件操作与热重载共用的落盘通知工具：两边都可能换掉 qqterm 自身，结论先落盘由新 fiber 的 announce 补发；
+ * 交给功能层呈现即算接手，未接手的通知留给下次补发。
  */
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -10,12 +8,10 @@ import { createSettledWatch, type SettledState } from '../state-watch.ts';
 import { errorText } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
 
-/** 结果轮询间隔 */
 const NOTICE_POLL_MS = 2_000;
 /** 超过这个时长的记录不再当作「进行中」，也不再补发陈旧通知 */
 export const NOTICE_STALE_MS = 600_000;
 
-/** 按 profile 目录隔离的状态文件路径：profileDir 的短摘要作文件名 */
 export function profileScopedPath(dir: string, stem: string, profileDir?: string | null): string {
   const digest = createHash('sha1').update(profileDir ?? '').digest('hex').slice(0, 8);
   return resolve(dir, stem === '' ? `${digest}.json` : `${stem}-${digest}.json`);
@@ -40,7 +36,6 @@ export interface DeferredNoticeOptions<T extends DeferredNoticeState> {
   expire(state: T): T;
   /** 把结论交给功能层呈现；抛出表示未接手，保留通知待下次补发 */
   present(state: T): void;
-  /** 通知失败时日志前缀 */
   warnLabel: string;
   logger: Logger;
 }

@@ -44,7 +44,7 @@ interface PendingEntry extends PendingEntryBase {
   request: UserQuestionRequest;
   resolve: (result: UserQuestionResult) => void;
   reject: (err: Error) => void;
-  /** 当前这题的句柄；取消、交还或替换时按题放弃 */
+  /** 取消、交还或替换时按题放弃 */
   handle?: AskHandle;
   index: number;
   collected: UserQuestionAnswer[];
@@ -89,7 +89,7 @@ export class QuestionChannel {
     }
   }
 
-  /** 取消该会话当前待答问题，避免 Promise 与闭包悬挂 */
+  /** 避免 Promise 与闭包悬挂 */
   public cancelPending(sessionId: string): void {
     const entry = this.pending.remove(sessionId);
     if (entry === undefined) return;
@@ -119,7 +119,7 @@ export class QuestionChannel {
     return this.pending.has(sessionId);
   }
 
-  /** 显式答复指定会话，不依赖当前会话 */
+  /** 不依赖当前会话 */
   public answer(sessionId: string, text: string): boolean {
     const entry = this.pending.get(sessionId);
     if (!entry || !text) return false;

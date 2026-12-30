@@ -1,13 +1,10 @@
 /**
- * 插件安装 / 更新 / 启停 — 把宿主的 `pluginManager` 包装成一条 QQ 命令能用的能力。
- *
- * 三条硬约束决定了这里的形状：
- *   1. `installBundle` / `updateBundle` 内部会 reconcile profile，可能把 qqterm
- *      自己 dispose 掉。命令处理器必须先回执、再把工作交给脱离当前 fiber 的定时器。
- *   2. 结论只有落盘才能活过 dispose：新 fiber 连上时读状态文件补发，读不到就等
- *      下一次 ready 或下一条命令前的补发。
- *   3. 宿主的 HMR 事务是 AsyncLocalStorage：本 fiber 若是在上一轮事务里创建的，
- *      直接提交会被判成嵌套事务，必须先 `exit()`（见 `outsideHmrTransaction`）。
+ * 插件安装 / 更新 / 启停 — 包装宿主 `pluginManager`。
+ * 硬约束：
+ * - `installBundle` / `updateBundle` 内部会 reconcile profile，可能 dispose qqterm 自身：
+ *   命令处理器先回执，再把工作交给脱离当前 fiber 的定时器。
+ * - 结论只有落盘才能活过 dispose：新 fiber 连上时读状态文件补发。
+ * - 宿主的 HMR 事务是 AsyncLocalStorage：上一轮事务里创建的 fiber 直接提交会被判嵌套，须先 `exit()`。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
@@ -40,7 +37,6 @@ const ENTRY_ID = 'qqterm';
 const OP_DELAY_MS = 200;
 
 export interface PluginInstallerOptions {
-  /** 状态存取：装配处注入持久层实现，单测用内存替身 */
   store: HostStatePersistence;
   /** 把结论交给功能层呈现：装配处注入；宿主只决定什么时候呈现，不渲染也不发送 */
   present: (state: PluginOpState) => void;
@@ -53,7 +49,6 @@ class PluginRefusal extends Error {
   }
 }
 
-/** 更新结果：要么「已是最新」，要么是宿主的一次真实更新 */
 type UpdateOutcome =
   | { kind: 'up-to-date'; version: string }
   | { kind: 'result'; value: PluginUpdateResultLike };

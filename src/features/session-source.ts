@@ -127,7 +127,6 @@ export function unqueuedPromptReceipt(
 export function sessionLinkRow(
   sessionId: string | undefined,
   options: {
-    /** 给出归档入口；调用方按归档能力与场景决定是否传 */
     archivable?: boolean;
     inspectable?: boolean;
     referenceable?: boolean;

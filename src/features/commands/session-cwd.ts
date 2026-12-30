@@ -4,7 +4,6 @@ import { errorMessage } from '../../errors.ts';
 import type { SessionManager } from '../session/index.ts';
 import { sessionTargetLabel } from '../session-source.ts';
 
-/** 开头的 `#<会话>` 与它后面的原文 */
 export interface SessionPrefix {
   /** 带 `#` 的目标原文，交给 SessionManager 的同一套匹配 */
   readonly target: string;

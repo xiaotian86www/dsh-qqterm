@@ -78,7 +78,6 @@ function renderable(content: readonly MessageContentBlock[]): boolean {
   });
 }
 
-/** 从新到旧收集有可回放内容的 assistant 消息。 */
 function recentMessages(events: readonly PullEventLike[], limit: number): PullUnit[] {
   const units: PullUnit[] = [];
   if (limit <= 0) return units;

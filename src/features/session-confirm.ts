@@ -8,7 +8,7 @@ export type SessionConfirmAction = 'reset' | 'reset-all';
 
 export interface SessionConfirmRequest {
   action: SessionConfirmAction;
-  /** 用户确认后真正执行的动作，返回回执文案 */
+  /** 返回值作为回执发回用户 */
   run: () => Promise<string>;
 }
 
@@ -81,7 +81,6 @@ export class SessionConfirmChannel {
     });
   }
 
-  /** 新卡顶替、会话释放、渠道回退或卸载时取消当前确认 */
   public cancelPending(): void {
     this.pending.remove(CONFIRM_KEY);
   }

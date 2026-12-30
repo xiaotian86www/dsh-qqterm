@@ -106,7 +106,6 @@ export type ReloadNotice = true;
 export type ReloadPhase = 'done' | 'failed';
 
 export interface ReloadState {
-  /** 这一轮的结论；undefined 表示还没跑完（只有 startedAt 与 notify） */
   phase?: ReloadPhase;
   /** 这一轮重载的发起时间（毫秒） */
   startedAt: number;

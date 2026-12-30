@@ -88,7 +88,6 @@ export class ArgError extends Error {
   }
 }
 
-/** 开关是 boolean，带值的是 string（convert 后可成 number），列表是 string[] */
 export type OptionValue = boolean | string | number | string[];
 
 /** value 重复给取最后一次；list 逗号分隔、可重复；convert 只作用于 value，写错抛 ArgError（message 原样回给用户） */
@@ -101,7 +100,6 @@ export interface OptionSpec {
   missing?: string;
   /** 没写时的值（开关缺省 false） */
   default?: OptionValue;
-  /** 抛 ArgError 表示用户写错 */
   convert?: (raw: string) => OptionValue;
 }
 

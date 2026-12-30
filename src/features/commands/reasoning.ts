@@ -61,7 +61,6 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
           `**当前**: ${currentLabel}`,
           `**默认**: ${view.default ? optionLabel(view.default) : '—'}`,
           '',
-          // 「默认」不是 adapter 档位，而是「不指定 effort、交给模型默认」——与 Web 的 Default 同义
           commandLinkRaw(
             `/reasoning ${MODEL_DEFAULT}`,
             `/reasoning 默认（跟随模型）${view.currentDefaulted ? ' ✅' : ''}`,

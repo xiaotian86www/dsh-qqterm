@@ -21,7 +21,6 @@ export interface CommandDeps {
   shell: ShellPort;
   /** 发送本地文件（/get）：与正文共用出站队列，缺省时回「发送通道不可用」 */
   sendFile?: OutboundPort['file'];
-  /** `/diff #会话` 的改动清单最多列多少文件 */
   gitSummaryMaxFiles: number;
 }
 

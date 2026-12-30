@@ -1,4 +1,4 @@
-/** dsh session/event → 强类型事件；未知类型或关键字段缺失时返回 undefined。 */
+/** 未知类型或关键字段缺失时返回 undefined。 */
 
 export interface RawSessionEvent {
   type: string;

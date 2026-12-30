@@ -1,9 +1,6 @@
 /**
- * 宿主插件管理服务的最小接口
- *
- * `@deepseek-ai/dsh-plugin-manager` 不在本仓库的依赖里（宿主提供），这里只声明
- * 命令真正用到的形状，避免为了几个类型新增 peerDependency。字段含义见宿主
- * 的 `lib/types/types.d.ts`。
+ * 宿主插件管理服务的最小接口：`@deepseek-ai/dsh-plugin-manager` 由宿主提供、不在本仓库依赖里，
+ * 只声明命令用到的形状以免新增 peerDependency；字段含义见宿主 `lib/types/types.d.ts`。
  */
 import type { BundleInfoLike, PluginVersionLike } from '../../features/index.ts';
 export type { BundleInfoLike, PluginVersionLike };
@@ -64,12 +61,10 @@ export interface InstallOptionsLike {
   approvedBuilds?: string[];
 }
 
-/** 宿主 `pluginManager` 服务 */
 export interface PluginManagerLike {
   listBundles(): Promise<BundleInfoLike[]>;
   installBundle(spec: string, options?: InstallOptionsLike): Promise<ChangeResultLike>;
   updateBundle(name: string, version: string): Promise<PluginUpdateResultLike>;
-  /** 选中 / 取消选中 bundle 层并应用变更 */
   setBundleEnabled(name: string, enabled: boolean): Promise<ChangeResultLike>;
   listVersions(name: string): Promise<PluginVersionListLike>;
 }

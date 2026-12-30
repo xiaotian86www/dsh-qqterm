@@ -33,12 +33,8 @@ const GIT_PROGRESS = /^Preparing worktree \([^)]*\)\s*/;
 const FAILURE_LIMIT = 120;
 
 /**
- * 把宿主抛出的建树错误压成一行可展示的原因。
- *
- * git 的 stderr 常带多行与绝对路径，QQ 一次只该看到「为什么没建成」。
- * 宿主把 stderr 包进 `worktree command failed (255):`，git 又先写
- * `Preparing worktree (...)` 进度；不剥这两层，限长就会把末尾的
- * `fatal:` 原因整段截掉，用户只看到一堆壳。
+ * git 的 stderr 常带多行与绝对路径，QQ 一次只该看到「为什么没建成」；
+ * 不剥壳和进度就限长，会把末尾的 `fatal:` 原因整段截掉，用户只看到一堆壳。
  */
 export function worktreeFailureText(err: unknown): string {
   const raw = errorMessage(err);

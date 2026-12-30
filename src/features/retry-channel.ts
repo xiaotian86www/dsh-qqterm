@@ -119,7 +119,6 @@ export class RetryChannel {
     return true;
   }
 
-  /** 取消该会话当前待确认的重发（新卡顶替、会话回收时用） */
   public cancelPending(sessionId: string): void {
     this.bump(sessionId);
     this.pending.remove(sessionId);

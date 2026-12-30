@@ -15,7 +15,6 @@ export const BIND_UNBIND_PATH = '/qqterm/bind/unbind';
 /** 设置面板的配置读写（不属于绑定流程） */
 export const BIND_CONFIG_PATH = '/qqterm/config';
 
-/** 线上协议（HTTP 路由序列化形态） */
 export type BindStateWire =
   | { phase: 'starting' }
   | { phase: 'waiting'; url: string; qrSvg?: string; issuedAt: number }

@@ -3,7 +3,6 @@ import type { Quote } from '../inbound.ts';
 import type { CommandContext } from './types.ts';
 import { isQuoteResolvable } from '../prompt-body.ts';
 
-/** 引用了消息但内容取不到：命令不执行，什么都不动 */
 export const QUOTE_UNRESOLVED = '❌ 引用内容取不到，没有执行';
 
 export interface CommandQuote {

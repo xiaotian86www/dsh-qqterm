@@ -180,7 +180,6 @@ export class SessionModelSettings {
         default: defaultRoute,
       });
 
-      // 当前值与默认值各自判重，只写这次要改的那个
       if (currentSame && (!writeDefault || defaultSame)) {
         this.logger.debug(`model switch skipped (already current): key=${key} → ${target.provider}/${target.model}`);
         return {

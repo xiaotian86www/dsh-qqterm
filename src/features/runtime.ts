@@ -23,7 +23,6 @@ import { shortSessionId } from './session/session-id.ts';
 import type { SessionPrefs } from './session/prefs.ts';
 import { createSessionLinkRewriter } from './file-links.ts';
 
-/** 跨层依赖；config 与 logger 由 createFeatureRuntime 单独传入，不在 deps 里。 */
 export interface FeatureRuntimeDeps {
   agents: DshAgentRegistry;
   host: HostPort;
@@ -39,7 +38,7 @@ export interface FeatureRuntime {
   /** 当前可用命令；每次调用现查能力，不缓存 */
   visibleCommands(): readonly SlashCommand[];
   readonly inbound: InboundPort;
-  /** 注入跨层依赖并建好内部对象；只允许调用一次。 */
+  /** 只允许调用一次。 */
   wire(deps: FeatureRuntimeDeps): void;
   /** 把会话回调交给宿主；wired 后才能调用。 */
   install(): void;

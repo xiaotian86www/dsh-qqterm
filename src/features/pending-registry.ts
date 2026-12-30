@@ -1,8 +1,4 @@
-/**
- * 待答登记：按会话保存挂起项，统一取消监听与放弃当前 Ask 句柄。
- *
- * 只负责持有与清理，不理解各项的终态语义（resolve / reject / handoff 仍由通道处理）。
- */
+/** 只负责持有与清理，不理解各项的终态语义（resolve / reject / handoff 仍由通道处理）。 */
 import type { AskHandle } from './ports.ts';
 
 export interface PendingEntryBase {

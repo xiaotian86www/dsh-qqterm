@@ -1,17 +1,9 @@
 /**
- * 本地命令执行面：`/run` 用，插件自己起进程
- *
- * `/run`、`/ls`、`/get` 是同一组扩展功能——在 QQ 里远程操作这台电脑——不经过宿主的
- * 能力面与沙箱：默认工作目录是宿主进程当前目录，显式写 `#<会话>` 时由命令层改用该会话
- * 此刻的工作目录；shell 默认取操作系统自带的那个，可在配置里换。命令是用户亲手打出来的，
- * 后果由用户承担。
- *
- * 一条命令就是一个字符串（`/run` 的单个位置参数，含空格时由用户加引号），插件不
- * 拆解它：管道、`&&`、重定向都留给 shell 在自己的命令行里解释。cmd.exe 的 `/s /c`
- * 要的是「一整段带引号的命令」，所以交给它时必须带引号并原样传递参数。
+ * `/run`、`/ls`、`/get` 远程操作本机，不经过宿主能力面与沙箱；命令由用户输入，后果由用户承担。
+ * 整条命令原样交给 shell 解释。
  */
 import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
 import { ShellRunError } from '../features/index.ts';
 import { errorMessage } from '../errors.ts';
@@ -34,49 +26,29 @@ export interface LocalExecResult {
   readonly stderr: LocalExecStream;
 }
 
-/** 这次执行用的 shell：可执行文件 + 参数模板（整条命令接在模板后面） */
 export interface ShellSpec {
   readonly file: string;
   /** 参数模板；命令要么原位展开到 `{command}`，要么追加在末尾 */
   readonly args: readonly string[];
-  /** 参数由插件自己带引号并原样传递（cmd.exe 的 `/s /c` 需要），不让 node 再包一层 */
+  /** 参数由插件自己带引号并原样传递（cmd.exe 的 `/s /c` 需要），否则 node 再转义一层会弄坏命令里的引号 */
   readonly verbatim: boolean;
 }
 
-/** 命令行解释器：它的 `/c` 收一整段命令，参数不能被 node 再转义一次 */
 const COMMAND_PROMPT = /(^|[\\/])cmd(\.exe)?$/i;
 
 const COMMAND_PLACEHOLDER = '{command}';
 
-/**
- * 默认工作目录：不带 `#<会话>` 时 `/run` 的工作目录、`/ls`、`/get` 的相对路径基准。
- *
- * 就是宿主进程的当前目录（`process.cwd()`），不配置，也不跟会话的工作区或运行目录走：
- * 远程操作这台电脑时，人期望的基准是「dsh 启动时所在的位置」。显式写 `#<会话>` 时
- * 命令层改用该会话此刻的工作目录。
- */
+/** 默认工作目录：始终是 dsh 启动目录，不跟会话工作区或运行目录走；显式 `#<会话>` 由命令层换目录。 */
 export function execRoot(): string {
   return resolve(process.cwd());
 }
 
-/**
- * 这次执行用哪个 shell：完全按配置来，不在运行期补默认值。
- *
- * 平台默认值由 Schema 写进配置（看得见、改得动）；用户把它清空就是清空——这里不
- * 私自回落到平台默认，也不替用户推导参数。空 shell 在起进程前按配置错误报出来。
- */
+/** 完全按配置取 shell，不在运行期补默认值（平台默认值由 Schema 写进配置）；空 shell 在起进程前报配置错误。 */
 export function shellSpecOf(config: QQTermConfig): ShellSpec {
   const file = config.exec?.shell ?? '';
   return { file, args: config.exec?.shellArgs ?? [], verbatim: COMMAND_PROMPT.test(file) };
 }
 
-/**
- * 拼出真正交给 spawn 的参数：模板在前，整条命令接在后面（或原位展开 `{command}`）。
- *
- * cmd.exe 的 `/s /c` 把后面一整段当一个字符串，所以先给它带上引号、再按原样传递
- * （`windowsVerbatimArguments`），否则 node 会再转义一层，命令里的引号就变形了；
- * 其它 shell 的 `-c` 直接就收一条命令字符串。
- */
 export function buildShellArgv(shell: ShellSpec, command: string): string[] {
   const payload = shell.verbatim ? `"${command}"` : command;
   const hasPlaceholder = shell.args.some((arg) => arg.includes(COMMAND_PLACEHOLDER));
@@ -84,7 +56,7 @@ export function buildShellArgv(shell: ShellSpec, command: string): string[] {
   return hasPlaceholder ? expanded : [...expanded, payload];
 }
 
-/** 跑一条命令：不抛错的路只有「进程跑起来了」，起不来按异常交给调用方 */
+/** 只有进程成功起来才走 resolve 路径，起不来按异常交给调用方。 */
 export function runLocalCommand(
   shell: ShellSpec,
   request: { readonly command: string; readonly cwd: string; readonly timeoutMs: number },
@@ -136,14 +108,20 @@ export function runLocalCommand(
   });
 }
 
+/** 只按绝对路径找 taskkill：某些环境（如测试子进程）的 PATH 是 POSIX 形态，Windows 的 spawn 无法用它查找可执行文件。 */
+function windowsTaskkill(): string {
+  const root = process.env.SystemRoot?.trim() || 'C:\\Windows';
+  return join(root, 'System32', 'taskkill.exe');
+}
+
 /** 超时中止：Windows 上没有进程组，只能让 taskkill 按树杀 */
 function killTree(pid: number | undefined): void {
   if (pid === undefined) return;
   if (process.platform === 'win32') {
     try {
-      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      const killer = spawn(windowsTaskkill(), ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      killer.on('error', () => {});
     } catch {
-      // 进程可能已经自己退出了
     }
     return;
   }
@@ -153,17 +131,10 @@ function killTree(pid: number | undefined): void {
     try {
       process.kill(pid, 'SIGKILL');
     } catch {
-      // 同上
     }
   }
 }
 
-/**
- * 收集一路输出：头尾各留一段，中间超出预算就扣掉并标 truncated。
- *
- * 这里只做有界收集并保留真实输出的头尾片段；省略号等展示措辞不归执行面，
- * 由命令层按上限决定。切口可能落在多字节字符中间，解码前先退到完整字符。
- */
 function createStream(): { push(chunk: Buffer): void; read(): LocalExecStream } {
   const head: Buffer[] = [];
   let headSize = 0;
@@ -184,7 +155,6 @@ function createStream(): { push(chunk: Buffer): void; read(): LocalExecStream } 
 
       tail.push(rest);
       tailSize += rest.length;
-      // 尾段超预算时从最前面丢：丢掉的那段就是中间被省略的部分
       while (tailSize > TAIL_STREAM_BYTES && tail.length > 0) {
         const first = tail[0];
         if (first === undefined) break;
@@ -239,10 +209,7 @@ function trimCutEdges(head: Buffer, tail: Buffer): { head: Buffer; tail: Buffer 
 }
 
 /**
- * 字节 → 文本。
- *
- * Windows 控制台按 OEM 代码页输出（中文是 GBK），直接当 UTF-8 读会出一串 U+FFFD；
- * 先按 UTF-8 解，出现替换字符再试 GBK，能解就用 GBK 的。
+ * Windows 控制台按 OEM 代码页输出（中文是 GBK），直接当 UTF-8 读会出一串 U+FFFD，需回退 GBK。
  */
 function decodeOutput(bytes: Buffer): string {
   const text = bytes.toString('utf8');
