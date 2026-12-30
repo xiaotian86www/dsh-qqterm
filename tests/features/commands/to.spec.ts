@@ -30,11 +30,13 @@ const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
 /** 非当前会话回执底部的入口（顺序与 sessionLinkRow 一致） */
 const TARGET_LINKS = [
   '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/>',
+  '<qqbot-cmd-input text="/pull #3f2a9b1c" show="回放"/>',
   '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/>',
   '<qqbot-cmd-input text="/tasks #3f2a9b1c" show="任务"/>',
   '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/>',
   '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/>',
   '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
+  '<qqbot-cmd-input text="/sessions archive #3f2a9b1c" show="归档"/>',
 ].join(' · ');
 
 function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
@@ -253,7 +255,7 @@ describe('/to', () => {
     expect(state.sent.at(-1)).toBe(text);
   });
 
-  it('没有引用服务时，当前会话也照常给回复、状态、任务、差异、切换与停止入口', async () => {
+  it('没有引用服务时，当前会话也照常给回复、回放、状态、任务、差异、切换、停止与归档入口', async () => {
     const manager = makeManager({ current: true });
 
     const text = await run(manager, '#3f2a9b1c -- 继续修登录');
@@ -261,11 +263,13 @@ describe('/to', () => {
     expect(text).toBe(
       '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
         + '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/> · '
+        + '<qqbot-cmd-input text="/pull #3f2a9b1c" show="回放"/> · '
         + '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/> · '
         + '<qqbot-cmd-input text="/tasks #3f2a9b1c" show="任务"/> · '
         + '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/> · '
         + '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/> · '
-        + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
+        + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/> · '
+        + '<qqbot-cmd-input text="/sessions archive #3f2a9b1c" show="归档"/>',
     );
     expect(state.sent).toHaveLength(0);
   });
@@ -279,15 +283,17 @@ describe('/to', () => {
       '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
         + '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/> · '
         + '<qqbot-cmd-input text="@session:#3f2a9b1c " show="引用"/> · '
+        + '<qqbot-cmd-input text="/pull #3f2a9b1c" show="回放"/> · '
         + '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/> · '
         + '<qqbot-cmd-input text="/tasks #3f2a9b1c" show="任务"/> · '
         + '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/> · '
         + '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/> · '
-        + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
+        + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/> · '
+        + '<qqbot-cmd-input text="/sessions archive #3f2a9b1c" show="归档"/>',
     );
   });
 
-  it('目标正在生成且核心设为插话：回执说已插话并带目标标签，不给入口', async () => {
+  it('目标正在生成且核心设为插话：回执说已插话并带目标标签与快捷入口', async () => {
     const manager = makeManager({
       current: true,
       sendTo: { ok: true, kind: 'steered', sessionId: TARGET, messageId: 'm-1' },
@@ -295,7 +301,7 @@ describe('/to', () => {
 
     const text = await run(manager, '#3f2a9b1c -- 继续修登录');
 
-    expect(text).toBe('✅ 已插话 · 「目标会话」 · `#3f2a9b1c`');
+    expect(text).toBe(`✅ 已插话 · 「目标会话」 · \`#3f2a9b1c\`\n\n${TARGET_LINKS}`);
     expect(text).not.toContain('/steer');
     expect(state.sent.at(-1)).toBe(text);
   });

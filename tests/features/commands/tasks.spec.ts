@@ -8,6 +8,7 @@ import type { Logger } from '../../../src/types.ts';
 import { tasksCommand } from '../../../src/features/commands/tasks.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
 import {
+  sessionArchiveLink,
   sessionDiffLink,
   sessionPullLink,
   sessionReplyLink,
@@ -23,10 +24,10 @@ const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi
 const sendText = async () => {};
 const CURRENT_LINKS = `
 
-${sessionReplyLink(CURRENT)} · ${sessionPullLink(CURRENT)} · ${sessionStatusLink(CURRENT)} · ${sessionTasksLink(CURRENT)} · ${sessionDiffLink(CURRENT)} · ${sessionResumeLink(CURRENT)} · ${sessionStopLink(CURRENT)}`;
+${sessionReplyLink(CURRENT)} · ${sessionPullLink(CURRENT)} · ${sessionStatusLink(CURRENT)} · ${sessionTasksLink(CURRENT)} · ${sessionDiffLink(CURRENT)} · ${sessionResumeLink(CURRENT)} · ${sessionStopLink(CURRENT)} · ${sessionArchiveLink(CURRENT)}`;
 const OTHER_LINKS = `
 
-${sessionReplyLink(OTHER)} · ${sessionPullLink(OTHER)} · ${sessionStatusLink(OTHER)} · ${sessionTasksLink(OTHER)} · ${sessionDiffLink(OTHER)} · ${sessionResumeLink(OTHER)} · ${sessionStopLink(OTHER)}`;
+${sessionReplyLink(OTHER)} · ${sessionPullLink(OTHER)} · ${sessionStatusLink(OTHER)} · ${sessionTasksLink(OTHER)} · ${sessionDiffLink(OTHER)} · ${sessionResumeLink(OTHER)} · ${sessionStopLink(OTHER)} · ${sessionArchiveLink(OTHER)}`;
 
 function record(sessionId: string, title?: string): SessionRecord {
   return { sessionId, agent: { session: { readEvents: async () => [] } } } as unknown as SessionRecord;

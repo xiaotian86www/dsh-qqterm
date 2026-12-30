@@ -10,6 +10,7 @@ import type { SessionManager } from '../../../src/features/session/index.ts';
 import type { SessionRecord } from '../../../src/features/session/types.ts';
 import { stopCommand } from '../../../src/features/commands/misc.ts';
 import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
+import { receiptSessionLinks } from '../../../src/features/session-source.ts';
 
 const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
 const OTHER = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
@@ -48,6 +49,7 @@ function makeManager(over: {
         .find((record) => record.sessionId === sessionId)),
     stopSessionActivity: vi.fn(() => over.outcome ?? { cancelled: false, jobs: 0 }),
     stopAllActivity: vi.fn(() => over.allOutcome ?? { cancelled: [], jobs: 0 }),
+    sessionReferencesAvailable: vi.fn(() => false),
     listAcquiredSessions: vi.fn(() => over.acquired ?? []),
     listWorkspaceGroups: vi.fn(async () => over.groups
       ?? [{ sessions: (over.acquired ?? []).map((record) => ({ id: record.sessionId })) }]),
@@ -104,7 +106,7 @@ describe('/stop', () => {
     const { value } = record('running');
     const manager = makeManager({ current: value, outcome: { cancelled: true, jobs: 0 } });
 
-    expect(await run(manager, '')).toBe('⛔ 已中止');
+    expect(await run(manager, '')).toBe(`⛔ 已中止\n\n${receiptSessionLinks(CURRENT, false)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
     expect(manager.stopAllActivity).not.toHaveBeenCalled();
   });
@@ -113,7 +115,8 @@ describe('/stop', () => {
     const { value } = record('running');
     const manager = makeManager({ current: value, outcome: { cancelled: true, jobs: 2 } });
 
-    expect(await run(manager, '')).toBe('⛔ 已中止生成，并停止 2 个后台任务');
+    expect(await run(manager, ''))
+      .toBe(`⛔ 已中止生成，并停止 2 个后台任务\n\n${receiptSessionLinks(CURRENT, false)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
   });
 
@@ -121,7 +124,7 @@ describe('/stop', () => {
     const { value } = record('idle');
     const manager = makeManager({ current: value, outcome: { cancelled: false, jobs: 2 } });
 
-    expect(await run(manager, '')).toBe('⛔ 已停止 2 个后台任务');
+    expect(await run(manager, '')).toBe(`⛔ 已停止 2 个后台任务\n\n${receiptSessionLinks(CURRENT, false)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
   });
 
@@ -149,7 +152,8 @@ describe('/stop <id>', () => {
       outcome: { cancelled: true, jobs: 0 },
     });
 
-    expect(await run(manager, '04de1556')).toBe('⛔ 已中止「修登录」 · #04de1556');
+    expect(await run(manager, '04de1556'))
+      .toBe(`⛔ 已中止「修登录」 · #04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
     // 目标命令只按目标 id 读记录，不碰当前指针，也不批量停止
     const recordCalls = (manager.getSessionRecord as unknown as { mock: { calls: unknown[][] } }).mock.calls;
@@ -165,7 +169,7 @@ describe('/stop <id>', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe('⛔ 已中止「修登录」，并停止 2 个后台任务 · #04de1556');
+      .toBe(`⛔ 已中止「修登录」，并停止 2 个后台任务 · #04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
   });
 
   it('目标会话空闲但有后台任务时只停任务，回执带 id', async () => {
@@ -175,7 +179,8 @@ describe('/stop <id>', () => {
       outcome: { cancelled: false, jobs: 3 },
     });
 
-    expect(await run(manager, '#' + OTHER)).toBe('⛔ 已停止 3 个后台任务 · #04de1556');
+    expect(await run(manager, '#' + OTHER))
+      .toBe(`⛔ 已停止 3 个后台任务 · #04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
   });
 
@@ -200,7 +205,8 @@ describe('/stop <id>', () => {
       return { ok: true };
     });
 
-    expect(await run(manager, '04de1556')).toBe('⛔ 已中止「修登录」 · #04de1556');
+    expect(await run(manager, '04de1556'))
+      .toBe(`⛔ 已中止「修登录」 · #04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
     const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
     expect(switchCalls[0]?.[1]).toEqual({ openOnly: true });
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);

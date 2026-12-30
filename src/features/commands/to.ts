@@ -110,7 +110,7 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
                 outcome.messageId,
                 manager.canMutateQueue(),
               )
-              : steeredPromptReceipt(sessionId, title);
+              : steeredPromptReceipt(sessionId, title, manager.sessionReferencesAvailable());
             sendText(body, RECEIPT_TTL_MS);
             return;
           }
@@ -124,6 +124,8 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
         const links = sessionLinkRow(sessionId, {
           inspectable: true,
           referenceable: manager.sessionReferencesAvailable(),
+          pull: true,
+          archivable: true,
         });
         return `${receipt}\n\n${links}`;
       }

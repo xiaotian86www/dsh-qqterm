@@ -57,7 +57,7 @@ export async function handleInbound(
     const title = await manager.sessionTitle(record.sessionId);
     const receipt = submitted.placement === 'queued'
       ? queuedPromptReceipt(record.sessionId, title, submitted.messageId, manager.canMutateQueue())
-      : steeredPromptReceipt(record.sessionId, title);
+      : steeredPromptReceipt(record.sessionId, title, manager.sessionReferencesAvailable());
     sendText(receipt);
   }
 }

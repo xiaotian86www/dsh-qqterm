@@ -168,6 +168,7 @@ async function renderStatus(
     inspectable: true,
     referenceable,
     pull: true,
+    archivable: true,
   }));
 
   return lines.join('\n');
