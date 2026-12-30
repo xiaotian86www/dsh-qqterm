@@ -1,7 +1,8 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { commandLinkRaw } from '../format/inline.ts';
+import { actionRow, commandLinkRaw } from '../format/inline.ts';
 import { diffCommandFor, getCommandFor } from '../file-links.ts';
+import { pageLinks, pageSlice } from './paging.ts';
 import { changeKind, type ChangeKind, type ChangedFile, type WorktreeState } from './git-status.ts';
 
 /** 回执链接的会话作用域：只有目标在该会话此刻的工作目录内且能安全相对化时才带会话短 id 与相对路径 */
@@ -19,6 +20,12 @@ export interface GitSummaryOptions {
   isFile?(absolute: string): boolean;
   /** 当前会话或 `/diff #<会话>` 的会话；给了才把路径与完整文件链接带上会话 */
   session?: GitSummarySession;
+  /** 给页码时按页列出全部文件并给翻页条；不给时沿用 maxFiles 截断 */
+  page?: number;
+  /** 每页文件数；缺省用 maxFiles */
+  pageSize?: number;
+  /** 翻页条里生成跳转命令 */
+  pageCommand?: (page: number) => string;
 }
 
 function isRegularFile(absolute: string): boolean {
@@ -87,6 +94,18 @@ export function renderGitSummary(
 
   const limit = Math.max(1, Math.floor(options.maxFiles));
   const isFile = options.isFile ?? isRegularFile;
+  if (options.page !== undefined) {
+    const shown = pageSlice(files, options.page, options.pageSize ?? limit);
+    const paged: string[] = [options.header ?? `📝 ${files.length} 个文件有改动`];
+    for (const file of shown.shown) {
+      paged.push(renderLine(state.root, file, isFile, options.session));
+    }
+    const nav = options.pageCommand === undefined
+      ? []
+      : pageLinks(shown.page, shown.pages, options.pageCommand);
+    if (nav.length > 0) paged.push('', actionRow(...nav));
+    return paged.join('\n');
+  }
   const lines = [options.header ?? `📝 ${files.length} 个文件有改动`];
   for (const file of files.slice(0, limit)) {
     lines.push(renderLine(state.root, file, isFile, options.session));

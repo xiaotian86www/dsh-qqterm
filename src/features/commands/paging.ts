@@ -4,16 +4,22 @@ import { commandLink } from '../format/inline.ts';
 export const PAGE_SIZE = 10;
 
 /** 空列表也算 1 页 */
-export function pageCount(total: number): number {
-  return Math.max(1, Math.ceil(total / PAGE_SIZE));
+export function pageCount(total: number, pageSize = PAGE_SIZE): number {
+  const size = Math.max(1, Math.floor(pageSize));
+  return Math.max(1, Math.ceil(total / size));
 }
 
 /** 越界时夹回 1..pages；要先提示越界的调用方自己判 page */
-export function pageSlice<T>(items: readonly T[], page: number): { page: number; pages: number; shown: T[] } {
-  const pages = pageCount(items.length);
+export function pageSlice<T>(
+  items: readonly T[],
+  page: number,
+  pageSize = PAGE_SIZE,
+): { page: number; pages: number; shown: T[] } {
+  const size = Math.max(1, Math.floor(pageSize));
+  const pages = pageCount(items.length, size);
   const current = Math.min(Math.max(page, 1), pages);
-  const start = (current - 1) * PAGE_SIZE;
-  return { page: current, pages, shown: items.slice(start, start + PAGE_SIZE) };
+  const start = (current - 1) * size;
+  return { page: current, pages, shown: items.slice(start, start + size) };
 }
 
 /** command 接收页码返回整条命令，提示里的「回到第 1 页」也走它，保证指向同一条命令 */
