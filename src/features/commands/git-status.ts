@@ -69,7 +69,6 @@ export interface ChangedFile {
   from?: string;
   /** 未跟踪（`??`） */
   untracked: boolean;
-  /** 索引或工作区里已删除 */
   deleted: boolean;
   /** 索引状态位（porcelain 第一个字符） */
   index: string;

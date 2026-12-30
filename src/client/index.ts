@@ -1,6 +1,4 @@
 ﻿/**
- * qqterm 浏览器半边 —— QQ Bot 端内扫码绑定入口
- *
  * 运行时依赖仅 react（客户端平台种子表提供）；宿主服务经 cordis inject
  * 声明访问（声明缺失时插件保持 inactive，不阻塞浏览器启动）。
  */
@@ -28,7 +26,6 @@ function QQBotSettingsSection(): ReactNode {
 }
 
 export function apply(ctx: Context): void {
-  // 面板样式全局安装：面板内渲染的元素需要可见
   installPanelStyles();
   const slots = (ctx as unknown as { slots: SlotsLike }).slots;
   (ctx as unknown as { effect(fn: () => () => void, name?: string): void }).effect(

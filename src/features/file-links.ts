@@ -138,7 +138,7 @@ export function rewriteLocalFileLinks(
   return lines.join('\n');
 }
 
-/** 按会话改写链接；会话未获取时原样返回，已获取但目录未知时仍改写绝对路径链接。 */
+/** 目录未知时仍改写绝对路径链接。 */
 export function createSessionLinkRewriter<T>(
   sessions: {
     findBySessionId(sessionId: string): { agent: T } | undefined;

@@ -13,7 +13,6 @@ export interface AskOption {
   readonly danger?: boolean;
 }
 
-/** 作答结果：选项值，或允许自由文本时的回答。 */
 export interface AskAnswer {
   readonly values: readonly string[];
   readonly custom?: string;

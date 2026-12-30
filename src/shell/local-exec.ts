@@ -1,6 +1,6 @@
 /**
  * `/run`、`/ls`、`/get` 远程操作本机，不经过宿主能力面与沙箱；命令由用户输入，后果由用户承担。
- * 默认工作目录是宿主进程当前目录，显式 `#<会话>` 时由命令层换目录；整条命令原样交给 shell 解释。
+ * 整条命令原样交给 shell 解释。
  */
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -30,7 +30,7 @@ export interface ShellSpec {
   readonly file: string;
   /** 参数模板；命令要么原位展开到 `{command}`，要么追加在末尾 */
   readonly args: readonly string[];
-  /** 参数由插件自己带引号并原样传递（cmd.exe 的 `/s /c` 需要），不让 node 再包一层 */
+  /** 参数由插件自己带引号并原样传递（cmd.exe 的 `/s /c` 需要），否则 node 再转义一层会弄坏命令里的引号 */
   readonly verbatim: boolean;
 }
 
@@ -49,10 +49,6 @@ export function shellSpecOf(config: QQTermConfig): ShellSpec {
   return { file, args: config.exec?.shellArgs ?? [], verbatim: COMMAND_PROMPT.test(file) };
 }
 
-/**
- * 模板在前，整条命令接在后面或原位展开 `{command}`。
- * cmd.exe 的 `/s /c` 需要带引号并原样传递参数，否则 node 再转义一层会弄坏命令里的引号。
- */
 export function buildShellArgv(shell: ShellSpec, command: string): string[] {
   const payload = shell.verbatim ? `"${command}"` : command;
   const hasPlaceholder = shell.args.some((arg) => arg.includes(COMMAND_PLACEHOLDER));
@@ -139,7 +135,6 @@ function killTree(pid: number | undefined): void {
   }
 }
 
-/** 有界收集头尾片段，中间超出预算就扣掉并标 truncated；切口可能落在多字节字符中间，解码前先退到完整字符。 */
 function createStream(): { push(chunk: Buffer): void; read(): LocalExecStream } {
   const head: Buffer[] = [];
   let headSize = 0;
@@ -214,10 +209,7 @@ function trimCutEdges(head: Buffer, tail: Buffer): { head: Buffer; tail: Buffer 
 }
 
 /**
- * 字节 → 文本。
- *
- * Windows 控制台按 OEM 代码页输出（中文是 GBK），直接当 UTF-8 读会出一串 U+FFFD；
- * 先按 UTF-8 解，出现替换字符再试 GBK，能解就用 GBK 的。
+ * Windows 控制台按 OEM 代码页输出（中文是 GBK），直接当 UTF-8 读会出一串 U+FFFD，需回退 GBK。
  */
 function decodeOutput(bytes: Buffer): string {
   const text = bytes.toString('utf8');

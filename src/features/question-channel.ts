@@ -44,7 +44,7 @@ interface PendingEntry extends PendingEntryBase {
   request: UserQuestionRequest;
   resolve: (result: UserQuestionResult) => void;
   reject: (err: Error) => void;
-  /** 当前这题的句柄；取消、交还或替换时按题放弃 */
+  /** 取消、交还或替换时按题放弃 */
   handle?: AskHandle;
   index: number;
   collected: UserQuestionAnswer[];

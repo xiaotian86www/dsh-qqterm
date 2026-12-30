@@ -1,6 +1,4 @@
 /**
- * QQ 机器人配置面板 — 必要配置的 UI 编辑
- *
  * 字段策略：只开放用户必要的配置；工作目录跟随会话，不作为配置项；
  * 超时与性能调优类字段走 profile patch / 环境变量。保存只提交变更键，
  * 由宿主做白名单与 Schema 校验后最小写入 profile patch。
@@ -18,7 +16,6 @@ interface AccessControlWire {
 /** 指令面板配置（与 src/config.ts 的 PanelConfig 对应的局部投影） */
 interface PanelConfigWire {
   enabled?: boolean;
-  /** [] = 不展示任何命令 */
   commands?: string[];
 }
 
@@ -187,13 +184,12 @@ function FieldRow({ label, help, value, placeholder, onChange }: {
   );
 }
 
-/** 设置页的命令分组（服务端已按分组顺序下发，这里只做聚合） */
+/** 服务端已按分组顺序下发，这里只做聚合 */
 interface CommandGroup {
   label?: string;
   items: PanelCommandWire[];
 }
 
-/** 把扁平目录聚合成分组卡片，保持分组首次出现的先后 */
 function groupPanelCommands(commands: readonly PanelCommandWire[]): CommandGroup[] {
   const groups: CommandGroup[] = [];
   const index = new Map<string, CommandGroup>();
@@ -259,7 +255,6 @@ function shallowEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** 配置面板主体：保存只提交变更键，由宿主按白名单校验后合并。 */
 export function ConfigPanel(props: { bindPhase?: string } = {}): ReactElement {
   useConfigPanelStyles();
   const [initial, setInitial] = useState<ConfigWire | null>(null);

@@ -40,7 +40,6 @@ const WRITE_ATTEMPTS = 3;
 
 type PersistLogger = Pick<Logger, 'info' | 'warn'>;
 
-/** 编辑上下文：attached 表示 qqterm 条目已在文档中（false = 本次新追加） */
 interface EditContext {
   config: YAMLMap;
   attached: boolean;
@@ -124,7 +123,7 @@ function parseProfilePatch(content: string): Document.Parsed {
   return doc;
 }
 
-/** 收集顶层行的标识（id 条目 / 非 id 行），用于写前后不变性校验；排除本插件条目（编辑对象） */
+/** 排除本插件条目：它是编辑对象，不参与写前后不变性校验。 */
 function collectEntryIds(doc: Document.Parsed): string[] {
   const seq = doc.contents;
   if (!isSeq(seq)) return [];
@@ -143,7 +142,6 @@ function collectEntryIds(doc: Document.Parsed): string[] {
   return ids;
 }
 
-/** 定位 qqterm 条目的 config（不存在返回 undefined）；config 非映射/被锚点共享 → fail-closed */
 function findEntryConfig(doc: Document.Parsed): YAMLMap | undefined {
   const seq = doc.contents;
   if (!isSeq(seq)) return undefined;
@@ -164,7 +162,6 @@ function findEntryConfig(doc: Document.Parsed): YAMLMap | undefined {
   return undefined;
 }
 
-/** 执行编辑并检测文档变更；fail-closed 错误向上抛给调用方拒绝写入 */
 function applyEdit(doc: Document.Parsed, edit: (ctx: EditContext) => EditResult): boolean {
   const existing = findEntryConfig(doc);
   const config = existing ?? (doc.createNode({}) as unknown as YAMLMap);
@@ -183,12 +180,11 @@ function applyEdit(doc: Document.Parsed, edit: (ctx: EditContext) => EditResult)
   return doc.toString({ lineWidth: 0 }) !== before;
 }
 
-/** 写入字面量字符串（覆盖已有的 !!js 表达式等节点） */
 function setPlainValue(config: YAMLMap, key: string, value: string): void {
   config.set(key, value);
 }
 
-/** 用扫码者 openid 覆盖唯一白名单用户（重绑即换人） */
+/** 重绑即换人。 */
 function overwriteOwner(config: YAMLMap, openid: string): void {
   const access = config.get('access', true);
   if (!isMap(access)) {
@@ -198,14 +194,12 @@ function overwriteOwner(config: YAMLMap, openid: string): void {
   (access as YAMLMap).set('owner', openid);
 }
 
-/** 校验 access.owner 恰为 openid（读回验证用） */
 function ownerIs(config: YAMLMap, openid: string): boolean {
   const access = config.get('access', true);
   if (!isMap(access)) return false;
   return (access as YAMLMap).get('owner') === openid;
 }
 
-/** 将凭据写入 dsh profile 的 cordis.patch.yml（更新或追加 qqterm 条目）；文件不存在时安全重建。 */
 export function persistCredentialsToProfile(
   credentials: SetupCredentials,
   profileDir?: string,
@@ -349,7 +343,6 @@ export function updateProfileConfig(
   }
 }
 
-/** 开发模式引导：未定位到 profile 目录，引导用环境变量配置（console.log 确保可见） */
 function printEnvInstructions(credentials: SetupCredentials): void {
   console.log('未检测到 profile 目录（开发模式），请通过环境变量配置凭据:');
   if (process.platform === 'win32') {
@@ -362,7 +355,6 @@ function printEnvInstructions(credentials: SetupCredentials): void {
   }
 }
 
-/** 正式安装引导：自动写入失败，引导手动在 cordis.patch.yml 配置（console.log 确保可见） */
 function printYamlInstructions(credentials: SetupCredentials, patchPath: string): void {
   console.log('无法自动保存凭据，请手动打开以下文件添加配置:');
   console.log(`  ${patchPath}`);

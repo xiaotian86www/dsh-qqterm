@@ -1,6 +1,4 @@
 /**
- * 宿主状态文件中的业务记录校验。
- *
  * 插件操作、更新检查与热重载状态都跨 fiber 存活；文件里的形状不可信，
  * 必填字段缺失或任何声明字段类型不符都当作没有记录，不补默认值；
  * 可选字段缺失时不写回该字段，未声明的字段不交给上层。
@@ -19,7 +17,7 @@ function isOptionalString(value: unknown): value is string | undefined {
   return value === undefined || typeof value === 'string';
 }
 
-/** 校验检查结果：形状不对当作「还没查过」，列表不显示版本箭头 */
+/** 形状不对时当作「还没查过」，列表不显示版本箭头 */
 export function parsePluginUpdateCache(parsed: unknown): PluginUpdateCache | undefined {
   if (!isRecord(parsed)) return undefined;
   const { checkedAt, versions: rawVersions } = parsed;
@@ -30,7 +28,7 @@ export function parsePluginUpdateCache(parsed: unknown): PluginUpdateCache | und
   return { checkedAt, versions: Object.fromEntries(entries) as Record<string, string> };
 }
 
-/** 校验操作状态：形状不对当作没有记录，不让排障信息挡住主流程 */
+/** 形状不对时当作没有记录，不让排障信息挡住主流程 */
 export function parsePluginOpState(parsed: unknown): PluginOpState | undefined {
   if (!isRecord(parsed)) return undefined;
   const { action, phase, startedAt, target, notify, name, version, from, to, application, code, error, pendingBuilds, rolledBack, upToDate } = parsed;
@@ -64,7 +62,7 @@ export function parsePluginOpState(parsed: unknown): PluginOpState | undefined {
   };
 }
 
-/** 校验重载状态：形状不对当作没有记录，不让排障信息挡住重载主流程 */
+/** 形状不对时当作没有记录，不让排障信息挡住重载主流程 */
 export function parseReloadState(parsed: unknown): ReloadState | undefined {
   if (!isRecord(parsed)) return undefined;
   const { phase, startedAt, notify, replaced, restartReason, error } = parsed;

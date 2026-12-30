@@ -21,7 +21,6 @@ import { createDeferredNotice } from '../plugins/shared.ts';
 /** 本插件在组合里的 entry id（bundle patch 与用户配置都按它定位，是兼容契约） */
 const ENTRY_ID = 'qqterm';
 
-/** 宿主 HMR 服务的最小接口 */
 interface HmrLike {
   runExclusive<T>(operation: () => Promise<T> | T): Promise<T>;
   reconcileProfile(requiredIds?: string[]): Promise<{ restartReason?: string }>;
@@ -29,13 +28,11 @@ interface HmrLike {
   executing?: ExecutingLike;
 }
 
-/** AsyncLocalStorage 的最小接口 */
 interface ExecutingLike {
   exit<T>(callback: () => T): T;
 }
 
 export interface ReloaderOptions {
-  /** 状态存取：装配处注入持久层实现，单测用内存替身 */
   store: HostStatePersistence;
   /** 把结论交给功能层呈现：装配处注入；宿主只决定什么时候呈现，不渲染也不发送 */
   present: (state: ReloadState) => void;

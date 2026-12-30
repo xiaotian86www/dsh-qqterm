@@ -465,8 +465,6 @@ export class SessionManager {
 
     async setPresetOverride(presetId: string, options: SettingWriteOptions = {}): Promise<PresetSwitchOutcome> { return this.modelSettings.setPresetOverride(presetId, options); }
 
-    // ── 权限预设（permission-presets，可选服务） ──
-
   listPermissionPresets(): PermissionPresetEntry[] {
     return this.permissions.list();
   }
@@ -493,8 +491,6 @@ export class SessionManager {
   listProviders(): string[] {
     return this.host.listProviders();
   }
-
-  // ── 会话状态 / 统计 ──
 
   getSessionRecord(sessionId?: string): SessionRecord | undefined {
     return sessionId === undefined ? this.currentRecord() : this.findBySessionId(sessionId);
@@ -857,8 +853,6 @@ export class SessionManager {
     }
     return count;
   }
-
-  // ── Session 生命周期管理 ──
 
   private sessionKey(): string {
     return `qqterm:${this.config.appId}:chat`;
@@ -2098,7 +2092,6 @@ export class SessionManager {
     }
   }
 
-  /** `agents.get()` 借来的只清引用，不替宿主决定生命周期 */
   async disposeAll(): Promise<void> {
     const records = [...this.records.values()];
     this.records.clear();

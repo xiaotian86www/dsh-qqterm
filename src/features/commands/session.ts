@@ -25,7 +25,6 @@ const BACKGROUND_MISSING = `⚠️ --background 需要提示词${usageHint('new'
 
 const PROMPT_FORMAT = `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}`;
 
-/** 工作区有标题用标题，否则贴完整路径。 */
 function workspaceLabelOf(info: { title: string; path: string } | undefined): string | undefined {
   if (info === undefined) return undefined;
   return info.title !== '' ? info.title : `\`${info.path}\``;

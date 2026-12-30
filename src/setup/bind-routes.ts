@@ -1,8 +1,4 @@
-/**
- * 端内绑定页路由。
- *
- * 响应只含绑定流程的短时效数据（二维码 URL/SVG）与脱敏的 appId；appSecret 绝不出现在任何响应中。
- */
+/** 响应只含绑定流程的短时效数据（二维码 URL/SVG）与脱敏的 appId；appSecret 绝不出现在任何响应中。 */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
@@ -33,9 +29,8 @@ export interface WebServerLike {
 }
 
 export interface ManualSubmitResult {
-  /** 是否已持久化（false = 落盘失败，需展示手动配置指引） */
+  /** false 时需展示手动配置指引 */
   persisted: boolean;
-  /** 失败原因（persisted=false 时回传给表单展示） */
   error?: string;
 }
 
@@ -140,7 +135,6 @@ function handleState(
     sendJson(res, 405, { error: 'method not allowed' });
     return;
   }
-  // 已绑定优先（appSecret 不回传，appId 非机密可回显）
   const boundAppId = options.boundAppId?.() ?? null;
   if (boundAppId !== null) {
     sendJson(res, 200, { phase: 'bound', appId: boundAppId });
@@ -158,7 +152,7 @@ function handleRefresh(req: IncomingMessage, res: ServerResponse, service: Bindi
     sendJson(res, 405, { error: 'method not allowed' });
     return;
   }
-  // 丢弃可能的请求体（refresh 无参数）
+  // 丢弃请求体，避免连接滞留
   req.resume();
   service?.refresh();
   // 新二维码异步生成，统一由状态轮询收敛
@@ -212,7 +206,7 @@ async function handleManual(
   sendJson(res, 200, { ok: true, message: '凭据已保存，插件将自动重载' });
 }
 
-/** 解绑：仅已绑定态可执行；移除 profile patch 中的凭据并触发 HMR 重载 */
+/** 解绑必须触发 HMR 重载，否则绑定态不会退出。 */
 function handleUnbind(req: IncomingMessage, res: ServerResponse, options: BindRoutesOptions, logger: Logger): void {
   if (!trusted(req)) {
     sendJson(res, 403, { error: 'forbidden' });

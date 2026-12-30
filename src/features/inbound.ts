@@ -31,7 +31,7 @@ export interface Quote {
   readonly attachments: readonly Attachment[];
 }
 
-/** 组装一条入站消息交给 agent 的完整上下文；没有任何内容时返回 null（会话层据此决定建不建会话）。 */
+/** 没有任何内容时返回 null（会话层据此决定建不建会话）。 */
 export function inboundBody(message: InboundMessage): string | null {
   return assembleAgentBody(message.text, message.attachments, message.quote);
 }
@@ -99,7 +99,6 @@ function buildUserContent(text: string, attachments: readonly Attachment[]): str
     parts.push(`[Voice message${durationTag}] ${att.transcript}`);
   }
 
-  // 这里只列附件类型标签，媒体路径在 buildDynamicCtx 补
   const tags = buildAttachmentTags(attachments);
   if (tags) parts.push(tags);
 

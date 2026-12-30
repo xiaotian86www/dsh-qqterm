@@ -350,7 +350,6 @@ export interface SessionTurnProgress {
   elapsedMs: number;
   /** 当前步骤号（宿主从 1 开始） */
   step?: number;
-  /** 正在等待：工具执行 / 模型响应 */
   waiting: 'tool' | 'model';
   /** 当前阶段开始的 Unix 毫秒时间戳 */
   waitingSince: number;
@@ -527,9 +526,7 @@ export type ChangeWorkspaceOutcome =
 export interface WorkspaceGroup {
   /** 工作区 id；「未分组」固定为 `ungrouped` */
   id: string;
-  /** 工作区短 id（`$` 加 8 位） */
   shortId?: string;
-  /** 宿主自动标题 = 目录名 */
   title: string;
   /** 规范化目录路径；未分组为空串 */
   path: string;

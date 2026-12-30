@@ -1,6 +1,4 @@
 ﻿/**
- * 端内绑定面板 — 扫码 / 手动填写 / 已绑定编辑
- *
  * 同一组件复用于两种展示位（侧栏绑定页 / 设置页 QQ Bot 栏目）。
  * 运行时仅依赖 react（dsh 客户端平台种子表提供）；宿主通信走同源 fetch，
  * Desktop 下由壳的 IPC 桥自动附加 Host 认证转发。
@@ -9,14 +7,13 @@ import { createElement, useCallback, useEffect, useRef, useState, type FormEvent
 import { BIND_MANUAL_PATH, BIND_REFRESH_PATH, BIND_STATE_PATH, BIND_UNBIND_PATH, type BindStateWire } from '../bind-protocol.ts';
 import { errorMessage } from '../errors.ts';
 
-/** 轮询间隔（毫秒）：活跃轮询 / 失败退避 */
 const ACTIVE_POLL_MS = 2000;
 const RETRY_POLL_MS = 3000;
 
 const STYLE_ID = 'qqterm-bind-panel-styles';
 
 /**
- * 注入面板样式（全局一次，幂等）。交互态（hover/active/focus）无法用 inline
+ * 交互态（hover/active/focus）无法用 inline
  * style 表达，统一收敛到类；DSW 主题变量缺失时用中性值兜底。
  * 插件激活时即安装：插件详情按钮渲染在面板之外，需提前可见；
  * 安装后不再随挂载移除，避免多个展示位互相清掉样式。
@@ -112,8 +109,6 @@ function usePanelStyles(): void {
 }
 
 /**
- * 绑定状态轮询 hook。
- *
  * 404 语义分两种：一直没拿到过路由 = 插件未启用（终态）；
  * 拿到过 = HMR 重载窗口期（manual/unbind 保存后路由短暂消失），
  * 低频等待恢复而不是判定终态——否则保存成功提示会被
@@ -452,7 +447,6 @@ export function BindPanelBody(props: {
   }
 
   if (state.phase === 'saving') {
-    // 扫码路径：保留二维码做模糊过渡（手动填写路径无二维码，用紧凑态）
     if (lastQr !== null) {
       return createElement('div', { className: 'qqterm-bind-panel' },
         createElement('div', { className: 'qqterm-bind-scanned' },

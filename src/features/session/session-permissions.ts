@@ -123,7 +123,7 @@ export class SessionPermissions {
     }
   }
 
-  /** 这个预设能不能当部署默认（会话级 auto 与派生的 custom 不行） */
+  /** 会话级 auto 与派生的 custom 不能当部署默认 */
   private isDeploymentDefault(presets: PermissionPresetsLike, preset: string): boolean {
     return this.deploymentDefaultNames(presets).includes(preset);
   }

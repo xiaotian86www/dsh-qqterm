@@ -11,7 +11,6 @@ export interface AgentPresetsLike {
   readonly defaultId: string;
   resolve(id?: string): Promise<{ id: string; broken?: string }>;
   mount(agentCtx: unknown, id?: string): Promise<unknown>;
-  /** 列出所有可用 preset（isDefault 标记部署默认值） */
   list(): Promise<Array<{ id: string; name?: string; description?: string; broken?: string; isDefault?: boolean }>>;
 }
 
@@ -23,7 +22,7 @@ export interface SettingsLike {
   describe(): readonly SettingsDescriptorLike[];
 }
 
-/** 一个已注册设置命名空间的生效值（只取读 busyEnter 需要的字段） */
+/** 只取读 busyEnter 需要的字段 */
 export interface SettingsDescriptorLike {
   readonly ns: string;
   readonly value?: Record<string, unknown>;
@@ -31,14 +30,13 @@ export interface SettingsDescriptorLike {
 
 /** permission-presets 服务接口：一个预设 = 沙箱模式 + 审批策略；names 除配置表外，Auto 审查集成在线时还多一个 auto。 */
 export interface PermissionPresetsLike {
-  /** 可切换的预设名（配置表顺序 + 在线的 auto） */
   readonly names: readonly string[];
   /** 未来会话的默认预设（会话还没起来时按它展示当前值） */
   readonly defaultPreset: string;
   current(sessionId: string): string;
-  /** 切换某会话的沙箱模式与审批策略（未知名字抛错） */
+  /** 未知名字抛错 */
   set(sessionId: string, name: string): void;
-  /** 单条预设的展示信息（可选，缺失时按 id 展示） */
+  /** 可选；缺失时按 id 展示 */
   optionOf?(name: string): { value: string; name?: string; description?: string };
   /**
    * 宿主的权限目录投影（可选）
@@ -139,7 +137,7 @@ export interface HostSessionPort {
    * 「这次读不到」，不据此重建会话。
    */
   sessionLog(sessionId: string): Promise<readonly HostSessionEvent[] | undefined>;
-  /** 会话 header 读取（取 agentPreset 等）；会话不存在、服务缺失或读取失败返回 undefined */
+  /** 会话不存在、服务缺失或读取失败返回 undefined */
   sessionHeader(sessionId: string): Promise<SessionHeaderLike | undefined>;
   /**
    * 会话是否存在于持久化层。
@@ -232,7 +230,6 @@ export interface HostSessionPort {
    */
   /** 宿主 agent 被释放（会话结束/卸载） */
   onAgentDisposed(handler: (sessionId: string) => void): void;
-  /** 会话被宿主归档 */
   onSessionArchived(handler: (sessionId: string) => void): void;
   /** 会话日志新增事件（出站路由按事件顺序发往 QQ） */
   onSessionEvent(
@@ -430,7 +427,6 @@ export interface SessionHeaderLike {
 
 /** 工作区实体最小契约（对齐 dsh-workspace Workspace） */
 export interface WorkspaceLike {
-  /** 稳定记录 id（uuid） */
   readonly id: string;
   /** 默认环境 id；主目录经 registry.environments.mainDirectory 解析 */
   readonly defaultEnvironmentId: string;
@@ -523,5 +519,4 @@ export interface CommandsRegistryLike {
   ): Promise<{ result: { kind: 'success' | 'error'; text?: string } } | undefined>;
 }
 
-/** 会话在一次请求 / 选择里用的模型与思考强度 */
 export type HostSelection = ModelSelection;

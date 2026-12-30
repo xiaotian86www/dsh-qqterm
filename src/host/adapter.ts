@@ -114,7 +114,7 @@ interface JobsRegistryLike {
   kill(id: string, caller?: string, reason?: string): 'requested' | 'already-finished';
 }
 
-/** subprocess 服务最小契约（只跑只读命令：解析可执行文件 + 收集 stdout） */
+/** subprocess 服务最小契约（只跑只读命令） */
 interface SubprocessLike {
   resolveExecutable(command: string, env?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<string>;
   spawn(spec: {
@@ -223,7 +223,7 @@ function hasCreatedWorktreeRecord(events: readonly unknown[]): boolean {
   return false;
 }
 
-/** ctx.sessionQuery 的最小契约（列表、批量标题、完整日志、观测租约） */
+/** ctx.sessionQuery 的最小契约 */
 interface SessionQueryLike {
   listSessions(signal?: AbortSignal): Promise<readonly unknown[]>;
   readTitleSnapshots(ids: readonly string[]): Promise<readonly unknown[]>;
@@ -323,8 +323,7 @@ function collectTitles(results: readonly unknown[], sink: Map<string, string>): 
 }
 
 /**
- * 读宿主会话摘要里的活跃时间、blank 标记，以及摘要自带的标题与工作树投影（Web 侧栏用的是同一份摘要）。
- * 摘要是零 I/O 缓存的快路径，投影缺席属正常状态，由列表命令按页读权威原始日志补读。
+ * 摘要与 Web 侧栏同源，是零 I/O 缓存的快路径；投影缺席属正常状态，由列表命令按页读权威原始日志补读。
  * sessionController 缺失（非 web 组合包）或 list() 抛错时返回空表（抛错记 warn）；
  * 字段形状不符属宿主契约漂移，记 warn 并按未知处理，不采信不猜值。
  */
@@ -353,7 +352,6 @@ async function sessionListMeta(
       const id = raw.sessionId;
       if (typeof raw.updatedAt === 'number') hints.recency.set(id, raw.updatedAt);
       if (raw.blank === true) hints.blank.add(id);
-      // 形状不符是宿主契约漂移：按页 warn，不采信也不猜值。
       const projections = raw.projections;
       const values: unknown = projections === undefined || projections === null
         ? undefined
@@ -492,7 +490,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
   const query = host.sessionQuery;
   const titleService = host.sessionTitle;
   const registryNow = (): WorkspaceRegistryLike => requiredWorkspaceRegistry(ctx);
-  /** 按会话 id 取活 agent；拿不到就不假装有会话 */
+  /** 拿不到活 agent 就不假装有会话 */
   const liveAgent = (sessionId: string): unknown => {
     try {
       return optionalService<AgentLookupLike>(ctx, 'agents')?.get(sessionId);
@@ -561,7 +559,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     itemId: string,
     action: { kind: 'steer' } | { kind: 'remove' },
   ): Promise<{ ok: true } | { ok: false; code?: string; message?: string }> => {
-    // 现读而非用构造期快照：服务可能在 apply 之后才挂载
     const current = optionalSessionController(ctx);
     if (typeof current?.updateQueue !== 'function') return { ok: false };
     try {
@@ -578,7 +575,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     }
   };
 
-  /** registry.list() 收窄成纯数据快照；目录取默认环境主目录，坏记录跳过并 warn */
   const workspaceList = (): WorkspaceInfo[] => {
     const registry = registryNow();
     try {
@@ -722,7 +718,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       const jobs = optionalService<JobsRegistryLike>(ctx, 'jobs');
       if (jobs === undefined) return 0;
       try {
-        // list(caller) 也带回未归属的任务，归属在这里再判一次
         return jobs.list(sessionId).filter((job) =>
           job.owner === sessionId && (job.status === 'running' || job.status === 'stopping')).length;
       } catch (err) {
@@ -738,7 +733,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       const jobs = optionalService<JobsRegistryLike>(ctx, 'jobs');
       if (jobs === undefined) return counts;
       try {
-        // 一次取全量任务表，按 owner 统计传进来的会话
         const wanted = new Set(sessionIds);
         for (const job of jobs.list()) {
           if (job.owner === undefined || !wanted.has(job.owner)) continue;
@@ -757,7 +751,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       try {
         let stopped = 0;
         for (const job of jobs.list(sessionId)) {
-          // list(caller) 也带回未归属的任务，归属在这里再判一次
           if (job.owner !== sessionId) continue;
           if (job.status !== 'running' && job.status !== 'stopping') continue;
           if (jobs.kill(job.id, sessionId, '用户执行 /stop') === 'requested') stopped += 1;
@@ -863,8 +856,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       try {
         const [records, hints] = await Promise.all([
           query.listSessions(),
-          // 使用点现查（与 registryNow 同理）：组合包注册服务与插件 apply 并发，
-          // 构造期取值会把「此刻没有」固化成「永远没有」，列表就永远按创建时间排
           sessionListMeta(optionalSessionController(ctx), logger),
         ]);
         return records
@@ -1029,7 +1020,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       });
     },
 
-    // 软依赖一律现读：组合包注册服务与插件 apply 是并发的
+    // 软依赖一律现读：组合包注册服务与插件 apply 并发，构造期取值会把「此刻没有」固化成「永远没有」
     agentPresets: () => optionalService<AgentPresetsLike>(ctx, 'agentPresets'),
     sessionReferences(): SessionReferencesLike | undefined {
       if (sessionReferenceResolverOf(ctx) === undefined) return undefined;
@@ -1145,8 +1136,7 @@ function renameFailure(err: unknown): SessionRenameOutcome {
 }
 
 /**
- * 把 registry 抛出的错误归一成归档结果。
- * 按 `name` 而非 instanceof 判定（dsh-workspace 可能是另一个副本，跨副本 instanceof 恒假）；
+ * 把 registry 抛出的错误归一成归档结果；`name` 判定同 renameFailure，
  * `message` 只带宿主原文，失败文案由功能层拼。
  */
 function archiveFailure(err: unknown): SessionArchiveOutcome {

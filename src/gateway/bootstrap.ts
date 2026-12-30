@@ -103,7 +103,7 @@ export class GatewayRoot {
     this.features = createFeatureRuntime(config, logger);
   }
 
-  /** 注入跨层依赖并接好处理器；只允许调用一次，不启动任何连接或定时器。 */
+  /** 注入跨层依赖并接好处理器；只允许调用一次。 */
   wire(): void {
     if (this.wired) throw new Error('网关已 wire');
     this.wired = true;

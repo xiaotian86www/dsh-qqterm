@@ -12,7 +12,6 @@ export type ApprovalRequest = HostApprovalRequest;
 interface PendingApproval extends PendingEntryBase {
   request: ApprovalRequest;
   resolve: (outcome: ApprovalOutcome) => void;
-  /** 交回宿主 answerer（渠道释放时用） */
   handoff?: () => Promise<ApprovalOutcome>;
 }
 

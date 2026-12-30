@@ -2,7 +2,7 @@ import type { AskOption } from './ports.ts';
 import type { UserQuestion } from './question-channel.ts';
 import { sessionReplyLink } from './session-source.ts';
 
-/** 映射题目选项；按钮形态与编号由投递层决定。 */
+/** 按钮形态与编号由投递层决定。 */
 export function questionOptions(question: UserQuestion): AskOption[] {
   return (question.options ?? []).map((option) => ({
     label: option.label,

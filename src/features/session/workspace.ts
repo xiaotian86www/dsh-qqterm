@@ -159,7 +159,7 @@ export class SessionWorkspace {
     return { ok: true, title: existing?.title ?? basename(path), path, isNew: existing === undefined };
   }
 
-  /** 工作区目标只认 `$` 短 id；命中登记工作区后目录必须存在。标题与目录名不参与匹配。 */
+  /** 命中登记工作区后目录必须存在。 */
   resolveWorkspace(arg: string): ChangeWorkspaceOutcome {
     const target = arg.trim();
     if (target === '') return { ok: false, reason: 'not-found', arg: target };

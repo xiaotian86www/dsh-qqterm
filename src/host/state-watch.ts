@@ -15,7 +15,6 @@ export interface SettledState {
   phase?: string;
 }
 
-/** 一次轮询的取数、写回与收尾 */
 export interface SettledWatchOptions<T extends SettledState> {
   pollMs: number;
   /** 超过这个时长仍未落盘，按失败收尾 */

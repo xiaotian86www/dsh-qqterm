@@ -1,8 +1,4 @@
-/**
- * 端内配置路由 — GET 回显当前生效配置，POST 白名单校验后写 profile patch。
- *
- * 凭据（appId / appSecret）不走这里；只接收设置页可编辑的字段。
- */
+/** 凭据（appId / appSecret）不走这里；只接收设置页可编辑的字段。 */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Logger } from '../types.ts';
 import { updateProfileConfig } from './persist.ts';
@@ -18,9 +14,8 @@ export interface ConfigRoutesOptions {
   profileDir?: string;
   /** 当前生效配置（apply 时 loader 合并后的值，含默认值填充） */
   currentConfig?: () => Record<string, unknown>;
-  /** 配置写入处理（默认：最小合并写入 profile patch） */
   onUpdateConfig?: (config: Record<string, unknown>) => boolean;
-  /** 指令面板设置页的命令目录（请求时现查） */
+  /** 请求时现查 */
   panelCommands?: () => PanelCommandWire[];
 }
 

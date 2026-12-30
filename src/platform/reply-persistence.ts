@@ -14,6 +14,5 @@ export interface ReplyPersistence {
   /** 记一次使用并返回最新用量（跨写者取最大后加一）。 */
   incrementUsed(target: ReplyTarget, id: string): number;
   forgetTarget(target: ReplyTarget): void;
-  /** 把尚未落盘的变更立即写下。 */
   flush(): void;
 }

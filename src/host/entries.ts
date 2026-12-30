@@ -16,7 +16,7 @@ export interface LoaderLike {
   entries(): Iterable<LoaderEntryLike>;
 }
 
-/** 当前各 entry 的 fiber uid；拿不到 loader 返回 undefined。Cordis 分配数字 uid（dispose 后为 null），fiber 在跑才有值。 */
+/** 拿不到 loader 返回 undefined；Cordis 分配数字 uid（dispose 后为 null），fiber 在跑才有值。 */
 export function entryUids(loader: LoaderLike | undefined): Map<string, EntryUid> | undefined {
   if (loader === undefined) return undefined;
   try {
@@ -52,7 +52,6 @@ export function changedEntries(
   return changed;
 }
 
-/** 指定 entry 有没有被换掉：true=换了，false=还在，undefined=判不出来 */
 export function entryReplaced(
   before: Map<string, EntryUid> | undefined,
   after: Map<string, EntryUid> | undefined,

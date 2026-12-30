@@ -37,7 +37,6 @@ const ENTRY_ID = 'qqterm';
 const OP_DELAY_MS = 200;
 
 export interface PluginInstallerOptions {
-  /** 状态存取：装配处注入持久层实现，单测用内存替身 */
   store: HostStatePersistence;
   /** 把结论交给功能层呈现：装配处注入；宿主只决定什么时候呈现，不渲染也不发送 */
   present: (state: PluginOpState) => void;

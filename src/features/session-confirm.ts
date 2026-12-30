@@ -8,7 +8,7 @@ export type SessionConfirmAction = 'reset' | 'reset-all';
 
 export interface SessionConfirmRequest {
   action: SessionConfirmAction;
-  /** 用户确认后真正执行的动作，返回回执文案 */
+  /** 返回值作为回执发回用户 */
   run: () => Promise<string>;
 }
 

@@ -100,7 +100,6 @@ export interface OptionSpec {
   missing?: string;
   /** 没写时的值（开关缺省 false） */
   default?: OptionValue;
-  /** 抛 ArgError 表示用户写错 */
   convert?: (raw: string) => OptionValue;
 }
 
