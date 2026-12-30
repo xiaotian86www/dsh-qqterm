@@ -6,7 +6,7 @@ import { matchSessionTarget, type SessionIdMatch } from '../session/session-id.t
 import { formatRelativeTime } from '../format/time.ts';
 import { shortSessionId } from '../session/session-id.ts';
 import { matchWorkspaceTarget, workspaceTargetFailureText } from '../session/index.ts';
-import { actionRow, cleanInline, clip, commandLink, commandLinkRaw } from '../format/inline.ts';
+import { actionRow, cleanInline, clip, commandLink } from '../format/inline.ts';
 import {
   sessionLinkRow,
   sessionTargetLabel,
@@ -207,11 +207,16 @@ function shortTitle(entry: { title?: string }): string {
   return clip(raw, TITLE_MAX);
 }
 
-/** `--` 之后整段原样是提示词，点开只需补正文；路径只作按钮文字，关闭换行与转义。 */
-function workspaceLink(group: Pick<WorkspaceGroup, 'path' | 'shortId'>): string | undefined {
-  if (group.shortId === undefined) return undefined;
-  const label = group.path.replace(/[\r\n]+/g, ' ').trim();
-  return commandLinkRaw(`/new ${group.shortId} -- `, label);
+/** 工作区入口不展示工作目录：短 id 与标题就是新会话快捷入口，取不到短 id 或目录不存在时只保留文字。 */
+function workspaceEntry(group: Pick<WorkspaceGroup, 'title' | 'shortId' | 'missing'>): string {
+  const name = clip(cleanInline(group.title), TITLE_MAX);
+  const short = group.shortId;
+  if (short === undefined) return name === '' ? '未命名工作区' : `**${name}**`;
+  if (group.missing) {
+    return name === '' ? `\`${short}\`` : `**${name}** · \`${short}\``;
+  }
+  const label = name === '' ? short : `${short} · ${name}`;
+  return commandLink(`/new ${short} -- `, label);
 }
 
 /** 只按短 id 寻址；取不到短 id 的工作区不给入口。 */
@@ -224,7 +229,7 @@ function workspacePinLink(group: WorkspaceGroup): string | undefined {
 
 function workspaceHeader(
   group: Pick<WorkspaceGroup, 'title' | 'path' | 'missing' | 'shortId' | 'pinned'>,
-  options: { linkable?: boolean; pinLink?: string } = {},
+  options: { pinLink?: string } = {},
 ): string[] {
   const name = clip(cleanInline(group.title), TITLE_MAX);
   if (group.path === '') {
@@ -232,11 +237,9 @@ function workspaceHeader(
     return group.missing ? [`**${label}**`, '⚠️ 目录不存在'] : [`**${label}**`];
   }
   const pin = group.pinned === true ? '📌 ' : '';
-  const target = (options.linkable === true && !group.missing ? workspaceLink(group) : undefined) ?? `\`${group.path}\``;
-  const short = group.shortId === undefined ? undefined : `\`${group.shortId}\``;
-  const body = [short, target, options.pinLink]
+  const body = [workspaceEntry(group), options.pinLink]
     .filter((part): part is string => part !== undefined).join(' · ');
-  const lines = name === '' ? [`${pin}${body}`] : [`${pin}**${name}** · ${body}`];
+  const lines = [`${pin}${body}`];
   if (group.missing) lines.push('⚠️ 目录不存在');
   return lines;
 }
@@ -647,7 +650,7 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
     '',
   ];
   for (const group of pageSlice(workspaces, page).shown) {
-    lines.push(...workspaceHeader(group, { linkable: true, pinLink: workspacePinLink(group) }));
+    lines.push(...workspaceHeader(group, { pinLink: workspacePinLink(group) }));
   }
 
   const nav = pageLinks(page, pages, (next) => `/sessions workspaces ${next}`);
@@ -696,7 +699,7 @@ function renderGroups(
   for (const [i, { group, entry }] of shown.entries()) {
     if (group.id !== lastGroupId) {
       if (lastGroupId !== undefined) lines.push('');
-      lines.push(...workspaceHeader(group, { linkable: true, pinLink: workspacePinLink(group) }));
+      lines.push(...workspaceHeader(group, { pinLink: workspacePinLink(group) }));
       lastGroupId = group.id;
     }
     if (entry === undefined) continue;
