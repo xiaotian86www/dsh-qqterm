@@ -196,6 +196,40 @@ interface SessionObservationLike {
 
 const observationDispose = (Symbol as unknown as { dispose?: symbol }).dispose;
 
+/**
+ * 工作树创建记录：宿主 `dsh-experimental-worktree` 在建树成功后写入的持久化插件记录。
+ * 这是 `worktree` 投影的唯一来源，也是不经过投影引擎的原始事实。
+ */
+const WORKTREE_CREATED_RECORD = 'plugin:worktree/created';
+const WORKTREE_CREATED_FIELDS = ['path', 'branch', 'baseCommit', 'repositoryRoot'] as const;
+
+/**
+ * 与宿主 `createdWorktreeSchema` 同口径：四个字段都是非空字符串，且没有多余字段。
+ * 宿主的投影 fold 遇到不合格的负载会整条跳过，这里同样不放行。
+ */
+function isCreatedWorktreePayload(data: unknown): boolean {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return false;
+  const record = data as Record<string, unknown>;
+  if (Object.keys(record).length !== WORKTREE_CREATED_FIELDS.length) return false;
+  return WORKTREE_CREATED_FIELDS.every((field) => {
+    const value = record[field];
+    return typeof value === 'string' && value.length > 0;
+  });
+}
+
+/**
+ * 原始事件层面的独立判定：日志里有任一有效的建树记录即为 true，否则 false。
+ * 与宿主 wire 视图 `worktree.length > 0` 等价（含 fork 继承前缀里的记录）。
+ */
+function hasCreatedWorktreeRecord(events: readonly unknown[]): boolean {
+  for (const raw of events) {
+    const event = raw as { type?: unknown; ignorable?: unknown; data?: unknown } | null;
+    if (event?.ignorable !== true || event.type !== WORKTREE_CREATED_RECORD) continue;
+    if (isCreatedWorktreePayload(event.data)) return true;
+  }
+  return false;
+}
+
 /** ctx.sessionQuery 的最小契约（列表、批量标题、完整日志、观测租约） */
 interface SessionQueryLike {
   listSessions(signal?: AbortSignal): Promise<readonly unknown[]>;
@@ -248,9 +282,21 @@ interface WorkingDirectoryLike {
 }
 
 /**
+ * 宿主会话摘要里列表用得上的几项（Web 侧栏同一份 `sessionController.list()`）。
+ *
+ * `title` / `worktree` 只放摘要实际带回来的值；缺席即未知，由列表命令按页读权威日志补读。
+ */
+interface SessionListHints {
+  recency: Map<string, number>;
+  blank: Set<string>;
+  titles: Map<string, string>;
+  worktrees: Map<string, boolean>;
+}
+
+/**
  * 把 `sessionQuery.listSessions()` 的 `{ header, live }` 记录转成 {@link HostSessionInfo}。
  */
-function hostSessionFrom(record: unknown): HostSessionInfo | undefined {
+function hostSessionFrom(record: unknown, hints: SessionListHints): HostSessionInfo | undefined {
   const raw = record as { header?: unknown; live?: unknown } | null | undefined;
   const header = raw?.header as Record<string, unknown> | null | undefined;
   if (!header || typeof header !== 'object') return undefined;
@@ -258,13 +304,18 @@ function hostSessionFrom(record: unknown): HostSessionInfo | undefined {
   const id = header['id'];
   if (typeof id !== 'string' || id === '') return undefined;
 
+  const createdAt = typeof header['createdAt'] === 'number' ? header['createdAt'] : 0;
+  const title = hints.titles.get(id);
+  const worktree = hints.worktrees.get(id);
   const info: HostSessionInfo = {
     id,
-    createdAt: typeof header['createdAt'] === 'number' ? header['createdAt'] : 0,
-    updatedAt: typeof header['createdAt'] === 'number' ? header['createdAt'] : 0,
+    createdAt,
+    updatedAt: hints.recency.get(id) ?? createdAt,
     isSeeded: header['isSeeded'] === true,
     live: raw?.live === true,
-    blank: false,
+    blank: hints.blank.has(id),
+    ...(title === undefined ? {} : { title }),
+    ...(worktree === undefined ? {} : { worktree }),
     ...(typeof header['cwd'] === 'string' ? { cwd: header['cwd'] } : {}),
     ...(typeof header['parentSession'] === 'string' ? { parentSession: header['parentSession'] } : {}),
     ...(header['origin'] === 'subagent' ? { origin: 'subagent' as const } : {}),
@@ -287,30 +338,69 @@ function collectTitles(results: readonly unknown[], sink: Map<string, string>): 
 }
 
 /**
- * 读宿主会话摘要里的活跃时间与 blank 标记（Web 侧栏用的是同一份摘要）。
+ * 读宿主会话摘要里的活跃时间、blank 标记，以及摘要自带的标题与工作树投影（Web 侧栏用的是同一份摘要）。
  *
- * sessionController 缺失（非 web 组合包）或读取失败时返回空表：
- * 列表回退成按创建时间排，blank 一律按 false 处理。
+ * 摘要是快路径：投影列来自宿主的零 I/O 缓存读，缓存未命中或组合包未注册对应投影时缺席，
+ * 这是正常状态而非数据异常；缺席的条目保持未知，由列表命令按页读权威原始日志补读。
+ *
+ * sessionController 缺失（非 web 组合包）或 list() 抛错时返回空表：整页改读权威日志，
+ * 活跃时间回退成创建时间、blank 按 false 处理；抛错记 warn，不静默。
+ * 摘要字段形状不符（宿主契约漂移）是本层的异常：记 warn、按未知处理、不采信不猜值。
  */
 async function sessionListMeta(
   controller: SessionControllerLike | undefined,
   logger?: AdapterLogger,
-): Promise<{ recency: Map<string, number>; blank: Set<string> }> {
-  const recency = new Map<string, number>();
-  const blank = new Set<string>();
-  if (typeof controller?.list !== 'function') return { recency, blank };
+): Promise<SessionListHints> {
+  const hints: SessionListHints = {
+    recency: new Map(),
+    blank: new Set(),
+    titles: new Map(),
+    worktrees: new Map(),
+  };
+  if (typeof controller?.list !== 'function') return hints;
+  const shapeAnomalies: string[] = [];
   try {
     const result = await controller.list({});
     for (const item of result?.items ?? []) {
-      const raw = item as { sessionId?: unknown; updatedAt?: unknown; blank?: unknown } | null;
+      const raw = item as {
+        sessionId?: unknown;
+        updatedAt?: unknown;
+        blank?: unknown;
+        projections?: unknown;
+      } | null;
       if (raw === null || typeof raw.sessionId !== 'string') continue;
-      if (typeof raw.updatedAt === 'number') recency.set(raw.sessionId, raw.updatedAt);
-      if (raw.blank === true) blank.add(raw.sessionId);
+      const id = raw.sessionId;
+      if (typeof raw.updatedAt === 'number') hints.recency.set(id, raw.updatedAt);
+      if (raw.blank === true) hints.blank.add(id);
+      // 摘要里的投影值经宿主校验：title 为字符串或 null，worktree 为建树记录数组。
+      // 形状不符是本层能看到的契约漂移，记下来按页 warn，不采信也不猜值。
+      const projections = raw.projections;
+      const values: unknown = projections === undefined || projections === null
+        ? undefined
+        : (projections as { values?: unknown }).values;
+      if (values !== undefined && (values === null || typeof values !== 'object' || Array.isArray(values))) {
+        shapeAnomalies.push(`${id}.projections.values(${values === null ? 'null' : typeof values})`);
+        continue;
+      }
+      const cell = (values ?? {}) as { title?: unknown; worktree?: unknown };
+      const title = cell.title;
+      if (typeof title === 'string' && title !== '') hints.titles.set(id, title);
+      else if (title !== undefined && title !== null && typeof title !== 'string') {
+        shapeAnomalies.push(`${id}.title(${typeof title})`);
+      }
+      const worktree = cell.worktree;
+      if (Array.isArray(worktree)) hints.worktrees.set(id, worktree.length > 0);
+      else if (worktree !== undefined) {
+        shapeAnomalies.push(`${id}.worktree(${worktree === null ? 'null' : typeof worktree})`);
+      }
     }
   } catch (err) {
-    logger?.warn?.(`host adapter: sessionController.list 失败，活跃时间回退成创建时间: ${errorMessage(err)}`);
+    logger?.warn?.(`host adapter: sessionController.list 失败，整页改用日志补读标题与工作树，活跃时间回退成创建时间: ${errorMessage(err)}`);
   }
-  return { recency, blank };
+  if (shapeAnomalies.length > 0) {
+    logger?.warn?.(`host adapter: sessionController.list 摘要投影形状不符（宿主契约漂移），按未知处理并读权威日志: ${shapeAnomalies.join(', ')}`);
+  }
+  return hints;
 }
 
 /**
@@ -445,22 +535,42 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     const attachments = (ctx as unknown as { attachments?: AttachmentReaderLike }).attachments;
     return createEventImagePreparer(attachments, logger)(event);
   };
-  /** 单会话是否建过工作树；只能从宿主校验后的投影值（worktree wire 数组）判断 */
+  /**
+   * 单会话是否建过工作树。
+   *
+   * 宿主 `worktree` 投影的 wire 数组（与 Web 侧栏同源）是快路径。投影缺席（缓存未命中、
+   * 组合包未注册该投影）是正常状态，不记 warn；形状不符或读取失败是异常，记 warn。
+   * 两种情况都改读权威原始日志，直接折 `plugin:worktree/created` 记录：这条路径不经过
+   * 投影引擎，所以引擎缺失或投影整体抛错时仍能给出结论。两条路都拿不到才是未知（undefined）。
+   */
   const readSessionWorktree = async (sessionId: string): Promise<boolean | undefined> => {
-    if (typeof query.observeSession !== 'function') return undefined;
-    let observation: SessionObservationLike | undefined;
-    try {
-      observation = await query.observeSession(sessionId, { projectionMode: 'all' });
-      const created = observation.projections?.values?.worktree;
-      return Array.isArray(created) ? created.length > 0 : undefined;
-    } catch (err) {
-      logger?.warn?.(`host adapter: sessionProjections.worktree 失败: ${errorMessage(err)}`);
-      return undefined;
-    } finally {
-      if (observation !== undefined && observationDispose !== undefined) {
-        const dispose = observation[observationDispose];
-        if (typeof dispose === 'function') dispose.call(observation);
+    if (typeof query.observeSession === 'function') {
+      let observation: SessionObservationLike | undefined;
+      try {
+        observation = await query.observeSession(sessionId, { projectionMode: 'all' });
+        const created = observation.projections?.values?.worktree;
+        if (Array.isArray(created)) return created.length > 0;
+        if (created !== undefined) {
+          logger?.warn?.(`host adapter: worktree 投影形状不符（期望数组，实际 ${created === null ? 'null' : typeof created}），按未知处理并读权威日志: ${sessionId}`);
+        }
+      } catch (err) {
+        logger?.warn?.(`host adapter: sessionProjections.worktree 失败，改读原始日志记录: ${errorMessage(err)}`);
+      } finally {
+        if (observation !== undefined && observationDispose !== undefined) {
+          const dispose = observation[observationDispose];
+          if (typeof dispose === 'function') dispose.call(observation);
+        }
       }
+    }
+    if (typeof query.readSession !== 'function') return undefined;
+    try {
+      const snapshot = await query.readSession(sessionId);
+      const events = snapshot?.events;
+      if (!Array.isArray(events)) return undefined;
+      return hasCreatedWorktreeRecord(events);
+    } catch (err) {
+      logger?.warn?.(`host adapter: 读原始日志判定工作树失败: ${errorMessage(err)}`);
+      return undefined;
     }
   };
 
@@ -791,23 +901,15 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
 
     async listSessions() {
       try {
-        const [records, meta] = await Promise.all([
+        const [records, hints] = await Promise.all([
           query.listSessions(),
           // 使用点现查（与 registryNow 同理）：组合包注册服务与插件 apply 并发，
           // 构造期取值会把「此刻没有」固化成「永远没有」，列表就永远按创建时间排
           sessionListMeta(optionalSessionController(ctx), logger),
         ]);
         return records
-          .map((record) => hostSessionFrom(record))
-          .filter((info): info is HostSessionInfo => info !== undefined)
-          .map((info) => {
-            const updatedAt = meta.recency.get(info.id);
-            return {
-              ...info,
-              ...(meta.blank.has(info.id) ? { blank: true } : {}),
-              ...(updatedAt === undefined ? {} : { updatedAt }),
-            };
-          });
+          .map((record) => hostSessionFrom(record, hints))
+          .filter((info): info is HostSessionInfo => info !== undefined);
       } catch (err) {
         logger?.warn?.(`host adapter: sessionQuery.listSessions 失败: ${errorMessage(err)}`);
         return [];
@@ -819,7 +921,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
       if (ids.length === 0) return titles;
 
       try {
-        // 标题要读日志（每会话一次完整读取），失败只影响该条，绝不影响列表本身
+        // 标题以权威原始日志事件为准（每会话一次完整读取），失败只影响该条，绝不影响列表本身
         collectTitles(await query.readTitleSnapshots(ids), titles);
       } catch (err) {
         logger?.warn?.(`host adapter: 批量读取会话标题失败: ${errorMessage(err)}`);

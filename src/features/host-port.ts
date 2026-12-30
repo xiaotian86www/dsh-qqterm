@@ -421,6 +421,16 @@ export interface HostSessionInfo {
    * Web 侧栏只显示当前打开的那个 blank 会话。
    */
   readonly blank: boolean;
+  /**
+   * 宿主会话摘要的 `title` 投影缓存值；摘要没带或为 null 时缺省，由 `sessionTitles` 补读日志。
+   * 值来自宿主持久化投影缓存：可能落后于日志的最新事件，但宿主保证「旧而不错」。
+   */
+  readonly title?: string;
+  /**
+   * 宿主会话摘要的 `worktree` 投影是否非空；摘要没带时缺省，由 `sessionWorktrees` 补读。
+   * `false` 也是已知结论（确实没建过树），只有 `undefined` 才需要补查。
+   */
+  readonly worktree?: boolean;
 }
 
 /** 会话 header 的最小结构（只读插件关心的字段；`agentPreset` 在 header 顶层） */

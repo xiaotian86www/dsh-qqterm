@@ -79,6 +79,9 @@ export class SessionListing {
       const record = this.ctx.recordOf(session.id);
       return {
         id: session.id,
+        // 宿主摘要已带回来的投影值直接沿用，fillSessionDetails 只补缺的，不再为已展示行读日志
+        ...(session.title === undefined ? {} : { title: session.title }),
+        ...(session.worktree === undefined ? {} : { worktree: session.worktree }),
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
         current: session.id === currentId,
@@ -171,7 +174,7 @@ export class SessionListing {
     }
   }
 
-  /** 标题要读日志，只在命令算定当前页后补全，避免为不展示的行付代价 */
+  /** 摘要没带标题或工作树标记时才读日志，且只在命令算定当前页后补缺，避免为不展示的行付代价 */
   async fillSessionDetails(entries: readonly { id: string; title?: string; worktree?: boolean }[]): Promise<void> {
     const titleIds = entries.filter((entry) => entry.title === undefined).map((entry) => entry.id);
     const worktreeIds = entries.filter((entry) => entry.worktree === undefined).map((entry) => entry.id);
