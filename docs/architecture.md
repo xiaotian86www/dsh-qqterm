@@ -102,7 +102,7 @@
 | `workspaceRegistry` | `/sessions` 仍按目录分组，但组标题只有路径，没有归档入口；归档子命令按未知处理；`/new --dir` 只认绝对路径 |
 | `worktrees` | `/worktree` 按未知指令，`/new --worktree` 按未知参数；新会话就地创建 |
 | `agentTeams` | `/team` 按未知指令，`/new --team` 按未知参数；不能切换任何会话的团队模式，新会话不带团队；`/status` 仍显示已开会话的团队模式（读日志投影） |
-| `sessionController` | `/sessions` 的排序退化为创建时间；`/steer`、`/unqueue` 按未知指令；排队回执不给链接 |
+| `sessionController` | `/sessions` 的排序退化为创建时间，标题与工作树标记改为读权威日志补（标题折原始标题事件；工作树直接折原始日志的 `plugin:worktree/created` 持久化记录，不依赖投影引擎）；`/steer`、`/unqueue` 按未知指令；排队回执不给链接 |
 | `jobs` | `/sessions`、`/status` 不因后台任务标 `⏳`（子会话生成仍等待）；`/stop` 只停生成 |
 | `sessionReferenceResolver` | `@session:#短id` 原样当文本；`/sessions`、`/status`、`/to` 回执与会话消息尾部「引用」入口不出现 |
 | `subprocess` | 读不到工作区分支；需要以 HEAD 建树时按基点不可读回绝且不创建会话，其余会话不受影响 |

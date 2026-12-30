@@ -6,6 +6,18 @@ function makeCtx(services: Record<string, unknown> = {}) {
   return { get: (name: string) => services[name], ...services } as never;
 }
 
+/** 宿主建树成功后写入原始日志的持久化插件记录（真实形状见 session.v4 日志） */
+function createdWorktreeEvent(overrides: Record<string, unknown> = {}) {
+  return {
+    type: 'plugin:worktree/created',
+    seq: 16,
+    time: 1,
+    ignorable: true,
+    data: { path: '/repo/.agents/worktrees/w1', branch: 'w1', baseCommit: 'fcd5dcd', repositoryRoot: '/repo' },
+    ...overrides,
+  };
+}
+
 describe('host adapter', () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
@@ -153,6 +165,73 @@ describe('host adapter', () => {
     ]);
   });
 
+  it('listSessions：摘要的 title / worktree 投影直接带出，缺值或非预期类型保持未知留给补读', async () => {
+    const adapter = createHostAdapter(makeCtx({
+      sessionQuery: {
+        listSessions: async () => [
+          { header: { id: 'a', cwd: '/w', createdAt: 100 }, live: false },
+          { header: { id: 'b', cwd: '/w', createdAt: 100 }, live: false },
+          { header: { id: 'c', cwd: '/w', createdAt: 100 }, live: false },
+        ],
+      },
+      sessionController: {
+        list: async () => ({
+          items: [
+            {
+              sessionId: 'a',
+              updatedAt: 900,
+              blank: false,
+              projections: { values: { title: '修会话列表', worktree: [{ owned: true }] } },
+            },
+            { sessionId: 'b', updatedAt: 100, blank: false },
+            { sessionId: 'c', updatedAt: 100, blank: false, projections: { values: { title: null, worktree: [] } } },
+          ],
+        }),
+      },
+    }));
+
+    const [a, b, c] = await adapter.listSessions();
+    expect(a).toMatchObject({ title: '修会话列表', worktree: true });
+    expect(b.title).toBeUndefined();
+    expect(b.worktree).toBeUndefined();
+    expect(c.title).toBeUndefined();
+    expect(c.worktree).toBe(false);
+  });
+
+  it('listSessions：摘要投影形状不符记 warn 并按未知处理，正常缺席不记 warn', async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+    const header = (id: string) => ({ header: { id, cwd: '/w', createdAt: 100 }, live: false });
+    const adapter = createHostAdapter(makeCtx({
+      sessionQuery: { listSessions: async () => [header('a'), header('b'), header('c'), header('d')] },
+      sessionController: {
+        list: async () => ({
+          items: [
+            { sessionId: 'a', updatedAt: 100, projections: { values: { title: 42, worktree: 'yes' } } },
+            { sessionId: 'b', updatedAt: 100, projections: { values: { title: { text: 'x' } } } },
+            { sessionId: 'c', updatedAt: 100, projections: { values: { title: null, worktree: null } } },
+            { sessionId: 'd', updatedAt: 100 },
+          ],
+        }),
+      },
+    }), logger);
+
+    const listed = await adapter.listSessions();
+    expect(listed.map((session) => [session.id, session.title, session.worktree])).toEqual([
+      ['a', undefined, undefined],
+      ['b', undefined, undefined],
+      ['c', undefined, undefined],
+      ['d', undefined, undefined],
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const message = logger.warn.mock.calls[0]?.[0] as string;
+    expect(message).toContain('a.title(number)');
+    expect(message).toContain('a.worktree(string)');
+    expect(message).toContain('b.title(object)');
+    expect(message).toContain('c.worktree(null)');
+    expect(message).not.toContain('c.title');
+    expect(message).not.toContain('d.');
+  });
+
   it('listSessions：sessionController 缺失或抛错时 updatedAt 回退成 createdAt，blank 为 false', async () => {
     const query = {
       listSessions: async () => [{ header: { id: 'a', cwd: '/w', createdAt: 100 }, live: false }],
@@ -165,6 +244,34 @@ describe('host adapter', () => {
       sessionController: { list: async () => { throw new Error('EIO'); } },
     }));
     expect((await failing.listSessions())[0]).toMatchObject({ updatedAt: 100, blank: false });
+  });
+
+  it('sessionController.list 整体抛错：整页摘要缺席，标题与工作树由日志回退补齐（不经过 controller）', async () => {
+    const adapter = createHostAdapter(makeCtx({
+      sessionQuery: {
+        listSessions: async () => [
+          { header: { id: 'a', cwd: '/w', createdAt: 100 }, live: false },
+          { header: { id: 'b', cwd: '/w', createdAt: 100 }, live: false },
+        ],
+        readTitleSnapshots: async (ids: readonly string[]) => ids.map((sessionId) => ({
+          sessionId,
+          status: 'fulfilled',
+          value: { title: { title: `标题-${sessionId}` } },
+        })),
+        readSession: async () => ({ events: [createdWorktreeEvent()] }),
+      },
+      sessionController: { list: async () => { throw new Error('EIO'); } },
+    }));
+
+    const listed = await adapter.listSessions();
+    expect(listed.map((session) => [session.id, session.title, session.worktree, session.updatedAt, session.blank])).toEqual([
+      ['a', undefined, undefined, 100, false],
+      ['b', undefined, undefined, 100, false],
+    ]);
+
+    // 回退路径只依赖 sessionQuery（原始日志 / 原始事件折标题），与 controller 无关
+    expect([...(await adapter.sessionTitles(['a', 'b']))]).toEqual([['a', '标题-a'], ['b', '标题-b']]);
+    expect([...(await adapter.sessionWorktrees(['a', 'b']))]).toEqual([['a', true], ['b', true]]);
   });
 
   it('listSessions：sessionController 在 apply 之后才注册时也用上活跃时间（使用点现查）', async () => {
@@ -416,6 +523,88 @@ describe('会话有没有工作树（sessionWorktree）', () => {
 
     expect(await adapter.sessionWorktree('s1')).toBeUndefined();
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('投影缺席、非数组或读取抛错时改读原始日志的 plugin:worktree/created 记录', async () => {
+    const noWorktree = createHostAdapter(makeCtx({
+      sessionQuery: {
+        observeSession: async () => ({ projections: { values: {} } }),
+        readSession: async () => ({ events: [{ type: 'message/append', data: {} }, createdWorktreeEvent()] }),
+      },
+    }));
+    expect(await noWorktree.sessionWorktree('s1')).toBe(true);
+
+    const nonArray = createHostAdapter(makeCtx({
+      sessionQuery: {
+        observeSession: async () => ({ projections: { values: { worktree: { created: [] } } } }),
+        readSession: async () => ({ events: [createdWorktreeEvent()] }),
+      },
+    }));
+    expect(await nonArray.sessionWorktree('s1')).toBe(true);
+
+    const failing = createHostAdapter(makeCtx({
+      sessionQuery: {
+        observeSession: async () => { throw new Error('failed to project session'); },
+        readSession: async () => ({ events: [createdWorktreeEvent()] }),
+      },
+    }));
+    expect(await failing.sessionWorktree('s1')).toBe(true);
+  });
+
+  it('worktree 投影形状不符（非数组且非缺席）记 warn 并改读原始日志', async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+    const adapter = createHostAdapter(makeCtx({
+      sessionQuery: {
+        observeSession: async () => ({ projections: { values: { worktree: 'yes' } } }),
+        readSession: async () => ({ events: [createdWorktreeEvent()] }),
+      },
+    }), logger);
+
+    expect(await adapter.sessionWorktree('s1')).toBe(true);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[0]).toContain('worktree 投影形状不符');
+  });
+
+  it('worktree 投影缺席（缓存未命中/未注册）不记 warn，静默走权威日志', async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+    const adapter = createHostAdapter(makeCtx({
+      sessionQuery: {
+        observeSession: async () => ({ projections: { values: {} } }),
+        readSession: async () => ({ events: [] }),
+      },
+    }), logger);
+
+    expect(await adapter.sessionWorktree('s1')).toBe(false);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('原始日志判定与宿主 fold 同口径：ignorable、记录类型、四字段非空且无多余键', async () => {
+    const read = (events: unknown[]) => createHostAdapter(makeCtx({
+      sessionQuery: { readSession: async () => ({ events }) },
+    })).sessionWorktree('s1');
+    const data = createdWorktreeEvent().data as Record<string, unknown>;
+    const { repositoryRoot: _omitted, ...missingField } = data;
+
+    expect(await read([])).toBe(false);
+    expect(await read([{ type: 'message/append', data: {} }])).toBe(false);
+    expect(await read([createdWorktreeEvent()])).toBe(true);
+    expect(await read([createdWorktreeEvent({ ignorable: false })])).toBe(false);
+    expect(await read([createdWorktreeEvent({ type: 'plugin:worktree/entered' })])).toBe(false);
+    expect(await read([createdWorktreeEvent({ data: { ...data, branch: '' } })])).toBe(false);
+    expect(await read([createdWorktreeEvent({ data: { ...data, branch: 7 } })])).toBe(false);
+    expect(await read([createdWorktreeEvent({ data: missingField })])).toBe(false);
+    expect(await read([createdWorktreeEvent({ data: { ...data, extra: 1 } })])).toBe(false);
+    expect(await read([createdWorktreeEvent({ data: null })])).toBe(false);
+  });
+
+  it('原始日志也读不到（无 readSession、抛错、没有 events）仍回 undefined，不抛', async () => {
+    expect(await createHostAdapter(makeCtx({ sessionQuery: {} })).sessionWorktree('s1')).toBeUndefined();
+    expect(await createHostAdapter(makeCtx({
+      sessionQuery: { readSession: async () => { throw new Error('corrupt'); } },
+    })).sessionWorktree('s1')).toBeUndefined();
+    expect(await createHostAdapter(makeCtx({
+      sessionQuery: { readSession: async () => undefined },
+    })).sessionWorktree('s1')).toBeUndefined();
   });
 });
 
