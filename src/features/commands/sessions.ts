@@ -47,7 +47,7 @@ function usageFor(): string {
     '`/sessions archive <id>[,…]` 归档会话',
     '`/sessions unarchive <id>[,…]` 取消归档',
     '',
-    '会话目标用 8 位短 id（行首 `#` 后那串）；工作区目标用 `%` 开头的短 id 或绝对路径；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
+    '会话目标用 8 位短 id（行首 `#` 后那串）；工作区目标用 `$` 开头的短 id 或绝对路径；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
   ].join('\n');
 }
 
@@ -121,7 +121,7 @@ function workspaceLabel(group: WorkspaceGroup): string {
   return group.title.trim() !== '' ? group.title : group.path;
 }
 
-/** 只认绝对路径与 `%` 短 id；未分组没有路径，不参与置顶。 */
+/** 只认绝对路径与 `$` 短 id；未分组没有路径，不参与置顶。 */
 export function resolveWorkspaceTarget(
   groups: readonly WorkspaceGroup[],
   raw: string,

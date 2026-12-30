@@ -489,7 +489,7 @@ export interface ArchiveSessionOutcome {
 export interface WorkspaceInfo {
   /** 宿主工作区 id */
   id: string;
-  /** 工作区短 id：`%` 加 id 前 8 位 */
+  /** 工作区短 id：`$` 加 id 前 8 位 */
   shortId: string;
   /** 显示标题（宿主自动标题 = 目录名） */
   title: string;
@@ -534,7 +534,7 @@ export type ChangeWorkspaceOutcome =
 export interface WorkspaceGroup {
   /** 工作区 id；「未分组」固定为 `ungrouped` */
   id: string;
-  /** 工作区短 id（`%` 加 8 位） */
+  /** 工作区短 id（`$` 加 8 位） */
   shortId?: string;
   /** 宿主自动标题 = 目录名 */
   title: string;

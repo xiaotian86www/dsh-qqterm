@@ -548,8 +548,8 @@ describe('resolveDirectory', () => {
     });
     const { manager } = createManager(ctx);
 
-    expect(manager.resolveDirectory('%b1b2c3d4'))
-      .toEqual({ ok: false, reason: 'not-absolute', arg: '%b1b2c3d4' });
+    expect(manager.resolveDirectory('$b1b2c3d4'))
+      .toEqual({ ok: false, reason: 'not-absolute', arg: '$b1b2c3d4' });
     expect(manager.resolveDirectory('other-ws'))
       .toEqual({ ok: false, reason: 'not-absolute', arg: 'other-ws' });
   });
@@ -587,12 +587,13 @@ describe('resolveWorkspace', () => {
     });
     const { manager } = createManager(ctx);
 
-    expect(manager.resolveWorkspace('%b1b2c3d4')).toEqual({
+    expect(manager.resolveWorkspace('$b1b2c3d4')).toEqual({
       ok: true, title: '用户改过的标题', path: other, isNew: false,
     });
     expect(manager.resolveWorkspace('other-ws')).toEqual({ ok: false, reason: 'not-found', arg: 'other-ws' });
-    expect(manager.resolveWorkspace('%b1')).toEqual({ ok: false, reason: 'too-short', arg: '%b1' });
-    expect(manager.resolveWorkspace('%ffffffff')).toEqual({ ok: false, reason: 'not-found', arg: '%ffffffff' });
+    expect(manager.resolveWorkspace('$b1')).toEqual({ ok: false, reason: 'too-short', arg: '$b1' });
+    expect(manager.resolveWorkspace('$ffffffff')).toEqual({ ok: false, reason: 'not-found', arg: '$ffffffff' });
+    expect(manager.listWorkspaceInfos().map((info) => info.shortId)).toEqual(['$b1b2c3d4']);
     expect(manager.resolveWorkspace(other)).toEqual({
       ok: true, title: '用户改过的标题', path: other, isNew: false,
     });
@@ -615,7 +616,7 @@ describe('resolveWorkspace', () => {
     });
     const { manager } = createManager(ctx);
 
-    expect(manager.resolveWorkspace('%b1b2')).toEqual({
+    expect(manager.resolveWorkspace('$b1b2')).toEqual({
       ok: false, reason: 'ambiguous', matches: expect.arrayContaining([first, second]),
     });
   });
@@ -932,7 +933,7 @@ describe('changeChatDirectory（换工作目录）', () => {
     });
     const { manager } = createManager(ctx);
 
-    expect(await manager.changeChatDirectory('%B1B2C3D4')).toEqual({ ok: false, reason: 'not-absolute', arg: '%B1B2C3D4' });
+    expect(await manager.changeChatDirectory('$B1B2C3D4')).toEqual({ ok: false, reason: 'not-absolute', arg: '$B1B2C3D4' });
     expect(await manager.changeChatDirectory('renamed')).toMatchObject({ ok: false, reason: 'not-absolute' });
     expect(await manager.changeChatDirectory('用户改过的标题')).toMatchObject({ ok: false, reason: 'not-absolute' });
     expect(await manager.changeChatDirectory(renamed)).toMatchObject({

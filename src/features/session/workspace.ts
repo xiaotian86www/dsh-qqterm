@@ -36,7 +36,7 @@ export function isDirectory(path: string): boolean {
   }
 }
 
-const SHORT_ID_PREFIX = '%';
+const SHORT_ID_PREFIX = '$';
 const SHORT_ID_MIN = 4;
 const PRINT_MAX = 28;
 
@@ -50,7 +50,7 @@ export type WorkspaceTargetFailure =
   | { ok: false; reason: 'too-short'; arg: string }
   | { ok: false; reason: 'not-found'; arg: string };
 
-/** 工作区目标只认绝对路径与 `%` 短 id；标题与目录名不参与匹配。 */
+/** 工作区目标只认绝对路径与 `$` 短 id；标题与目录名不参与匹配。 */
 export function matchWorkspaceTarget<T extends { path: string; shortId?: string }>(
   entries: readonly T[],
   raw: string,
@@ -163,7 +163,7 @@ export class SessionWorkspace {
   }
 
   /**
-   * `--workspace` 按工作区寻址：认 `%` 短 id 或绝对路径。绝对路径先归到工作区主目录
+   * `--workspace` 按工作区寻址：认 `$` 短 id 或绝对路径。绝对路径先归到工作区主目录
    * （链接工作树目录折回主仓库根）；命中登记工作区取它的标题，否则作为新工作区，
    * 目录必须存在。标题与目录名不参与匹配。
    */

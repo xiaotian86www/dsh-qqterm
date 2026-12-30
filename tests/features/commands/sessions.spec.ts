@@ -47,7 +47,7 @@ function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
 
 /** 一个工作区里的一组会话；列表只有一个数据源，用例直接注进 listWorkspaceGroups */
 function groupsOf(...sessions: WorkspaceSession[]): WorkspaceGroup[] {
-  return [{ id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '%a1b2c3d4', title: 'repo', path: '/repo', missing: false, sessions }];
+  return [{ id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '$a1b2c3d4', title: 'repo', path: '/repo', missing: false, sessions }];
 }
 
 type ManagerStub = Partial<Record<
@@ -184,8 +184,8 @@ describe('/sessions 列表', () => {
     const text = await run(manager, '');
 
     expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 3 个会话）')).toBe(true);
-    expect(text).toContain('**repo** · `%a1b2c3d4` · <qqbot-cmd-input text="/new --workspace %a1b2c3d4 -- " show="/repo"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/sessions pin %a1b2c3d4" show="置顶"/>');
+    expect(text).toContain('**repo** · `$a1b2c3d4` · <qqbot-cmd-input text="/new --workspace $a1b2c3d4 -- " show="/repo"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions pin $a1b2c3d4" show="置顶"/>');
     expect(text).toContain('show="#aaaa1111 · 生成中的 · ');
     expect(text).toContain('text="/status #aaaa1111" show="⚡ 状态"');
     expect(text).toContain('show="#bbbb2222 · 等任务的 · ');
@@ -390,7 +390,7 @@ describe('/sessions 列表', () => {
       listWorkspaceGroups: vi.fn(async () => [
         {
           id: 'a1b2c3d4-1111-4111-8111-111111111111',
-          shortId: '%a1b2c3d4',
+          shortId: '$a1b2c3d4',
           title: 'repo',
           path: '/repo',
           missing: false,
@@ -398,7 +398,7 @@ describe('/sessions 列表', () => {
         },
         {
           id: 'b1b2c3d4-1111-4111-8111-111111111111',
-          shortId: '%b1b2c3d4',
+          shortId: '$b1b2c3d4',
           title: 'docs',
           path: '/docs',
           missing: false,
@@ -408,8 +408,8 @@ describe('/sessions 列表', () => {
     });
     const text = await run(manager, '');
 
-    expect(text).toContain('**repo** · `%a1b2c3d4` · <qqbot-cmd-input text="/new --workspace %a1b2c3d4 -- " show="/repo"/>');
-    expect(text).toContain('**docs** · `%b1b2c3d4` · <qqbot-cmd-input text="/new --workspace %b1b2c3d4 -- " show="/docs"/>');
+    expect(text).toContain('**repo** · `$a1b2c3d4` · <qqbot-cmd-input text="/new --workspace $a1b2c3d4 -- " show="/repo"/>');
+    expect(text).toContain('**docs** · `$b1b2c3d4` · <qqbot-cmd-input text="/new --workspace $b1b2c3d4 -- " show="/docs"/>');
     expect(text).toContain('show="#aaaa1111 · 本区会话 · ');
     expect(text).toContain('show="#bbbb2222 · 别的项目 · ');
     expect(text).not.toContain('本区会话 · repo');
@@ -589,15 +589,15 @@ describe('/sessions 列表', () => {
   it('工作区标题重名时置顶入口靠各自短 id 区分', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
-        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '%a1b2c3d4', title: 'dup', path: '/a', missing: false, sessions: [] },
-        { id: 'b1b2c3d4-1111-4111-8111-111111111111', shortId: '%b1b2c3d4', title: 'dup', path: '/b', missing: false, sessions: [] },
+        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '$a1b2c3d4', title: 'dup', path: '/a', missing: false, sessions: [] },
+        { id: 'b1b2c3d4-1111-4111-8111-111111111111', shortId: '$b1b2c3d4', title: 'dup', path: '/b', missing: false, sessions: [] },
       ]),
     });
 
     const text = await run(manager, 'workspaces');
 
-    expect(text).toContain('text="/sessions pin %a1b2c3d4"');
-    expect(text).toContain('text="/sessions pin %b1b2c3d4"');
+    expect(text).toContain('text="/sessions pin $a1b2c3d4"');
+    expect(text).toContain('text="/sessions pin $b1b2c3d4"');
     expect(text).not.toContain('/sessions pin dup');
   });
 
@@ -714,7 +714,7 @@ describe('/sessions pin', () => {
       setWorkspacePinned,
     });
 
-    const text = await run(manager, 'pin %a1b2c3d4');
+    const text = await run(manager, 'pin $a1b2c3d4');
 
     expect(text).toBe('✅ 已置顶工作区「repo」');
     expect(setWorkspacePinned).toHaveBeenCalledWith('a1b2c3d4-1111-4111-8111-111111111111', true);
@@ -736,7 +736,7 @@ describe('/sessions pin', () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [{
         id: 'c1b2c3d4-1111-4111-8111-111111111111',
-        shortId: '%c1b2c3d4',
+        shortId: '$c1b2c3d4',
         title: '带空格的',
         path: '/repo with space',
         missing: false,
@@ -746,7 +746,7 @@ describe('/sessions pin', () => {
       setWorkspacePinned,
     });
 
-    const text = await run(manager, 'unpin %c1b2c3d4');
+    const text = await run(manager, 'unpin $c1b2c3d4');
 
     expect(text).toBe('✅ 已取消置顶工作区「带空格的」');
     expect(setWorkspacePinned).toHaveBeenCalledWith('c1b2c3d4-1111-4111-8111-111111111111', false);
@@ -756,15 +756,15 @@ describe('/sessions pin', () => {
     const setWorkspacePinned = vi.fn();
     const pinned = makeManager({
       listWorkspaceGroups: vi.fn(async () => [{
-        id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '%a1b2c3d4', title: 'repo', path: '/repo', missing: false, pinned: true,
+        id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '$a1b2c3d4', title: 'repo', path: '/repo', missing: false, pinned: true,
         sessions: [entry()],
       }]),
       setWorkspacePinned,
     });
-    expect(await run(pinned, 'pin %a1b2c3d4')).toBe('✅ 已置顶: repo');
+    expect(await run(pinned, 'pin $a1b2c3d4')).toBe('✅ 已置顶: repo');
 
     const manager = makeManager({ setWorkspacePinned });
-    expect(await run(manager, 'unpin %a1b2c3d4')).toBe('✅ 这个工作区本来就没有置顶: repo');
+    expect(await run(manager, 'unpin $a1b2c3d4')).toBe('✅ 这个工作区本来就没有置顶: repo');
     expect(setWorkspacePinned).not.toHaveBeenCalled();
   });
 
@@ -772,13 +772,13 @@ describe('/sessions pin', () => {
     const setWorkspacePinned = vi.fn();
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
-        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '%a1b2c3d4', title: 'repo', path: '/a', missing: false, sessions: [] },
-        { id: 'd4c3b2a1-1111-4111-8111-111111111111', shortId: '%d4c3b2a1', title: 'docs', path: '/d', missing: false, sessions: [] },
+        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '$a1b2c3d4', title: 'repo', path: '/a', missing: false, sessions: [] },
+        { id: 'd4c3b2a1-1111-4111-8111-111111111111', shortId: '$d4c3b2a1', title: 'docs', path: '/d', missing: false, sessions: [] },
       ]),
       setWorkspacePinned,
     });
 
-    expect(await run(manager, 'pin %A1B2C3')).toBe('✅ 已置顶工作区「repo」');
+    expect(await run(manager, 'pin $A1B2C3')).toBe('✅ 已置顶工作区「repo」');
     expect(setWorkspacePinned).toHaveBeenCalledWith('a1b2c3d4-1111-4111-8111-111111111111', true);
   });
 
@@ -786,13 +786,13 @@ describe('/sessions pin', () => {
     const setWorkspacePinned = vi.fn();
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
-        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '%a1b2c3d4', title: '甲', path: '/a', missing: false, sessions: [] },
-        { id: 'a1b2c9ff-1111-4111-8111-111111111111', shortId: '%a1b2c9ff', title: '乙', path: '/b', missing: false, sessions: [] },
+        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '$a1b2c3d4', title: '甲', path: '/a', missing: false, sessions: [] },
+        { id: 'a1b2c9ff-1111-4111-8111-111111111111', shortId: '$a1b2c9ff', title: '乙', path: '/b', missing: false, sessions: [] },
       ]),
       setWorkspacePinned,
     });
 
-    const text = await run(manager, 'pin %a1b2');
+    const text = await run(manager, 'pin $a1b2');
 
     expect(text).toContain('工作区短 id 匹配到 2 个工作区，多写几位再试');
     expect(text).toContain('show="全部工作区"');
@@ -809,13 +809,13 @@ describe('/sessions pin', () => {
 
     const byName = makeManager({
       listWorkspaceGroups: vi.fn(async () => [{
-        id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '%a1b2c3d4', title: 'repo', path: '/a', missing: false, sessions: [],
+        id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '$a1b2c3d4', title: 'repo', path: '/a', missing: false, sessions: [],
       }]),
     });
     // 标题与目录名不参与匹配
     expect(await run(byName, 'pin repo')).toContain('没有匹配的工作区: `repo`');
-    expect(await run(byName, 'pin %a1b')).toContain('工作区短 id 至少 4 位: `%a1b`');
-    expect(await run(byName, 'pin %a1b2c9')).toContain('没有匹配的工作区: `%a1b2c9`');
+    expect(await run(byName, 'pin $a1b')).toContain('工作区短 id 至少 4 位: `$a1b`');
+    expect(await run(byName, 'pin $a1b2c9')).toContain('没有匹配的工作区: `$a1b2c9`');
   });
 
   it('取不到短 id 的工作区只能用完整路径定位', async () => {
@@ -827,7 +827,7 @@ describe('/sessions pin', () => {
       setWorkspacePinned,
     });
 
-    expect(await run(manager, 'pin %a1b2c3d4')).toContain('没有匹配的工作区: `%a1b2c3d4`');
+    expect(await run(manager, 'pin $a1b2c3d4')).toContain('没有匹配的工作区: `$a1b2c3d4`');
     expect(await run(manager, 'pin /legacy')).toBe('✅ 已置顶工作区「/legacy」');
     expect(setWorkspacePinned).toHaveBeenCalledWith('path:/legacy', true);
   });
@@ -837,7 +837,7 @@ describe('/sessions pin', () => {
       listWorkspaceGroups: vi.fn(async () => [
         {
           id: 'b1b2c3d4-1111-4111-8111-111111111111',
-          shortId: '%b1b2c3d4',
+          shortId: '$b1b2c3d4',
           title: '最近的',
           path: '/busy',
           missing: false,
@@ -845,7 +845,7 @@ describe('/sessions pin', () => {
         },
         {
           id: 'e1b2c3d4-1111-4111-8111-111111111111',
-          shortId: '%e1b2c3d4',
+          shortId: '$e1b2c3d4',
           title: '空项目',
           path: '/empty',
           missing: false,
@@ -858,8 +858,8 @@ describe('/sessions pin', () => {
     const text = await run(manager, '');
 
     expect(text.startsWith('### 🗂 全部会话（2 个工作区 · 1 个会话）')).toBe(true);
-    expect(text).toContain('📌 **空项目** · `%e1b2c3d4` · <qqbot-cmd-input text="/new --workspace %e1b2c3d4 -- " show="/empty"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/sessions unpin %e1b2c3d4" show="取消置顶"/>');
+    expect(text).toContain('📌 **空项目** · `$e1b2c3d4` · <qqbot-cmd-input text="/new --workspace $e1b2c3d4 -- " show="/empty"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions unpin $e1b2c3d4" show="取消置顶"/>');
     expect(text).not.toContain('（暂无会话）');
     expect(text).toContain('show="取消置顶"/>\n\n**最近的**');
     expect(text.indexOf('📌 **空项目**')).toBeLessThan(text.indexOf('**最近的**'));
@@ -897,17 +897,17 @@ describe('/sessions pin', () => {
   it('工作区视图把置顶工作区排在最前并标 📌', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
-        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '%a1b2c3d4', title: '甲', path: '/a', missing: false, sessions: [] },
-        { id: 'b1b2c3d4-1111-4111-8111-111111111111', shortId: '%b1b2c3d4', title: '乙', path: '/b', missing: false, pinned: true, sessions: [] },
+        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: '$a1b2c3d4', title: '甲', path: '/a', missing: false, sessions: [] },
+        { id: 'b1b2c3d4-1111-4111-8111-111111111111', shortId: '$b1b2c3d4', title: '乙', path: '/b', missing: false, pinned: true, sessions: [] },
       ]),
     });
 
     const text = await run(manager, 'workspaces');
 
     expect(text.startsWith('### 🗂 全部工作区（2 个）')).toBe(true);
-    expect(text).toContain('📌 **乙** · `%b1b2c3d4` · <qqbot-cmd-input text="/new --workspace %b1b2c3d4 -- " show="/b"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/sessions unpin %b1b2c3d4" show="取消置顶"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/sessions pin %a1b2c3d4" show="置顶"/>');
+    expect(text).toContain('📌 **乙** · `$b1b2c3d4` · <qqbot-cmd-input text="/new --workspace $b1b2c3d4 -- " show="/b"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions unpin $b1b2c3d4" show="取消置顶"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions pin $a1b2c3d4" show="置顶"/>');
     expect(text.indexOf('📌 **乙**')).toBeLessThan(text.indexOf('**甲**'));
   });
 });
@@ -918,7 +918,7 @@ describe('/sessions workspaces', () => {
       listWorkspaceGroups: vi.fn(async () => [
         {
           id: 'a1b2c3d4-1111-4111-8111-111111111111',
-          shortId: '%a1b2c3d4',
+          shortId: '$a1b2c3d4',
           title: 'repo',
           path: '/repo',
           missing: false,
@@ -927,7 +927,7 @@ describe('/sessions workspaces', () => {
             entry({ id: 'session-22222222', workspace: 'repo' }),
           ],
         },
-        { id: 'e1b2c3d4-1111-4111-8111-111111111111', shortId: '%e1b2c3d4', title: '空项目', path: '/empty', missing: false, sessions: [] },
+        { id: 'e1b2c3d4-1111-4111-8111-111111111111', shortId: '$e1b2c3d4', title: '空项目', path: '/empty', missing: false, sessions: [] },
       ]),
     });
 
@@ -935,13 +935,13 @@ describe('/sessions workspaces', () => {
 
     expect(text.startsWith('### 🗂 全部工作区（2 个）')).toBe(true);
     expect(text).toContain(
-      '**repo** · `%a1b2c3d4` · <qqbot-cmd-input text="/new --workspace %a1b2c3d4 -- " show="/repo"/>',
+      '**repo** · `$a1b2c3d4` · <qqbot-cmd-input text="/new --workspace $a1b2c3d4 -- " show="/repo"/>',
     );
     // 没有会话的工作区同样占一行，路径仍是新会话入口
     expect(text).toContain(
-      '**空项目** · `%e1b2c3d4` · <qqbot-cmd-input text="/new --workspace %e1b2c3d4 -- " show="/empty"/>',
+      '**空项目** · `$e1b2c3d4` · <qqbot-cmd-input text="/new --workspace $e1b2c3d4 -- " show="/empty"/>',
     );
-    expect(text).toContain('<qqbot-cmd-input text="/sessions pin %e1b2c3d4" show="置顶"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions pin $e1b2c3d4" show="置顶"/>');
     // 只列工作区，不出现会话数量或会话行
     expect(text).not.toContain('个会话');
     expect(text).not.toContain('没有会话');
@@ -952,7 +952,7 @@ describe('/sessions workspaces', () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [{
         id: 'f1b2c3d4-1111-4111-8111-111111111111',
-        shortId: '%f1b2c3d4',
+        shortId: '$f1b2c3d4',
         title: 'gone',
         path: '/gone',
         missing: true,
@@ -962,7 +962,7 @@ describe('/sessions workspaces', () => {
 
     const text = await run(manager, 'workspaces');
 
-    expect(text).toContain('**gone** · `%f1b2c3d4` · `/gone` · <qqbot-cmd-input text="/sessions pin %f1b2c3d4" show="置顶"/>\n⚠️ 目录不存在');
+    expect(text).toContain('**gone** · `$f1b2c3d4` · `/gone` · <qqbot-cmd-input text="/sessions pin $f1b2c3d4" show="置顶"/>\n⚠️ 目录不存在');
   });
 
   it('按工作区分页，不按会话分页', async () => {
@@ -1046,7 +1046,7 @@ describe('/sessions archived', () => {
 
     expect(text.startsWith('### 🗄 已归档（1 个工作区 · 1 个会话）')).toBe(true);
     expect(text).toContain('旧需求');
-    expect(text).toContain('**repo** · `%a1b2c3d4` · `/repo`');
+    expect(text).toContain('**repo** · `$a1b2c3d4` · `/repo`');
     expect(text.indexOf('**repo**')).toBeLessThan(text.indexOf('text="/sessions unarchive #22222222"'));
     expect(text).toContain('<qqbot-cmd-input text="/sessions unarchive #22222222" show="#22222222 · 旧需求');
     // 行里不再重复工作区
