@@ -113,15 +113,27 @@ export function queuedPromptReceipt(
 export function steeredPromptReceipt(
   sessionId: string,
   title: string | undefined,
+  referenceable = false,
 ): string {
-  return `✅ 已插话 · ${sessionTargetLabel(sessionId, title)}`;
+  return `✅ 已插话 · ${sessionTargetLabel(sessionId, title)}\n\n${receiptSessionLinks(sessionId, referenceable)}`;
 }
 
 export function unqueuedPromptReceipt(
   sessionId: string,
   title: string | undefined,
+  referenceable = false,
 ): string {
-  return `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}`;
+  return `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}\n\n${receiptSessionLinks(sessionId, referenceable)}`;
+}
+
+/** 终态回执共用的会话快捷入口行 */
+export function receiptSessionLinks(sessionId: string, referenceable: boolean): string {
+  return sessionLinkRow(sessionId, {
+    inspectable: true,
+    referenceable,
+    pull: true,
+    archivable: true,
+  });
 }
 
 export function sessionLinkRow(

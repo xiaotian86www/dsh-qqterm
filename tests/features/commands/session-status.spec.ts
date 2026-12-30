@@ -422,6 +422,12 @@ describe('/status（有会话）', () => {
     expect(text.trimEnd().endsWith('/>')).toBe(true);
   });
 
+  it('会话回执末尾给归档入口，排在停止之后', async () => {
+    const text = await run(makeManager({ agentStatus: 'running' }));
+    expect(text).toContain('<qqbot-cmd-input text="/sessions archive #9d2c4410" show="归档"/>');
+    expect(text.indexOf('show="停止"')).toBeLessThan(text.indexOf('show="归档"'));
+  });
+
   it('有会话时给回放入口，排在回复之后、状态之前', async () => {
     const text = await run(makeManager({ referenceable: true }));
     expect(text).toContain('<qqbot-cmd-input text="/pull #9d2c4410" show="回放"/>');

@@ -857,11 +857,11 @@ function renderUnarchive(
     return `⚠️ ${archiveFailureText(entry, outcome, 'unarchive')} · ${commandLink('/sessions archived', '已归档')}`;
   }
 
-  // 取消归档后不给状态入口：此状态下点开只会回「没有这个会话」，停止也无从谈起
   const links = sessionLinkRow(entry.id, {
+    inspectable: true,
     referenceable,
     pull: true,
-    stoppable: false,
+    archivable: true,
   });
   return [
     `♻️ 已取消归档「${shortTitle(entry)}」 · \`${displayId(entry.id)}\``,

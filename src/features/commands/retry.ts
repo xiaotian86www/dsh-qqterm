@@ -23,7 +23,7 @@ export function retryCommand({ manager, sendText }: CommandDeps): SlashCommand {
             outcome.messageId,
             manager.canMutateQueue(),
           )
-          : steeredPromptReceipt(outcome.sessionId, title);
+          : steeredPromptReceipt(outcome.sessionId, title, manager.sessionReferencesAvailable());
         sendText(text, RECEIPT_TTL_MS);
         return;
       }

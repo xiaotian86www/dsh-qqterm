@@ -12,7 +12,7 @@ import type { Logger } from '../../../src/types.ts';
 import type { CommandDeps } from '../../../src/features/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../../src/features/commands/session.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
-import { sessionDiffLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink, sessionTasksLink } from '../../../src/features/session-source.ts';
+import { sessionArchiveLink, sessionDiffLink, sessionPullLink, sessionReferenceLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink, sessionTasksLink } from '../../../src/features/session-source.ts';
 import type { Quote } from '../../../src/features/inbound.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -23,12 +23,12 @@ const config = ConfigSchema({
   access: { owner: 'user1' },
 } as QQTermConfig);
 
-// 回执底部的入口按场景拼：前台给回复、状态、差异与停止，后台再加切换；
+// 回执底部的入口按场景拼：前台给回复、回放、状态、任务、差异、停止与归档，后台再加切换；
 // 停止入口恒定给，点开由 /stop 自己回答有没有在进行中的活；
 // 前台入口带新会话短 id，旧回执点开仍作用于那个会话。
 const foregroundLinks = (sessionId: string): string =>
-  `${sessionReplyLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionTasksLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)}`;
-const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionTasksLink('session-abcdef123')} · ${sessionDiffLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')}`;
+  `${sessionReplyLink(sessionId)} · ${sessionPullLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionTasksLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)} · ${sessionArchiveLink(sessionId)}`;
+const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionPullLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionTasksLink('session-abcdef123')} · ${sessionDiffLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')} · ${sessionArchiveLink('session-abcdef123')}`;
 
 const WORKSPACE = { ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false };
 
@@ -49,6 +49,7 @@ function makeManager() {
     teamsAvailable: vi.fn(() => true),
     pendingWorktreeEnabled: vi.fn(() => false),
     pendingTeamEnabled: vi.fn(() => false),
+    sessionReferencesAvailable: vi.fn(() => false),
     // 默认没有当前会话：既有用例不该被确认门禁挡住
     currentSessionId: vi.fn(() => undefined as string | undefined),
     size: 0,
@@ -818,6 +819,28 @@ describe('/new --background', () => {
     expect(text).toBe('✅ 已在后台开启会话\n\n' + BACKGROUND_LINKS);
     // 后台会话不切走当前指针，但 /status #短id 能直接看它
     expect(text).toContain(sessionStatusLink('session-abcdef123'));
+  });
+
+  it('有跨会话引用服务时，前台与后台回执都在回放之前给引用入口', async () => {
+    const manager = {
+      ...makeManager(),
+      sessionReferencesAvailable: vi.fn(() => true),
+    };
+    const foreground = await run(manager, '修一下');
+    expect(foreground).toContain([
+      sessionReplyLink('s1'),
+      sessionReferenceLink('s1'),
+      sessionPullLink('s1'),
+      sessionStatusLink('s1'),
+    ].join(' · '));
+
+    const background = await run(manager, '-b 修一下');
+    expect(background).toContain([
+      sessionReplyLink('session-abcdef123'),
+      sessionReferenceLink('session-abcdef123'),
+      sessionPullLink('session-abcdef123'),
+      sessionStatusLink('session-abcdef123'),
+    ].join(' · '));
   });
 
   it('--team 在后台也开团队，回执不提团队模式', async () => {

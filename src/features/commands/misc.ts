@@ -3,6 +3,7 @@ import type { SessionManager, SessionRecord } from '../session/index.ts';
 
 import { shortSessionId } from '../session/session-id.ts';
 import {
+  receiptSessionLinks,
   sourceTitle,
   steeredPromptReceipt,
   unqueuedPromptReceipt,
@@ -11,33 +12,38 @@ import { ArgError, parseArgs, parseRest, usageHint } from './args.ts';
 import { openTargetSession } from './sessions.ts';
 import { unavailableCommandReply } from './availability.ts';
 
-function stopActivityReceipt(outcome: { cancelled: boolean; jobs: number }): string {
+function stopActivityReceipt(
+  sessionId: string,
+  outcome: { cancelled: boolean; jobs: number },
+  referenceable: boolean,
+): string {
   if (outcome.cancelled) {
-    return outcome.jobs > 0
+    const head = outcome.jobs > 0
       ? `⛔ 已中止生成，并停止 ${outcome.jobs} 个后台任务`
       : '⛔ 已中止';
+    return `${head}\n\n${receiptSessionLinks(sessionId, referenceable)}`;
   }
-  return outcome.jobs > 0
-    ? `⛔ 已停止 ${outcome.jobs} 个后台任务`
-    : '⚠️ 当前没有进行中的生成或后台任务';
+  if (outcome.jobs === 0) return '⚠️ 当前没有进行中的生成或后台任务';
+  return `⛔ 已停止 ${outcome.jobs} 个后台任务\n\n${receiptSessionLinks(sessionId, referenceable)}`;
 }
 
 async function stoppedTargetReceipt(
   manager: SessionManager,
   record: SessionRecord,
   outcome: { cancelled: boolean; jobs: number },
+  referenceable: boolean,
 ): Promise<string> {
   const id = `#${shortSessionId(record.sessionId)}`;
   if (outcome.cancelled) {
     const title = await manager.sessionTitle(record.sessionId);
     const head = title === undefined ? '⛔ 已中止' : `⛔ 已中止「${sourceTitle(title)}」`;
-    return outcome.jobs > 0
+    const line = outcome.jobs > 0
       ? `${head}，并停止 ${outcome.jobs} 个后台任务 · ${id}`
       : `${head} · ${id}`;
+    return `${line}\n\n${receiptSessionLinks(record.sessionId, referenceable)}`;
   }
-  return outcome.jobs > 0
-    ? `⛔ 已停止 ${outcome.jobs} 个后台任务 · ${id}`
-    : `⚠️ 没有进行中的生成或后台任务 · ${id}`;
+  if (outcome.jobs === 0) return `⚠️ 没有进行中的生成或后台任务 · ${id}`;
+  return `⛔ 已停止 ${outcome.jobs} 个后台任务 · ${id}\n\n${receiptSessionLinks(record.sessionId, referenceable)}`;
 }
 
 export function stopCommand({ manager }: CommandDeps): SlashCommand {
@@ -64,7 +70,11 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
         if (record === undefined) return '⚠️ 当前没有进行中的生成或后台任务';
 
         // cancel 由宿主以 turn/end 收尾当前轮，出站侧据此结束本轮；任务停止由宿主的 jobs 注册表处理。
-        return stopActivityReceipt(manager.stopSessionActivity(record.sessionId));
+        return stopActivityReceipt(
+          record.sessionId,
+          manager.stopSessionActivity(record.sessionId),
+          manager.sessionReferencesAvailable(),
+        );
       }
 
       if (arg.toLowerCase() === 'all') {
@@ -84,7 +94,12 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
       const opened = await openTargetSession(manager, arg, '停止');
       if (!opened.ok) return opened.text;
       const { record } = opened;
-      return await stoppedTargetReceipt(manager, record, manager.stopSessionActivity(record.sessionId));
+      return await stoppedTargetReceipt(
+        manager,
+        record,
+        manager.stopSessionActivity(record.sessionId),
+        manager.sessionReferencesAvailable(),
+      );
     },
   };
 }
@@ -168,7 +183,11 @@ export function steerCommand({ manager }: CommandDeps): SlashCommand {
 
       const outcome = await manager.steerQueued(record.sessionId, itemId);
       if (outcome.ok) {
-        return steeredPromptReceipt(record.sessionId, await manager.sessionTitle(record.sessionId));
+        return steeredPromptReceipt(
+          record.sessionId,
+          await manager.sessionTitle(record.sessionId),
+          manager.sessionReferencesAvailable(),
+        );
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';
       if (outcome.reason === 'steer-unavailable') {
@@ -232,7 +251,11 @@ export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
 
       const outcome = await manager.removeQueued(record.sessionId, itemId);
       if (outcome.ok) {
-        return unqueuedPromptReceipt(record.sessionId, await manager.sessionTitle(record.sessionId));
+        return unqueuedPromptReceipt(
+          record.sessionId,
+          await manager.sessionTitle(record.sessionId),
+          manager.sessionReferencesAvailable(),
+        );
       }
       if (outcome.reason === 'not-found') return '⚠️ 这条消息已不在队列';
       return '❌ 取消失败';

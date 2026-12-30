@@ -193,6 +193,9 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
         );
         const links = sessionLinkRow(started.sessionId, {
           inspectable: true,
+          referenceable: manager.sessionReferencesAvailable(),
+          pull: true,
+          archivable: true,
         });
         return `${receipt}\n\n${links}`;
       }
@@ -240,7 +243,10 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
         );
         const links = sessionLinkRow(started.sessionId, {
           inspectable: true,
+          referenceable: manager.sessionReferencesAvailable(),
+          pull: true,
           resumable: false,
+          archivable: true,
         });
         return `${receipt}\n\n${links}`;
       }
