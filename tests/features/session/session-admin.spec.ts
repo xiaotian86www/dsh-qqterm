@@ -122,7 +122,7 @@ function createCtx(options: {
   archiveThrows?: 'WorkspaceUnknownSessionError' | 'WorkspaceActiveSessionError';
   /** 模拟宿主 workingDirectory 服务（默认工作目录 / 会话生效目录） */
   workingDirectory?: { defaultDirectory?: string; get?: (session: unknown) => string };
-  /** registry 里的工作区（`/new --workspace` 按短 id 或绝对路径匹配、`/sessions all` 分组用） */
+  /** registry 里的工作区（`/new` 的工作区目标按短 id 匹配、`/sessions all` 分组用） */
   workspaces?: Array<{ id: string; path: string; title: string; sessionIds?: string[] }>;
   resume?: (sessionId: string) => Promise<DshAgentHandle>;
   /** 模拟宿主 sessionTitle 服务（/sessions rename 用） */
@@ -577,7 +577,7 @@ describe('resolveDirectory', () => {
 });
 
 describe('resolveWorkspace', () => {
-  it('只按短 id 或绝对路径匹配，标题与目录名不参与匹配', () => {
+  it('只按短 id 匹配，绝对路径、标题与目录名都不参与匹配', () => {
     const other = join(env.home, 'other-ws');
     const fresh = join(env.home, 'brand-new');
     mkdirSync(other, { recursive: true });
@@ -594,13 +594,9 @@ describe('resolveWorkspace', () => {
     expect(manager.resolveWorkspace('$b1')).toEqual({ ok: false, reason: 'too-short', arg: '$b1' });
     expect(manager.resolveWorkspace('$ffffffff')).toEqual({ ok: false, reason: 'not-found', arg: '$ffffffff' });
     expect(manager.listWorkspaceInfos().map((info) => info.shortId)).toEqual(['$b1b2c3d4']);
-    expect(manager.resolveWorkspace(other)).toEqual({
-      ok: true, title: '用户改过的标题', path: other, isNew: false,
-    });
-    expect(manager.resolveWorkspace(fresh)).toMatchObject({
-      ok: true, title: 'brand-new', path: fresh, isNew: true,
-    });
-    expect(manager.resolveWorkspace(join(env.home, 'nope'))).toMatchObject({ ok: false, reason: 'missing' });
+    expect(manager.resolveWorkspace(other)).toEqual({ ok: false, reason: 'not-found', arg: other });
+    expect(manager.resolveWorkspace(fresh)).toEqual({ ok: false, reason: 'not-found', arg: fresh });
+    expect(manager.resolveWorkspace(join(env.home, 'nope'))).toEqual({ ok: false, reason: 'not-found', arg: join(env.home, 'nope') });
   });
 
   it('短 id 前缀命中多个工作区时回 ambiguous', () => {

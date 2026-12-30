@@ -1,7 +1,6 @@
 /** 不提供物理删除：宿主没有删除 API，按存储布局删目录不可恢复，也容易撞上文件占用（Windows 上会话被 Web 端打开就删不掉）；归档可逆，足够满足「从列表里拿掉」。 */
-import { isAbsolute } from 'node:path';
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { ArgError, parseArgs, quoteArg, usageHint } from './args.ts';
+import { ArgError, parseArgs, usageHint } from './args.ts';
 import type { CommandArgs } from './args.ts';
 import { matchSessionTarget, type SessionIdMatch } from '../session/session-id.ts';
 import { formatRelativeTime } from '../format/time.ts';
@@ -47,7 +46,7 @@ function usageFor(): string {
     '`/sessions archive <id>[,…]` 归档会话',
     '`/sessions unarchive <id>[,…]` 取消归档',
     '',
-    '会话目标用 8 位短 id（行首 `#` 后那串）；工作区目标用 `$` 开头的短 id 或绝对路径；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
+    '会话目标用 8 位短 id（行首 `#` 后那串）；工作区目标用 `$` 开头的短 id；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
   ].join('\n');
 }
 
@@ -121,13 +120,13 @@ function workspaceLabel(group: WorkspaceGroup): string {
   return group.title.trim() !== '' ? group.title : group.path;
 }
 
-/** 只认绝对路径与 `$` 短 id；未分组没有路径，不参与置顶。 */
+/** 只认 `$` 短 id；未分组没有路径，不参与置顶。 */
 export function resolveWorkspaceTarget(
   groups: readonly WorkspaceGroup[],
   raw: string,
 ): WorkspaceTargetResult {
   const target = raw.trim();
-  if (target === '') return { ok: false, error: '缺少目标（工作区短 id 或绝对路径）' };
+  if (target === '') return { ok: false, error: '缺少目标（工作区短 id）' };
   const picked = matchWorkspaceTarget(groups.filter((group) => group.path !== ''), target);
   if (picked.ok) return { ok: true, group: picked.target };
   return { ok: false, error: workspaceTargetFailureText(picked) };
@@ -208,23 +207,19 @@ function shortTitle(entry: { title?: string }): string {
   return clip(raw, TITLE_MAX);
 }
 
-/** `--` 之后整段原样是提示词，点开只需补正文；路径不走 cleanInline（会删掉 `_` `*` `~`，按钮地址与真实目录对不上），只去换行再转义。 */
+/** `--` 之后整段原样是提示词，点开只需补正文；路径只作按钮文字，关闭换行与转义。 */
 function workspaceLink(group: Pick<WorkspaceGroup, 'path' | 'shortId'>): string | undefined {
+  if (group.shortId === undefined) return undefined;
   const label = group.path.replace(/[\r\n]+/g, ' ').trim();
-  const absolute = isAbsolute(label) || /^[A-Za-z]:[\\/]/.test(label);
-  // 有短 id 用短 id；否则只给绝对路径，路径带空格时必须加引号
-  const target = group.shortId ?? (absolute ? quoteArg(label) : undefined);
-  if (target === undefined) return undefined;
-  return commandLinkRaw(`/new --workspace ${target} -- `, label);
+  return commandLinkRaw(`/new ${group.shortId} -- `, label);
 }
 
-/** 有短 id 时以短 id 寻址；没有 registry 的部署退到完整路径；路径放不进命令或未分组时不给入口。 */
+/** 只按短 id 寻址；取不到短 id 的工作区不给入口。 */
 function workspacePinLink(group: WorkspaceGroup): string | undefined {
-  const target = group.shortId ?? (group.path === '' ? undefined : quoteArg(group.path));
-  if (target === undefined) return undefined;
+  if (group.shortId === undefined) return undefined;
   return group.pinned
-    ? commandLink(`/sessions unpin ${target}`, '取消置顶')
-    : commandLink(`/sessions pin ${target}`, '置顶');
+    ? commandLink(`/sessions unpin ${group.shortId}`, '取消置顶')
+    : commandLink(`/sessions pin ${group.shortId}`, '置顶');
 }
 
 function workspaceHeader(

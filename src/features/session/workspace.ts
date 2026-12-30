@@ -5,7 +5,6 @@ import type { SessionPrefs } from './prefs.ts';
 import type { HostPort } from '../host-port.ts';
 import { cleanInline, clip } from '../format/inline.ts';
 import type { WorkspaceDetail, WorkspaceInfo, ChangeWorkspaceOutcome } from './types.ts';
-import { worktreeSourceRoot } from './worktree.ts';
 
 /** 存在的路径取物理路径（宿主主目录是 realpath），不存在时按字面 resolve */
 function canonicalPath(path: string): string {
@@ -40,6 +39,11 @@ const SHORT_ID_PREFIX = '$';
 const SHORT_ID_MIN = 4;
 const PRINT_MAX = 28;
 
+/** 位置参数开头一段是否按工作区目标处理：只认 `$` 短 id；真正的匹配与校验在 resolveWorkspace。 */
+export function looksLikeWorkspaceTarget(raw: string): boolean {
+  return raw.trim().startsWith(SHORT_ID_PREFIX);
+}
+
 /** 工作区短 id：固定前缀加宿主 id 前 8 位；只用于展示与匹配，不持久化 */
 export function workspaceShortId(id: string): string {
   return `${SHORT_ID_PREFIX}${id.slice(0, 8)}`;
@@ -50,31 +54,25 @@ export type WorkspaceTargetFailure =
   | { ok: false; reason: 'too-short'; arg: string }
   | { ok: false; reason: 'not-found'; arg: string };
 
-/** 工作区目标只认绝对路径与 `$` 短 id；标题与目录名不参与匹配。 */
+/** 工作区目标只认 `$` 短 id；标题与目录名不参与匹配。 */
 export function matchWorkspaceTarget<T extends { path: string; shortId?: string }>(
   entries: readonly T[],
   raw: string,
 ): { ok: true; target: T } | WorkspaceTargetFailure {
   const target = raw.trim();
   if (target === '') return { ok: false, reason: 'not-found', arg: target };
-  if (target.startsWith(SHORT_ID_PREFIX)) {
-    const suffix = target.slice(SHORT_ID_PREFIX.length);
-    if (suffix.length < SHORT_ID_MIN) {
-      return { ok: false, reason: 'too-short', arg: target };
-    }
-    const needle = target.toLowerCase();
-    const matches = entries.filter((entry) => entry.shortId !== undefined
-      && entry.shortId.toLowerCase().startsWith(needle));
-    const [only] = matches;
-    if (matches.length === 1 && only !== undefined) return { ok: true, target: only };
-    if (matches.length > 1) {
-      return { ok: false, reason: 'ambiguous', matches: matches.map((entry) => entry.path) };
-    }
-    return { ok: false, reason: 'not-found', arg: target };
+  if (!target.startsWith(SHORT_ID_PREFIX)) return { ok: false, reason: 'not-found', arg: target };
+  const suffix = target.slice(SHORT_ID_PREFIX.length);
+  if (suffix.length < SHORT_ID_MIN) {
+    return { ok: false, reason: 'too-short', arg: target };
   }
-  if (isAbsolute(target)) {
-    const picked = entries.find((entry) => entry.path !== '' && samePath(entry.path, resolve(target)));
-    if (picked !== undefined) return { ok: true, target: picked };
+  const needle = target.toLowerCase();
+  const matches = entries.filter((entry) => entry.shortId !== undefined
+    && entry.shortId.toLowerCase().startsWith(needle));
+  const [only] = matches;
+  if (matches.length === 1 && only !== undefined) return { ok: true, target: only };
+  if (matches.length > 1) {
+    return { ok: false, reason: 'ambiguous', matches: matches.map((entry) => entry.path) };
   }
   return { ok: false, reason: 'not-found', arg: target };
 }
@@ -84,7 +82,7 @@ function safeArg(raw: string): string {
   return cleaned === '' ? '—' : clip(cleaned, PRINT_MAX);
 }
 
-/** 失败原因只写事实，不带下一步建议；`/new --dir`、`/new --workspace` 与 `/sessions pin` 共用这套文案。 */
+/** 失败原因只写事实，不带下一步建议；`/new --dir`、`/new <工作区>` 与 `/sessions pin` 共用这套文案。 */
 export function workspaceTargetFailureText(
   failure: WorkspaceTargetFailure | { ok: false; reason: 'missing'; path: string } | { ok: false; reason: 'not-absolute'; arg: string },
 ): string {
@@ -162,25 +160,11 @@ export class SessionWorkspace {
     return { ok: true, title: existing?.title ?? basename(path), path, isNew: existing === undefined };
   }
 
-  /**
-   * `--workspace` 按工作区寻址：认 `$` 短 id 或绝对路径。绝对路径先归到工作区主目录
-   * （链接工作树目录折回主仓库根）；命中登记工作区取它的标题，否则作为新工作区，
-   * 目录必须存在。标题与目录名不参与匹配。
-   */
+  /** 工作区目标只认 `$` 短 id；命中登记工作区后目录必须存在。标题与目录名不参与匹配。 */
   resolveWorkspace(arg: string): ChangeWorkspaceOutcome {
     const target = arg.trim();
     if (target === '') return { ok: false, reason: 'not-found', arg: target };
     const infos = this.listWorkspaceInfos().filter((info) => info.path !== '');
-    if (!target.startsWith(SHORT_ID_PREFIX) && isAbsolute(target)) {
-      const path = worktreeSourceRoot(resolve(target)) ?? resolve(target);
-      const existing = infos.find((info) => samePath(info.path, path));
-      if (existing !== undefined) {
-        if (existing.missing) return { ok: false, reason: 'missing', path: existing.path };
-        return { ok: true, title: existing.title, path: existing.path, isNew: false };
-      }
-      if (!isDirectory(path)) return { ok: false, reason: 'missing', path };
-      return { ok: true, title: basename(path), path, isNew: true };
-    }
     const picked = matchWorkspaceTarget(infos, target);
     if (!picked.ok) return picked;
     if (picked.target.missing) return { ok: false, reason: 'missing', path: picked.target.path };

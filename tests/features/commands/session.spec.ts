@@ -295,22 +295,29 @@ describe('parseNewArgs', () => {
     expect(parseNewArgs('-p 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: -p${usageHint('new')}` });
   });
 
-  it('--workspace 取后一个 token 作工作区，与 --dir 不能同时给', () => {
-    expect(parseNewArgs('--workspace $a1b2c3d4 修一下')).toEqual({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('--workspace=$a1b2c3d4')).toEqual({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
-    expect(parseNewArgs('--workspace')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --workspace 后要跟工作区${usageHint('new')}` });
-    expect(parseNewArgs('--workspace $a1b2c3d4 --dir repo')).toEqual({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --workspace 与 --dir 只能选一个${usageHint('new')}` });
+  it('第一段是可选工作区，只认 $ 短 id，绝对路径按提示词处理', () => {
+    expect(parseNewArgs('$a1b2c3d4 修一下')).toEqual({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseNewArgs('$a1b2c3d4')).toEqual({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseNewArgs('$a1b2c3d4 -- 修一下')).toEqual({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseNewArgs('/repo 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}` });
+    expect(parseNewArgs('/repo')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '/repo', error: undefined });
+    expect(parseNewArgs('-- $a1b2c3d4 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '$a1b2c3d4 修一下', error: undefined });
+    expect(parseNewArgs('--workspace $a1b2c3d4 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: --workspace${usageHint('new')}` });
+  });
+
+  it('工作区与 --dir 不能同时给', () => {
+    expect(parseNewArgs('$a1b2c3d4 --dir repo')).toEqual({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 工作区与 --dir 只能选一个${usageHint('new')}` });
   });
 });
 
-describe('/new --workspace', () => {
+describe('/new <工作区>', () => {
   it('按工作区开会话，工作区并进首行', async () => {
     const manager = {
       ...makeManager(),
       beginNewSession: vi.fn(async () => ({ ok: true as const, workspace: WORKSPACE })),
     };
 
-    const text = await run(manager, '--workspace $a1b2c3d4 修一下');
+    const text = await run(manager, '$a1b2c3d4 修一下');
 
     expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false });
     expect(manager.promptNewSession).toHaveBeenCalledWith('修一下');
@@ -326,7 +333,7 @@ describe('/new --workspace', () => {
       })),
     };
 
-    const text = await run(manager, '--workspace $a1b2');
+    const text = await run(manager, '$a1b2');
 
     expect(text).toContain('工作区短 id 匹配到 2 个工作区，多写几位再试');
     expect(manager.promptNewSession).not.toHaveBeenCalled();
@@ -335,7 +342,7 @@ describe('/new --workspace', () => {
   it('与 --dir 同时给：回绝参数冲突，不动会话', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '--workspace $a1b2c3d4 --dir D:\\repo')).toBe(`⚠️ --workspace 与 --dir 只能选一个${usageHint('new')}`);
+    expect(await run(manager, '$a1b2c3d4 --dir D:\\repo')).toBe(`⚠️ 工作区与 --dir 只能选一个${usageHint('new')}`);
     expect(manager.beginNewSession).not.toHaveBeenCalled();
     expect(manager.startBackgroundSession).not.toHaveBeenCalled();
   });
@@ -346,17 +353,18 @@ describe('/new --workspace', () => {
       startBackgroundSession: vi.fn(async () => ({ sessionId: 'session-abcdef123', workspace: WORKSPACE })),
     };
 
-    const text = await run(manager, '-b --workspace $a1b2c3d4 修一下');
+    const text = await run(manager, '-b $a1b2c3d4 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false, prompt: '修一下' });
     expect(text).toContain('✅ 已在工作区 repo 开启后台会话');
   });
 
-  it('用法页列出 --workspace 的目标写法与互斥规则', () => {
+  it('用法页列出位置工作区的目标写法与互斥规则', () => {
     const command = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
-    expect(command.usage).toContain('`/new --workspace <工作区>`');
-    expect(command.usage).toContain('`--workspace` 认工作区短 id（`$` 开头，至少 4 位）或绝对路径');
-    expect(command.usage).toContain('`--workspace` 与 `--dir` 只能选一个');
+    expect(command.usage).toContain('`/new $<短 id> [提示词]`');
+    expect(command.usage).toContain('第一段是 `$` 短 id 时按工作区处理；要当提示词就写到 `--` 之后');
+    expect(command.usage).toContain('工作区与 `--dir` 只能选一个');
+    expect(command.usage).not.toContain('--workspace');
   });
 });
 
@@ -420,7 +428,9 @@ describe('/new --dir', () => {
     const named = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
     expect(named.usage).toContain('`/new --dir <目录>`');
     expect(named.usage).toContain('`--dir` 只认已存在的绝对目录');
-    expect(named.usage).toContain('`--workspace` 认工作区短 id');
+    expect(named.usage).toContain('第一段是 `$` 短 id 时按工作区处理；要当提示词就写到 `--` 之后');
+    expect(named.usage).toContain('工作区与 `--dir` 只能选一个');
+    expect(named.usage).not.toContain('--workspace');
     expect(named.usage).not.toContain('/new --dir <路径>');
   });
 
