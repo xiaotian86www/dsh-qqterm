@@ -128,7 +128,7 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(agent, TURN_END);
     await settle();
 
-    expect(bot.texts()).toEqual([`你好，我是助手\n\n${sessionLinkRow(record!.sessionId, { pull: true, inspectable: true })}`]);
+    expect(bot.texts()).toEqual([`你好，我是助手\n\n${sessionLinkRow(record!.sessionId, { pull: true, inspectable: true, archivable: true })}`]);
     // 发给说话的人，且当前会话不加来源头
     expect(bot.sent[0]!.target).toEqual({ scope: 'c2c', targetId: OWNER });
   });
@@ -163,7 +163,7 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(originalAgent, TURN_END);
     await settle();
 
-    const originalText = `来自原当前会话\n\n${sessionLinkRow(original.sessionId, { pull: true, inspectable: true })}`;
+    const originalText = `来自原当前会话\n\n${sessionLinkRow(original.sessionId, { pull: true, inspectable: true, archivable: true })}`;
     expect(bot.texts()).toEqual([originalText]);
     for (const command of ['/to #', '/pull #', '/sessions resume #']) {
       expect(originalText).toContain(command);
@@ -223,15 +223,15 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(agent, assistant('第一条重试后送达'));
     await settle();
 
-    expect(bot.texts()).toEqual([`第一条重试后送达\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true })}`]);
+    expect(bot.texts()).toEqual([`第一条重试后送达\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true, archivable: true })}`]);
 
     host.sessionEvent(agent, assistant('第二条正常'));
     host.sessionEvent(agent, TURN_END);
     await settle();
 
     expect(bot.texts()).toEqual([
-      `第一条重试后送达\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true })}`,
-      `第二条正常\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true })}`,
+      `第一条重试后送达\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true, archivable: true })}`,
+      `第二条正常\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true, archivable: true })}`,
     ]);
     expect(manager.currentSessionId()).toBe(record.sessionId);
     host.dispose();

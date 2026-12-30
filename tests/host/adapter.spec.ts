@@ -135,8 +135,8 @@ describe('host adapter', () => {
       'sessionPersistence.stat',
       'sessionQuery',
       'sessionTitle.rename',
+      'workspaceRegistry',
     ]));
-    expect(adapter.capabilities).not.toContain('workspaceRegistry');
   });
 
   it('listSessions：合并 sessionController.list 的 updatedAt 与 blank（Web 侧栏同一份摘要）', async () => {
@@ -382,34 +382,18 @@ describe('会话归档（workspaceRegistry）', () => {
   });
 });
 
-describe('workspaceRegistry 可选', () => {
-  it('服务缺失：无分组能力、列表为空、归档回 unavailable、集合为空', async () => {
+describe('workspaceRegistry 必需', () => {
+  it('服务缺失：工作区相关读取直接报错，不伪装成空列表', async () => {
     const adapter = createHostAdapter(makeCtx({
       workingDirectory: { defaultDirectory: '/ws' },
     }));
 
-    expect(adapter.workspaceRegistry()).toBeUndefined();
-    expect(adapter.capabilities).not.toContain('workspaceRegistry');
-    expect(adapter.workspaceList()).toEqual([]);
+    expect(adapter.capabilities).toContain('workspaceRegistry');
+    expect(() => adapter.workspaceList()).toThrow('workspaceRegistry 服务不可用');
     expect(adapter.defaultWorkspacePath()).toBe('/ws');
-    expect(adapter.archivedSessionIds().size).toBe(0);
-    expect(adapter.pinnedSessionIds().size).toBe(0);
-    expect(await adapter.archiveSession('s1')).toEqual({ ok: false, reason: 'unavailable' });
-    expect(await adapter.unarchiveSession('s1')).toEqual({ ok: false, reason: 'unavailable' });
-    await expect(adapter.attachSessionToWorkspace('s1', '/proj')).resolves.toBeUndefined();
-  });
-
-  it('属性访问即抛（Cordis 未注入）时同样按缺失处理', async () => {
-    const ctx = makeCtx() as unknown as Record<string, unknown>;
-    Object.defineProperty(ctx, 'workspaceRegistry', {
-      get() { throw new Error('service not injected'); },
-      configurable: true,
-    });
-
-    const adapter = createHostAdapter(ctx as never);
-    expect(adapter.workspaceRegistry()).toBeUndefined();
-    expect(adapter.workspaceList()).toEqual([]);
-    expect(await adapter.archiveSession('s1')).toMatchObject({ reason: 'unavailable' });
+    expect(() => adapter.archivedSessionIds()).toThrow('workspaceRegistry 服务不可用');
+    await expect(adapter.archiveSession('s1')).rejects.toThrow('workspaceRegistry 服务不可用');
+    await expect(adapter.attachSessionToWorkspace('s1', '/proj')).rejects.toThrow('workspaceRegistry 服务不可用');
   });
 
   it('服务只能经 ctx.get 拿到（属性访问抛错）时仍按已提供处理', async () => {
@@ -428,32 +412,12 @@ describe('workspaceRegistry 可选', () => {
 
     const adapter = createHostAdapter(ctx as never);
     expect(adapter.workspaceRegistry()).toBe(registry);
-    expect(adapter.capabilities).toContain('workspaceRegistry');
     expect([...adapter.archivedSessionIds()]).toEqual(['s1']);
   });
 
-  it('服务在插件 apply 之后才注册：构造期缺失，之后每次现读应生效', async () => {
-    const services: Record<string, unknown> = {};
-    const adapter = createHostAdapter(makeCtx(services));
-    expect(adapter.workspaceRegistry()).toBeUndefined();
-    expect(await adapter.archiveSession('s1')).toMatchObject({ ok: false, reason: 'unavailable' });
-
-    // 组合包可能晚于插件 apply 才提供 workspaceRegistry
-    const registry = {
-      archivedSessionIds: ['s1'],
-      pinnedSessionIds: [],
-      list: () => [],
-      environments: { mainDirectory: () => '/proj' },
-      archiveSession: vi.fn(async () => {}),
-      unarchiveSession: vi.fn(async () => {}),
-      create: vi.fn(async () => ({ id: 'w-proj', defaultEnvironmentId: 'env-proj', attachSession: async () => {} })),
-    };
-    services.workspaceRegistry = registry;
-
-    expect(adapter.workspaceRegistry()).toBe(registry);
-    expect(adapter.capabilities).toContain('workspaceRegistry');
-    expect(await adapter.archiveSession('s1')).toEqual({ ok: true });
-    expect(registry.archiveSession).toHaveBeenCalledWith('s1', { stopActivity: true });
+  it('服务形状不完整时直接报错', () => {
+    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: { list: () => [] } }));
+    expect(() => adapter.workspaceList()).toThrow('workspaceRegistry 服务不完整');
   });
 
   it('sessionController 经 ctx.get 提供时用它的活跃时间', async () => {
@@ -842,11 +806,10 @@ describe('workspaceList', () => {
     expect(registry.environments.mainDirectory).not.toHaveBeenCalled();
   });
 
-  it('服务缺少 environments.mainDirectory 时按缺失处理', () => {
+  it('服务缺少 environments.mainDirectory 时报不完整', () => {
     const adapter = createHostAdapter(makeCtx({ workspaceRegistry: { list: () => [] } }));
 
-    expect(adapter.workspaceRegistry()).toBeUndefined();
-    expect(adapter.workspaceList()).toEqual([]);
+    expect(() => adapter.workspaceRegistry()).toThrow('workspaceRegistry 服务不完整');
   });
 
   it('list() 抛错时返回空数组并 warn', () => {

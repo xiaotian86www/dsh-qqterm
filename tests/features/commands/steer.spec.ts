@@ -136,8 +136,7 @@ describe('/steer 命令声明', () => {
       presetsAvailable: vi.fn(() => true),
       worktreesAvailable: vi.fn(() => true),
       teamsAvailable: vi.fn(() => true),
-      workspaceRegistryAvailable: vi.fn(() => true),
-    } as unknown as SessionManager;
+      } as unknown as SessionManager;
     const commands = buildCommandRegistry({ manager, config, logger });
     const namesOf = (list: readonly { name: string | readonly string[] }[]): string[] =>
       list.flatMap((command) => (Array.isArray(command.name) ? command.name : [command.name]));

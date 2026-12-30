@@ -415,15 +415,17 @@ function optionalSessionController(ctx: Context): SessionControllerLike | undefi
 }
 
 /**
- * 读可选的 workspaceRegistry（只有 web 组合包提供）。
+ * 读必需的 workspaceRegistry（由 inject 保证存在）。
  *
- * 同样走 `ctx.get`；拿不到时列表仍按会话目录分组，只是没有工作区名、置顶与归档。
+ * 走 `ctx.get` 是适配层的统一读法；服务形状不完整说明宿主契约不符，直接报错，
+ * 不假装工作区为空而让会话落到「未分组」。
  */
-function optionalWorkspaceRegistry(ctx: Context): WorkspaceRegistryLike | undefined {
+function requiredWorkspaceRegistry(ctx: Context): WorkspaceRegistryLike {
   const registry = optionalService<WorkspaceRegistryLike>(ctx, 'workspaceRegistry');
-  if (registry === null || typeof registry !== 'object') return undefined;
-  if (typeof registry.list !== 'function') return undefined;
-  if (typeof registry.environments?.mainDirectory !== 'function') return undefined;
+  if (registry === null || typeof registry !== 'object') throw new Error('workspaceRegistry 服务不可用');
+  if (typeof registry.list !== 'function' || typeof registry.environments?.mainDirectory !== 'function') {
+    throw new Error('workspaceRegistry 服务不完整');
+  }
   return registry;
 }
 
@@ -516,11 +518,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
   const persistence = host.sessionPersistence;
   const query = host.sessionQuery;
   const titleService = host.sessionTitle;
-  /**
-   * 每次现读，不在构造期定死：组合包注册服务与插件 apply 并发，服务可能晚到；
-   * 存成常量会把「此刻没有」固化成「永远没有」，归档入口再不出现。
-   */
-  const registryNow = (): WorkspaceRegistryLike | undefined => optionalWorkspaceRegistry(ctx);
+  const registryNow = (): WorkspaceRegistryLike => requiredWorkspaceRegistry(ctx);
   /** 按会话 id 取活 agent；拿不到就不假装有会话 */
   const liveAgent = (sessionId: string): unknown => {
     try {
@@ -579,7 +577,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     'sessionEvents(sessionId)',
     'sessionPersistence.stat',
     ...(optionalService<JobsRegistryLike>(ctx, 'jobs') === undefined ? [] : ['jobs']),
-    ...(registryNow() === undefined ? [] : ['workspaceRegistry']),
+    'workspaceRegistry',
     ...(optionalService<WorktreeServiceLike>(ctx, 'worktrees') === undefined ? [] : ['worktrees']),
     ...(optionalService<TeamServiceLike>(ctx, 'agentTeams') === undefined ? [] : ['agentTeams']),
     ...(typeof optionalSessionController(ctx)?.updateQueue === 'function' ? ['sessionController.updateQueue'] : []),
@@ -618,7 +616,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
   /** registry.list() 收窄成纯数据快照；目录取默认环境主目录，坏记录跳过并 warn */
   const workspaceList = (): WorkspaceInfo[] => {
     const registry = registryNow();
-    if (registry === undefined) return [];
     try {
       return registry.list().flatMap((workspace) => {
         if (typeof workspace?.id !== 'string' || typeof workspace.defaultEnvironmentId !== 'string'
@@ -714,7 +711,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
 
     async attachSessionToWorkspace(sessionId, cwd) {
       const registry = registryNow();
-      if (registry === undefined) return;
       try {
         // 归属只记账：已归属的会话不再按 cwd 重挂，否则宿主拒绝并告警
         if (registry.resolveBySession(sessionId) !== undefined) return;
@@ -946,7 +942,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
 
     async archiveSession(sessionId) {
       const registry = registryNow();
-      if (registry === undefined) return { ok: false, reason: 'unavailable' };
       try {
         // stopActivity：宿主先让 providers 停掉该会话的工作再写归档集，避免
         // 活跃会话被 session-active 拒绝；进程内的 agent 由 manager 先释放
@@ -960,7 +955,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
 
     async unarchiveSession(sessionId) {
       const registry = registryNow();
-      if (registry === undefined) return { ok: false, reason: 'unavailable' };
       try {
         await registry.unarchiveSession(sessionId);
         logger?.debug?.(`host adapter: unarchived session ${sessionId}`);
@@ -971,11 +965,11 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     },
 
     archivedSessionIds() {
-      return new Set(registryNow()?.archivedSessionIds ?? []);
+      return new Set(registryNow().archivedSessionIds);
     },
 
     pinnedSessionIds() {
-      return new Set(registryNow()?.pinnedSessionIds ?? []);
+      return new Set(registryNow().pinnedSessionIds);
     },
 
     workspaceRegistry: () => registryNow(),

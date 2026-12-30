@@ -50,7 +50,6 @@ function makeManager(options: StubOptions = {}) {
     presetsAvailable: vi.fn(() => options.available ?? true),
     worktreesAvailable: vi.fn(() => true),
     teamsAvailable: vi.fn(() => true),
-    workspaceRegistryAvailable: vi.fn(() => true),
     canMutateQueue: vi.fn(() => false),
     listPresets: vi.fn(async () => options.presets ?? PRESETS),
     getPresetSettings: vi.fn(() => ({

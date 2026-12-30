@@ -118,13 +118,11 @@ function createCtx(options: {
   withQuery?: boolean;
   /** 初始归档集 */
   archived?: string[];
-  /** false = 模拟宿主不提供 workspaceRegistry */
-  withRegistry?: boolean;
   /** 让宿主的归档调用抛指定错误（按 name 识别） */
   archiveThrows?: 'WorkspaceUnknownSessionError' | 'WorkspaceActiveSessionError';
   /** 模拟宿主 workingDirectory 服务（默认工作目录 / 会话生效目录） */
   workingDirectory?: { defaultDirectory?: string; get?: (session: unknown) => string };
-  /** registry 里的工作区（`/new --dir <工作区>` 按标题匹配、`/sessions all` 分组用） */
+  /** registry 里的工作区（`/new --workspace` 按短 id 或绝对路径匹配、`/sessions all` 分组用） */
   workspaces?: Array<{ id: string; path: string; title: string; sessionIds?: string[] }>;
   resume?: (sessionId: string) => Promise<DshAgentHandle>;
   /** 模拟宿主 sessionTitle 服务（/sessions rename 用） */
@@ -198,7 +196,7 @@ function createCtx(options: {
       archivedIds.delete(id);
     }),
   };
-  registryStub = options.withRegistry === false ? undefined : registry;
+  registryStub = registry;
   const sessionController = {
     list: async () => ({
       items: sessions.map((session) => ({
@@ -229,8 +227,7 @@ function createCtx(options: {
       readTitleSnapshots: async () => [],
     },
     workingDirectory: options.workingDirectory,
-    // 没有 registry 的部署里这个属性根本不存在（Cordis 未注入）
-    ...(registryStub === undefined ? {} : { workspaceRegistry: registryStub }),
+    workspaceRegistry: registryStub,
     sessionTitle: options.sessionTitle ?? { rename: () => ({ title: '' }) },
     sessionController,
     agentPresets: { serviceFor: () => undefined },
@@ -456,50 +453,6 @@ describe('listWorkspaceGroups', () => {
       .toEqual(['session-live']);
   });
 
-  it('没有 workspaceRegistry 时按会话目录分组，组标题只有路径', async () => {
-    const other = join(env.home, 'other-ws');
-    mkdirSync(other, { recursive: true });
-    const ctx = createCtx({
-      withQuery: true,
-      withRegistry: false,
-      sessions: [
-        { id: 'session-a', cwd: WORKSPACE(), createdAt: 2 },
-        { id: 'session-b', cwd: other, createdAt: 1 },
-      ],
-    });
-    const { manager } = createManager(ctx);
-
-    const groups = await manager.listWorkspaceGroups();
-
-    expect(groups.map((group) => [group.path, group.title])).toEqual([
-      [WORKSPACE(), ''],
-      [other, ''],
-    ]);
-    expect(groups[0]?.sessions.map((session) => session.id)).toEqual(['session-a']);
-    expect(manager.workspaceRegistryAvailable()).toBe(false);
-  });
-
-  it('没有 workspaceRegistry 时仅 Windows 合并大小写不同的目录', async () => {
-    const upper = join(env.home, 'Repo');
-    const lower = join(env.home, 'repo');
-    const ctx = createCtx({
-      withQuery: true,
-      withRegistry: false,
-      sessions: [
-        { id: 'session-upper', cwd: upper, createdAt: 2 },
-        { id: 'session-lower', cwd: lower, createdAt: 1 },
-      ],
-    });
-    const { manager } = createManager(ctx);
-
-    const windowsGroups = await withPlatform('win32', () => manager.listWorkspaceGroups());
-    expect(windowsGroups).toHaveLength(1);
-    expect(windowsGroups[0]?.sessions.map((session) => session.id))
-      .toEqual(['session-upper', 'session-lower']);
-
-    const posixGroups = await withPlatform('linux', () => manager.listWorkspaceGroups());
-    expect(posixGroups.map((group) => group.path)).toEqual([upper, lower]);
-  });
 });
 
 describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
@@ -586,21 +539,87 @@ describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
   });
 });
 
-describe('resolveWorkspace', () => {
-  it('没有 workspaceRegistry 时按名字解析回 unavailable，绝对路径仍可用', async () => {
-    const ctx = createCtx({ withRegistry: false });
+describe('resolveDirectory', () => {
+  it('只接受绝对路径，短 id 与目录名都回 not-absolute', () => {
+    const other = join(env.home, 'other-ws');
+    mkdirSync(other, { recursive: true });
+    const ctx = createCtx({
+      workspaces: [{ id: 'b1b2c3d4-1111-4111-8111-111111111111', path: other, title: 'other-ws' }],
+    });
     const { manager } = createManager(ctx);
 
-    expect(manager.resolveWorkspace('repo'))
-      .toEqual({ ok: false, reason: 'unavailable', arg: 'repo' });
-
-    const hit = manager.resolveWorkspace(WORKSPACE());
-    expect(hit.ok).toBe(true);
-    if (hit.ok) {
-      expect(hit.path).toBe(WORKSPACE());
-      expect(hit.title).toBe(basename(WORKSPACE()));
-    }
+    expect(manager.resolveDirectory('%b1b2c3d4'))
+      .toEqual({ ok: false, reason: 'not-absolute', arg: '%b1b2c3d4' });
+    expect(manager.resolveDirectory('other-ws'))
+      .toEqual({ ok: false, reason: 'not-absolute', arg: 'other-ws' });
   });
+
+  it('绝对路径命中已知工作区取标题，新目录和缺失目录分别判定', () => {
+    const other = join(env.home, 'other-ws');
+    const fresh = join(env.home, 'brand-new');
+    mkdirSync(other, { recursive: true });
+    mkdirSync(fresh, { recursive: true });
+    const ctx = createCtx({
+      workspaces: [{ id: 'b1b2c3d4-1111-4111-8111-111111111111', path: other, title: '用户改过的标题' }],
+    });
+    const { manager } = createManager(ctx);
+
+    expect(manager.resolveDirectory(other)).toEqual({
+      ok: true, title: '用户改过的标题', path: other, isNew: false,
+    });
+    expect(manager.resolveDirectory(fresh)).toMatchObject({
+      ok: true, title: 'brand-new', path: fresh, isNew: true,
+    });
+    expect(manager.resolveDirectory(join(env.home, 'nope')))
+      .toMatchObject({ ok: false, reason: 'missing' });
+  });
+
+});
+
+describe('resolveWorkspace', () => {
+  it('只按短 id 或绝对路径匹配，标题与目录名不参与匹配', () => {
+    const other = join(env.home, 'other-ws');
+    const fresh = join(env.home, 'brand-new');
+    mkdirSync(other, { recursive: true });
+    mkdirSync(fresh, { recursive: true });
+    const ctx = createCtx({
+      workspaces: [{ id: 'b1b2c3d4-1111-4111-8111-111111111111', path: other, title: '用户改过的标题' }],
+    });
+    const { manager } = createManager(ctx);
+
+    expect(manager.resolveWorkspace('%b1b2c3d4')).toEqual({
+      ok: true, title: '用户改过的标题', path: other, isNew: false,
+    });
+    expect(manager.resolveWorkspace('other-ws')).toEqual({ ok: false, reason: 'not-found', arg: 'other-ws' });
+    expect(manager.resolveWorkspace('%b1')).toEqual({ ok: false, reason: 'too-short', arg: '%b1' });
+    expect(manager.resolveWorkspace('%ffffffff')).toEqual({ ok: false, reason: 'not-found', arg: '%ffffffff' });
+    expect(manager.resolveWorkspace(other)).toEqual({
+      ok: true, title: '用户改过的标题', path: other, isNew: false,
+    });
+    expect(manager.resolveWorkspace(fresh)).toMatchObject({
+      ok: true, title: 'brand-new', path: fresh, isNew: true,
+    });
+    expect(manager.resolveWorkspace(join(env.home, 'nope'))).toMatchObject({ ok: false, reason: 'missing' });
+  });
+
+  it('短 id 前缀命中多个工作区时回 ambiguous', () => {
+    const first = join(env.home, 'first');
+    const second = join(env.home, 'second');
+    mkdirSync(first, { recursive: true });
+    mkdirSync(second, { recursive: true });
+    const ctx = createCtx({
+      workspaces: [
+        { id: 'b1b2c3d4-1111-4111-8111-111111111111', path: first, title: 'first' },
+        { id: 'b1b2ffff-1111-4111-8111-111111111111', path: second, title: 'second' },
+      ],
+    });
+    const { manager } = createManager(ctx);
+
+    expect(manager.resolveWorkspace('%b1b2')).toEqual({
+      ok: false, reason: 'ambiguous', matches: expect.arrayContaining([first, second]),
+    });
+  });
+
 });
 
 describe('switchSession', () => {
@@ -865,15 +884,16 @@ describe('工作区跟随会话', () => {
   });
 });
 
-describe('changeChatWorkspace（换工作区）', () => {
+describe('changeChatDirectory（换工作目录）', () => {
   const OTHER = () => join(env.home, 'other-ws');
+  const OTHER_ID = 'b1b2c3d4-1111-4111-8111-111111111111';
 
-  it('还没有会话时按标题切换，记录落到 prefs', async () => {
+  it('还没有会话时按绝对路径切换，记录落到 prefs', async () => {
     mkdirSync(OTHER(), { recursive: true });
-    const ctx = createCtx({ workspaces: [{ id: 'w2', path: OTHER(), title: 'other-ws' }] });
+    const ctx = createCtx({ workspaces: [{ id: OTHER_ID, path: OTHER(), title: 'other-ws' }] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.changeChatWorkspace('other-ws');
+    const outcome = await manager.changeChatDirectory(OTHER());
 
     expect(outcome).toMatchObject({ ok: true, title: 'other-ws', path: OTHER(), isNew: false });
     expect((await manager.currentWorkspaceInfo())?.path).toBe(OTHER());
@@ -883,9 +903,9 @@ describe('changeChatWorkspace（换工作区）', () => {
 
   it('重启后优先加载上次记下的工作目录', async () => {
     mkdirSync(OTHER(), { recursive: true });
-    const ctx = createCtx({ workspaces: [{ id: 'w2', path: OTHER(), title: 'other-ws' }] });
+    const ctx = createCtx({ workspaces: [{ id: OTHER_ID, path: OTHER(), title: 'other-ws' }] });
     const { manager } = createManager(ctx);
-    await manager.changeChatWorkspace('other-ws');
+    await manager.changeChatDirectory(OTHER());
 
     // 模拟宿主重启：新实例先从 prefs 读回目录，目录不在了才退回默认值
     const { manager: restarted } = createManager(ctx);
@@ -900,63 +920,49 @@ describe('changeChatWorkspace（换工作区）', () => {
     expect((await manager.currentWorkspaceInfo())?.path).toBe(`${env.home}/workspace`);
   });
 
-  it('大小写不敏感，也认目录名和唯一前缀', async () => {
+  it('短 id、标题与目录名都不能选中，绝对路径仍取登记标题', async () => {
     mkdirSync(OTHER(), { recursive: true });
     const renamed = join(env.home, 'renamed');
     mkdirSync(renamed, { recursive: true });
     const ctx = createCtx({
       workspaces: [
-        { id: 'w2', path: OTHER(), title: 'other-ws' },
-        { id: 'w3', path: renamed, title: '用户改过的标题' },
+        { id: OTHER_ID, path: OTHER(), title: 'other-ws' },
+        { id: 'c1b2c3d4-1111-4111-8111-111111111111', path: renamed, title: '用户改过的标题' },
       ],
     });
     const { manager } = createManager(ctx);
 
-    expect(await manager.changeChatWorkspace('OTHER-WS')).toMatchObject({ ok: true });
-    // 标题被改过时，目录名仍然能选中它
-    expect(await manager.changeChatWorkspace('renamed')).toMatchObject({
+    expect(await manager.changeChatDirectory('%B1B2C3D4')).toEqual({ ok: false, reason: 'not-absolute', arg: '%B1B2C3D4' });
+    expect(await manager.changeChatDirectory('renamed')).toMatchObject({ ok: false, reason: 'not-absolute' });
+    expect(await manager.changeChatDirectory('用户改过的标题')).toMatchObject({ ok: false, reason: 'not-absolute' });
+    expect(await manager.changeChatDirectory(renamed)).toMatchObject({
       ok: true,
       title: '用户改过的标题',
+      path: renamed,
     });
-    // 前缀只要唯一就认
-    expect(await manager.changeChatWorkspace('other')).toMatchObject({ ok: true });
   });
 
-  it('标题有歧义时返回候选，不写记录', async () => {
-    // 目录名不能参与匹配（否则 basename 会把前缀歧义解掉），所以用 a1 / b1
-    const a = join(env.home, 'a1');
-    const b = join(env.home, 'b1');
-    mkdirSync(a, { recursive: true });
-    mkdirSync(b, { recursive: true });
-    const ctx = createCtx({
-      workspaces: [
-        { id: 'w1', path: a, title: 'repo-x' },
-        { id: 'w2', path: b, title: 'repo-y' },
-      ],
-    });
+  it('相对路径拒绝且不写记录', async () => {
+    const ctx = createCtx({ sessions: [] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.changeChatWorkspace('repo');
-
-    expect(outcome).toMatchObject({ ok: false, reason: 'ambiguous', matches: ['repo-x', 'repo-y'] });
+    expect(await manager.changeChatDirectory('a1b2')).toEqual({ ok: false, reason: 'not-absolute', arg: 'a1b2' });
     expect((await manager.currentWorkspaceInfo())?.path).toBe(`${env.home}/workspace`);
   });
 
-  it('全等优先于前缀：repo 不会命中 repo-old', async () => {
-    const a = join(env.home, 'repo');
-    const b = join(env.home, 'repo-old');
-    mkdirSync(a, { recursive: true });
-    mkdirSync(b, { recursive: true });
-    const ctx = createCtx({
-      workspaces: [
-        { id: 'w1', path: a, title: 'repo' },
-        { id: 'w2', path: b, title: 'repo-old' },
-      ],
-    });
+  it('链接工作树目录原样作为工作目录，不折到主仓库根', async () => {
+    const repo = join(env.home, 'repo');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    const tree = join(repo, '.agents', 'worktrees', 'dsh-one');
+    mkdirSync(tree, { recursive: true });
+    writeFileSync(join(tree, '.git'), `gitdir: ${join(repo, '.git', 'worktrees', 'dsh-one')}\n`);
+    const ctx = createCtx({ workspaces: [] });
     const { manager } = createManager(ctx);
 
-    expect(await manager.changeChatWorkspace('repo')).toMatchObject({ ok: true, title: 'repo' });
-    expect(await manager.changeChatWorkspace('repo-')).toMatchObject({ ok: true, title: 'repo-old' });
+    expect(await manager.changeChatDirectory(tree)).toMatchObject({
+      ok: true, path: tree, title: 'dsh-one', isNew: true,
+    });
+    expect(prefsStore().getDirectory(KEY)).toBe(tree);
   });
 
   it('绝对路径可以指向宿主还不认识的新目录', async () => {
@@ -965,7 +971,7 @@ describe('changeChatWorkspace（换工作区）', () => {
     const ctx = createCtx({ workspaces: [] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.changeChatWorkspace(fresh);
+    const outcome = await manager.changeChatDirectory(fresh);
 
     expect(outcome).toMatchObject({ ok: true, isNew: true, path: fresh, title: 'brand-new' });
   });
@@ -976,11 +982,11 @@ describe('changeChatWorkspace（换工作区）', () => {
     const ctx = createCtx({ workspaces: [] });
     const { manager } = createManager(ctx);
 
-    expect(await manager.changeChatWorkspace(join(env.home, 'nope'))).toMatchObject({
+    expect(await manager.changeChatDirectory(join(env.home, 'nope'))).toMatchObject({
       ok: false,
       reason: 'missing',
     });
-    expect(await manager.changeChatWorkspace(file)).toMatchObject({
+    expect(await manager.changeChatDirectory(file)).toMatchObject({
       ok: false,
       reason: 'missing',
     });
@@ -1004,7 +1010,7 @@ describe('changeChatWorkspace（换工作区）', () => {
     const { manager } = createManager(ctx, registry);
     await manager.getOrCreate();
 
-    const outcome = await manager.changeChatWorkspace(other);
+    const outcome = await manager.changeChatDirectory(other);
 
     expect(outcome).toMatchObject({ ok: true, path: other });
     // 当前会话本身不动（消息仍进 session-a），工作区指针指向下一个会话
@@ -1037,7 +1043,7 @@ describe('changeChatWorkspace（换工作区）', () => {
 
     await manager.remove(); // = /new
 
-    expect(await manager.changeChatWorkspace(other)).toMatchObject({ ok: true });
+    expect(await manager.changeChatDirectory(other)).toMatchObject({ ok: true });
 
     await manager.getOrCreate();
 

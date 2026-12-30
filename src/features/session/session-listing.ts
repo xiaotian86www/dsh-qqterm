@@ -4,7 +4,7 @@ import type { SessionPrefs } from './prefs.ts';
 import type { SessionWorktrees } from './session-worktrees.ts';
 import type { DshAgentRegistry } from './types.ts';
 import type { SessionRecord, WorkspaceGroup, WorkspaceSession } from './types.ts';
-import { isDirectory } from './workspace.ts';
+import { isDirectory, workspaceShortId } from './workspace.ts';
 import { errorMessage } from '../../errors.ts';
 
 function runningDescendantCount(rootId: string, agents: DshAgentRegistry): number {
@@ -28,7 +28,6 @@ export interface SessionListingContext {
   sessionKey(): string;
   currentSessionId(key: string): string | undefined;
   recordOf(sessionId: string): SessionRecord | undefined;
-  workspaceRegistryAvailable(): boolean;
 }
 
 export class SessionListing {
@@ -95,27 +94,6 @@ export class SessionListing {
       };
     };
 
-    if (!this.ctx.workspaceRegistryAvailable()) {
-      const groups: WorkspaceGroup[] = [];
-      const byPath = new Map<string, WorkspaceGroup>();
-      for (const session of sessions) {
-        const dir = (session.cwd ?? '').trim();
-        // Windows 大小写不敏感；其它平台保留原样，避免合并仅大小写不同的目录
-        const folded = process.platform === 'win32' ? dir.toLowerCase() : dir;
-        const key = dir === '' ? 'ungrouped' : `path:${folded}`;
-        let group = byPath.get(key);
-        if (group === undefined) {
-          group = dir === ''
-            ? { id: 'ungrouped', title: '未分组', path: '', missing: false, sessions: [] }
-            : { id: key, title: '', path: dir, missing: !isDirectory(dir), sessions: [], pinned: workspacePins.has(key) };
-          byPath.set(key, group);
-          groups.push(group);
-        }
-        group.sessions.push(asEntry(session, group.title));
-      }
-      return withPinsFirst(groups);
-    }
-
     const byId = new Map(sessions.map((session) => [session.id, session]));
     const pinOrder = [...pinned];
     const orderOf = (id: string): number => {
@@ -142,6 +120,7 @@ export class SessionListing {
 
       groups.push({
         id: workspace.id,
+        shortId: workspaceShortId(workspace.id),
         title: workspace.title,
         path: workspace.path,
         missing: !isDirectory(workspace.path),

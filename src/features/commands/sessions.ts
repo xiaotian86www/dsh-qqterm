@@ -6,6 +6,7 @@ import type { CommandArgs } from './args.ts';
 import { matchSessionTarget, type SessionIdMatch } from '../session/session-id.ts';
 import { formatRelativeTime } from '../format/time.ts';
 import { shortSessionId } from '../session/session-id.ts';
+import { matchWorkspaceTarget, workspaceTargetFailureText } from '../session/index.ts';
 import { actionRow, cleanInline, clip, commandLink, commandLinkRaw } from '../format/inline.ts';
 import {
   sessionLinkRow,
@@ -32,25 +33,21 @@ function safeArg(raw: string): string {
   return cleaned === '' ? '—' : clip(cleaned, TITLE_MAX);
 }
 
-function usageFor(archivable: boolean): string {
+function usageFor(): string {
   return [
     '### 📖 /sessions 用法',
     '',
     '`/sessions [页码]` 全部会话',
     '`/sessions workspaces [页码]` 全部工作区',
-    ...(archivable ? ['`/sessions archived [页码]` 已归档会话'] : []),
+    '`/sessions archived [页码]` 已归档会话',
     '`/sessions resume <id>` 切换到指定会话',
     '`/sessions rename <id> <新标题>` 重命名会话',
-    '`/sessions pin <路径>` 置顶工作区',
-    '`/sessions unpin <路径>` 取消置顶',
-    ...(archivable
-      ? [
-          '`/sessions archive <id>[,…]` 归档会话',
-          '`/sessions unarchive <id>[,…]` 取消归档',
-        ]
-      : []),
+    '`/sessions pin <工作区>` 置顶工作区',
+    '`/sessions unpin <工作区>` 取消置顶',
+    '`/sessions archive <id>[,…]` 归档会话',
+    '`/sessions unarchive <id>[,…]` 取消归档',
     '',
-    '会话目标用 8 位短 id（行首 `#` 后那串）；工作区目标用完整路径；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
+    '会话目标用 8 位短 id（行首 `#` 后那串）；工作区目标用 `%` 开头的短 id 或绝对路径；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
   ].join('\n');
 }
 
@@ -124,26 +121,16 @@ function workspaceLabel(group: WorkspaceGroup): string {
   return group.title.trim() !== '' ? group.title : group.path;
 }
 
-function foldWorkspacePath(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, '');
-  return process.platform === 'win32' ? trimmed.replace(/\//g, '\\').toLowerCase() : trimmed;
-}
-
-/** 只认完整路径：名字允许重名，id 太长；未分组没有路径，不参与置顶。 */
+/** 只认绝对路径与 `%` 短 id；未分组没有路径，不参与置顶。 */
 export function resolveWorkspaceTarget(
   groups: readonly WorkspaceGroup[],
   raw: string,
 ): WorkspaceTargetResult {
-  const arg = raw.trim();
-  const printable = safeArg(arg);
-  if (arg === '') return { ok: false, error: '缺少目标（工作区路径）' };
-  const folded = foldWorkspacePath(arg);
-  const group = groups.find(
-    (item) => item.path !== '' && foldWorkspacePath(item.path) === folded,
-  );
-  return group === undefined
-    ? { ok: false, error: `没有匹配的工作区: ${printable}` }
-    : { ok: true, group };
+  const target = raw.trim();
+  if (target === '') return { ok: false, error: '缺少目标（工作区短 id 或绝对路径）' };
+  const picked = matchWorkspaceTarget(groups.filter((group) => group.path !== ''), target);
+  if (picked.ok) return { ok: true, group: picked.target };
+  return { ok: false, error: workspaceTargetFailureText(picked) };
 }
 
 export function parseTargetTokens(raw: string): string[] {
@@ -222,45 +209,40 @@ function shortTitle(entry: { title?: string }): string {
 }
 
 /** `--` 之后整段原样是提示词，点开只需补正文；路径不走 cleanInline（会删掉 `_` `*` `~`，按钮地址与真实目录对不上），只去换行再转义。 */
-function workspaceLink(path: string): string | undefined {
-  const label = path.replace(/[\r\n]+/g, ' ').trim();
-  // 路径带空格时必须加引号，否则 `--dir` 的值截到第一个空格，后半截变成提示词
-  const quoted = quoteArg(label);
-  if (quoted === undefined) return undefined;
-  return commandLinkRaw(`/new --dir ${quoted} -- `, label);
+function workspaceLink(group: Pick<WorkspaceGroup, 'path' | 'shortId'>): string | undefined {
+  const label = group.path.replace(/[\r\n]+/g, ' ').trim();
+  const absolute = isAbsolute(label) || /^[A-Za-z]:[\\/]/.test(label);
+  // 有短 id 用短 id；否则只给绝对路径，路径带空格时必须加引号
+  const target = group.shortId ?? (absolute ? quoteArg(label) : undefined);
+  if (target === undefined) return undefined;
+  return commandLinkRaw(`/new --workspace ${target} -- `, label);
 }
 
-/** 用完整路径寻址：名字允许重名，id 太长；路径放不进命令或未分组时不给入口。 */
+/** 有短 id 时以短 id 寻址；没有 registry 的部署退到完整路径；路径放不进命令或未分组时不给入口。 */
 function workspacePinLink(group: WorkspaceGroup): string | undefined {
-  if (group.path === '') return undefined;
-  const path = quoteArg(group.path);
-  if (path === undefined) return undefined;
+  const target = group.shortId ?? (group.path === '' ? undefined : quoteArg(group.path));
+  if (target === undefined) return undefined;
   return group.pinned
-    ? commandLink(`/sessions unpin ${path}`, '取消置顶')
-    : commandLink(`/sessions pin ${path}`, '置顶');
+    ? commandLink(`/sessions unpin ${target}`, '取消置顶')
+    : commandLink(`/sessions pin ${target}`, '置顶');
 }
 
 function workspaceHeader(
-  title: string,
-  path: string,
-  missing: boolean,
-  linkable = false,
-  pinned = false,
-  pinLink?: string,
+  group: Pick<WorkspaceGroup, 'title' | 'path' | 'missing' | 'shortId' | 'pinned'>,
+  options: { linkable?: boolean; pinLink?: string } = {},
 ): string[] {
-  const name = clip(cleanInline(title), TITLE_MAX);
-  if (path === '') {
+  const name = clip(cleanInline(group.title), TITLE_MAX);
+  if (group.path === '') {
     const label = name || '未分组';
-    return missing ? [`**${label}**`, '⚠️ 目录不存在'] : [`**${label}**`];
+    return group.missing ? [`**${label}**`, '⚠️ 目录不存在'] : [`**${label}**`];
   }
-  const pin = pinned ? '📌 ' : '';
-  // 工作区主目录都是绝对路径；相对路径交给 /new 会落到进程目录，
-  // 不是用户点的那个工作区，所以不给入口
-  const absolute = isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path);
-  const target = (linkable && !missing && absolute ? workspaceLink(path) : undefined) ?? `\`${path}\``;
-  const body = pinLink === undefined ? target : `${target} · ${pinLink}`;
+  const pin = group.pinned === true ? '📌 ' : '';
+  const target = (options.linkable === true && !group.missing ? workspaceLink(group) : undefined) ?? `\`${group.path}\``;
+  const short = group.shortId === undefined ? undefined : `\`${group.shortId}\``;
+  const body = [short, target, options.pinLink]
+    .filter((part): part is string => part !== undefined).join(' · ');
   const lines = name === '' ? [`${pin}${body}`] : [`${pin}**${name}** · ${body}`];
-  if (missing) lines.push('⚠️ 目录不存在');
+  if (group.missing) lines.push('⚠️ 目录不存在');
   return lines;
 }
 
@@ -302,7 +284,7 @@ function renderLine(entry: WorkspaceSession, label: string): string {
 }
 
 /** 行尾快捷操作统一由 sessionLinkRow 拼；列表不给「切换」（行首标题已能打开/接回）。 */
-function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable: boolean): string {
+function quickLinks(entry: WorkspaceSession, referenceable: boolean): string {
   const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs, entry.runningChildren));
   return sessionLinkRow(entry.id, {
     referenceable,
@@ -310,7 +292,7 @@ function quickLinks(entry: WorkspaceSession, archivable: boolean, referenceable:
     inspectable: true,
     statusLabel: `${mark}状态`,
     resumable: false,
-    archivable,
+    archivable: true,
   });
 }
 
@@ -320,10 +302,7 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
     group: '会话',
     description: '管理会话',
     menu: { label: '会话列表', order: 1 },
-    // getter：命令列表构建时不读服务（可选服务可能还没就绪），/help 取用时才判断
-    get usage(): string {
-      return usageFor(manager.workspaceRegistryAvailable());
-    },
+    usage: usageFor(),
     handler: async (cmdCtx) => {
       let parsed: CommandArgs;
       try {
@@ -338,7 +317,6 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
       const words = [...parsed.words];
       let sub = words[0] ?? '';
       const rest = words.slice(1);
-      const archivable = manager.workspaceRegistryAvailable();
 
       let page = 1;
       if (/^\d+$/.test(sub)) {
@@ -377,10 +355,6 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
       };
 
       const render = async (): Promise<string> => {
-        if (!archivable && (sub === 'archive' || sub === 'a'
-          || sub === 'archived' || sub === 'unarchive' || sub === 'u' || sub === 'restore')) {
-          return `⚠️ 未知子命令: ${safeArg(sub)}${usageHint('sessions')}`;
-        }
         switch (sub) {
           case '':
           case 'list': {
@@ -388,7 +362,7 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
             if (typeof groups === 'string') return groups;
             const ordered = orderGroupsByRecency(groups);
             await manager.fillSessionDetails(sessionPageEntries(ordered, page));
-            return renderGroups(ordered, page, archivable, manager.sessionReferencesAvailable());
+            return renderGroups(ordered, page, manager.sessionReferencesAvailable());
           }
 
           case 'workspaces':
@@ -589,7 +563,7 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
           }
 
           case 'help':
-            return usageFor(archivable);
+            return usageFor();
 
           default:
             return `⚠️ 未知子命令: ${safeArg(sub)}${usageHint('sessions')}`;
@@ -679,14 +653,7 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
     '',
   ];
   for (const group of pageSlice(workspaces, page).shown) {
-    lines.push(...workspaceHeader(
-      group.title,
-      group.path,
-      group.missing,
-      true,
-      group.pinned,
-      workspacePinLink(group),
-    ));
+    lines.push(...workspaceHeader(group, { linkable: true, pinLink: workspacePinLink(group) }));
   }
 
   const nav = pageLinks(page, pages, (next) => `/sessions workspaces ${next}`);
@@ -698,7 +665,6 @@ function renderWorkspaces(groups: readonly WorkspaceGroup[], page = 1): string {
 function renderGroups(
   groups: readonly WorkspaceGroup[],
   page = 1,
-  archivable = true,
   referenceable = false,
 ): string {
   const displayable = displayableGroups(groups);
@@ -716,7 +682,7 @@ function renderGroups(
     } else {
       lines.push('还没有任何会话');
     }
-    lines.push(...sessionsFooter(archivable, archivedTotal > 0));
+    lines.push(...sessionsFooter(archivedTotal > 0));
     return lines.join('\n');
   }
 
@@ -736,34 +702,25 @@ function renderGroups(
   for (const [i, { group, entry }] of shown.entries()) {
     if (group.id !== lastGroupId) {
       if (lastGroupId !== undefined) lines.push('');
-      lines.push(
-        ...workspaceHeader(
-          group.title,
-          group.path,
-          group.missing,
-          true,
-          group.pinned,
-          workspacePinLink(group),
-        ),
-      );
+      lines.push(...workspaceHeader(group, { linkable: true, pinLink: workspacePinLink(group) }));
       lastGroupId = group.id;
     }
     if (entry === undefined) continue;
     if (shown[i - 1]?.group.id !== group.id) lines.push('');
     lines.push(renderLine(entry, renderRow(entry)));
-    lines.push(quickLinks(entry, archivable, referenceable));
+    lines.push(quickLinks(entry, referenceable));
   }
 
   const nav = pageLinks(page, pages, (next) => `/sessions ${next}`);
   if (nav.length > 0) lines.push('', actionRow(...nav));
-  lines.push(...sessionsFooter(archivable, archivedTotal > 0));
+  lines.push(...sessionsFooter(archivedTotal > 0));
   return lines.join('\n').trimEnd();
 }
 
-function sessionsFooter(archivable: boolean, hasArchived: boolean): string[] {
+function sessionsFooter(hasArchived: boolean): string[] {
   return ['', actionRow(
     commandLink('/sessions workspaces', '全部工作区'),
-    archivable && hasArchived && commandLink('/sessions archived', '已归档'),
+    hasArchived && commandLink('/sessions archived', '已归档'),
   )];
 }
 
@@ -814,7 +771,7 @@ function renderArchived(
   for (const { group, entry } of shown) {
     if (group.id !== lastGroupId) {
       if (lastGroupId !== undefined) lines.push('');
-      lines.push(...workspaceHeader(group.title, group.path, group.missing), '');
+      lines.push(...workspaceHeader(group), '');
       lastGroupId = group.id;
     }
     lines.push(commandLink(`/sessions unarchive ${displayId(entry.id)}`, renderRow(entry)));
@@ -931,8 +888,6 @@ function archiveFailureText(
       return `${action}失败: 宿主找不到会话 \`${displayId(entry.id)}\`（可能已被删除）`;
     case 'busy':
       return `${action}失败: 该会话还有工作在运行`;
-    case 'unavailable':
-      return `${action}失败: 当前部署不支持${action}`;
     default:
       return `${action}失败: ${outcome.message ?? '未知错误'}`;
   }

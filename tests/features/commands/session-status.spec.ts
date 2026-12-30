@@ -31,7 +31,7 @@ interface StubOptions {
   /** 会话日志里的标题（默认没有，模拟宿主还没生成标题） */
   title?: string;
   context?: { used?: number; window?: number };
-  workspace?: { title: string; path: string; missing: boolean; branch?: string } | undefined;
+  workspace?: { title: string; path: string; missing: boolean; shortId?: string; branch?: string } | undefined;
   /** 会话所在工作树（默认没有） */
   worktree?: { branch: string; baseCommit: string; path: string } | undefined;
   /** 会话团队模式（默认没有：投影缺失，该行不出现） */
@@ -108,7 +108,7 @@ function makeManager(options: StubOptions = {}) {
     listPermissionPresets: vi.fn(() => [{ id: 'workspace-write', name: '工作区内修改' }]),
     chatWorkspaceInfo: vi.fn(async () => ('workspace' in options
       ? options.workspace
-      : { title: 'repo', path: 'D:\\repo', missing: false, branch: 'main' })),
+      : { title: 'repo', path: 'D:\\repo', missing: false, shortId: '%a1b2c3d4', branch: 'main' })),
     worktreeOf: vi.fn(() => options.worktree),
     teamEnabled: vi.fn(() => options.team),
     pendingTeamEnabled: vi.fn(() => options.pendingTeam ?? false),
@@ -197,7 +197,7 @@ describe('/status（有会话）', () => {
     expect(text).toContain('### 📊 会话状态');
     expect(text).toContain('**会话**: 「修登录」 · `#9d2c4410`');
     expect(text).toContain('**状态**: 空闲');
-    expect(text).toContain('**工作区**: repo · `D:\\repo` (`main`)');
+    expect(text).toContain('**工作区**: repo · `%a1b2c3d4` · `D:\\repo` (`main`)');
     expect(text).toContain('**模型**: deepseek/deepseek-v4（高）');
     expect(text).not.toContain('**思考强度**');
     expect(text).toContain('**Preset**: default');
@@ -216,7 +216,7 @@ describe('/status（有会话）', () => {
       '**工作树**: `D:\\repo\\.agents\\worktrees\\dsh-1a2b3c4d-9f0e` (`dsh-1a2b3c4d-9f0e`)',
     );
     // 树会话只显示树的分支：工作区行不再重复主仓库的分支
-    expect(text).toContain('**工作区**: repo · `D:\\repo`');
+    expect(text).toContain('**工作区**: repo · `%a1b2c3d4` · `D:\\repo`');
     expect(text).not.toContain('`D:\\repo` (`main`)');
   });
 
@@ -350,6 +350,11 @@ describe('/status（有会话）', () => {
     const text = await run(makeManager({ workspace: { title: '', path: 'D:\\repo', missing: false } }));
     expect(text).toContain('**工作区**: `D:\\repo`');
     expect(text).not.toContain('repo ·');
+  });
+
+  it('工作区有短 id 时一并显示，未命名也不省略', async () => {
+    const text = await run(makeManager({ workspace: { title: '', path: 'D:\\repo', missing: false, shortId: '%a1b2c3d4' } }));
+    expect(text).toContain('**工作区**: `%a1b2c3d4` · `D:\\repo`');
   });
 
   it('工作区不是 Git 仓库时不显示分支', async () => {
@@ -617,7 +622,7 @@ describe('/status（没有会话）', () => {
   it('展示模型（含思考强度）/ preset / 权限的默认值，不标「默认」', async () => {
     const text = await run(makeManager({ active: false }));
     expect(text).toContain('**会话**: 新会话');
-    expect(text).toContain('**工作区**: repo · `D:\\repo` (`main`)');
+    expect(text).toContain('**工作区**: repo · `%a1b2c3d4` · `D:\\repo` (`main`)');
     expect(text).toContain('**模型**: deepseek/deepseek-v4（高）');
     expect(text).not.toContain('**思考强度**');
     expect(text).toContain('**Preset**: default');

@@ -1795,7 +1795,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
       projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
     await manager.setWorktreeMode(true);
 
     const opened = await manager.getOrCreateResult();
@@ -1838,7 +1838,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const repo = makeRepo();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
     await manager.setWorktreeMode(true);
     await manager.setTeamMode(true);
 
@@ -1862,7 +1862,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
       projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
 
     await manager.setWorktreeMode(true);
     expect(manager.getWorktreeSettings()).toEqual({ hasSession: false, current: true });
@@ -1876,7 +1876,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const repo = makeRepo();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
     await manager.getOrCreate();
     expect(manager.getWorktreeSettings()).toEqual({ hasSession: true, current: false });
 
@@ -1894,7 +1894,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx } = worktreeCtx({ head: null });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
 
     const info = await manager.chatWorkspaceInfo();
     expect(info?.path).toBe(repo);
@@ -1925,7 +1925,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
       },
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
     await manager.setWorktreeMode(true);
 
     const first = await manager.getOrCreate().then(() => undefined, (err: unknown) => err);
@@ -1956,7 +1956,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
       },
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
     await manager.setWorktreeMode(true);
 
     const failed = await manager.getOrCreate()
@@ -1978,7 +1978,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const repo = makeRepo();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, absentCtx());
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
     // 服务缺失时 /new 会把 --worktree 当未知参数；这里直接 arm，验证兜底不建、也不提部署差异
     await manager.setWorktreeMode(true);
 
@@ -1989,7 +1989,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(manager.worktreeOf()).toBeUndefined();
   });
 
-  it('从工作树里开会话：基点回主仓库，不在树里再套树', async () => {
+  it('从工作树目录开会话：工作目录留在树里，建树基点仍回主仓库', async () => {
     const repo = makeRepo();
     const oldTree = join(repo, '.agents', 'worktrees', 'dsh-old');
     mkdirSync(oldTree, { recursive: true });
@@ -2003,9 +2003,9 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx, create } = worktreeCtx({ create: async () => materializeTree(tree) });
     const manager = createManagerWithCtx(registry, ctx);
-    // 树路径不是工作区：换成主仓库，新会话从主仓库开新树
-    const changed = await manager.changeChatWorkspace(oldTree);
-    expect(changed.ok && changed.path).toBe(repo);
+    // /new --dir 原样使用树目录；只有建树基点按主仓库算
+    const changed = await manager.changeChatDirectory(oldTree);
+    expect(changed.ok && changed.path).toBe(oldTree);
     await manager.setWorktreeMode(true);
 
     await manager.getOrCreate();
@@ -2017,7 +2017,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(manager.chatDirectory()).toBe(repo);
   });
 
-  it('旧 prefs 里的树路径读回时归一到主仓库', () => {
+  it('旧 prefs 里的树路径原样读回，不折到主仓库', () => {
     const repo = makeRepo();
     const tree = materializeTree({
       path: join(repo, '.agents', 'worktrees', 'dsh-old'),
@@ -2030,9 +2030,9 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { ctx } = worktreeCtx();
     const manager = createManagerWithCtx(registry, ctx);
 
-    // 树不是工作区：内存与磁盘都改回主仓库，下一条消息不会在树里开会话
-    expect(manager.chatDirectory()).toBe(repo);
-    expect(prefsStore().getDirectory(KEY)).toBe(repo);
+    // /new --dir 原样使用树目录：内存与磁盘都保留树路径
+    expect(manager.chatDirectory()).toBe(tree.path);
+    expect(prefsStore().getDirectory(KEY)).toBe(tree.path);
   });
 
   it('目录不是 Git 仓库：不创建会话，按建树失败报原因', async () => {
@@ -2041,7 +2041,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx, create } = worktreeCtx();
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(plain);
+    await manager.changeChatDirectory(plain);
     await manager.setWorktreeMode(true);
 
     const failed = await manager.getOrCreate()
@@ -2068,7 +2068,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx, create } = worktreeCtx({ create: async () => materializeTree(tree) });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
     await manager.setWorktreeMode(true);
     await manager.remove();
 
@@ -2090,7 +2090,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx, create } = worktreeCtx({ create: async () => tree });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
     await manager.setWorktreeMode(true);
     await manager.getOrCreate();
 
@@ -2112,7 +2112,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx, create } = worktreeCtx({ create: async () => tree, head: null });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
     await manager.setWorktreeMode(true);
 
     const failure = await manager.getOrCreate().catch((err: unknown) => err);
@@ -2137,7 +2137,7 @@ describe('getOrCreate — 恢复会话时重建被清理的工作树', () => {
       projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(treeDir);
+    await manager.changeChatDirectory(treeDir);
     rmSync(treeDir, { recursive: true, force: true });
 
     await manager.getOrCreate();
@@ -2158,7 +2158,7 @@ describe('getOrCreate — 恢复会话时重建被清理的工作树', () => {
       projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
     });
     const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatWorkspace(treeDir);
+    await manager.changeChatDirectory(treeDir);
     rmSync(treeDir, { recursive: true, force: true });
 
     await expect(manager.getOrCreate())
@@ -2490,7 +2490,7 @@ describe('getOrCreate — 新会话取待定开关', () => {
     const repo = makeRepo();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
-    await manager.changeChatWorkspace(repo);
+    await manager.changeChatDirectory(repo);
 
     await manager.getOrCreate();
 
