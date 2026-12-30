@@ -39,7 +39,6 @@ const SHORT_ID_PREFIX = '$';
 const SHORT_ID_MIN = 4;
 const PRINT_MAX = 28;
 
-/** 位置参数开头一段是否按工作区目标处理：只认 `$` 短 id；真正的匹配与校验在 resolveWorkspace。 */
 export function looksLikeWorkspaceTarget(raw: string): boolean {
   return raw.trim().startsWith(SHORT_ID_PREFIX);
 }

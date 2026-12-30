@@ -1,15 +1,6 @@
 ﻿/**
  * 端内绑定面板 — 扫码 / 手动填写 / 已绑定编辑
  *
- * 宿主插件注册 /qqterm/bind 路由（待绑定与已绑定 fiber 均常驻）：
- * - 未绑定：waiting（二维码）/ starting / saving / failed 相位 + manual 提交
- * - 已绑定：bound 相位（回显脱敏 appId，secret 不回传）+ manual 更换 + 解绑
- * 扫码成功或手动保存均写入 profile patch 并经 HMR 重载生效。
- *
- * 样式为注入式 CSS 类（qqterm-bind-* 命名空间，随面板挂载注入一次）：
- * hover/过渡/focus 样式无法用 inline style 表达，统一走类；
- * 颜色尽量取 DSW 主题变量（--dsw-alias-*），缺省值兜底。
- *
  * 同一组件复用于两种展示位（侧栏绑定页 / 设置页 QQ Bot 栏目）。
  * 运行时仅依赖 react（dsh 客户端平台种子表提供）；宿主通信走同源 fetch，
  * Desktop 下由壳的 IPC 桥自动附加 Host 认证转发。
@@ -22,7 +13,6 @@ import { errorMessage } from '../errors.ts';
 const ACTIVE_POLL_MS = 2000;
 const RETRY_POLL_MS = 3000;
 
-/** 样式注入标记（幂等） */
 const STYLE_ID = 'qqterm-bind-panel-styles';
 
 /**
@@ -132,10 +122,6 @@ function usePanelStyles(): void {
  * bound 为稳定态：轮询大幅降频（30s）。因此解绑等本地动作后必须
  * 调用 recheck() 立即重置节拍——否则视图最长停留 30s+ 才收敛到
  * 新相位（如解绑后的 waiting 二维码）。
- *
- * @returns 轮询快照与 recheck：state 为宿主相位（null = 加载中），
- *          gone 表示插件未启用（从未注册过路由），recheck 废弃当前
- *          定时器并立即重新轮询（新轮询链取代旧链，不产生双计时器）。
  */
 export function useBindState(enabled = true): { state: BindStateWire | null; gone: boolean; recheck: () => void } {
   const [state, setState] = useState<BindStateWire | null>(null);
@@ -173,7 +159,7 @@ export function useBindState(enabled = true): { state: BindStateWire | null; gon
         const res = await fetch(BIND_STATE_PATH, { cache: 'no-store' });
         if (res.status === 404) {
           if (!stopped && !sawRoute) setGone(true);
-          // sawRoute：HMR 窗口期，保留当前视图等待路由恢复
+          // 拿到过路由：HMR 窗口期，保留当前视图等待路由恢复
           else if (alive()) schedule(Date.now() < urgentUntil ? 1000 : 3000);
           return;
         }
@@ -188,7 +174,7 @@ export function useBindState(enabled = true): { state: BindStateWire | null; gon
         schedule(intervalFor(body.phase));
         return;
       } catch {
-        // 宿主启动窗口期不可达：退避重试
+        // 宿主启动窗口期不可达，退避重试
       } finally {
         running = false;
         // 在飞期间被 recheck 取代：接力启动新轮询链（否则链会断）
@@ -200,8 +186,6 @@ export function useBindState(enabled = true): { state: BindStateWire | null; gon
       if (alive()) schedule(RETRY_POLL_MS);
     };
 
-    // 立即重置节拍：废弃当前计时器，旧轮询链（在飞请求）作废，
-    // 新链立即发起，并进入快速收敛窗口
     recheckRef.current = (): void => {
       generation += 1;
       urgentUntil = Date.now() + 15000;
@@ -241,8 +225,6 @@ async function submitManualCredentials(appId: string, appSecret: string, owner: 
 }
 
 /**
- * 手动凭据表单（填写 / 更换共用）。
- *
  * appSecret 永不回显（占位符提示），提交成功后展示保存结果；
  * 宿主写入 profile patch 并经 HMR 重载，状态轮询随后收敛为 bound。
  */
@@ -316,11 +298,10 @@ function ManualForm({ initialAppId }: { initialAppId?: string }): ReactNode {
   );
 }
 
-/** QQ 机器人 logo 路径（assets/icons/qqbot_logo.svg，内嵌以保持 bundle 自包含） */
+/** QQ 机器人 logo 矢量（内嵌以保持 bundle 自包含） */
 export const QQ_BOT_LOGO_PATH =
   'M19.3862 15.5001C19.3861 11.4203 16.0789 8.11296 11.999 8.11292C7.91915 8.11292 4.61203 11.4203 4.61182 15.5001V17.0001C4.61182 18.5949 5.90429 19.8873 7.49902 19.8873H16.499C18.0937 19.8873 19.3862 18.5949 19.3862 17.0001V15.5001ZM10.6118 14.0001C10.6118 14.6145 10.1129 15.1134 9.49853 15.1134C8.8843 15.1132 8.38672 14.6144 8.38672 14.0001V12.0006C8.38672 11.3863 8.8843 10.8875 9.49853 10.8873C10.1129 10.8873 10.6118 11.3862 10.6118 12.0006V14.0001ZM15.6113 14.0001C15.6113 14.6143 15.1136 15.1131 14.4995 15.1134C13.8851 15.1134 13.3862 14.6145 13.3862 14.0001V12.0006C13.3862 11.3862 13.8851 10.8873 14.4995 10.8873C15.1136 10.8876 15.6113 11.3864 15.6113 12.0006V14.0001ZM14.2607 3.04895C14.2607 3.89351 13.7957 4.62474 13.1108 5.0133V5.95374C17.8958 6.50514 21.6112 10.5676 21.6113 15.5001V17.0001C21.6113 19.8237 19.3225 22.1124 16.499 22.1124H7.49902C4.67546 22.1124 2.38672 19.8237 2.38672 17.0001V15.5001C2.38691 10.568 6.10139 6.50571 10.8857 5.95374V5.01185C10.2017 4.62305 9.73583 3.89286 9.73583 3.04895C9.73609 1.79961 10.7496 0.787231 11.999 0.787231C13.2484 0.787297 14.2605 1.79966 14.2607 3.04895Z';
 
-/** QQ 机器人图标（logo 矢量渲染，透明底，随 size 缩放） */
 function QqBotIcon({ size = 28 }: { size?: number }): ReactNode {
   return createElement('svg', {
     width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
@@ -329,7 +310,6 @@ function QqBotIcon({ size = 28 }: { size?: number }): ReactNode {
     createElement('path', { d: QQ_BOT_LOGO_PATH, fill: '#0085FF' }),
   );
 }
-/** 已绑定视图：回显 appId + 更换凭据 / 解绑入口 */
 function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): ReactNode {
   const [editing, setEditing] = useState(false);
   const [unbindResult, setUnbindResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -341,8 +321,6 @@ function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): 
         const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
         if (res.ok && body.ok === true) {
           setUnbindResult({ ok: true, message: body.message ?? '已解绑，插件将重载并重新进入绑定流程' });
-          // bound 态轮询已降频到 30s：立即重置节拍，让 waiting（二维码）
-          // 尽快出现而不是等下一个 30s 周期
           recheck();
           return;
         }
@@ -395,7 +373,6 @@ function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): 
   );
 }
 
-/** 未绑定视图：扫码 / 手动填写切换 */
 function UnboundView({ state }: { state: Extract<BindStateWire, { phase: 'waiting' }> }): ReactNode {
   const [mode, setMode] = useState<'qr' | 'manual'>('qr');
   const refresh = useCallback(() => { void fetch(BIND_REFRESH_PATH, { method: 'POST' }).catch(() => {}); }, []);

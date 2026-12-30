@@ -35,9 +35,7 @@ export function clickableLink(url: string): string {
 }
 
 /**
- * 终端呈现（CLI / `dsh web` 运营者通道）
- *
- * ASCII 二维码由 connector 打印（printQrToConsole=true），
+ * 终端呈现（CLI / `dsh web` 运营者通道）：ASCII 二维码由 connector 打印，
  * 本呈现只补打可点击链接与过期提示。
  *
  * 绑定引导是用户直接交互内容，必须用普通 console.log 输出：

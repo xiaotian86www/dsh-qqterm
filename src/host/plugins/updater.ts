@@ -1,8 +1,6 @@
 /**
- * 后台检查插件更新。
- *
- * 只写 profile 维度的缓存，不自动安装，也不主动发 QQ 消息（主动推送有额度）：
- * `/plugins` 从缓存里读更新入口，由用户决定何时点。
+ * 后台检查插件更新：只写 profile 维度缓存，不自动安装，也不主动发 QQ 消息（主动推送有额度）；
+ * `/plugins` 从缓存读更新入口，由用户决定何时点。
  */
 import { errorText } from '../../errors.ts';
 import type { Logger } from '../../types.ts';

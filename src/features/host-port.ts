@@ -1,4 +1,3 @@
-/** 宿主端口 — 功能层对宿主能力的全部需求。 */
 import type { ModelPort, ModelSelection } from './model-port.ts';
 
 export interface AdapterLogger {
@@ -36,7 +35,6 @@ export interface PermissionPresetsLike {
   readonly names: readonly string[];
   /** 未来会话的默认预设（会话还没起来时按它展示当前值） */
   readonly defaultPreset: string;
-  /** 某会话当前生效的预设 */
   current(sessionId: string): string;
   /** 切换某会话的沙箱模式与审批策略（未知名字抛错） */
   set(sessionId: string, name: string): void;
@@ -65,7 +63,6 @@ export interface SessionMentionCandidate {
   mention: string;
 }
 
-/** `ctx.sessionReferenceResolver` 的最小契约（可选服务）：只用「列候选 + 拿 mention」 */
 export interface SessionReferenceResolverLike {
   remoteExportCandidates(
     agent: unknown,
@@ -73,7 +70,6 @@ export interface SessionReferenceResolverLike {
     signal: AbortSignal,
   ): Promise<readonly SessionMentionCandidate[]>;
 }
-/** 会话日志的一条事件（/pull 只读这几个字段） */
 export interface HostSessionEvent {
   seq: number;
   type: string;
@@ -135,7 +131,6 @@ export interface HostRequestHandlers {
 }
 
 export interface HostSessionPort {
-  /** 会话事件读取（宿主 readEvents） */
   sessionEvents(sessionId: string): Promise<readonly unknown[]>;
   /**
    * 读一条会话的完整日志（克隆、经回放校验；不 attach、不 resume、不争写所有权）。
@@ -392,7 +387,6 @@ export type SessionRenameOutcome =
 
 /** 宿主侧会话摘要（字段对齐 SessionHeader，供列表/删除使用） */
 export interface HostSessionInfo {
-  /** 会话 id */
   readonly id: string;
   /** 创建时间（Unix epoch ms；缺失按 0） */
   readonly createdAt: number;
@@ -457,9 +451,7 @@ export interface WorkspaceRegistryLike {
   readonly environments: {
     mainDirectory(id: string): string;
   };
-  /** 按会话记账查找归属的工作区 */
   resolveBySession(sessionId: string): WorkspaceLike | undefined;
-  /** registry 全局归档集（只读） */
   readonly archivedSessionIds: readonly string[];
   /** registry 全局置顶集（最近置顶在前） */
   readonly pinnedSessionIds: readonly string[];
@@ -521,7 +513,6 @@ export interface SessionProjectionsLike {
   projection(sessionId: string, key: string): unknown;
 }
 
-/** ctx.commands 的最小契约（/compact 的判定与执行都走它） */
 export interface CommandsRegistryLike {
   find(sessionId: string, name: string): unknown;
   execute(

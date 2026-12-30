@@ -15,7 +15,6 @@ export function attrValue(raw: string): string {
     .replace(/>/g, '&gt;');
 }
 
-/** 截断到最多 max 个字符（含省略号） */
 export function clip(raw: string, max: number): string {
   return raw.length > max ? `${raw.slice(0, max - 1)}…` : raw;
 }

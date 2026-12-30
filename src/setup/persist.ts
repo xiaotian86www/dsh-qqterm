@@ -116,7 +116,6 @@ function editProfilePatch(
 function parseProfilePatch(content: string): Document.Parsed {
   const doc = parseDocument(content, PARSE_OPTIONS);
   if (doc.contents === null) {
-    // 空/仅注释：等价空列表，允许安全重建
     return parseDocument('[]', PARSE_OPTIONS);
   }
   if (!isSeq(doc.contents)) {
@@ -206,12 +205,7 @@ function ownerIs(config: YAMLMap, openid: string): boolean {
   return (access as YAMLMap).get('owner') === openid;
 }
 
-/**
- * 将凭据写入 dsh profile 的 cordis.patch.yml。
- *
- * 更新或追加 qqterm 条目的 appId/appSecret，其余内容（其他插件条目、
- * insert 行、注释、锚点、`!!js` 表达式）原样保留。文件不存在时安全重建。
- */
+/** 将凭据写入 dsh profile 的 cordis.patch.yml（更新或追加 qqterm 条目）；文件不存在时安全重建。 */
 export function persistCredentialsToProfile(
   credentials: SetupCredentials,
   profileDir?: string,

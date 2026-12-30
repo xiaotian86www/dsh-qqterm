@@ -31,9 +31,7 @@ export interface BindingServiceOptions {
   /** 调用来源标识，拼入二维码 URL */
   source: string;
   logger: Logger;
-  /** connector 注入点（默认真实实现） */
   connect?: ConnectFn;
-  /** 二维码渲染注入点（默认真实实现） */
   renderQr?: typeof renderQrSvgDataUrl;
 }
 
@@ -102,7 +100,7 @@ export class BindingService {
     this.refreshCtl?.abort();
   }
 
-  /** 终止绑定（插件卸载 / HMR 接管 / 替换） */
+  /** 终止绑定（插件卸载 / HMR 接管时调用） */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;

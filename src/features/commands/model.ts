@@ -50,7 +50,6 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
         if (models.length > 0) {
           lines.push('', '**可用模型**');
 
-          // 按 provider 分组，组标题承担 provider，行内只留短名
           const grouped = new Map<string, typeof models>();
           for (const m of models) {
             const bucket = grouped.get(m.provider);

@@ -1,18 +1,9 @@
 /**
  * QQ 机器人配置面板 — 必要配置的 UI 编辑
  *
- * UI 复刻 DSW 通用设置（settings-form 原语）的视觉风格：
- * 左对齐设置列、0.5px 行分隔、label 13px/500、控件右置；
- * Switch 为 36×20 aria-checked 结构（thumb translateX 动画）；
- * 文字类配置用单行输入；
- * 保存按钮为 DSW 反色主按钮（label-primary 底 + bg-layer-3 字）。
- *
- * 数据流：GET /qqterm/config 回显当前生效配置（appSecret
- * 已由宿主剔除）→ 表单编辑 → dirty diff → POST 仅提交变更键 →
- * 宿主白名单 + Schema 校验 → 最小写入 profile patch → HMR 重载生效。
- *
  * 字段策略：只开放用户必要的配置；工作目录跟随会话，不作为配置项；
- * 超时与性能调优类字段走 profile patch / 环境变量。
+ * 超时与性能调优类字段走 profile patch / 环境变量。保存只提交变更键，
+ * 由宿主做白名单与 Schema 校验后最小写入 profile patch。
  */
 import { createElement, useCallback, useEffect, useState, type ChangeEvent, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import { BIND_CONFIG_PATH } from '../bind-protocol.ts';
@@ -38,10 +29,8 @@ type ConfigWire = {
   panel?: PanelConfigWire;
 };
 
-/** 样式注入标记（幂等） */
 const STYLE_ID = 'qqterm-config-panel-styles';
 
-/** DSW 通用设置风格（settings-form / Switch / SegmentedControl 原语复刻） */
 function useConfigPanelStyles(): void {
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -163,7 +152,6 @@ function useConfigPanelStyles(): void {
   }, []);
 }
 
-/** 开关（官方 Switch 原语结构：aria-checked 驱动视觉态） */
 function Switch({ checked, label, onChange, disabled = false }: {
   checked: boolean; label: string; onChange: (next: boolean) => void; disabled?: boolean;
 }): ReactNode {
@@ -174,7 +162,6 @@ function Switch({ checked, label, onChange, disabled = false }: {
   }, createElement('span', { className: 'qqterm-config-switch-thumb' }));
 }
 
-/** 开关行（label 左 + Switch 右 + 可选 help） */
 function SwitchRow({ label, help, checked, onChange, disabled = false }: {
   label: string; help?: string; checked: boolean; onChange: (next: boolean) => void; disabled?: boolean;
 }): ReactNode {
@@ -187,7 +174,6 @@ function SwitchRow({ label, help, checked, onChange, disabled = false }: {
   );
 }
 
-/** 文本行（label 上 + 输入下，与官方 fields 布局一致） */
 function FieldRow({ label, help, value, placeholder, onChange }: {
   label: string; help?: string; value: string; placeholder?: string; onChange: (next: string) => void;
 }): ReactNode {
@@ -224,7 +210,6 @@ function groupPanelCommands(commands: readonly PanelCommandWire[]): CommandGroup
   return groups;
 }
 
-/** 分组内的一行：整行就是开关（命令名 + 单行说明 + 右侧开关） */
 function CommandRow({ command, checked, disabled, onToggle }: {
   command: PanelCommandWire; checked: boolean; disabled: boolean; onToggle: (next: boolean) => void;
 }): ReactNode {
@@ -244,7 +229,6 @@ function CommandRow({ command, checked, disabled, onToggle }: {
   );
 }
 
-/** 一组命令：组名 + 卡片内的紧凑行 */
 function CommandGroupCard({ group, isShown, atLimit, onToggle }: {
   group: CommandGroup;
   isShown: (name: string) => boolean;
@@ -270,16 +254,12 @@ function CommandGroupCard({ group, isShown, atLimit, onToggle }: {
   );
 }
 
-/** 深比较（表单值与初始回显值的 dirty 判断） */
+/** 按 JSON 序列化比较（表单值与初始回显值的 dirty 判断） */
 function shallowEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/**
- * 配置面板主体。
- *
- * 保存仅提交变更键（服务端按白名单合并），保存成功后只提示已保存。
- */
+/** 配置面板主体：保存只提交变更键，由宿主按白名单校验后合并。 */
 export function ConfigPanel(props: { bindPhase?: string } = {}): ReactElement {
   useConfigPanelStyles();
   const [initial, setInitial] = useState<ConfigWire | null>(null);

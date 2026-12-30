@@ -56,7 +56,6 @@ export function quoteAttachmentLines(quote: Quote | undefined): string[] {
   return items.length === 0 ? [] : [REFERENCE_MARK, ...items];
 }
 
-/** 引用附件段，带结尾空行 */
 export function buildQuoteAttachmentBlock(quote: Quote | undefined): string {
   const lines = quoteAttachmentLines(quote);
   return lines.length === 0 ? '' : `${lines.join('\n')}\n\n`;

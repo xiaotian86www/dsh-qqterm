@@ -1,17 +1,13 @@
 /**
- * 状态文件轮询 — 操作结论由「另一条 fiber」落盘时，连上的一方要能等到它。
- *
- * 装 / 卸 / 更新插件和热重载都会把 qqterm 自己换掉：旧 fiber 发不出消息，只能由新
- * fiber 在 `ready` 时读状态文件补发。但 reconcile 要先 dispose 旧 fiber 再重连，可能
- * 比 ready 晚数秒，所以看到「有通知、没结论」不能读一次就放弃，要后台继续等；等不到
- * 就让调用方先回复用户，结论落盘后自己补发。
- *
+ * 状态文件轮询：操作结论由「另一条 fiber」落盘时，连上的一方要能等到它。
+ * 装 / 卸 / 更新插件和热重载会换掉 qqterm 自己，旧 fiber 发不出消息，只能由新 fiber 在
+ * `ready` 时读状态文件补发；但 reconcile 先 dispose 旧 fiber 再重连，可能比 ready 晚数秒，
+ * 所以「有通知、没结论」要后台继续等，等不到先让调用方回复用户，结论落盘后补发。
  * 约束：只等自己这一轮（startedAt 变了就让位）；同时只有一条轮询链；定时器 unref。
  */
 import type { Logger } from '../types.ts';
 import { errorText } from '../errors.ts';
 
-/** 轮询等待的最小状态形状 */
 export interface SettledState {
   /** 本轮操作的起始时间，用来确认等的是同一次操作 */
   startedAt: number;
@@ -21,7 +17,6 @@ export interface SettledState {
 
 /** 一次轮询的取数、写回与收尾 */
 export interface SettledWatchOptions<T extends SettledState> {
-  /** 轮询间隔 */
   pollMs: number;
   /** 超过这个时长仍未落盘，按失败收尾 */
   staleMs: number;

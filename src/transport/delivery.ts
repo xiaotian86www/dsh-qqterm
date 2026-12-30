@@ -159,7 +159,6 @@ export function createDelivery(options: DeliveryOptions): Delivery {
         onDiscard: notify,
       },
     );
-    // 文件在排队轮到时消失不是通道失败：投递层已经接手并结束
     if (missing) return undefined;
     if (outcome === 'sent' || outcome === 'queued') return dropped(outcome);
     if (outcome !== 'unavailable' && outcome !== 'expired') await notify(outcome);

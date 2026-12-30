@@ -186,7 +186,6 @@ function describeApplied(replaced: string[] | undefined): string {
     : `✅ 已应用变更: ${names}`;
 }
 
-/** 无记录时返回 undefined */
 export function renderPluginOpStatus(state: PluginOpState | undefined): string | undefined {
   if (state === undefined) return undefined;
   const when = formatRelativeTime(state.startedAt);
@@ -198,7 +197,6 @@ export function renderPluginOpStatus(state: PluginOpState | undefined): string |
   return `✅ 已${label} · ${when}`;
 }
 
-/** 无记录时返回 undefined */
 export function renderReloadStatus(state: ReloadState | undefined): string | undefined {
   if (state === undefined) return undefined;
   const when = formatRelativeTime(state.startedAt);

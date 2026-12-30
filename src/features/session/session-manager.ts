@@ -302,8 +302,6 @@ export class SessionManager {
     return (await this.host.sessionHeader(sessionId))?.agentPreset;
   }
 
-  // ── 模型相关（委托给 HostPort 的模型端口） ──
-
   getEffectiveModel(sessionId?: string): ModelRoute { return this.modelSettings.getEffectiveModel(sessionId); }
 
   getEffectivePreset(sessionId?: string): string | undefined { return this.modelSettings.getEffectivePreset(sessionId); }
@@ -925,7 +923,6 @@ export class SessionManager {
       return { record: existing };
     }
 
-    // singleflight：同 key 并发复用同一次 resume/create，后到者只更新回复目标
     const pending = this.inflight.get(key);
     if (pending) {
       const shared = await pending;
@@ -1786,10 +1783,6 @@ export class SessionManager {
     return sessions.find((session) => session.id === sessionId)?.cwd;
   }
 
-  // ── 会话管理（列表 / 恢复 / 归档 / 取消归档，/sessions 命令用） ──
-
-
-
   async currentWorkspaceInfo(): Promise<WorkspaceDetail | undefined> {
     // 运行目录偏离会话自己的工作区（cd、或会话落在树里）时按运行目录算，树里的
     // `/get a.txt` 才不会指到主仓库去；没偏离就以落点为准——`/new --dir <目录>` 之后、
@@ -2052,7 +2045,6 @@ export class SessionManager {
     }
   }
 
-  /** 释放会话时要清掉 pending，避免悬挂 */
   private cancelPendingFor(sessionId: string): void {
     if (this.answerTarget === sessionId) this.answerTarget = undefined;
     // 确认卡按聊天只留一张，会话一变就作废，免得点下去停掉别的会话
@@ -2134,7 +2126,6 @@ export class SessionManager {
   }
 }
 
-/** 从消息对象中提取纯文本（用于导出/统计） */
 function extractMessageText(
   message: SessionEventLike['message'],
 ): string {

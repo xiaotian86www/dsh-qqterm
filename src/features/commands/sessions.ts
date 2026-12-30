@@ -573,7 +573,6 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
 /** 渲染与补标题共用这一份顺序；组标题只在行跨组时重复。 */
 interface GroupRow {
   group: WorkspaceGroup;
-  /** 置顶工作区没有可展示会话时只有组标题，没有行 */
   entry?: WorkspaceSession;
 }
 

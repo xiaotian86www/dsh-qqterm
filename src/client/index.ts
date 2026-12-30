@@ -1,12 +1,6 @@
 ﻿/**
  * qqterm 浏览器半边 —— QQ Bot 端内扫码绑定入口
  *
- * 宿主插件在凭据缺失时注册 /qqterm/bind 状态路由；本插件在
- * Web / Desktop 只提供一个展示位：
- *
- * 设置页「QQ 超级终端」栏目（settings.section 席位）——注册即展示，
- * 无 Session surface 时序依赖，绑定 / 换凭据 / 解绑与访问控制配置都在这里。
- *
  * 运行时依赖仅 react（客户端平台种子表提供）；宿主服务经 cordis inject
  * 声明访问（声明缺失时插件保持 inactive，不阻塞浏览器启动）。
  */

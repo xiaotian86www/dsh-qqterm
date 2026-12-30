@@ -23,7 +23,6 @@ export const DEFAULT_PANEL_COMMANDS = [
   'ls', 'get', 'run', 'cost', 'preset', 'permission', 'retry', 'plugins', 'help',
 ] as const;
 
-/** 指令面板配置 */
 export interface PanelConfig {
   /** 是否展示指令面板（关闭后移除本插件创建的面板） */
   enabled: boolean;
@@ -31,7 +30,6 @@ export interface PanelConfig {
   commands: string[];
 }
 
-/** 自定义菜单配置 */
 export interface MenuConfig {
   /** 机器人就绪后是否自动把固定入口同步到单聊自定义菜单 */
   autoSync: boolean;
@@ -43,7 +41,6 @@ export interface GitSummaryConfig {
   maxFiles: number;
 }
 
-/** 轮次失败后的重发询问配置 */
 export interface RetryOfferConfig {
   /** 是否用「重发 / 放弃」卡片代替纯文本失败告知 */
   enabled: boolean;
@@ -66,7 +63,6 @@ export const DEFAULT_SHELL: string =
 export const DEFAULT_SHELL_ARGS: string[] =
   process.platform === 'win32' ? ['/d', '/s', '/c'] : ['-c'];
 
-/** 本地命令执行配置：`/run` 用的 shell */
 export interface ExecConfig {
   /** 执行 `/run` 用的 shell；默认按平台写进配置（Windows 的 cmd.exe，其它 /bin/sh），空 = 空（执行前报错） */
   shell: string;
@@ -75,21 +71,16 @@ export interface ExecConfig {
 }
 
 export interface QQTermConfig {
-  /** QQ Bot AppID */
   appId: string;
-  /** QQ Bot AppSecret */
   appSecret: string;
   /** 并发队列最大长度 */
   maxQueue: number;
   /** 待答问题超时(ms)，超时自动拒绝并提示（ask_user_question） */
   askTimeoutMs: number;
-  /** 轮次失败后的重发询问 */
   retryOffer: RetryOfferConfig;
-  /** 访问控制 */
   access: AccessControlConfig;
   /** 是否展示工具调用结果（成功与失败都受此开关控制） */
   showToolResults: boolean;
-  /** 调试模式 */
   debug: boolean;
   /** 富媒体理解（图片/视频） */
   media: MediaConfig;

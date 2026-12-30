@@ -36,9 +36,6 @@ export function inboundBody(message: InboundMessage): string | null {
   return assembleAgentBody(message.text, message.attachments, message.quote);
 }
 
-/**
- * 处理已经确定会话归属的入站消息正文（已经过 SDK 中间件链）
- */
 export async function handleInbound(
   agentBody: string,
   record: SessionRecord,
@@ -109,7 +106,6 @@ function buildUserContent(text: string, attachments: readonly Attachment[]): str
   return parts.join('\n');
 }
 
-/** 媒体元数据上下文（本地路径 + 语音转写 + 引用附件） */
 function buildDynamicCtx(attachments: readonly Attachment[], quote?: Quote): string {
   const lines: string[] = [];
   const voices = attachments.filter(att => att.kind === 'voice');

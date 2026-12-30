@@ -1,8 +1,4 @@
-/**
- * 宿主 API 适配层 — 收口宿主服务的读取与降级。
- *
- * 调用方只依赖本模块的稳定签名，不直接假设宿主形态。
- */
+/** 宿主 API 适配层：收口宿主服务的读取与降级，调用方只依赖本模块的稳定签名。 */
 import type { Context } from '@deepseek-ai/cordis';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { basename } from 'node:path';
@@ -97,7 +93,6 @@ interface RawSessionProjectionsLike {
   };
 }
 
-/** 工具注册表最小契约：只取结构化展示能力 */
 interface ToolPresentationRegistry {
   get(name: string, scope?: unknown): {
     presentResult?(args: unknown, result: unknown): unknown;
@@ -147,10 +142,8 @@ interface SubprocessHandleLike {
 const HEAD_TIMEOUT_MS = 5_000;
 
 /**
- * 在 `cwd` 里跑一条只读 git 命令，返回裁剪后的 stdout。
- *
- * 不套沙箱包装：策略约束的是写，rev-parse / symbolic-ref 只读。失败、非零退出
- * 或输出为空都返回 undefined，由调用方降级。
+ * 在 `cwd` 里跑只读 git 命令并返回裁剪后的 stdout；不套沙箱包装（策略约束的是写）。
+ * 失败、非零退出或输出为空都返回 undefined，由调用方降级。
  */
 async function gitStdout(
   subprocess: SubprocessLike,
@@ -246,14 +239,10 @@ interface SessionTitleLike {
 }
 
 /**
- * ctx.sessionController 的最小读契约（只用到 list）。
- *
- * 可选：只有 web 组合包挂载该服务。`list()` 返回 Web 侧栏同一份会话摘要：
- * `updatedAt = max(createdAt, lastPromptAt)`，其中 `lastPromptAt` 来自投影
- * `sessionListMetadata` 记录的最近一条人类消息时间。
- *
- * 之所以软读而不是自己读日志：base 没有等价数据，逐会话取 `user/message`
- * 的 `time` 等于每次 `/sessions` 扫全量日志。缺服务只丢排序与 blank，列表照常返回。
+ * ctx.sessionController 的最小读契约（只用 list）；仅 web 组合包挂载，故软读。
+ * `list()` 返回 Web 侧栏同一份摘要：`updatedAt = max(createdAt, lastPromptAt)`，
+ * `lastPromptAt` 来自投影 `sessionListMetadata`；base 没有等价数据，自己读日志要扫全量。
+ * 缺服务只丢排序与 blank，列表照常返回。
  */
 interface SessionControllerLike {
   list?(request: object, signal?: AbortSignal): Promise<{ items?: readonly unknown[] } | undefined>;
@@ -293,9 +282,6 @@ interface SessionListHints {
   worktrees: Map<string, boolean>;
 }
 
-/**
- * 把 `sessionQuery.listSessions()` 的 `{ header, live }` 记录转成 {@link HostSessionInfo}。
- */
 function hostSessionFrom(record: unknown, hints: SessionListHints): HostSessionInfo | undefined {
   const raw = record as { header?: unknown; live?: unknown } | null | undefined;
   const header = raw?.header as Record<string, unknown> | null | undefined;
@@ -323,7 +309,6 @@ function hostSessionFrom(record: unknown, hints: SessionListHints): HostSessionI
   return info;
 }
 
-/** 从批量标题结果里取出 (id, title)；失败/缺标题的条目忽略 */
 function collectTitles(results: readonly unknown[], sink: Map<string, string>): void {  for (const result of results) {
     const item = result as {
       sessionId?: unknown;
@@ -339,13 +324,9 @@ function collectTitles(results: readonly unknown[], sink: Map<string, string>): 
 
 /**
  * 读宿主会话摘要里的活跃时间、blank 标记，以及摘要自带的标题与工作树投影（Web 侧栏用的是同一份摘要）。
- *
- * 摘要是快路径：投影列来自宿主的零 I/O 缓存读，缓存未命中或组合包未注册对应投影时缺席，
- * 这是正常状态而非数据异常；缺席的条目保持未知，由列表命令按页读权威原始日志补读。
- *
- * sessionController 缺失（非 web 组合包）或 list() 抛错时返回空表：整页改读权威日志，
- * 活跃时间回退成创建时间、blank 按 false 处理；抛错记 warn，不静默。
- * 摘要字段形状不符（宿主契约漂移）是本层的异常：记 warn、按未知处理、不采信不猜值。
+ * 摘要是零 I/O 缓存的快路径，投影缺席属正常状态，由列表命令按页读权威原始日志补读。
+ * sessionController 缺失（非 web 组合包）或 list() 抛错时返回空表（抛错记 warn）；
+ * 字段形状不符属宿主契约漂移，记 warn 并按未知处理，不采信不猜值。
  */
 async function sessionListMeta(
   controller: SessionControllerLike | undefined,
@@ -372,8 +353,7 @@ async function sessionListMeta(
       const id = raw.sessionId;
       if (typeof raw.updatedAt === 'number') hints.recency.set(id, raw.updatedAt);
       if (raw.blank === true) hints.blank.add(id);
-      // 摘要里的投影值经宿主校验：title 为字符串或 null，worktree 为建树记录数组。
-      // 形状不符是本层能看到的契约漂移，记下来按页 warn，不采信也不猜值。
+      // 形状不符是宿主契约漂移：按页 warn，不采信也不猜值。
       const projections = raw.projections;
       const values: unknown = projections === undefined || projections === null
         ? undefined
@@ -405,20 +385,15 @@ async function sessionListMeta(
 
 /**
  * 读可选的 sessionController（只有 web 组合包提供）。
- *
- * 走 `ctx.get` 而不是属性读取：不在 inject 里时 Cordis 代理在属性访问处直接抛
- * `cannot get property "sessionController" without inject`。拿不到就只用
- * sessionQuery / sessionPersistence 的会话摘要（丢排序与 blank）。
+ * 走 `ctx.get` 而不是属性读取：不在 inject 里时 Cordis 代理在属性访问处直接抛错。
  */
 function optionalSessionController(ctx: Context): SessionControllerLike | undefined {
   return optionalService<SessionControllerLike>(ctx, 'sessionController');
 }
 
 /**
- * 读必需的 workspaceRegistry（由 inject 保证存在）。
- *
- * 走 `ctx.get` 是适配层的统一读法；服务形状不完整说明宿主契约不符，直接报错，
- * 不假装工作区为空而让会话落到「未分组」。
+ * 读必需的 workspaceRegistry（由 inject 保证存在）；形状不完整说明宿主契约不符，
+ * 直接报错，不假装工作区为空而让会话落到「未分组」。
  */
 function requiredWorkspaceRegistry(ctx: Context): WorkspaceRegistryLike {
   const registry = optionalService<WorkspaceRegistryLike>(ctx, 'workspaceRegistry');
@@ -443,9 +418,8 @@ interface RawApprovalRequestLike {
 }
 
 /**
- * 从 session log 按 callId 找回被 gate 的命令（审批请求本身不重复携带 arguments）。
- * 对齐 TUI/web 的 `commandOf` 语义；宿主 live session 可能不存在，拿不到只表示
- * 无法回显命令原文，不影响审批继续。
+ * 从 session log 按 callId 找回被 gate 的命令（审批请求不重复携带 arguments）。
+ * 宿主 live session 可能不存在，拿不到只表示无法回显命令原文，不影响审批继续。
  */
 async function approvalCommandOf(request: RawApprovalRequestLike): Promise<string | undefined> {
   if (request.callId === undefined) return undefined;
@@ -473,7 +447,6 @@ async function approvalCommandOf(request: RawApprovalRequestLike): Promise<strin
         if (typeof command === 'string') return command;
       }
     } catch {
-      // 非 JSON，回退到原始字符串
     }
     return raw.length <= COMMAND_CLIP ? raw : `${raw.slice(0, COMMAND_CLIP)}…`;
   }
@@ -534,12 +507,9 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     return createEventImagePreparer(attachments, logger)(event);
   };
   /**
-   * 单会话是否建过工作树。
-   *
-   * 宿主 `worktree` 投影的 wire 数组（与 Web 侧栏同源）是快路径。投影缺席（缓存未命中、
-   * 组合包未注册该投影）是正常状态，不记 warn；形状不符或读取失败是异常，记 warn。
-   * 两种情况都改读权威原始日志，直接折 `plugin:worktree/created` 记录：这条路径不经过
-   * 投影引擎，所以引擎缺失或投影整体抛错时仍能给出结论。两条路都拿不到才是未知（undefined）。
+   * 单会话是否建过工作树：`worktree` 投影是快路径（缺席不 warn；形状不符或读取失败记 warn），
+   * 两种情况都改读原始日志直接折 `plugin:worktree/created`——不经过投影引擎，引擎缺失时仍能给出结论；
+   * 两条路都拿不到返回 undefined。
    */
   const readSessionWorktree = async (sessionId: string): Promise<boolean | undefined> => {
     if (typeof query.observeSession === 'function') {
@@ -585,12 +555,7 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
     'sessionTitle.rename',
   ];
 
-  /**
-   * 调宿主 updateQueue 并归一错误码。
-   *
-   * 插话与删除共用同一条调用路径；这里只回传宿主错误码，由各动作决定
-   * 映射成哪种 reason（删除没有 steer-unavailable 这一档）。
-   */
+  /** 调宿主 updateQueue 并归一错误码；各动作自行映射 reason（删除没有 steer-unavailable 这一档）。 */
   const updateQueueAction = async (
     sessionId: string,
     itemId: string,
@@ -747,7 +712,6 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
           const dir = working.get(session);
           if (typeof dir === 'string' && dir !== '') return dir;
         } catch {
-          // 服务形态差异 → 走 header
         }
       }
       const header = (session as { header?: { cwd?: unknown } } | null | undefined)?.header;
@@ -1167,10 +1131,8 @@ function modelSelectionState(value: unknown): unknown {
 
 /**
  * 把标题服务抛出的错误归一成改名结果。
- *
- * 类名判定（不用 instanceof）与归档一致：宿主可能装了同一个包的另一个副本。
- * 会话已关闭时宿主的报错文本不统一，按关键字识别成 `not-live`，让调用方给出
- * 「会话已关闭」这类可读提示，而不是把原始英文抛给用户。
+ * 按类名而非 instanceof 判定：宿主可能装了同一个包的另一个副本。
+ * 会话已关闭时宿主报错文本不统一，按关键字识别成 `not-live`。
  */
 function renameFailure(err: unknown): SessionRenameOutcome {
   const name = err instanceof Error ? err.name : '';
@@ -1184,9 +1146,8 @@ function renameFailure(err: unknown): SessionRenameOutcome {
 
 /**
  * 把 registry 抛出的错误归一成归档结果。
- *
- * 识别按 `name` 而不是 instanceof：dsh-workspace 可能被宿主装成另一个副本，
- * 跨副本的 instanceof 恒假，按类名判定才稳。`message` 只带宿主原文，失败文案由功能层拼。
+ * 按 `name` 而非 instanceof 判定（dsh-workspace 可能是另一个副本，跨副本 instanceof 恒假）；
+ * `message` 只带宿主原文，失败文案由功能层拼。
  */
 function archiveFailure(err: unknown): SessionArchiveOutcome {
   const message = errorMessage(err);

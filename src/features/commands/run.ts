@@ -144,7 +144,6 @@ function runFailureText(err: unknown): string {
 }
 
 function renderRun(outcome: ShellRunResult, elapsedMs: number, directory: string, timeoutMs: number): string {
-  // 显示最终真正跑的命令：可执行文件、参数都在这一行
   const invoked = outcome.argv.map(displayArg).join(' ');
   const head = [
     headline(elapsedMs, outcome, timeoutMs),

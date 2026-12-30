@@ -37,7 +37,6 @@ export class ApprovalChannel {
     this.present = present;
   }
 
-  /** 已获取会话的审批请求入口。 */
   public handleRequest(
     request: ApprovalRequest,
     next: () => Promise<ApprovalOutcome>,
@@ -47,7 +46,7 @@ export class ApprovalChannel {
     return this.park(sessionId, request, next);
   }
 
-  /** 取消该会话当前挂起的审批，避免旧 Promise 悬挂 */
+  /** 避免旧 Promise 悬挂 */
   public cancelPending(sessionId: string): void {
     const entry = this.pending.remove(sessionId);
     if (!entry) return;

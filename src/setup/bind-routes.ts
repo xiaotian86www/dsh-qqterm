@@ -32,7 +32,6 @@ export interface WebServerLike {
   register(route: WebRoute): () => void;
 }
 
-/** 手动凭据提交的处理结果 */
 export interface ManualSubmitResult {
   /** 是否已持久化（false = 落盘失败，需展示手动配置指引） */
   persisted: boolean;
@@ -40,13 +39,11 @@ export interface ManualSubmitResult {
   error?: string;
 }
 
-/** 解绑处理结果 */
 export interface UnbindResult {
   persisted: boolean;
   error?: string;
 }
 
-/** 路由行为注入 */
 export interface BindRoutesOptions extends ConfigRoutesOptions {
   /** 装配根解析一次的 profile 目录；由网关注入，不在路由里重新探测 */
   profileDir?: string;
@@ -248,6 +245,5 @@ function handleUnbind(req: IncomingMessage, res: ServerResponse, options: BindRo
     sendJson(res, 500, { ok: false, error: result.error ?? '解绑失败' });
     return;
   }
-  // 移除后写入触发 HMR 重载，插件回到未绑定态（绑定流程重新可用）
   sendJson(res, 200, { ok: true, message: '已解绑，插件将重载并重新进入绑定流程' });
 }

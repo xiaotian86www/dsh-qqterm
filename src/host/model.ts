@@ -1,9 +1,7 @@
 /**
- * 宿主模型能力 — ModelPort 的实现，由宿主适配器作为同一对象的角色给出。
- *
+ * 宿主模型能力 — ModelPort 实现，由宿主适配器给出。
  * 默认模型只有一处判定：宿主服务在就现读，缺失或读不出有效选择才回落插件默认；
- * 写默认值仍只找宿主服务，拿不到就如实报错。模型选择本身由宿主记录在会话里
- * （`model/selection`），插件不另存一份。
+ * 写默认值只找宿主服务，拿不到就报错。模型选择由宿主记在会话里（`model/selection`），插件不另存一份。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type {
@@ -26,7 +24,6 @@ interface AgentDefaultModelLike {
   saveSelection(selection: ModelSelection): Promise<void>;
 }
 
-/** ctx.llm 的最小契约（listProviders 同步，listModels / resolveModelInfo 异步） */
 interface LlmServiceLike {
   listProviders(): readonly { id: string; name: string }[];
   listModels(providerId: string): Promise<readonly { id: string; name?: string }[]>;
@@ -68,12 +65,7 @@ export function createHostModelPort(ctx: Context, logger?: AdapterLogger): Model
       if (service === undefined) throw new Error('agentDefaultModel service unavailable');
       await service.saveSelection(selection);
     },
-    /**
-     * 模型支持的思考强度档位
-     *
-     * provider 不提供元数据、或模型没有可用档位时返回 undefined——
-     * 调用方据此显示「不支持」，而不是猜一组档位。
-     */
+    /** provider 无元数据或模型无可用档位时返回 undefined，调用方据此显示「不支持」而不猜档位。 */
     async reasoningInfo(route: ModelRoute): Promise<ReasoningInfo | undefined> {
       const service = llm();
       if (!service.resolveModelInfo) return undefined;
@@ -122,10 +114,8 @@ export function createHostModelPort(ctx: Context, logger?: AdapterLogger): Model
       return entries;
     },
     /**
-     * 目标模型是否在宿主的模型目录里
-     *
-     * 与宿主切换模型前的校验同源（先看 provider 是否注册，再在它的 listModels
-     * 里找 model）。目录读不出来时抛错，由调用方报「切换失败」。
+     * 与宿主切换模型前的校验同源：先看 provider 是否注册，再在其 listModels 里找；
+     * 目录读不出来时抛错，由调用方报「切换失败」。
      */
     async hasModel(provider: string, model: string): Promise<boolean> {
       const service = llm();
