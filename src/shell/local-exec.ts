@@ -11,7 +11,7 @@
  * 要的是「一整段带引号的命令」，所以交给它时必须带引号并原样传递参数。
  */
 import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
 import { ShellRunError } from '../features/index.ts';
 import { errorMessage } from '../errors.ts';
@@ -136,12 +136,19 @@ export function runLocalCommand(
   });
 }
 
+/** 只按绝对路径找 taskkill：某些环境（如测试子进程）的 PATH 是 POSIX 形态，Windows 的 spawn 无法用它查找可执行文件。 */
+function windowsTaskkill(): string {
+  const root = process.env.SystemRoot?.trim() || 'C:\\Windows';
+  return join(root, 'System32', 'taskkill.exe');
+}
+
 /** 超时中止：Windows 上没有进程组，只能让 taskkill 按树杀 */
 function killTree(pid: number | undefined): void {
   if (pid === undefined) return;
   if (process.platform === 'win32') {
     try {
-      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      const killer = spawn(windowsTaskkill(), ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      killer.on('error', () => {});
     } catch {
       // 进程可能已经自己退出了
     }
