@@ -33,7 +33,7 @@ export interface MenuConfig {
 }
 
 export interface GitSummaryConfig {
-  /** 单条清单最多列出的文件数（小于 1 按 1 处理） */
+  /** 改动清单每页列出的文件数（小于 1 按 1 处理） */
   maxFiles: number;
 }
 
@@ -120,6 +120,6 @@ export const ConfigSchema: Schema<QQTermConfig> = Schema.object({
       .description('shell 参数模板，{command} 原位展开成整条命令；默认按平台（cmd: /d /s /c，其它: -c），改成别的才按字面用'),
   }).description('本地命令执行配置'),
   gitSummary: Schema.object({
-    maxFiles: Schema.number().default(20).description('单条改动清单最多列出的文件数（小于 1 按 1 处理）'),
+    maxFiles: Schema.number().default(20).description('改动清单每页列出的文件数（小于 1 按 1 处理）'),
   }).description('改动清单配置'),
 });
