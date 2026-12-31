@@ -9,22 +9,19 @@ import {
   createPlatformConnection,
   REPLY_WINDOW_MS,
   type PlatformConnection,
-  type PlatformRuntime,
 } from '../platform/index.ts';
 import { HostStateStore, ReplyIdsStore, SessionPrefsStore } from '../persistence/index.ts';
 import {
   attachHostLifecycle,
   createHostAdapter,
   createPluginInstaller,
-  startUpdateCheck,
   type PluginInstallerHandle,
 } from '../host/index.ts';
 import { createShellPort } from '../shell/index.ts';
-import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
+import { createOutbound, type Outbound } from '../transport/index.ts';
 import {
   createFeatureRuntime,
   createPluginResultPresenter,
-  renderLifecycleNotice,
   type DshAgentRegistry,
   type FeatureRuntime,
   type HostPort,
@@ -39,21 +36,14 @@ export interface BootstrapOptions {
   profileDir?: string;
 }
 
-/** 退出通知必须在断开连接前发完，但网络异常时不能拖住宿主停止。 */
-const STOP_NOTICE_TIMEOUT_MS = 3000;
-
 /** 装配根句柄：持有所有长生命周期对象并决定停止顺序。 */
 export class GatewayRoot {
-  platform!: PlatformRuntime;
-  readonly features: FeatureRuntime;
-
-  private readonly config: QQTermConfig;
   private readonly agents: DshAgentRegistry;
   private readonly options: BootstrapOptions;
   private readonly sender: Outbound;
   private readonly connection: PlatformConnection;
-  private readonly outbox: Outbox;
   private readonly installer: PluginInstallerHandle;
+  private readonly features: FeatureRuntime;
   private readonly replyPersistence: ReplyIdsStore;
   private readonly hostState: HostStateStore;
   private readonly prefs: SessionPrefsStore;
@@ -61,9 +51,6 @@ export class GatewayRoot {
   private readonly shell: ShellPort;
   private readonly fallbackWorkspacePath: string;
   private readonly logger: Logger;
-  private stopUpdateCheck: (() => void) | undefined;
-  private connected = false;
-  private startAnnounced = false;
   private wired = false;
   private stopped = false;
 
@@ -74,7 +61,6 @@ export class GatewayRoot {
     logger: Logger,
     options: BootstrapOptions,
   ) {
-    this.config = config;
     this.agents = agents;
     this.options = options;
     this.logger = logger;
@@ -98,7 +84,6 @@ export class GatewayRoot {
       logger,
       debug: config.debug,
     });
-    this.outbox = new Outbox({ logger });
     this.sender = createOutbound(logger);
     this.installer = createPluginInstaller(ctx, logger);
     this.shell = createShellPort(config);
@@ -109,104 +94,59 @@ export class GatewayRoot {
   wire(): void {
     if (this.wired) throw new Error('网关已 wire');
     this.wired = true;
-    const { config, connection, outbox, sender, installer, features, logger } = this;
-    connection.wire({ replyPersistence: this.replyPersistence });
-    outbox.wire({ classify: connection.chat.classify });
-    sender.wire({
-      chat: connection.chat,
-      outbox,
-      sendFile: connection.sendFile,
-      sendImage: connection.sendImage,
-      isOwner: connection.chat.isOwner,
+    const { connection, sender, installer, features, logger } = this;
+    let outbound!: ReturnType<Outbound['wire']>;
+    let feature!: ReturnType<FeatureRuntime['wire']>;
+    const platform = connection.wire({ replyPersistence: this.replyPersistence }, {
+      inbound: async (message) => {
+        await feature.inbound.message(message);
+      },
+      button: (raw, clicker) => outbound.button(raw, clicker),
+      visibleCommands: () => feature.visibleCommands(),
     });
-    const presenter = createPluginResultPresenter(sender.port);
-    installer.wire({ store: this.hostState, present: presenter.pluginOp });
-    features.wire({
+    outbound = sender.wire({
+      chat: platform.chat,
+      classify: platform.chat.classify,
+      sendFile: platform.sendFile,
+      sendImage: platform.sendImage,
+      isOwner: platform.chat.isOwner,
+      onChannelBroken: (reason: string) => {
+        logger.warn(`通道失效，停止网关: ${reason}`);
+        void this.stop().catch((err: unknown) => {
+          logger.warn(`通道失效后的停止失败: ${errorMessage(err)}`);
+        });
+      },
+    });
+    const presenter = createPluginResultPresenter(outbound.port);
+    const plugin = installer.wire({ store: this.hostState, present: presenter.pluginOp });
+    feature = features.wire({
       agents: this.agents,
       host: this.host,
-      outbound: sender.port,
+      outbound: outbound.port,
       shell: this.shell,
-      installer,
+      installer: plugin,
       prefs: this.prefs,
       fallbackWorkspacePath: this.fallbackWorkspacePath,
     });
-    features.install();
-    const visibleCommands = (): readonly SlashCommand[] => this.features.visibleCommands();
-    this.options.onCommandsReady?.(visibleCommands);
-
-    // 处理器在连接启动前一次交给平台根；装配完成后不再回填。
-    this.platform = connection.attach({
-      inbound: async (message) => {
-        void sender.control.flush();
-        await features.inbound.message(message);
-      },
-      button: (raw, clicker) => sender.control.handleButton(raw, clicker),
-      connected: (event) => {
-        logger.info(`Bot ${event} appId=${config.appId}`);
-        this.connected = true;
-        void sender.control.flush();
-        // 宿主重载后的新实例以 resumed 首次接上，也要算作一次启动
-        if (!this.startAnnounced) {
-          this.startAnnounced = true;
-          sender.port.text(renderLifecycleNotice('started'));
-        }
-        features.restoreCurrentSession();
-        void installer.announce().catch((err: unknown) => {
-          logger.warn(`插件操作结果播报失败: ${errorMessage(err)}`);
-        });
-        this.platform.syncPanels(visibleCommands);
-        this.platform.syncMenu(visibleCommands);
-      },
-      disconnected: () => {
-        this.connected = false;
-        sender.control.drop();
-        features.releaseAll('gateway');
-      },
-    });
-
-    outbox.onChannelBroken((reason: string) => {
-      sender.control.drop();
-      features.releaseAll(`auth: ${reason}`);
-    });
+    this.options.onCommandsReady?.(feature.visibleCommands);
   }
 
   start(): void {
     if (!this.wired) throw new Error('网关尚未 wire');
     this.logger.info('Starting bot');
-    this.platform.start();
-    this.stopUpdateCheck = startUpdateCheck(this.installer, this.logger);
+    this.connection.start();
+    this.installer.start();
+    this.features.start();
   }
 
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
     this.logger.info('Shutting down');
-    this.stopUpdateCheck?.();
-    await this.announceStopped();
-    await this.platform.stop();
-    await this.features.disposeAll();
-    this.sender.control.dispose();
-    this.sender.control.drop();
-    this.platform.dispose();
-  }
-
-  private async announceStopped(): Promise<void> {
-    if (!this.connected) return;
-    this.connected = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        this.sender.control.text(renderLifecycleNotice('stopped')),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, STOP_NOTICE_TIMEOUT_MS);
-          timer.unref?.();
-        }),
-      ]);
-    } catch (err) {
-      this.logger.warn(`退出通知发送失败: ${errorMessage(err)}`);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
+    await this.features.stop();
+    this.installer.stop();
+    await this.sender.stop();
+    await this.connection.stop();
   }
 }
 

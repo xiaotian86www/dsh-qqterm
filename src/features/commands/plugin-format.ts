@@ -1,4 +1,4 @@
-/** 列表、即时结果、ready 补发共用同一套文案：同一次操作不管从哪条路送达，用户看到的都必须是同一句话。 */
+/** 列表、即时结果、启动补发共用同一套文案：同一次操作不管从哪条路送达，用户看到的都必须是同一句话。 */
 import type { BundleInfoLike, PluginOpState, PluginUpdateCheck } from './plugin-admin.ts';
 import { quoteArg } from './args.ts';
 import { actionRow, cleanInline, clip, commandLink } from '../format/inline.ts';

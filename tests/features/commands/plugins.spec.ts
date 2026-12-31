@@ -335,8 +335,7 @@ describe('/plugins 用法', () => {
     expect(result).toBe(`⚠️ 不支持的子命令: \`remove\`${usageHint('plugins')}`);
   });
 
-  it('用法页列出 check，不列已移除的 reload', () => {
+  it('用法页列出 check', () => {
     expect(harness().command.usage).toContain('/plugins check');
-    expect(harness().command.usage).not.toContain('/plugins reload');
   });
 });

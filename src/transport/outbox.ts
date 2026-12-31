@@ -7,6 +7,8 @@ import type { DropReason } from '../features/index.ts';
 export type { ChannelFault } from './platform-port.ts';
 
 const MAX_PENDING = 200;
+const RETRY_INITIAL_MS = 1000;
+const RETRY_MAX_MS = 30_000;
 
 export type DeliveryOutcome =
   | 'sent'
@@ -52,6 +54,8 @@ export class Outbox {
   private classify: ((err: unknown) => ChannelFault) | undefined;
   private readonly brokenHandlers: Array<(reason: string) => void> = [];
   private flushing = false;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryDelay = RETRY_INITIAL_MS;
 
   public constructor(options: OutboxOptions) {
     this.logger = options.logger;
@@ -84,16 +88,28 @@ export class Outbox {
   }
 
   public async flush(): Promise<void> {
-    if (this.flushing || this.queue.length === 0) return;
+    if (this.flushing) return;
     this.flushing = true;
+    this.cancelRetry();
     try {
       await this.onChain(() => this.drain());
     } finally {
       this.flushing = false;
+      if (this.queue.length > 0) this.scheduleRetry();
+      else this.resetRetry();
     }
   }
 
-  /** 渠道永久不可用时通知；装配根在这里收回投递层与功能层的挂起状态。 */
+  /** 等待发送链稳定；期间自动重试接入的发送也要等完，不会主动补发队列。 */
+  public async settle(): Promise<void> {
+    for (;;) {
+      const current = this.chain;
+      await current;
+      if (current === this.chain) return;
+    }
+  }
+
+  /** 渠道永久不可用时通知；装配根据此走正常停止流程。 */
   public onChannelBroken(handler: (reason: string) => void): () => void {
     this.brokenHandlers.push(handler);
     return () => {
@@ -105,6 +121,7 @@ export class Outbox {
   public clear(): void {
     if (this.queue.length > 0) this.logger.warn(`qqterm: dropping ${this.pendingCount()} queued message(s)`);
     this.queue = [];
+    this.resetRetry();
   }
 
   public pendingCount(): number {
@@ -135,7 +152,7 @@ export class Outbox {
     } catch (err) {
       let failure = this.fault(err);
       if (failure === 'transient') {
-        // 首次失败只给一次即时重试；之后仍失败就入队等恢复信号，补发阶段不再重试。
+        // 首次失败只给一次即时重试；之后仍失败就入队，由队列自行退避重试，补发阶段不再即时重试。
         this.logger.warn(`qqterm: ${item.label} failed, retrying once: ${errorMessage(err)}`);
         try {
           await item.run();
@@ -150,7 +167,7 @@ export class Outbox {
         this.logger.warn(`qqterm: ${item.label} not delivered (${failure}): ${errorMessage(err)}`);
         return failure;
       }
-      this.logger.error(`qqterm: ${item.label} failed, queued until the channel recovers: ${errorMessage(err)}`);
+      this.logger.error(`qqterm: ${item.label} failed, queued for retry: ${errorMessage(err)}`);
       await this.enqueue(item);
       return 'queued';
     }
@@ -166,6 +183,31 @@ export class Outbox {
       }
     }
     this.queue.push(item);
+    this.scheduleRetry();
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer !== undefined || this.queue.length === 0) return;
+    const delay = this.retryDelay;
+    this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.flush().catch((err: unknown) => {
+        this.logger.error(`qqterm: queued delivery retry failed: ${errorMessage(err)}`);
+      });
+    }, delay);
+    this.retryTimer.unref?.();
+  }
+
+  private cancelRetry(): void {
+    if (this.retryTimer === undefined) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+  }
+
+  private resetRetry(): void {
+    this.cancelRetry();
+    this.retryDelay = RETRY_INITIAL_MS;
   }
 
   private async purgeExpired(): Promise<void> {
@@ -191,6 +233,7 @@ export class Outbox {
       try {
         await item.run();
         this.queue.shift();
+        this.retryDelay = RETRY_INITIAL_MS;
       } catch (err) {
         const failure = this.fault(err);
         if (failure === 'unavailable') {
@@ -219,6 +262,7 @@ export class Outbox {
     const reason = errorMessage(err);
     this.logger.error(`qqterm: QQ channel is no longer usable (${reason})`);
     this.queue = [];
+    this.resetRetry();
     for (const handler of this.brokenHandlers) handler(reason);
     return 'unavailable';
   }

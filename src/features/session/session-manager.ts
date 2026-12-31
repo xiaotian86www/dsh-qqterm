@@ -2052,20 +2052,6 @@ export class SessionManager {
   }
 
   /**
-   * 渠道不可用时只释放引用，不 cancel、不 dispose：会话仍在宿主里跑。指针一起清掉，
-   * 免得下次启动自动接回一条连不上 QQ 的会话。
-   */
-  public releaseAll(reason: string): void {
-    const records = [...this.records.values()];
-    this.records.clear();
-    const keys = [...this.currentByKey.keys()];
-    for (const key of keys) this.clearCurrent(key);
-    this.interactions?.cancelConfirmation();
-    for (const record of records) this.handoffPendingFor(record.sessionId);
-    this.logger.warn(`qqterm: channel released (reason=${reason}, sessions=${records.length})`);
-  }
-
-  /**
    * 只转交宿主命令登记簿，成败与 busy 都由宿主判：插件前置检查状态既可能假阳性
    * 又有 TOCTOU，还与 Web 端行为不一致。
    */

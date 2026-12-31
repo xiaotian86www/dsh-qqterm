@@ -22,6 +22,7 @@ import { commandLink } from './format/inline.ts';
 import { displaySessionId } from './session/session-id.ts';
 import type { SessionPrefs } from './session/prefs.ts';
 import { createSessionLinkRewriter } from './file-links.ts';
+import { renderLifecycleNotice } from './lifecycle-notice.ts';
 
 export interface FeatureRuntimeDeps {
   agents: DshAgentRegistry;
@@ -34,17 +35,19 @@ export interface FeatureRuntimeDeps {
 }
 
 export interface FeatureRuntime {
+  /** 只允许调用一次；注入依赖并在内部安装处理器，返回供装配接线的端口。 */
+  wire(deps: FeatureRuntimeDeps): FeaturePorts;
+  /** 激活功能：恢复当前会话并提交启动通知；只允许调用一次。 */
+  start(): void;
+  /** 停用功能：提交退出通知并收尾会话；可重复调用。 */
+  stop(): Promise<void>;
+}
+
+/** 功能层供装配注入其他层的端口；装配根不直接调用其中的运行时动作。 */
+export interface FeaturePorts {
+  readonly inbound: InboundPort;
   /** 当前可用命令；每次调用现查能力，不缓存 */
   visibleCommands(): readonly SlashCommand[];
-  readonly inbound: InboundPort;
-  /** 只允许调用一次。 */
-  wire(deps: FeatureRuntimeDeps): void;
-  /** 把会话回调交给宿主；wired 后才能调用。 */
-  install(): void;
-  /** 启动恢复：失败时主动发一条带重试入口的消息。 */
-  restoreCurrentSession(): void;
-  releaseAll(reason: string): void;
-  disposeAll(): Promise<void>;
 }
 
 interface Assembled {
@@ -57,29 +60,35 @@ interface Assembled {
 
 export function createFeatureRuntime(config: QQTermConfig, logger: Logger): FeatureRuntime {
   let ready: Assembled | undefined;
+  let started = false;
+  let stopped = false;
+  let restoring: Promise<void> | undefined;
   const requireReady = (): Assembled => {
     if (ready === undefined) throw new Error('功能层尚未 wire');
     return ready;
   };
 
   return {
-    visibleCommands() { return requireReady().commands.visible(); },
-    get inbound() { return requireReady().inbound; },
-
     wire(deps) {
       if (ready !== undefined) throw new Error('功能层已 wire');
       ready = assemble(deps, config, logger);
+      ready.install();
+      return {
+        inbound: ready.inbound,
+        visibleCommands: () => requireReady().commands.visible(),
+      };
     },
 
-    install() {
-      requireReady().install();
-    },
-
-    restoreCurrentSession() {
-      const manager = requireReady().manager;
-      void manager.restoreCurrentSession()
+    start() {
+      const assembled = requireReady();
+      if (started) throw new Error('功能层已启动');
+      if (stopped) throw new Error('功能层已停止');
+      started = true;
+      const manager = assembled.manager;
+      assembled.outbound.text(renderLifecycleNotice('started'));
+      restoring = manager.restoreCurrentSession()
         .then(async (outcome) => {
-          if (outcome.kind !== 'failed') return;
+          if (outcome.kind !== 'failed' || stopped) return;
           const reason = outcome.locked ? '另一个客户端正在使用' : '宿主报错';
           const text = [
             `⚠️ 上次的会话没能恢复（${reason}）`,
@@ -92,11 +101,15 @@ export function createFeatureRuntime(config: QQTermConfig, logger: Logger): Feat
         });
     },
 
-    releaseAll(reason: string) {
-      requireReady().manager.releaseAll(reason);
+    async stop() {
+      const assembled = requireReady();
+      if (stopped) return;
+      stopped = true;
+      if (!started) return;
+      assembled.outbound.text(renderLifecycleNotice('stopped'));
+      await restoring;
+      await assembled.manager.disposeAll();
     },
-
-    disposeAll: () => requireReady().manager.disposeAll(),
   };
 }
 

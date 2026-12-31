@@ -182,14 +182,13 @@ describe('/pull', () => {
     expect(manager.pullSnapshot).toHaveBeenCalledWith(TARGET);
   });
 
-  it('只回放消息内容，不再附带交付文件', async () => {
+  it('只回放消息内容', async () => {
     const manager = makeManager({
       current: CURRENT,
       record: record(),
       snapshot: snapshot({
         events: [
           { seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正文' }] } } },
-          { seq: 2, type: 'deliverables/presented', data: { files: [{ path: '/repo/a.txt' }] } },
         ],
       }),
     });

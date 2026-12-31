@@ -5,7 +5,7 @@ import type { Logger } from '../types.ts';
 import { errorMessage } from '../errors.ts';
 import type { InboundMessage, SlashCommand } from '../features/index.ts';
 import { createMediaSender, type MediaSenderLike } from './send-media.ts';
-import { ReplyStore, REPLY_WINDOW_MS } from './reply-store.ts';
+import { ReplyStore } from './reply-store.ts';
 import type { ReplyPersistence } from './reply-persistence.ts';
 import { createReplyAwareBot } from './reply-bot.ts';
 import { createPlatformPort, type QQBotSender } from './platform-port.ts';
@@ -17,14 +17,14 @@ import { formatPanelSummary, syncCommandPanels } from './command-panel.ts';
 import { commandPanelCatalog } from './panel-catalog.ts';
 import { syncCommandMenu } from './command-menu.ts';
 import { buildUserAgent } from './user-agent.ts';
-import { createGatewaySupervisor, type GatewayStatus } from './supervisor.ts';
+import { createGatewaySupervisor } from './supervisor.ts';
 import { startMediaCleanup } from './media-cleaner.ts';
 
 export interface PlatformHandlers {
   inbound(message: InboundMessage): Promise<void> | void;
   button(raw: string, clicker: string | undefined): boolean;
-  connected(event: 'ready' | 'resumed'): void;
-  disconnected(detail: string): void;
+  /** 面板与菜单同步时现查的可用命令。 */
+  visibleCommands(): readonly SlashCommand[];
 }
 
 /** 平台层的跨层依赖：构造时只带配置，连到宿主存储后再建 bot 与中间件。 */
@@ -32,27 +32,20 @@ export interface PlatformDeps {
   replyPersistence: ReplyPersistence;
 }
 
-/** 连接所提供的能力：构造投递层只需要这些，不需要等业务处理器就位。 */
-export interface PlatformConnection {
+/** 平台层供装配注入其他层的连接能力。 */
+export interface PlatformPorts {
   readonly chat: ReturnType<typeof createPlatformPort>;
-  readonly defaultTextTtlMs: number;
   readonly sendFile: (path: string) => Promise<'sent' | 'missing'>;
   readonly sendImage: (bytes: Uint8Array) => Promise<void>;
-  /** 注入持久化依赖；只允许调用一次。 */
-  wire(deps: PlatformDeps): void;
-  /** 处理器在连接启动前一次注入，缺一个就不生成可启动的平台根。 */
-  attach(handlers: PlatformHandlers): PlatformRuntime;
 }
 
-export interface PlatformRuntime {
+/** 平台连接根：只负责装配连接与生命周期，运行期动作收在层内。 */
+export interface PlatformConnection {
+  /** 注入持久化与处理器依赖；只允许调用一次。 */
+  wire(deps: PlatformDeps, handlers: PlatformHandlers): PlatformPorts;
   /** 启动监督循环与媒体清理；立即返回，不等待连接。 */
   start(): void;
   stop(): Promise<void>;
-  status(): GatewayStatus;
-  /** 传入功能层的可见命令获取函数，同步时再取，不缓存结果 */
-  syncPanels(visibleCommands: () => readonly SlashCommand[]): void;
-  syncMenu(visibleCommands: () => readonly SlashCommand[]): void;
-  dispose(): void;
 }
 
 export function onGatewayConnected(
@@ -68,28 +61,16 @@ export function createPlatformConnection(
   logger: Logger,
   paths: { gatewayDir: string; mediaRoot: string },
 ): PlatformConnection {
-  interface Bound {
-    bot: QQBot;
-    chat: ReturnType<typeof createPlatformPort>;
-    replyStore: ReplyStore;
-    mediaSender: ReturnType<typeof createMediaSender>;
-    outboundImages: OutboundImages;
-    gatewaySession: ReturnType<typeof createGatewaySession>;
-  }
-  let bound: Bound | undefined;
-  const requireBound = (): Bound => {
-    if (bound === undefined) throw new Error('平台连接尚未 wire');
-    return bound;
+  let runtime: { start(): void; stop(): Promise<void> } | undefined;
+  const requireRuntime = (): { start(): void; stop(): Promise<void> } => {
+    if (runtime === undefined) throw new Error('平台连接尚未 wire');
+    return runtime;
   };
 
   return {
-    get chat() { return requireBound().chat; },
-    get defaultTextTtlMs() { return REPLY_WINDOW_MS; },
-    get sendFile() { return async (path: string) => (await requireBound().mediaSender.send(path)).outcome; },
-    get sendImage() { return (bytes: Uint8Array) => requireBound().outboundImages.send(bytes); },
 
-    wire(deps) {
-      if (bound !== undefined) throw new Error('平台连接已 wire');
+    wire(deps, handlers) {
+      if (runtime !== undefined) throw new Error('平台连接已 wire');
       const replyStore = new ReplyStore({ persistence: deps.replyPersistence, logger });
       const gatewaySession = createGatewaySession(config.appId, paths.gatewayDir);
       const userAgent = buildUserAgent();
@@ -110,19 +91,41 @@ export function createPlatformConnection(
       const mediaSender = createMediaSender(bot as unknown as MediaSenderLike, config.access.owner);
       const outboundImages = new OutboundImages(bot as unknown as ImageSenderLike, config.access.owner);
       setupMiddlewares({ bot, config, logger, replyStore, mediaRoot: paths.mediaRoot });
-      bound = { bot, chat, replyStore, mediaSender, outboundImages, gatewaySession };
-    },
-
-    attach(handlers) {
-      const { bot, chat, replyStore, gatewaySession } = requireBound();
       const supervisor = createGatewaySupervisor({
         start: (signal) => bot.start(signal),
         logger,
       });
       let stopCleanup: (() => void) | undefined;
+      let disposed = false;
       const clearCleanup = () => {
         stopCleanup?.();
         stopCleanup = undefined;
+      };
+      // 连上或恢复后现查命令；结果不缓存，设置页与平台读同一份事实。
+      const syncPanels = (): void => {
+        void (async () => {
+          try {
+            const results = await syncCommandPanels(bot.api, commandPanelCatalog(() => handlers.visibleCommands()), {
+              enabled: config.panel.enabled,
+              shown: config.panel.commands,
+              logger,
+            });
+            logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
+          } catch (err) {
+            logger.warn(`qqterm: 指令面板同步失败: ${errorMessage(err)}`);
+          }
+        })();
+      };
+      const syncMenu = (): void => {
+        if (!config.menu.autoSync) return;
+        void (async () => {
+          try {
+            const result = await syncCommandMenu(bot.api, handlers.visibleCommands(), logger);
+            logger.info(`自定义菜单已同步: ${result.count} 项`);
+          } catch (err) {
+            logger.warn(`qqterm: 自定义菜单同步失败: ${errorMessage(err)}`);
+          }
+        })();
       };
 
       bot.on('message', async (mCtx: MiddlewareContext) => {
@@ -152,16 +155,17 @@ export function createPlatformConnection(
           logger.warn(`Bot disconnected (${detail}), reconnecting...`);
         } else {
           logger.error(`Bot disconnected permanently (${detail}), giving up`);
-          handlers.disconnected(detail);
         }
       });
 
       onGatewayConnected(bot, (event) => {
         supervisor.markConnected();
-        handlers.connected(event);
+        logger.info(`Bot ${event} appId=${config.appId}`);
+        syncPanels();
+        syncMenu();
       });
 
-      return {
+      runtime = {
         start() {
           if (stopCleanup === undefined) {
             stopCleanup = startMediaCleanup(paths.mediaRoot, config.media.ttlHours, logger);
@@ -171,39 +175,25 @@ export function createPlatformConnection(
         stop: async () => {
           clearCleanup();
           await supervisor.stop();
-        },
-        status: () => supervisor.status(),
-        syncPanels(visibleCommands) {
-          void (async () => {
-            try {
-              const results = await syncCommandPanels(bot.api, commandPanelCatalog(visibleCommands), {
-                enabled: config.panel.enabled,
-                shown: config.panel.commands,
-                logger,
-              });
-              logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
-            } catch (err) {
-              logger.warn(`qqterm: 指令面板同步失败: ${errorMessage(err)}`);
-            }
-          })();
-        },
-        syncMenu(visibleCommands) {
-          if (!config.menu.autoSync) return;
-          void (async () => {
-            try {
-              const result = await syncCommandMenu(bot.api, visibleCommands(), logger);
-              logger.info(`自定义菜单已同步: ${result.count} 项`);
-            } catch (err) {
-              logger.warn(`qqterm: 自定义菜单同步失败: ${errorMessage(err)}`);
-            }
-          })();
-        },
-        dispose() {
-          clearCleanup();
+          if (disposed) return;
+          disposed = true;
           gatewaySession.flush();
           replyStore.dispose();
         },
       };
+      return {
+        chat,
+        sendFile: async (path: string) => (await mediaSender.send(path)).outcome,
+        sendImage: (bytes: Uint8Array) => outboundImages.send(bytes),
+      };
+    },
+
+    start() {
+      requireRuntime().start();
+    },
+
+    stop() {
+      return requireRuntime().stop();
     },
   };
 }

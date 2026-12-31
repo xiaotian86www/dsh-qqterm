@@ -1,5 +1,5 @@
 /**
- * 插件安装器单测：回执后调度、结果落盘、被替换时不自投、ready 补发、并发保护
+ * 插件安装器单测：回执后调度、结果落盘、被替换时不自投、启动补发、并发保护
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../../src/types.ts';
-import { createPluginInstaller as createPluginInstallerRaw } from '../../../src/host/plugins/index.ts';
+import { createPluginInstaller as createPluginInstallerRaw, type PluginInstaller } from '../../../src/host/plugins/index.ts';
+import { CHECK_DELAY_MS, CHECK_INTERVAL_MS } from '../../../src/host/plugins/updater.ts';
 import { HostStateStore } from '../../../src/persistence/index.ts';
 import type { ChangeResultLike, PluginManagerLike } from '../../../src/host/plugins/types.ts';
 import type { OutboundPort } from '../../../src/features/ports.ts';
@@ -20,10 +21,9 @@ function createPluginInstaller(
   ctx: Context,
   log: Logger,
   options: Parameters<ReturnType<typeof createPluginInstallerRaw>['wire']>[0],
-): ReturnType<typeof createPluginInstallerRaw> {
-  const installer = createPluginInstallerRaw(ctx, log);
-  installer.wire(options);
-  return installer;
+): PluginInstaller {
+  const runtime = createPluginInstallerRaw(ctx, log);
+  return runtime.wire(options);
 }
 
 /** loader 桩：entry uid 可以被测试改动，模拟 reconcile 换掉 fiber */
@@ -106,7 +106,7 @@ describe('createPluginInstaller', () => {
     expect(store.readPluginOp()?.notify).toBeUndefined();
   });
 
-  it('自己被 reconcile 换掉时不投递，结果留给新 fiber 的 ready', async () => {
+  it('自己被 reconcile 换掉时不投递，结果留给新 fiber 启动时补发', async () => {
     const { installer, uid, sent } = setup(change({ bundle: 'dsh-x', version: '1.2.0' }));
 
     installer.run({ action: 'install', target: 'dsh-x', spec: 'dsh-x', notify: true });
@@ -162,7 +162,7 @@ describe('createPluginInstaller', () => {
     expect(installBundle).toHaveBeenLastCalledWith('dsh-x', { approvedBuilds: ['esbuild'] });
   });
 
-  it('ready 补发：有结果和通知时发一条并清掉通知', async () => {
+  it('补发：有结果和通知时发一条并清掉通知', async () => {
     const { installer, sent } = setup(change({}));
 
     store.writePluginOp( {
@@ -276,6 +276,69 @@ describe('createPluginInstaller', () => {
 
     expect(sent[0]).toBe('❌ 安装失败: 这个包不是 dsh 插件');
     expect(store.readPluginOp()?.code).toBe('not-bundle');
+  });
+});
+
+describe('createPluginInstaller 生命周期', () => {
+  let dir: string;
+  let store: HostStateStore;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    dir = mkdtempSync(join(tmpdir(), 'dsh-qqterm-plugin-life-'));
+    store = new HostStateStore({ profileDir: '/profiles/test', homeDir: dir });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('wire 返回安装器；start 启动更新检查且只允许一次，stop 后不再检查', async () => {
+    const checkUpdates = vi.fn(async () => ({ checked: 0, versions: {}, failed: [] }));
+    const manager = { listBundles: vi.fn(async () => []), listVersions: vi.fn(), checkUpdates } as unknown as PluginManagerLike;
+    const runtime = createPluginInstallerRaw(fakeCtx(manager, fakeLoader().loader), logger);
+    expect(() => runtime.start()).toThrow('插件管理尚未 wire');
+
+    const installer = runtime.wire({ store, present: vi.fn() });
+    expect(typeof installer.list).toBe('function');
+    runtime.start();
+    expect(() => runtime.start()).toThrow('插件管理已启动');
+    expect(manager.listBundles).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
+    expect(manager.listBundles).toHaveBeenCalledTimes(1);
+
+    runtime.stop();
+    runtime.stop();
+    await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS * 2);
+    expect(manager.listBundles).toHaveBeenCalledTimes(1);
+  });
+
+  it('start 补发上一轮落盘结果，重复调用被拒绝', () => {
+    const sent: string[] = [];
+    const presenter = createPluginResultPresenter({ text: (text: string) => { sent.push(text); } } as unknown as OutboundPort);
+    const runtime = createPluginInstallerRaw(
+      fakeCtx({} as PluginManagerLike, fakeLoader().loader),
+      logger,
+    );
+    store.writePluginOp({
+      startedAt: Date.now() - 1_000,
+      phase: 'done',
+      action: 'install',
+      target: 'dsh-x',
+      name: 'dsh-x',
+      version: '1.2.0',
+      notify: true,
+    });
+
+    runtime.wire({ store, present: (state: PluginOpState) => presenter.pluginOp(state) });
+    runtime.start();
+    expect(() => runtime.start()).toThrow('插件管理已启动');
+
+    expect(sent).toEqual(['✅ 已安装 dsh-x@1.2.0']);
+    expect(store.readPluginOp()?.notify).toBeUndefined();
+    runtime.stop();
   });
 });
 

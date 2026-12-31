@@ -25,7 +25,7 @@ export interface DeferredNoticeState extends SettledState {
 export interface DeferredNotice<T extends DeferredNoticeState> {
   /** 把这一轮的结果交给功能层呈现；接手后清掉 notify */
   deliver(state: T): Promise<void>;
-  /** 新 fiber 连上或下一条命令前：补发上一轮的结果 */
+  /** 新 fiber 启动或下一条命令前：补发上一轮的结果 */
   announce(): Promise<void>;
 }
 
@@ -69,7 +69,7 @@ export function createDeferredNotice<T extends DeferredNoticeState>(
     }
   };
 
-  /** 结论晚于 ready 落盘：后台等它，最长等到陈旧线 */
+  /** 结论晚于启动落盘：后台等它，最长等到陈旧线 */
   const watch = createSettledWatch<T>({
     pollMs: NOTICE_POLL_MS,
     staleMs: NOTICE_STALE_MS,
@@ -87,7 +87,7 @@ export function createDeferredNotice<T extends DeferredNoticeState>(
       clearNotice(state);
       return;
     }
-    // 结论还没落盘：交给后台轮询，别在 ready / 命令路径上等
+    // 结论还没落盘：交给后台轮询，别在启动 / 命令路径上等
     if (state.phase === undefined) {
       watch(state.startedAt, deliver);
       return;

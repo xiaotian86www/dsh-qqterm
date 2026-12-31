@@ -8,6 +8,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- Startup and shutdown notices are now each submitted once by the feature layer when it starts and stops, without depending on QQ connection state: delivery queues them while the channel is unavailable and retries them on its own, and shutdown waits up to 3 seconds for submitted deliveries before stopping the platform.
+
 - Removed the `/plugins reload` command along with its reload state, result announcements, and busy-session checks; restart the host after updating a plugin package.
 
 - Session short ids now use the `s:` prefix (for example `s:04de1556`) and workspace short ids use the `w:` prefix (for example `w:833b9a88`); commands, receipts, source headers, quick links, cross-session references, and list handles all use the new prefixes, and the old `#` / `$` prefixes are no longer recognized.

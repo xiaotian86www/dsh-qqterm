@@ -1339,29 +1339,6 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect(handles[0]?.dispose).toHaveBeenCalled();
   });
 
-  it('releaseAll：摘掉全部引用并清指针，不 cancel 不 dispose', async () => {
-    const { agent, registry, handles } = liveRegistry();
-    const ctx = createCtx({ sessions: [] });
-    const handoffPending = vi.fn();
-    const cancelPending = vi.fn();
-    const interactions = makeInteractions({ handoffPending, cancelPending });
-    const { manager } = createManager(ctx, registry, createLogger(), interactions);
-
-    await manager.getOrCreate();
-    await manager.sendTo(TARGET, 'hi');
-
-    manager.releaseAll('gateway');
-
-    expect(manager.size).toBe(0);
-    expect(manager.findBySessionId(TARGET)).toBeUndefined();
-    expect(manager.getSessionRecord()).toBeUndefined();
-    expect(persistedId()).toBeUndefined();
-    expect(handoffPending).toHaveBeenCalledWith(TARGET);
-    expect(cancelPending).not.toHaveBeenCalled();
-    expect(agent.cancel).not.toHaveBeenCalled();
-    expect(handles[0]?.dispose).not.toHaveBeenCalled();
-  });
-
   it('外部把同一 id 换成另一个 agent：旧记录被摘掉，不再转发', async () => {
     const { registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });

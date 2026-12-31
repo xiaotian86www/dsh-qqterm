@@ -47,7 +47,7 @@ describe('classifyDeliveryError', () => {
 });
 
 describe('Outbox', () => {
-  it('暂不可用时不在队列里重试，直接入队等信号', async () => {
+  it('暂不可用时不在队列里重试，直接入队等待自行重试', async () => {
     const logger = createLogger();
     const outbox = makeOutbox(logger);
     const run = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(undefined);
@@ -212,6 +212,85 @@ describe('Outbox', () => {
     await expect(first).resolves.toBe('sent');
     await expect(second).resolves.toBe('sent');
     expect(order).toEqual(['a:start', 'a:end', 'b']);
+  });
+
+  it('flush 会等待正在进行的发送入队后再补发', async () => {
+    const outbox = makeOutbox(createLogger());
+    const run = vi.fn()
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValue(undefined);
+
+    const delivering = outbox.deliver('sendMarkdown', run);
+    const flushing = outbox.flush();
+    await Promise.all([delivering, flushing]);
+
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(outbox.pendingCount()).toBe(0);
+  });
+
+  it('settle 等待已提交的发送链结束，不补发队列', async () => {
+    const outbox = makeOutbox(createLogger());
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const delivering = outbox.deliver('a', async () => { await gate; });
+    let settled = false;
+    const waiting = outbox.settle().then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    release();
+    await delivering;
+    await waiting;
+    expect(settled).toBe(true);
+    expect(outbox.pendingCount()).toBe(0);
+  });
+
+  it('入队后自行重试，不需要外部唤醒', async () => {
+    vi.useFakeTimers();
+    try {
+      const outbox = makeOutbox(createLogger());
+      const run = vi.fn()
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValue(undefined);
+
+      await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('queued');
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(outbox.pendingCount()).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(999);
+      expect(run).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(outbox.pendingCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('自行重试仍失败时退避，不按固定间隔猛发', async () => {
+    vi.useFakeTimers();
+    try {
+      const outbox = makeOutbox(createLogger());
+      const run = vi.fn().mockRejectedValue(new Error('timeout'));
+
+      await expect(outbox.deliver('sendMarkdown', run)).resolves.toBe('queued');
+      expect(run).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(run).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(run).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(run).toHaveBeenCalledTimes(4);
+      expect(outbox.pendingCount()).toBe(1);
+      outbox.clear();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
 });
