@@ -565,7 +565,7 @@ describe('resolveDirectory', () => {
     const { manager } = createManager(ctx);
 
     expect(manager.resolveDirectory(other)).toEqual({
-      ok: true, title: '用户改过的标题', path: other, isNew: false,
+      ok: true, title: '用户改过的标题', shortId: '$b1b2c3d4', path: other, isNew: false,
     });
     expect(manager.resolveDirectory(fresh)).toMatchObject({
       ok: true, title: 'brand-new', path: fresh, isNew: true,
@@ -588,7 +588,7 @@ describe('resolveWorkspace', () => {
     const { manager } = createManager(ctx);
 
     expect(manager.resolveWorkspace('$b1b2c3d4')).toEqual({
-      ok: true, title: '用户改过的标题', path: other, isNew: false,
+      ok: true, title: '用户改过的标题', shortId: '$b1b2c3d4', path: other, isNew: false,
     });
     expect(manager.resolveWorkspace('other-ws')).toEqual({ ok: false, reason: 'not-found', arg: 'other-ws' });
     expect(manager.resolveWorkspace('$b1')).toEqual({ ok: false, reason: 'too-short', arg: '$b1' });

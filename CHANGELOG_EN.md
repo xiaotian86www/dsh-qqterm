@@ -8,6 +8,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- Workspace receipts for `/sessions pin|unpin` and `/new` now show both the title and the short id; when no short id is available only the title is shown, and when no title is available only the short id is shown.
 - `/diff` now supports paging: the change list is paged by `gitSummary.maxFiles` files, single-file diffs by 300 lines or 12,000 bytes per page, and footers link to the previous/next page; the page number follows the path.
 - Workspace lines in `/sessions` and `/sessions workspaces` no longer show the working directory; the short id and title are combined into a new-session shortcut. When no short id is available or the directory is missing, only text is shown. Workspace lines in the archived list also provide the shortcut.
 
