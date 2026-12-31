@@ -71,6 +71,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Added
 
+- `/run --detach` (`-d`): start a command without waiting for it to finish; it keeps running in a detached process, and the receipt immediately gives the PID, command, directory, and log path. Output goes to a log file under `~/.dsh-qqterm/run-logs/` in the host user directory; logs are not cleaned up automatically. `--detach` cannot be combined with `--timeout`.
+
 - `/tasks [page]` and `/tasks <id> [page]`: view the current or specified session's task tree or todo list, preferring the timeline when present, 10 items per page.
 
 - Session quick actions gain a "Tasks" link (`/tasks s:<short id>`): `/status`, `/sessions`, `/new`, `/to`, unarchive receipts, and the footer of non-current session messages all link to that session's task list; `/tasks` receipts now end with the same reply, replay, status, diff, switch, and stop shortcuts.

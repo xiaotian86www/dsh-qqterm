@@ -20,6 +20,7 @@ import {
   buildShellArgv,
   runLocalCommand,
   shellSpecOf,
+  startDetachedCommand,
   type LocalExecResult,
 } from '../../../src/shell/local-exec.ts';
 
@@ -32,10 +33,11 @@ const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
 // 只换掉真正起进程的那一步：execRoot / shellSpecOf 仍是真实现
 vi.mock('../../../src/shell/local-exec.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/shell/local-exec.ts')>();
-  return { ...actual, runLocalCommand: vi.fn() };
+  return { ...actual, runLocalCommand: vi.fn(), startDetachedCommand: vi.fn() };
 });
 
 const spawn = vi.mocked(runLocalCommand);
+const startDetached = vi.mocked(startDetachedCommand);
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
 let root = '';
@@ -71,6 +73,7 @@ async function run(
 ): Promise<{ text: string; request: Record<string, unknown> | undefined }> {
   state.sent.length = 0;
   spawn.mockClear();
+  startDetached.mockClear();
   const command = runCommand({
     shell: createShellPort(makeConfig()),
     logger,
@@ -105,6 +108,8 @@ beforeEach(() => {
   cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(root);
   spawn.mockReset();
   spawn.mockResolvedValue(resultOf());
+  startDetached.mockReset();
+  startDetached.mockResolvedValue({ pid: 4321, logFile: '/tmp/qqterm-run.log' });
   vi.mocked(logger.warn).mockClear();
   state.sent.length = 0;
 });
@@ -226,6 +231,31 @@ describe('/run 执行', () => {
     const { request } = await run('--timeout 30 "npm test"');
 
     expect(request).toMatchObject({ command: 'npm test', timeoutMs: 30_000 });
+  });
+
+  it('--detach 立即返回启动结果，给 PID 与日志路径，不等待命令输出', async () => {
+    startDetached.mockResolvedValue({ pid: 4321, logFile: '/tmp/qqterm-run.log' });
+    const { text } = await run('--detach -- echo hi');
+
+    expect(text).toBe([
+      '✅ 已启动 · PID 4321',
+      `**命令**: \`${invokedOf('echo hi')}\``,
+      `**目录**: \`${root}\``,
+      '**日志**: `/tmp/qqterm-run.log`',
+    ].join('\n'));
+    expect(spawn).not.toHaveBeenCalled();
+    expect(startDetached).toHaveBeenCalledWith(
+      shellSpecOf(makeConfig()),
+      expect.objectContaining({ command: 'echo hi', cwd: root }),
+    );
+  });
+
+  it('--detach 起不了进程时如实说失败并 warn', async () => {
+    startDetached.mockRejectedValue(new Error('spawn EPERM'));
+    const { text } = await run('-d -- ls');
+
+    expect(text).toContain('❌ 执行失败: spawn EPERM');
+    expect(logger.warn).toHaveBeenCalled();
   });
 
   it('命令写在 -- 之后：整段原样交给 shell，- 开头的参数也不当参数', async () => {
@@ -357,6 +387,34 @@ describe('parseRunArgs', () => {
 
   it('-- 之前再给词是写错，不静默丢弃', () => {
     expect(rejectText('echo hi -- echo there')).toBe(`⚠️ 只能给一条命令 · 有空格就用引号包起来，或写到 -- 之后${usageHint('run')}`);
+  });
+
+  it('--detach 只启动不等待，命令照常从 -- 之后整段取', () => {
+    expect(parseRunArgs('--detach -- echo hi | sort')).toEqual({
+      ok: true,
+      request: { command: 'echo hi | sort', timeoutMs: 120_000, detach: true },
+    });
+    expect(parseRunArgs('-d -- ls -la')).toEqual({
+      ok: true,
+      request: { command: 'ls -la', timeoutMs: 120_000, detach: true },
+    });
+  });
+
+  it('--detach 不能和 --timeout 同时用', () => {
+    const text = rejectText('--detach --timeout 30 -- npm test');
+    expect(text).toContain('--detach 不能和 --timeout 同时用');
+    expect(text).toContain(usageHint('run'));
+  });
+
+  it('命令里的 --detach 属于命令本身：整段用引号或 -- 保留', () => {
+    expect(parseRunArgs('"ls --detach"')).toEqual({
+      ok: true,
+      request: { command: 'ls --detach', timeoutMs: 120_000 },
+    });
+    expect(parseRunArgs('-- echo --detach')).toEqual({
+      ok: true,
+      request: { command: 'echo --detach', timeoutMs: 120_000 },
+    });
   });
 
   it('-- 之后为空回缺命令', () => {

@@ -36,4 +36,18 @@ export interface ShellPort {
   root(): string;
   /** 起一条本地 shell 命令；起不来按 {@link ShellRunError} 抛给调用方 */
   run(request: ShellRunRequest): Promise<ShellRunResult>;
+  /** 起一条不等待结束的本地 shell 命令，输出写到独立日志文件；起不来按 {@link ShellRunError} 抛给调用方 */
+  start(request: ShellStartRequest): Promise<ShellStartResult>;
+}
+
+export interface ShellStartRequest {
+  readonly command: string;
+  readonly cwd: string;
+}
+
+export interface ShellStartResult {
+  /** 实际执行的命令行：含 shell 可执行文件与参数 */
+  readonly argv: readonly string[];
+  readonly pid: number;
+  readonly logFile: string;
 }

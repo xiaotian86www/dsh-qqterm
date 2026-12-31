@@ -3,6 +3,8 @@
  * 整条命令原样交给 shell 解释。
  */
 import { spawn } from 'node:child_process';
+import { closeSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { QQTermConfig } from '../config.ts';
 import { ShellRunError } from '../features/index.ts';
@@ -26,6 +28,11 @@ export interface LocalExecResult {
   readonly stderr: LocalExecStream;
 }
 
+export interface LocalStartResult {
+  readonly pid: number;
+  readonly logFile: string;
+}
+
 export interface ShellSpec {
   readonly file: string;
   /** 参数模板；命令要么原位展开到 `{command}`，要么追加在末尾 */
@@ -41,6 +48,10 @@ const COMMAND_PLACEHOLDER = '{command}';
 /** 默认工作目录：始终是 dsh 启动目录，不跟会话工作区或运行目录走；显式 `s:<会话>` 由命令层换目录。 */
 export function execRoot(): string {
   return resolve(process.cwd());
+}
+
+export function runLogRoot(): string {
+  return resolve(homedir(), '.dsh-qqterm', 'run-logs');
 }
 
 /** 完全按配置取 shell，不在运行期补默认值（平台默认值由 Schema 写进配置）；空 shell 在起进程前报配置错误。 */
@@ -106,6 +117,104 @@ export function runLocalCommand(
     });
     child.on('close', (code) => finish(code));
   });
+}
+
+/**
+ * 不等待结束的本地命令：单独成组并脱离父进程，输出重定向到独立日志文件。
+ * 这样父进程（插件）被 HMR 卸载时命令仍能继续，回执只给启动结果。
+ */
+export function startDetachedCommand(
+  shell: ShellSpec,
+  request: { readonly command: string; readonly cwd: string; readonly logDir?: string },
+): Promise<LocalStartResult> {
+  if (shell.file === '') return Promise.reject(new ShellRunError('shell-not-configured'));
+
+  return new Promise<LocalStartResult>((resolveStart, rejectStart) => {
+    let logFile: string | undefined;
+    let fd: number | undefined;
+    try {
+      const log = createLogFile(request.logDir ?? runLogRoot());
+      logFile = log.file;
+      fd = log.fd;
+      const child = spawn(shell.file, buildShellArgv(shell, request.command), {
+        cwd: request.cwd,
+        env: process.env,
+        stdio: ['ignore', fd, fd],
+        windowsHide: true,
+        windowsVerbatimArguments: shell.verbatim,
+        detached: true,
+      });
+      const openedFd = fd;
+      const openedLog = logFile;
+      let settled = false;
+      const cleanup = (): void => {
+        try {
+          closeSync(openedFd);
+        } catch {
+        }
+        try {
+          unlinkSync(openedLog);
+        } catch {
+        }
+      };
+      child.once('error', (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        rejectStart(new ShellRunError('spawn-failed', errorMessage(err), { cause: err }));
+      });
+      child.once('spawn', () => {
+        if (settled) return;
+        settled = true;
+        try {
+          closeSync(openedFd);
+        } catch {
+        }
+        if (child.pid === undefined) {
+          try {
+            unlinkSync(openedLog);
+          } catch {
+          }
+          rejectStart(new ShellRunError('spawn-failed', '进程没有 PID'));
+          return;
+        }
+        child.unref();
+        resolveStart({ pid: child.pid, logFile: openedLog });
+      });
+    } catch (err) {
+      try {
+        if (fd !== undefined) closeSync(fd);
+      } catch {
+      }
+      try {
+        if (logFile !== undefined) unlinkSync(logFile);
+      } catch {
+      }
+      if (err instanceof ShellRunError) rejectStart(err);
+      else rejectStart(new ShellRunError('spawn-failed', errorMessage(err), { cause: err }));
+    }
+  });
+}
+
+let logSequence = 0;
+
+function createLogFile(logDir: string): { file: string; fd: number } {
+  mkdirSync(logDir, { recursive: true });
+  const now = new Date();
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const stamp =
+    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-` +
+    `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${String(now.getMilliseconds()).padStart(3, '0')}`;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    logSequence += 1;
+    const file = join(logDir, `${stamp}-${process.pid}-${logSequence}.log`);
+    try {
+      return { file, fd: openSync(file, 'wx') };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
+  throw new Error('无法创建日志文件');
 }
 
 /** 只按绝对路径找 taskkill：某些环境（如测试子进程）的 PATH 是 POSIX 形态，Windows 的 spawn 无法用它查找可执行文件。 */
