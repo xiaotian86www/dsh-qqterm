@@ -8,7 +8,7 @@
 
 提交前运行 `pnpm check`。它先查分层，再构建并跑测试；`pnpm check --client` 会再加客户端类型检查。`pnpm run lint` 没有 ESLint 配置，不是门禁。`lib/` 的 js 要提交，类型声明与 sourcemap 不入库。
 
-`pnpm deploy:dev` 与 `pnpm deploy:web` 只接受干净的 `main`，会拉取当前上游、按需同步依赖、跑门禁，再把带时间戳的 tgz 快照装进 `dev` 或 `web` profile。安装的是快照，仓库后续改动不会自动进入它；重新部署后怎样让宿主加载，见下文「安装与 profile 边界」。
+`pnpm deploy:dev` 与 `pnpm deploy:web` 只接受干净的 `main`，会拉取当前上游、按需同步依赖、跑门禁，再把带时间戳的 tgz 快照装进 `dev` 或 `web` profile。安装的是快照，仓库后续改动不会自动进入它；每次部署会在结尾把本次安装的 tgz 文件名写入目标 profile 补丁层中 `qqterm` 条目的注释，触发运行中宿主的 HMR 重算，只替换文件有变更的插件；客户端改动仍需刷新页面。从 QQ 里部署时，目标 profile 必须与运行该 QQ 通道的宿主一致；`/run` 默认使用宿主启动目录，所以用 `/run --detach -- pnpm --dir <仓库目录> deploy:<profile>`，让部署进程脱离宿主进程运行，输出写到日志文件。没有运行中的宿主时该触发不产生效果。
 
 ## 工程约定
 
@@ -39,7 +39,7 @@ pnpm dsh web --patch /absolute/path/to/dsh-qqterm/cordis.dev.yml
 
 主 profile 禁止 `link:` 开发目录，只装已发布版本或 `file:` 冻结快照。
 
-开发用独立 profile：装 tgz 实体副本，HMR 常开，快照不删不移。仓库改动不会自动进入 profile；应用改动后用 `/plugins reload`（组合里没有 hmr 时才重启宿主），客户端改动另需刷新页面。profile 的 pnpm 版本要匹配它的依赖目录，不匹配会报 store 错误。
+开发用独立 profile：装 tgz 实体副本，HMR 常开，快照不删不移。仓库改动不会自动进入 profile；部署脚本会在安装后同步触发一次 HMR 重算，其他途径更新包后用 `/plugins reload`（组合里没有 hmr 时才重启宿主），客户端改动另需刷新页面。profile 的 pnpm 版本要匹配它的依赖目录，不匹配会报 store 错误。
 
 要从磁盘上的 checkout 反复构建并验证安装形态，可以建一个专用开发 profile：
 

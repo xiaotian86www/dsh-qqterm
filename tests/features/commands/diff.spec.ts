@@ -146,6 +146,9 @@ function shellFromGit(git: GitRunner): ShellPort {
         stderrTruncated: false,
       };
     },
+    async start() {
+      throw new Error('not used');
+    },
   };
 }
 

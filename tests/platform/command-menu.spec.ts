@@ -18,6 +18,7 @@ function commandList() {
   const shell: ShellPort = {
     root: () => '',
     async run() { throw new Error('shell not used'); },
+    async start() { throw new Error('shell not used'); },
   };
   return buildCommandRegistry({ manager, shell, sendText: () => {}, gitSummaryMaxFiles: 20 } as unknown as CommandDeps).all;
 }

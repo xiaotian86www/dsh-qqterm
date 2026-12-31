@@ -3,7 +3,7 @@ import type { Logger } from '../../types.ts';
 import { ArgError, optionValue, parseArgs, parseRest, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
 import { errorMessage } from '../../errors.ts';
-import { ShellRunError, type ShellRunResult } from '../shell-port.ts';
+import { ShellRunError, type ShellRunResult, type ShellStartResult } from '../shell-port.ts';
 import { resolveSessionDirectory, takeSessionPrefix } from './session-cwd.ts';
 
 /** 默认超时：够跑构建与测试，又不至于让一句命令挂到说不出话 */
@@ -20,6 +20,7 @@ const USAGE = [
   '`/run <命令>` 在当前目录执行，默认 120 秒超时',
   '`/run s:<会话> -- <命令>` 在该会话的工作目录执行，会话目标写在最前',
   '`/run --timeout <秒> <命令>` 改超时（1–600 秒，`-t` 同义）',
+  '`/run --detach <命令>` 不等待命令结束，独立进程继续运行，输出写入日志（`-d` 同义）',
   '',
   '整条命令写在 `--` 之后，原样交给 shell，例如 `/run -- cd /d D:\\source && dir`',
   '整条用引号包起来也一样，例如 `/run "cd /d D:\\source && dir"`；多出来的词按参数错误回绝',
@@ -30,6 +31,8 @@ const USAGE = [
 export interface RunRequest {
   readonly command: string;
   readonly timeoutMs: number;
+  /** 只启动不等待，输出写到独立日志文件；不能和 timeoutMs 同时成立 */
+  readonly detach?: boolean;
   /** 开头指定的会话目标（带 `s:`）；不写时在宿主进程当前目录执行 */
   readonly session?: string;
 }
@@ -42,23 +45,27 @@ const MISSING_COMMAND = `⚠️ 缺少要执行的命令${usageHint('run')}`;
 const TIMEOUT_MISSING = `⚠️ --timeout 后要跟秒数${usageHint('run')}`;
 const EXTRA_WORDS = `⚠️ 只能给一条命令 · 有空格就用引号包起来，或写到 -- 之后${usageHint('run')}`;
 const TIMEOUT_RANGE = `⚠️ 超时秒数要在 1–600 之间${usageHint('run')}`;
+const DETACH_TIMEOUT = `⚠️ --detach 不能和 --timeout 同时用${usageHint('run')}`;
 
 const RUN_SPEC: CommandSpec = {
   command: 'run',
   terminator: true,
-  options: [{
-    name: 'timeout',
-    alias: 't',
-    kind: 'value',
-    missing: TIMEOUT_MISSING,
-    convert: (raw) => {
-      const timeoutMs = /^\d+$/.test(raw) ? Number(raw) * 1_000 : Number.NaN;
-      if (!Number.isFinite(timeoutMs) || timeoutMs < 1_000 || timeoutMs > MAX_TIMEOUT_MS) {
-        throw new ArgError(TIMEOUT_RANGE);
-      }
-      return timeoutMs;
+  options: [
+    {
+      name: 'timeout',
+      alias: 't',
+      kind: 'value',
+      missing: TIMEOUT_MISSING,
+      convert: (raw) => {
+        const timeoutMs = /^\d+$/.test(raw) ? Number(raw) * 1_000 : Number.NaN;
+        if (!Number.isFinite(timeoutMs) || timeoutMs < 1_000 || timeoutMs > MAX_TIMEOUT_MS) {
+          throw new ArgError(TIMEOUT_RANGE);
+        }
+        return timeoutMs;
+      },
     },
-  }],
+    { name: 'detach', alias: 'd' },
+  ],
 };
 
 export function runCommand({ manager, shell, logger }: CommandDeps): SlashCommand {
@@ -99,18 +106,26 @@ export function parseRunArgs(raw: string): RunParse {
   }
 
   const timeoutMs = optionValue<number>(parsed, 'timeout') ?? DEFAULT_TIMEOUT_MS;
+  const detach = optionValue<boolean>(parsed, 'detach') === true;
+  if (detach && parsed.options.timeout !== undefined) return { ok: false, text: DETACH_TIMEOUT };
+  const requestOf = (command: string): RunRequest => ({
+    command,
+    timeoutMs,
+    ...(detach ? { detach: true } : {}),
+    ...(scoped === undefined ? {} : { session: scoped.target }),
+  });
 
   if (parsed.rest !== undefined) {
     if (parsed.words.length > 0) return { ok: false, text: EXTRA_WORDS };
     const command = parseRest(parsed.rest);
     if (command === '') return { ok: false, text: MISSING_COMMAND };
-    return { ok: true, request: { command, timeoutMs, ...(scoped === undefined ? {} : { session: scoped.target }) } };
+    return { ok: true, request: requestOf(command) };
   }
 
   const [command] = parsed.words;
   if (command === undefined) return { ok: false, text: MISSING_COMMAND };
   if (parsed.words.length > 1) return { ok: false, text: EXTRA_WORDS };
-  return { ok: true, request: { command, timeoutMs, ...(scoped === undefined ? {} : { session: scoped.target }) } };
+  return { ok: true, request: requestOf(command) };
 }
 
 async function execute(
@@ -119,6 +134,15 @@ async function execute(
   cwd: string,
   logger: Logger | undefined,
 ): Promise<string> {
+  if (request.detach === true) {
+    try {
+      const started = await shell.start({ command: request.command, cwd });
+      return renderDetached(started, cwd);
+    } catch (err) {
+      logger?.warn(`/run 后台启动失败: ${errorMessage(err)}`);
+      return runFailureText(err);
+    }
+  }
   const started = Date.now();
   let outcome: ShellRunResult;
   try {
@@ -134,6 +158,16 @@ async function execute(
   const elapsed = Date.now() - started;
 
   return renderRun(outcome, elapsed, cwd, request.timeoutMs);
+}
+
+function renderDetached(outcome: ShellStartResult, directory: string): string {
+  const invoked = outcome.argv.map(displayArg).join(' ');
+  return [
+    `✅ 已启动 · PID ${outcome.pid}`,
+    invoked.includes('\n') ? `**命令**:\n${fence(invoked)}` : `**命令**: ${inlineCode(invoked)}`,
+    `**目录**: ${inlineCode(directory)}`,
+    `**日志**: ${inlineCode(outcome.logFile)}`,
+  ].join('\n');
 }
 
 function runFailureText(err: unknown): string {

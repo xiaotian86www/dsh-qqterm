@@ -7,9 +7,11 @@
  *   profile   目标 profile（必填）
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { homedir } from 'node:os';
 import { createRunner, root } from './lib/run.mjs';
+import { writeReloadComment } from './lib/patch-comment.mjs';
 
 const { log, fail, run, capture } = createRunner('deploy');
 
@@ -85,5 +87,22 @@ renameSync(packed, target);
 log(`产物 ${target}`);
 
 run('dsh', ['plugin', '--profile', options.profile, 'add', `file:${target.split('\\').join('/')}`]);
+
+const dshHome = (process.env.DSH_HOME ?? '').trim() || join(homedir(), '.dsh');
+const profileDir = join(dshHome, 'profiles', options.profile.toLowerCase() === 'desktop' ? 'desktop' : options.profile);
+const patchFile = join(profileDir, 'cordis.patch.yml');
+if (existsSync(patchFile)) {
+  // 包更新不会触发 profile 重算，而 HMR 只监听 profile manifest 与用户补丁层；
+  // 写入本次产物的文件名使补丁文本变化且不改变配置语义，触发一次只替换已变更模块的重算。
+  try {
+    const original = readFileSync(patchFile, 'utf8');
+    writeFileSync(patchFile, writeReloadComment(original, basename(target)));
+    log(`已触发 ${options.profile} 热重载`);
+  } catch {
+    log(`无法写入 ${patchFile}，未触发热重载`);
+  }
+} else {
+  log(`未找到 ${patchFile}，跳过热重载触发`);
+}
 
 console.log(`\n[deploy] 已装进 ${options.profile}。`);

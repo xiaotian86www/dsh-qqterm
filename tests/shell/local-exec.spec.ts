@@ -5,8 +5,10 @@
  * 解释器，不碰真实 ~/.dsh、不联网。cmd 的 verbatim 分支在 Windows 上用真 cmd 验证。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { resolve } from 'node:path';
-import { buildShellArgv, execRoot, runLocalCommand, shellSpecOf } from '../../src/shell/local-exec.ts';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { buildShellArgv, execRoot, runLocalCommand, shellSpecOf, startDetachedCommand } from '../../src/shell/local-exec.ts';
 import { ShellRunError } from '../../src/features/shell-port.ts';
 import { ConfigSchema } from '../../src/config.ts';
 
@@ -224,5 +226,49 @@ describe('runLocalCommand（真起进程）', () => {
 
     const failed = await runLocalCommand(shell, { command: 'exit 3', cwd: process.cwd(), timeoutMs: 10_000 });
     expect(failed.exitCode).toBe(3);
+  });
+});
+
+describe('startDetachedCommand（真起进程，不等待结束）', () => {
+  it('启动后立即返回 PID 与日志路径，命令继续输出到日志文件', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'qqterm-detach-'));
+    try {
+      const result = await startDetachedCommand(nodeShell, {
+        command: "setTimeout(() => process.stdout.write('late-output'), 200)",
+        cwd: process.cwd(),
+        logDir,
+      });
+      expect(result.pid).toBeGreaterThan(0);
+      expect(result.logFile.startsWith(logDir)).toBe(true);
+      const deadline = Date.now() + 5_000;
+      let text = '';
+      while (Date.now() < deadline) {
+        try {
+          text = readFileSync(result.logFile, 'utf8');
+        } catch {
+          text = '';
+        }
+        if (text.includes('late-output')) break;
+        await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+      }
+      expect(text).toContain('late-output');
+    } finally {
+      rmSync(logDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
+  it('shell 起不来时抛 spawn-failed 并清掉已建的日志文件', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'qqterm-detach-fail-'));
+    try {
+      const failure = await startDetachedCommand(
+        { file: 'qqterm-no-such-shell-xyz', args: [], verbatim: false },
+        { command: 'echo hi', cwd: process.cwd(), logDir },
+      ).catch((err: unknown) => err);
+      expect(failure).toBeInstanceOf(ShellRunError);
+      expect((failure as ShellRunError).code).toBe('spawn-failed');
+      expect(readdirSync(logDir)).toEqual([]);
+    } finally {
+      rmSync(logDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
   });
 });
