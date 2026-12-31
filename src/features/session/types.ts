@@ -511,8 +511,9 @@ export interface WorkspaceDetail {
 export type ChangeWorkspaceOutcome =
   | {
     ok: true;
-    /** 生效的目录标题与绝对路径 */
+    /** 生效的目录标题、短 id（未登记目录没有）与绝对路径 */
     title: string;
+    shortId?: string;
     path: string;
     /** 宿主还没有这个工作区，会在下一条消息时创建 */
     isNew: boolean;

@@ -1642,7 +1642,13 @@ export class SessionManager {
       const info = await this.chatWorkspaceInfo();
       if (info !== undefined) {
         directory = info.path;
-        workspace = { ok: true, title: info.title, path: info.path, isNew: false };
+        workspace = {
+          ok: true,
+          title: info.title,
+          ...(info.shortId === undefined ? {} : { shortId: info.shortId }),
+          path: info.path,
+          isNew: false,
+        };
       }
     }
     if (wantsWorktree && directory !== undefined && !this.worktreeAvailableAt(directory)) {
@@ -1690,7 +1696,13 @@ export class SessionManager {
       directory = info?.path ?? '';
       if (directory === '') return { ok: false, reason: 'no-workspace' };
       if (worktree && info !== undefined) {
-        workspace = { ok: true, title: info.title, path: info.path, isNew: false };
+        workspace = {
+          ok: true,
+          title: info.title,
+          ...(info.shortId === undefined ? {} : { shortId: info.shortId }),
+          path: info.path,
+          isNew: false,
+        };
       }
     }
     if (worktree && !this.worktreeAvailableAt(directory)) {

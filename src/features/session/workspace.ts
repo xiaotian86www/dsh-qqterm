@@ -48,6 +48,21 @@ export function workspaceShortId(id: string): string {
   return `${SHORT_ID_PREFIX}${id.slice(0, 8)}`;
 }
 
+/** 回执里的工作区标签：标题在前、短 id 在后；未做成入口的短 id 包行内代码，取不到标题只留短 id。 */
+export function workspaceReceiptLabel(
+  info: { title: string; shortId?: string; path: string },
+  options: { quoteTitle?: boolean; titleMax?: number } = {},
+): string {
+  const cleaned = cleanInline(info.title);
+  const clipped = cleaned === '' || options.titleMax === undefined ? cleaned : clip(cleaned, options.titleMax);
+  const title = clipped === '' || options.quoteTitle !== true ? clipped : `「${clipped}」`;
+  const short = info.shortId === undefined ? '' : `\`${info.shortId}\``;
+  if (title !== '' && short !== '') return `${title} · ${short}`;
+  if (title !== '') return title;
+  if (short !== '') return short;
+  return `\`${cleanInline(info.path)}\``;
+}
+
 export type WorkspaceTargetFailure =
   | { ok: false; reason: 'ambiguous'; matches: string[] }
   | { ok: false; reason: 'too-short'; arg: string }
@@ -156,7 +171,13 @@ export class SessionWorkspace {
     const path = resolve(target);
     if (!isDirectory(path)) return { ok: false, reason: 'missing', path };
     const existing = this.listWorkspaceInfos().find((info) => info.path !== '' && samePath(info.path, path));
-    return { ok: true, title: existing?.title ?? basename(path), path, isNew: existing === undefined };
+    return {
+      ok: true,
+      title: existing?.title ?? basename(path),
+      ...(existing === undefined ? {} : { shortId: existing.shortId }),
+      path,
+      isNew: existing === undefined,
+    };
   }
 
   /** 命中登记工作区后目录必须存在。 */
@@ -167,7 +188,7 @@ export class SessionWorkspace {
     const picked = matchWorkspaceTarget(infos, target);
     if (!picked.ok) return picked;
     if (picked.target.missing) return { ok: false, reason: 'missing', path: picked.target.path };
-    return { ok: true, title: picked.target.title, path: picked.target.path, isNew: false };
+    return { ok: true, title: picked.target.title, shortId: picked.target.shortId, path: picked.target.path, isNew: false };
   }
 
   async changeChatDirectory(arg: string, logger: Logger): Promise<ChangeWorkspaceOutcome> {

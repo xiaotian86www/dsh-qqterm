@@ -720,7 +720,7 @@ describe('/sessions pin', () => {
 
     const text = await run(manager, 'pin $a1b2c3d4');
 
-    expect(text).toBe('✅ 已置顶工作区「repo」');
+    expect(text).toBe('✅ 已置顶工作区「repo」 · `$a1b2c3d4`');
     expect(setWorkspacePinned).toHaveBeenCalledWith('a1b2c3d4-1111-4111-8111-111111111111', true);
   });
 
@@ -753,7 +753,7 @@ describe('/sessions pin', () => {
 
     const text = await run(manager, 'unpin $c1b2c3d4');
 
-    expect(text).toBe('✅ 已取消置顶工作区「带空格的」');
+    expect(text).toBe('✅ 已取消置顶工作区「带空格的」 · `$c1b2c3d4`');
     expect(setWorkspacePinned).toHaveBeenCalledWith('c1b2c3d4-1111-4111-8111-111111111111', false);
   });
 
@@ -766,10 +766,10 @@ describe('/sessions pin', () => {
       }]),
       setWorkspacePinned,
     });
-    expect(await run(pinned, 'pin $a1b2c3d4')).toBe('✅ 已置顶: repo');
+    expect(await run(pinned, 'pin $a1b2c3d4')).toBe('✅ 已置顶: repo · `$a1b2c3d4`');
 
     const manager = makeManager({ setWorkspacePinned });
-    expect(await run(manager, 'unpin $a1b2c3d4')).toBe('✅ 这个工作区本来就没有置顶: repo');
+    expect(await run(manager, 'unpin $a1b2c3d4')).toBe('✅ 这个工作区本来就没有置顶: repo · `$a1b2c3d4`');
     expect(setWorkspacePinned).not.toHaveBeenCalled();
   });
 
@@ -783,7 +783,7 @@ describe('/sessions pin', () => {
       setWorkspacePinned,
     });
 
-    expect(await run(manager, 'pin $A1B2C3')).toBe('✅ 已置顶工作区「repo」');
+    expect(await run(manager, 'pin $A1B2C3')).toBe('✅ 已置顶工作区「repo」 · `$a1b2c3d4`');
     expect(setWorkspacePinned).toHaveBeenCalledWith('a1b2c3d4-1111-4111-8111-111111111111', true);
   });
 
