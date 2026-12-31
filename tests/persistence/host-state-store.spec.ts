@@ -28,10 +28,6 @@ function updatePath(root: string, profileDir: string): string {
   return join(root, 'plugin-ops', `updates-${key(profileDir)}.json`);
 }
 
-function reloadPath(root: string, profileDir: string): string {
-  return join(root, 'reload', `${key(profileDir)}.json`);
-}
-
 function putFile(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content, 'utf8');
@@ -131,54 +127,5 @@ describe('HostStateStore 更新缓存', () => {
     const root = home();
     putFile(updatePath(root, '/profiles/web'), JSON.stringify({ checkedAt: 1, versions: { ok: '1.2.0', bad: 3 } }), 'utf8');
     expect(store(root).readUpdateCache()).toBeUndefined();
-  });
-});
-
-describe('HostStateStore 热重载状态', () => {
-  it('写进去再读回来是同一份状态', () => {
-    const root = home();
-    const s = store(root);
-    const state = {
-      phase: 'done' as const,
-      startedAt: 1_700_000_000_000,
-      notify: true,
-      restartReason: 'package-moved',
-    };
-    s.writeReloadState(state);
-    expect(s.readReloadState()).toEqual(state);
-  });
-
-  it('文件不存在时返回 undefined，不抛错', () => {
-    expect(store(home()).readReloadState()).toBeUndefined();
-  });
-
-  it('内容损坏时返回 undefined', () => {
-    const root = home();
-    putFile(reloadPath(root, '/profiles/web'), '{not json');
-    expect(store(root).readReloadState()).toBeUndefined();
-  });
-
-  it('phase 非法时当作没有记录', () => {
-    const root = home();
-    putFile(reloadPath(root, '/profiles/web'), JSON.stringify({ phase: 'weird', startedAt: 1 }), 'utf8');
-    expect(store(root).readReloadState()).toBeUndefined();
-  });
-
-  it('notify 清空后不落进文件', () => {
-    const root = home();
-    const s = store(root);
-    s.writeReloadState({ phase: 'done', startedAt: 1, notify: true });
-    s.writeReloadState({ phase: 'done', startedAt: 1, notify: undefined });
-    expect(s.readReloadState()?.notify).toBeUndefined();
-  });
-
-  it('按 profile 目录隔离', () => {
-    const root = home();
-    const web = store(root, '/profiles/web');
-    const dev = store(root, '/profiles/qqdev');
-    web.writeReloadState({ phase: 'done', startedAt: 1 });
-    dev.writeReloadState({ phase: 'failed', startedAt: 2, error: 'x' });
-    expect(web.readReloadState()?.phase).toBe('done');
-    expect(dev.readReloadState()?.error).toBe('x');
   });
 });

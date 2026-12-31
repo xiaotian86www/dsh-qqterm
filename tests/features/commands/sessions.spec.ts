@@ -194,7 +194,6 @@ describe('/sessions 列表', () => {
     expect(text).toContain('text="/status s:cccc3333" show="状态"');
     expect(text).not.toContain('📌');
     expect(text).not.toContain('持有');
-    expect(text).not.toContain('***');
     // 页脚常给「全部工作区」入口；没有归档会话就不给归档页入口
     expect(text.endsWith('<qqbot-cmd-input text="/sessions workspaces" show="全部工作区"/>')).toBe(true);
     expect(text).not.toContain('/sessions archived');
@@ -247,8 +246,6 @@ describe('/sessions 列表', () => {
     expect(nextLineOf('s:aaaa1111')).toContain('text="/to s:aaaa1111 -- " show="回复"');
     expect(nextLineOf('s:bbbb2222')).toContain('text="/to s:bbbb2222 -- " show="回复"');
     expect(lineOf('s:bbbb2222')).not.toContain('✅');
-    // 顶部不再单列当前会话
-    expect(text).not.toContain('**当前**');
   });
 
   it('行尾给回复、回放、状态、任务、差异、停止与归档入口', async () => {
@@ -345,7 +342,7 @@ describe('/sessions 列表', () => {
     expect(text).not.toContain('⚡');
   });
 
-  it('当前项不在当页时不在标题下补行，翻到该页才在行尾标 ✅', async () => {
+  it('当前项不在当页时不标当前，翻到该页才在行尾标 ✅', async () => {
     const many = Array.from({ length: 13 }, (_, i) => entry({
       id: `session-${String(i).padStart(8, '0')}`,
       createdAt: 0,
@@ -355,17 +352,14 @@ describe('/sessions 列表', () => {
     const manager = makeManager({ listWorkspaceGroups: vi.fn(async () => groupsOf(...many)) });
 
     const page1 = await run(manager, '');
-    expect(page1).not.toContain('**当前**');
-    expect(page1).not.toContain('show="恢复当前"');
     expect(page1).not.toContain(' ✅');
 
     const page2 = await run(manager, '2');
-    expect(page2).not.toContain('**当前**');
     expect(page2.split('\n').find((line) => line.includes('s:00000012'))).toContain('✅"/>');
   });
 
   it('整份清单没有当前行时不标当前，也不读指针', async () => {
-    // 指针还指着旧会话，但清单里已经没有这一条：不编死 id，也不给恢复入口
+    // 指针还指着旧会话，但清单里已经没有这一条
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ title: '后台会话' }))),
       // 即使 manager 还能报出指针，列表也不该去读
@@ -375,8 +369,6 @@ describe('/sessions 列表', () => {
     const text = await run(manager, '');
 
     expect(text).toContain('后台会话');
-    expect(text).not.toContain('**当前**');
-    expect(text).not.toContain('恢复当前');
     expect(text).not.toContain('✅');
   });
 
@@ -694,15 +686,13 @@ describe('/sessions 列表', () => {
     expect(text).not.toContain('text="/sessions archive"');
   });
 
-  it('/new 之后没有当前指针：不标当前，也不发「恢复当前」', async () => {
+  it('/new 之后没有当前指针：不标当前', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ title: '后台会话' }))),
     });
     const text = await run(manager, '');
 
     expect(text).toContain('后台会话');
-    expect(text).not.toContain('**当前**');
-    expect(text).not.toContain('恢复当前');
     expect(text).not.toContain('✅');
   });
 
@@ -875,7 +865,6 @@ describe('/sessions pin', () => {
     expect(text).toContain('<qqbot-cmd-input text="/sessions unpin w:e1b2c3d4" show="取消置顶"/>');
     expect(text).not.toContain('（暂无会话）');
     expect(text).toContain('show="取消置顶"/>\n\n<qqbot-cmd-input text="/new w:b1b2c3d4 -- " show="w:b1b2c3d4 · 最近的"/>');
-    expect(text).not.toContain('***');
     expect(text.indexOf('📌 <qqbot-cmd-input')).toBeLessThan(text.indexOf('show="w:b1b2c3d4 · 最近的"'));
   });
 

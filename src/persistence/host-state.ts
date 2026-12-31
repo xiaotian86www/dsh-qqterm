@@ -1,12 +1,11 @@
 /**
- * 插件操作、更新检查与热重载状态都跨 fiber 存活；文件里的形状不可信，
+ * 插件操作与更新检查状态都跨 fiber 存活；文件里的形状不可信，
  * 必填字段缺失或任何声明字段类型不符都当作没有记录，不补默认值；
  * 可选字段缺失时不写回该字段，未声明的字段不交给上层。
  */
 import type {
   PluginOpState,
   PluginUpdateCache,
-  ReloadState,
 } from '../features/index.ts';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -59,25 +58,5 @@ export function parsePluginOpState(parsed: unknown): PluginOpState | undefined {
     ...(pendingBuilds === undefined ? {} : { pendingBuilds: [...pendingBuilds] }),
     ...(rolledBack === undefined ? {} : { rolledBack }),
     ...(upToDate === undefined ? {} : { upToDate }),
-  };
-}
-
-/** 形状不对时当作没有记录，不让排障信息挡住重载主流程 */
-export function parseReloadState(parsed: unknown): ReloadState | undefined {
-  if (!isRecord(parsed)) return undefined;
-  const { phase, startedAt, notify, replaced, restartReason, error } = parsed;
-  if (phase !== undefined && phase !== 'done' && phase !== 'failed') return undefined;
-  if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return undefined;
-  if (notify !== undefined && notify !== true) return undefined;
-  if (replaced !== undefined
-    && (!Array.isArray(replaced) || replaced.some((item) => typeof item !== 'string'))) return undefined;
-  if (!isOptionalString(restartReason) || !isOptionalString(error)) return undefined;
-  return {
-    startedAt,
-    ...(phase === undefined ? {} : { phase }),
-    ...(notify === undefined ? {} : { notify }),
-    ...(replaced === undefined ? {} : { replaced: [...replaced] }),
-    ...(restartReason === undefined ? {} : { restartReason }),
-    ...(error === undefined ? {} : { error }),
   };
 }

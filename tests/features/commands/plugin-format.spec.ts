@@ -7,8 +7,6 @@ import {
   renderPluginList,
   renderPluginOpStatus,
   renderPluginResult,
-  renderReloadResult,
-  renderReloadStatus,
 } from '../../../src/features/commands/plugin-format.ts';
 import type { BundleInfoLike } from '../../../src/host/plugins/types.ts';
 
@@ -90,12 +88,11 @@ describe('renderPluginList', () => {
     expect(text).not.toContain('→ `2.0.0`');
   });
 
-  it('页脚统一给安装 / 更新 / 检查 / 热重载四个链接', () => {
+  it('页脚统一给安装 / 更新 / 检查三个链接', () => {
     const text = renderPluginList([bundle({ name: 'dsh-a' })], 1);
     expect(text).toContain('text="/plugins install" show="安装插件"');
     expect(text).toContain('text="/plugins update" show="更新插件"');
     expect(text).toContain('text="/plugins check" show="检查更新"');
-    expect(text).toContain('text="/plugins reload" show="热重载"');
   });
 
   it('按 10 条一页切分，多页保留分页与命令链接', () => {
@@ -258,56 +255,5 @@ describe('renderPluginOpStatus', () => {
     const text = renderPluginOpStatus({ startedAt, phase: 'failed', action: 'update', target: 'x' });
     expect(text).toContain('❌');
     expect(text).toContain('更新失败');
-  });
-});
-
-describe('renderReloadResult', () => {
-  it('还在跑时不产出文案', () => {
-    expect(renderReloadResult({ startedAt: 1 })).toBeUndefined();
-  });
-
-  it('成功区分「换掉了谁」与「没有变化」', () => {
-    expect(renderReloadResult({ phase: 'done', startedAt: 1 })).toBe('✅ 已应用变更');
-    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: [] })).toBe('✅ 没有需要应用的变更');
-    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: ['a', 'b'] }))
-      .toBe('✅ 已应用变更: a · b');
-    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: ['a', 'b', 'c', 'd'] }))
-      .toBe('✅ 已应用变更: a · b · c 等 4 个');
-  });
-
-  it('部分改动需重启时补警告，不丢失已应用说明', () => {
-    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: ['a'], restartReason: 'pkg' }))
-      .toBe('✅ 已应用变更: a\n⚠️ 部分改动需重启 dsh 才生效');
-    expect(renderReloadResult({ phase: 'done', startedAt: 1, replaced: [], restartReason: 'pkg' }))
-      .toBe('✅ 没有需要应用的变更\n⚠️ 部分改动需重启 dsh 才生效');
-  });
-
-  it('失败带上原因，没有原因时只报失败', () => {
-    expect(renderReloadResult({ phase: 'failed', startedAt: 1, error: 'boom' })).toBe('❌ 重载失败: boom');
-    expect(renderReloadResult({ phase: 'failed', startedAt: 1 })).toBe('❌ 重载失败');
-  });
-});
-
-describe('renderReloadStatus', () => {
-  const startedAt = Date.now() - 60_000;
-
-  it('无记录返回 undefined', () => {
-    expect(renderReloadStatus(undefined)).toBeUndefined();
-  });
-
-  it('成功且无需重启', () => {
-    expect(renderReloadStatus({ phase: 'done', startedAt })).toContain('✅');
-  });
-
-  it('成功但需要重启', () => {
-    expect(renderReloadStatus({ phase: 'done', startedAt, restartReason: 'package-moved' })).toContain('⚠️');
-  });
-
-  it('失败', () => {
-    expect(renderReloadStatus({ phase: 'failed', startedAt, error: 'boom' })).toContain('❌');
-  });
-
-  it('进行中（还没有结论）', () => {
-    expect(renderReloadStatus({ startedAt })).toContain('🔄');
   });
 });

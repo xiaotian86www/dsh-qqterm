@@ -16,6 +16,11 @@ function createLogger(): Logger {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 }
 
+const activeOutboxes: Outbox[] = [];
+afterEach(() => {
+  for (const outbox of activeOutboxes.splice(0)) outbox.clear();
+});
+
 function createBot(): QQBotSender {
   return {
     sendMarkdown: vi.fn().mockResolvedValue(undefined),
@@ -89,19 +94,19 @@ function setup(opts?: {
   const logger = createLogger();
   const config = opts?.config ?? createConfig();
   const outbox = new Outbox({ logger });
-  outbox.wire({ classify: classifyDeliveryError });
-  if (opts?.onChannelBroken !== undefined) outbox.onChannelBroken(opts.onChannelBroken);
+  activeOutboxes.push(outbox);
   const sendFile = vi.fn(async (_path: string): Promise<'sent' | 'missing'> => 'sent');
-  const outboundSender = createOutbound(logger);
+  const outboundSender = createOutbound(logger, { outbox });
   outboundSender.wire({
     chat: createPlatformPort(bot, { owner: config.access.owner }),
-    outbox,
+    classify: classifyDeliveryError,
     sendFile: (path) => sendFile(path),
     sendImage: async (bytes) => { await opts?.images?.send(bytes); },
+    ...(opts?.onChannelBroken === undefined ? {} : { onChannelBroken: opts.onChannelBroken }),
   });
   const present = createSessionPresenter(sessionViewOf(manager));
   const outbound = createOutboundRouter(manager, outboundSender.port, config, logger, present);
-  return { outbound, sender: outboundSender.control, bot, record, outbox, sendFile };
+  return { outbound, bot, record, outbox, sendFile };
 }
 
 const diffLinkOf = (id: string): string => `<qqbot-cmd-input text="/diff s:${id}" show="差异"/>`;
@@ -293,28 +298,7 @@ describe('OutboundRouter: 轮末处理与重试提示', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  const presentedEvent = (callId: string, files: Array<{ path: string; description?: string }>) => ({
-    type: 'deliverables/presented',
-    data: { turn: 1, callId, files },
-  });
   const turnEnd = { type: 'turn/end', data: { reason: { kind: 'stop' } } };
-
-  it('轮末不自动发送声明的交付文件', async () => {
-    const { outbound, bot } = setup();
-
-    await outbound.routeSessionEvent('sess-qq', presentedEvent('c1', [{ path: '/tmp/report.xlsx' }]));
-    await outbound.routeSessionEvent('sess-qq', {
-      type: 'assistant/message',
-      data: { message: { content: [{ type: 'text', text: 'final reply' }] } },
-    });
-    await outbound.routeSessionEvent('sess-qq', turnEnd);
-    await vi.advanceTimersByTimeAsync(0);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, expect.stringContaining('final reply'));
-  });
 
   it('可重试失败交给重发通道，不再直出原始 code + JSON', async () => {
     const offer = vi.fn().mockReturnValue(true);
@@ -577,8 +561,8 @@ describe('OutboundRouter 投递失败', () => {
       .toBe(`你好\n\n${currentFooterOf('sess-qq')}`);
   });
 
-  it('两次都失败就整条挂起，网络恢复后 flush 补发', async () => {
-    const { outbound, sender, bot, outbox } = setup();
+  it('两次都失败就整条挂起，网络恢复后补发', async () => {
+    const { outbound, bot, outbox } = setup();
     const send = bot.sendMarkdown as ReturnType<typeof vi.fn>;
     send.mockRejectedValue(new Error('timeout'));
 
@@ -589,7 +573,7 @@ describe('OutboundRouter 投递失败', () => {
     expect(outbox.pendingCount('sess-qq')).toBe(1);
 
     send.mockResolvedValue(undefined);
-    await sender.flush();
+    await outbox.flush();
 
     expect(outbox.pendingCount()).toBe(0);
     expect(send.mock.calls.at(-1)?.[1]).toBe(`你好\n\n${currentFooterOf('sess-qq')}`);

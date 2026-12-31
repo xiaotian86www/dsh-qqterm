@@ -23,7 +23,6 @@ const { toInboundMessage } = await import('../../src/platform/inbound-adapter.ts
 const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
 const { createPlatformPort, classifyDeliveryError } = await import('../../src/platform/platform-port.ts');
-const { Outbox } = await import('../../src/transport/outbox.ts');
 const { sessionLinkRow, createSessionPresenter } = await import('../../src/features/session-source.ts');
 const { shortSessionId } = await import('../../src/features/session/session-id.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
@@ -48,12 +47,10 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const hostPort = createHostAdapter(host.ctx, host.logger);
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
   const manager = new SessionManager(hostPort, host.agents, host.config, host.logger, prefs, `${env.home}/workspace`);
-  const outbox = new Outbox({ logger: host.logger });
-  outbox.wire({ classify: classifyDeliveryError });
   const sender = createOutbound(host.logger);
   sender.wire({
     chat: createPlatformPort(bot, { owner: host.config.access.owner }),
-    outbox,
+    classify: classifyDeliveryError,
     sendFile: async () => 'sent',
     sendImage: async () => {},
   });

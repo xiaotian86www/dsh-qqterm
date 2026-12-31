@@ -57,7 +57,6 @@ import type {
   BackgroundSessionOutcome,
   SessionTargetResolution,
   SessionTargetOpenOutcome,
-  BusySession,
   SessionStatus,
   TokenUsageStats,
   SessionContextUsage,
@@ -588,17 +587,6 @@ export class SessionManager {
 
   listAcquiredSessions(): readonly SessionRecord[] {
     return [...this.records.values()];
-  }
-
-  /** 重载会 dispose 整个 fiber，正在生成或有后台任务的已获取会话会被一起打断 */
-  busySessions(): BusySession[] {
-    const busy: BusySession[] = [];
-    for (const record of this.records.values()) {
-      const running = record.agent.status === 'running';
-      const liveJobs = this.host.liveJobCount(record.sessionId);
-      if (running || liveJobs > 0) busy.push({ sessionId: record.sessionId, running, liveJobs });
-    }
-    return busy;
   }
 
   /**
@@ -2061,20 +2049,6 @@ export class SessionManager {
   private handoffPendingFor(sessionId: string): void {
     if (this.answerTarget === sessionId) this.answerTarget = undefined;
     this.interactions?.handoffPending(sessionId);
-  }
-
-  /**
-   * 渠道不可用时只释放引用，不 cancel、不 dispose：会话仍在宿主里跑。指针一起清掉，
-   * 免得下次启动自动接回一条连不上 QQ 的会话。
-   */
-  public releaseAll(reason: string): void {
-    const records = [...this.records.values()];
-    this.records.clear();
-    const keys = [...this.currentByKey.keys()];
-    for (const key of keys) this.clearCurrent(key);
-    this.interactions?.cancelConfirmation();
-    for (const record of records) this.handoffPendingFor(record.sessionId);
-    this.logger.warn(`qqterm: channel released (reason=${reason}, sessions=${records.length})`);
   }
 
   /**

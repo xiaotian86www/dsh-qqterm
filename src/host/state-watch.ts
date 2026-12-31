@@ -1,7 +1,7 @@
 /**
  * 状态文件轮询：操作结论由「另一条 fiber」落盘时，连上的一方要能等到它。
- * 装 / 卸 / 更新插件和热重载会换掉 qqterm 自己，旧 fiber 发不出消息，只能由新 fiber 在
- * `ready` 时读状态文件补发；但 reconcile 先 dispose 旧 fiber 再重连，可能比 ready 晚数秒，
+ * 装 / 卸 / 更新插件会换掉 qqterm 自己，旧 fiber 发不出消息，只能由新 fiber 在
+ * 启动时读状态文件补发；但 reconcile 先 dispose 旧 fiber 再启动新 fiber，可能晚数秒，
  * 所以「有通知、没结论」要后台继续等，等不到先让调用方回复用户，结论落盘后补发。
  * 约束：只等自己这一轮（startedAt 变了就让位）；同时只有一条轮询链；定时器 unref。
  */
@@ -46,7 +46,7 @@ export function createSettledWatch<T extends SettledState>(
     const tick = async (): Promise<void> => {
       try {
         const latest = read();
-        // 又发起了一轮新操作：让位，等那一轮自己的 ready
+        // 又发起了一轮新操作：让位，等那一轮启动后自己补发
         if (latest === undefined || latest.startedAt !== startedAt) {
           watching = false;
           return;

@@ -4,7 +4,7 @@
  * 直接打 createOutbound（真实 delivery + channel + outbox），只把 bot 换成记录器：
  * 分片、署名、降级、入队都是端口的职责，单测某一层看不出它们怎么合起来。
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import { createOutbound, type Outbound } from '../../src/transport/send.ts';
 import { createPlatformPort, classifyDeliveryError, type QQBotSender } from '../../src/platform/platform-port.ts';
@@ -12,6 +12,11 @@ import { Outbox } from '../../src/transport/outbox.ts';
 import type { Logger, ReplyTarget } from '../../src/types.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+
+const activeOutboxes: Outbox[] = [];
+afterEach(() => {
+  for (const outbox of activeOutboxes.splice(0)) outbox.clear();
+});
 /** 平台错误：按 SDK 的字段形状给 bizCode，分类器认得 */
 function apiError(bizCode: number): Error {
   return Object.assign(new Error(`biz ${bizCode}`), { bizCode });
@@ -43,16 +48,36 @@ function view(current = true): { isCurrent: (id: string) => boolean; titleOf: ()
 function makeOutbound(script: Array<Error | undefined> = [], current = true, limit = 20) {
   const { bot, calls } = makeBot(script);
   const outbox = new Outbox({ logger });
-  outbox.wire({ classify: classifyDeliveryError });
+  activeOutboxes.push(outbox);
   const sendFile = vi.fn(async (_path: string): Promise<'sent' | 'missing'> => 'sent');
-  const handle = createOutbound(logger);
+  const handle = createOutbound(logger, { outbox });
   handle.wire({
     chat: createPlatformPort(bot, { owner: 'u1', limit }),
-    outbox,
+    classify: classifyDeliveryError,
     sendFile: (path) => sendFile(path),
     sendImage: async () => {},
   });
-  return { sender: handle.control, calls, outbox, sendFile };
+  return { sender: handle.control, outbound: handle, calls, outbox, sendFile };
+}
+
+function makeOutboundWithSettle(settle: () => Promise<void>): Outbound {
+  const { bot } = makeBot();
+  const outbox = {
+    wire: vi.fn(),
+    deliver: vi.fn(),
+    flush: vi.fn(() => Promise.resolve()),
+    settle,
+    clear: vi.fn(),
+    onChannelBroken: vi.fn(() => () => {}),
+  } as unknown as Outbox;
+  const handle = createOutbound(logger, { outbox });
+  handle.wire({
+    chat: createPlatformPort(bot, { owner: 'u1', limit: 20 }),
+    classify: classifyDeliveryError,
+    sendFile: async () => 'sent',
+    sendImage: async () => {},
+  });
+  return handle;
 }
 
 const KEYBOARD = { content: { rows: [] } } as never;
@@ -157,7 +182,7 @@ describe('补发与失败后重试', () => {
   });
 
   it('两次网络失败：整条入队，恢复后按序补发', async () => {
-    const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
+    const { sender, outbound, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
     const body = ['第一段内容', '第二段内容', '第三段内容'].join('\n');
 
     const result = await sender.text(text(body));
@@ -168,14 +193,14 @@ describe('补发与失败后重试', () => {
     // 一条消息就是一个队列项：恢复后一次补完，不会剩下半截
     expect(outbox.pendingCount()).toBe(1);
 
-    await sender.flush();
+    await outbox.flush();
 
     expect(calls.map(call => call.body).join('')).toBe(body);
     expect(outbox.pendingCount()).toBe(0);
   });
 
   it('中途断网：已送达的分片不重发，恢复后从断点续发', async () => {
-    const { sender, calls, outbox } = makeOutbound(
+    const { sender, outbound, calls, outbox } = makeOutbound(
       [undefined, undefined, netError('ECONNRESET'), netError('ECONNRESET')],
       true,
       12,
@@ -189,7 +214,7 @@ describe('补发与失败后重试', () => {
     const before = calls.map(call => call.body);
     expect(outbox.pendingCount()).toBe(1);
 
-    await sender.flush();
+    await outbox.flush();
 
     // 前两片没重发，只补第三片
     expect(calls.slice(0, 2).map(call => call.body)).toEqual(before);
@@ -199,7 +224,7 @@ describe('补发与失败后重试', () => {
   });
 
   it('补发时才被判超长：丢掉这条并告诉用户', async () => {
-    const { sender, calls, outbox } = makeOutbound([
+    const { sender, outbound, calls, outbox } = makeOutbound([
       netError('ECONNRESET'),
       netError('ECONNRESET'),
       apiError(40054007),
@@ -208,41 +233,41 @@ describe('补发与失败后重试', () => {
     const result = await sender.text(text('A'.repeat(10)));
     expect(result).toBeUndefined();
 
-    await sender.flush();
+    await outbox.flush();
 
     expect(calls.map(call => call.body)).toEqual(['❌ 上一条消息超过长度上限，未送达。']);
     expect(outbox.pendingCount()).toBe(0);
   });
 
   it('不给有效期表示不过期：网络失败后照常入队补发', async () => {
-    const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
+    const { sender, outbound, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
     const result = await sender.text(text('正文'));
     expect(result).toBeUndefined();
     expect(outbox.pendingCount()).toBe(1);
 
-    await sender.flush();
+    await outbox.flush();
 
     expect(calls.map(call => call.body)).toEqual(['正文']);
     expect(outbox.pendingCount()).toBe(0);
   });
 
   it('网络失败入统一队列，恢复后补发', async () => {
-    const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
+    const { sender, outbound, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
     const result = await sender.text(text('正文'));
     expect(result).toBeUndefined();
     expect(outbox.pendingCount()).toBe(1);
 
-    await sender.flush();
+    await outbox.flush();
 
     expect(calls.map(call => call.body)).toEqual(['正文']);
     expect(outbox.pendingCount()).toBe(0);
   });
 
-  it('drop 丢弃积压', async () => {
-    const { sender, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
+  it('释放投递层丢弃积压', async () => {
+    const { sender, outbound, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
     await sender.text(text('正文'));
     expect(outbox.pendingCount()).toBe(1);
-    sender.drop();
+    await outbound.stop();
     expect(outbox.pendingCount()).toBe(0);
   });
 
@@ -284,12 +309,12 @@ describe('卡片', () => {
   });
 
   it('网络失败与正文一样入队，恢复后补发', async () => {
-    const { sender, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
+    const { sender, outbound, calls, outbox } = makeOutbound([netError('ECONNRESET'), netError('ECONNRESET')]);
     const result = await sender.card('卡片正文', KEYBOARD);
     expect(result).toBeUndefined();
     expect(outbox.pendingCount()).toBe(1);
 
-    await sender.flush();
+    await outbox.flush();
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body).toBe('卡片正文');
@@ -345,7 +370,7 @@ describe('媒体：同一条队列，同一个失败策略', () => {
   });
 
   it('媒体两次网络失败：整项入队，恢复后补发', async () => {
-    const { sender, outbox, sendFile } = makeOutbound();
+    const { sender, outbound, outbox, sendFile } = makeOutbound();
     sendFile
       .mockRejectedValueOnce(netError('ECONNRESET'))
       .mockRejectedValueOnce(netError('ECONNRESET'))
@@ -356,14 +381,14 @@ describe('媒体：同一条队列，同一个失败策略', () => {
     expect(result).toBeUndefined();
     expect(outbox.pendingCount()).toBe(1);
 
-    await sender.flush();
+    await outbox.flush();
 
     expect(sendFile).toHaveBeenCalledTimes(3);
     expect(outbox.pendingCount()).toBe(0);
   });
 
   it('媒体补发时被判拦截：丢弃这一项并告诉用户', async () => {
-    const { sender, outbox, calls, sendFile } = makeOutbound();
+    const { sender, outbound, outbox, calls, sendFile } = makeOutbound();
     sendFile
       .mockRejectedValueOnce(netError('ECONNRESET'))
       .mockRejectedValueOnce(netError('ECONNRESET'))
@@ -372,7 +397,7 @@ describe('媒体：同一条队列，同一个失败策略', () => {
     const result = await sender.file(imagePath);
     expect(result).toBeUndefined();
 
-    await sender.flush();
+    await outbox.flush();
 
     expect(calls.map(call => call.body)).toEqual(['❌ 图片.png 未送达（被 QQ 拦截）。']);
     expect(outbox.pendingCount()).toBe(0);
@@ -388,6 +413,45 @@ describe('媒体：同一条队列，同一个失败策略', () => {
     expect(sendFile).toHaveBeenCalledTimes(1);
     expect(calls).toHaveLength(0);
     expect(logger.warn).toHaveBeenLastCalledWith(expect.stringContaining('文件在发送时已不存在'));
+  });
+
+  it('stop 等待已提交的发送收尾', async () => {
+    let release!: () => void;
+    const submitted = new Promise<void>((resolve) => { release = resolve; });
+    const outbound = makeOutboundWithSettle(() => submitted);
+    let stopped = false;
+    const stopping = outbound.stop().then(() => { stopped = true; });
+
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
+  it('stop 最多等 3 秒，然后继续收尾', async () => {
+    vi.useFakeTimers();
+    try {
+      const outbound = makeOutboundWithSettle(() => new Promise(() => {}));
+      let stopped = false;
+      const stopping = outbound.stop().then(() => { stopped = true; });
+
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(stopped).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await stopping;
+      expect(stopped).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stop 等待失败只记录，不阻断停止', async () => {
+    const outbound = makeOutboundWithSettle(() => Promise.reject(new Error('offline')));
+
+    await expect(outbound.stop()).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith('退出通知发送失败: offline');
   });
 
 });

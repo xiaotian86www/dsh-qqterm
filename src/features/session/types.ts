@@ -405,13 +405,6 @@ export interface StopAllActivityOutcome {
   jobs: number;
 }
 
-export interface BusySession {
-  sessionId: string;
-  running: boolean;
-  /** 名下仍在跑（running / stopping）的后台任务数 */
-  liveJobs: number;
-}
-
 export interface SwitchSessionOutcome {
   ok: boolean;
   reason?: 'not-found' | 'locked' | 'archived' | 'failed';

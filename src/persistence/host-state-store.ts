@@ -1,10 +1,10 @@
-/** 宿主侧状态文件：插件操作与更新检查、热重载，均按 profile 目录摘要隔离。 */
+/** 宿主侧状态文件：插件操作与更新检查，均按 profile 目录摘要隔离。 */
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { Logger } from '../types.ts';
 import type { HostStatePersistence } from '../host/index.ts';
-import type { PluginOpState, PluginUpdateCache, ReloadState } from '../features/index.ts';
-import { parsePluginOpState, parsePluginUpdateCache, parseReloadState } from './host-state.ts';
+import type { PluginOpState, PluginUpdateCache } from '../features/index.ts';
+import { parsePluginOpState, parsePluginUpdateCache } from './host-state.ts';
 import { readJsonFile, writeJsonFile } from './atomic-json.ts';
 
 export interface HostStateStoreOptions {
@@ -17,7 +17,6 @@ export class HostStateStore implements HostStatePersistence {
   private readonly logger: Logger;
   private readonly opPath: string;
   private readonly updatesPath: string;
-  private readonly reloadPath: string;
 
   constructor(options: HostStateStoreOptions) {
     const home = options.homeDir;
@@ -25,7 +24,6 @@ export class HostStateStore implements HostStatePersistence {
     this.logger = options.logger;
     this.opPath = resolve(home, 'plugin-ops', `${digest}.json`);
     this.updatesPath = resolve(home, 'plugin-ops', `updates-${digest}.json`);
-    this.reloadPath = resolve(home, 'reload', `${digest}.json`);
   }
 
   readPluginOp(): PluginOpState | undefined {
@@ -42,13 +40,5 @@ export class HostStateStore implements HostStatePersistence {
 
   writeUpdateCache(cache: PluginUpdateCache): void {
     writeJsonFile(this.updatesPath, cache, { label: '插件更新检查结果', logger: this.logger });
-  }
-
-  readReloadState(): ReloadState | undefined {
-    return parseReloadState(readJsonFile(this.reloadPath, '热重载状态', this.logger));
-  }
-
-  writeReloadState(state: ReloadState): void {
-    writeJsonFile(this.reloadPath, state, { label: '热重载状态', logger: this.logger });
   }
 }

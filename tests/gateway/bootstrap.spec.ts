@@ -6,87 +6,62 @@ import type { PlatformHandlers } from '../../src/platform/index.ts';
 import { GatewayRoot, bootstrapGateway } from '../../src/gateway/bootstrap.ts';
 
 const mocks = vi.hoisted(() => {
-  const platformRuntime = {
+  const platformPorts = { chat: { classify: vi.fn(), isOwner: vi.fn() }, sendFile: vi.fn(), sendImage: vi.fn() };
+  const connection = {
+    wire: vi.fn(),
     start: vi.fn(),
     stop: vi.fn(() => Promise.resolve()),
-    status: vi.fn(),
-    syncPanels: vi.fn(),
-    syncMenu: vi.fn(),
-    dispose: vi.fn(),
-  };
-  const chat = { classify: vi.fn(), isOwner: vi.fn() };
-  const connection = {
-    chat,
-    defaultTextTtlMs: 4321,
-    sendFile: vi.fn(),
-    sendImage: vi.fn(),
-    wire: vi.fn(),
-    attach: vi.fn(),
   };
   const senderPort = { text: vi.fn(), file: vi.fn(), image: vi.fn(), ask: vi.fn() };
-  const senderControl = {
-    text: vi.fn(() => Promise.resolve(undefined)),
-    flush: vi.fn(),
-    handleButton: vi.fn(),
-    drop: vi.fn(),
-    dispose: vi.fn(),
+  const senderPorts = { port: senderPort, button: vi.fn() };
+  const sender = {
+    wire: vi.fn(),
+    stop: vi.fn(() => Promise.resolve()),
   };
-  const sender = { port: senderPort, control: senderControl, wire: vi.fn() };
-  const outboxWire = vi.fn();
-  const outboxOnChannelBroken = vi.fn();
-  class Outbox {
-    wire = outboxWire;
-    onChannelBroken = outboxOnChannelBroken;
-  }
   class ReplyIdsStore {}
   class HostStateStore {}
   class SessionPrefsStore {}
   const host = { kind: 'host' };
-  const reloader = { wire: vi.fn(), announce: vi.fn(() => Promise.resolve()) };
-  const installer = { wire: vi.fn(), announce: vi.fn(() => Promise.resolve()) };
-  const shell = { kind: 'shell' };
-  const presenter = { pluginOp: vi.fn(), reload: vi.fn() };
-  const feature = {
-    visibleCommands: vi.fn(() => ['/help']),
-    inbound: { message: vi.fn() },
+  const installerPort = { kind: 'installer-port' };
+  const installer = {
     wire: vi.fn(),
-    install: vi.fn(),
-    restoreCurrentSession: vi.fn(),
-    releaseAll: vi.fn(),
-    disposeAll: vi.fn(() => Promise.resolve()),
+    start: vi.fn(),
+    stop: vi.fn(),
   };
-  const stopUpdateCheck = vi.fn();
-  const startUpdateCheck = vi.fn(() => stopUpdateCheck);
+  const shell = { kind: 'shell' };
+  const presenter = { pluginOp: vi.fn() };
+  const featurePorts = {
+    inbound: { message: vi.fn() },
+    visibleCommands: vi.fn(() => ['/help']),
+  };
+  const feature = {
+    wire: vi.fn(),
+    start: vi.fn(),
+    stop: vi.fn(() => Promise.resolve()),
+  };
   const attachHostLifecycle = vi.fn();
   return {
-    platformRuntime,
-    chat,
+    platformPorts,
     connection,
     senderPort,
-    senderControl,
+    senderPorts,
     sender,
-    outboxWire,
-    outboxOnChannelBroken,
-    Outbox,
     ReplyIdsStore,
     HostStateStore,
     SessionPrefsStore,
     host,
-    reloader,
+    installerPort,
     installer,
     shell,
     presenter,
+    featurePorts,
     feature,
-    stopUpdateCheck,
-    startUpdateCheck,
     attachHostLifecycle,
     createHostAdapter: vi.fn(() => host),
-    createReloader: vi.fn(() => reloader),
     createPluginInstaller: vi.fn(() => installer),
     createShellPort: vi.fn(() => shell),
     createFeatureRuntime: vi.fn(() => feature),
     createPluginResultPresenter: vi.fn(() => presenter),
-    renderLifecycleNotice: vi.fn((notice: 'started' | 'stopped') => `notice:${notice}`),
     createPlatformConnection: vi.fn(() => connection),
     createOutbound: vi.fn(() => sender),
   };
@@ -95,7 +70,6 @@ const mocks = vi.hoisted(() => {
 vi.mock('../../src/features/index.ts', () => ({
   createFeatureRuntime: mocks.createFeatureRuntime,
   createPluginResultPresenter: mocks.createPluginResultPresenter,
-  renderLifecycleNotice: mocks.renderLifecycleNotice,
 }));
 vi.mock('../../src/platform/index.ts', () => ({
   createPlatformConnection: mocks.createPlatformConnection,
@@ -108,13 +82,10 @@ vi.mock('../../src/persistence/index.ts', () => ({
 }));
 vi.mock('../../src/host/index.ts', () => ({
   createHostAdapter: mocks.createHostAdapter,
-  createReloader: mocks.createReloader,
   createPluginInstaller: mocks.createPluginInstaller,
-  startUpdateCheck: mocks.startUpdateCheck,
   attachHostLifecycle: mocks.attachHostLifecycle,
 }));
 vi.mock('../../src/transport/index.ts', () => ({
-  Outbox: mocks.Outbox,
   createOutbound: mocks.createOutbound,
 }));
 vi.mock('../../src/shell/index.ts', () => ({ createShellPort: mocks.createShellPort }));
@@ -133,7 +104,10 @@ function makeRoot(onCommandsReady = vi.fn(), agents = {} as DshAgentRegistry): G
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  mocks.connection.attach.mockReturnValue(mocks.platformRuntime);
+  mocks.connection.wire.mockReturnValue(mocks.platformPorts);
+  mocks.sender.wire.mockReturnValue(mocks.senderPorts);
+  mocks.installer.wire.mockReturnValue(mocks.installerPort);
+  mocks.feature.wire.mockReturnValue(mocks.featurePorts);
 });
 
 afterEach(() => {
@@ -142,7 +116,7 @@ afterEach(() => {
 
 describe('GatewayRoot 装配顺序', () => {
   it('构造只建各层根对象，不注入、不注册、不启动', () => {
-    const root = makeRoot();
+    makeRoot();
 
     expect(mocks.createHostAdapter).toHaveBeenCalledWith(expect.anything(), logger);
     expect(mocks.createPlatformConnection).toHaveBeenCalledWith(CONFIG, logger, {
@@ -151,144 +125,115 @@ describe('GatewayRoot 装配顺序', () => {
     });
     expect(mocks.createFeatureRuntime).toHaveBeenCalledWith(CONFIG, logger);
     expect(mocks.createOutbound).toHaveBeenCalledWith(logger);
-    expect(mocks.createReloader).toHaveBeenCalledWith(expect.anything(), logger);
     expect(mocks.createPluginInstaller).toHaveBeenCalledWith(expect.anything(), logger);
     expect(mocks.createShellPort).toHaveBeenCalledWith(CONFIG);
-    expect(root.features).toBe(mocks.feature);
     expect(mocks.connection.wire).not.toHaveBeenCalled();
-    expect(mocks.outboxWire).not.toHaveBeenCalled();
     expect(mocks.sender.wire).not.toHaveBeenCalled();
-    expect(mocks.reloader.wire).not.toHaveBeenCalled();
     expect(mocks.installer.wire).not.toHaveBeenCalled();
     expect(mocks.feature.wire).not.toHaveBeenCalled();
-    expect(mocks.feature.install).not.toHaveBeenCalled();
-    expect(mocks.connection.attach).not.toHaveBeenCalled();
-    expect(mocks.outboxOnChannelBroken).not.toHaveBeenCalled();
-    expect(mocks.startUpdateCheck).not.toHaveBeenCalled();
-    expect(mocks.platformRuntime.start).not.toHaveBeenCalled();
+    expect(mocks.installer.start).not.toHaveBeenCalled();
+    expect(mocks.installer.stop).not.toHaveBeenCalled();
+    expect(mocks.feature.start).not.toHaveBeenCalled();
+    expect(mocks.feature.stop).not.toHaveBeenCalled();
+    expect(mocks.connection.start).not.toHaveBeenCalled();
+    expect(mocks.connection.stop).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('wire 注入依赖并接好处理器，但不启动连接和定时器', () => {
+  it('wire 只注入依赖并接好各层端口，不启动连接和定时器', () => {
     const onCommandsReady = vi.fn();
     const agents = {} as DshAgentRegistry;
     const root = makeRoot(onCommandsReady, agents);
 
     root.wire();
 
-    expect(mocks.connection.wire).toHaveBeenCalledWith({
-      replyPersistence: expect.any(mocks.ReplyIdsStore),
-    });
-    expect(mocks.outboxWire).toHaveBeenCalledWith({ classify: mocks.chat.classify });
+    expect(mocks.connection.wire).toHaveBeenCalledWith(
+      { replyPersistence: expect.any(mocks.ReplyIdsStore) },
+      {
+        inbound: expect.any(Function),
+        button: expect.any(Function),
+        visibleCommands: expect.any(Function),
+      },
+    );
     expect(mocks.sender.wire).toHaveBeenCalledWith({
-      chat: mocks.chat,
-      outbox: expect.any(mocks.Outbox),
-      sendFile: mocks.connection.sendFile,
-      sendImage: mocks.connection.sendImage,
-      isOwner: mocks.chat.isOwner,
+      chat: mocks.platformPorts.chat,
+      classify: mocks.platformPorts.chat.classify,
+      sendFile: mocks.platformPorts.sendFile,
+      sendImage: mocks.platformPorts.sendImage,
+      isOwner: mocks.platformPorts.chat.isOwner,
+      onChannelBroken: expect.any(Function),
     });
-    expect(mocks.reloader.wire).toHaveBeenCalledWith({
-      store: expect.any(mocks.HostStateStore),
-      present: expect.any(Function),
-    });
+    expect(mocks.createPluginResultPresenter).toHaveBeenCalledWith(mocks.senderPort);
     expect(mocks.installer.wire).toHaveBeenCalledWith({
       store: expect.any(mocks.HostStateStore),
       present: expect.any(Function),
     });
-    expect(mocks.createPluginResultPresenter).toHaveBeenCalledWith(mocks.senderPort);
     expect(mocks.feature.wire).toHaveBeenCalledWith({
       agents,
       host: mocks.host,
       outbound: mocks.senderPort,
       shell: mocks.shell,
-      reloader: mocks.reloader,
-      installer: mocks.installer,
+      installer: mocks.installerPort,
       prefs: expect.any(mocks.SessionPrefsStore),
       fallbackWorkspacePath: expect.any(String),
     });
-    const reloadState = { phase: 'done', startedAt: 1 };
     const pluginState = { phase: 'done', action: 'enable', target: 'dsh-x', startedAt: 2 };
-    const reloadPresent = mocks.reloader.wire.mock.calls[0]![0].present as (state: unknown) => void;
     const installerPresent = mocks.installer.wire.mock.calls[0]![0].present as (state: unknown) => void;
-    reloadPresent(reloadState);
     installerPresent(pluginState);
-    expect(mocks.presenter.reload).toHaveBeenCalledWith(reloadState);
     expect(mocks.presenter.pluginOp).toHaveBeenCalledWith(pluginState);
-    expect(mocks.feature.install).toHaveBeenCalledTimes(1);
-    expect(onCommandsReady).toHaveBeenCalledWith(expect.any(Function));
-    const readyCommands = (onCommandsReady.mock.calls[0]![0] as () => readonly string[])();
-    expect(readyCommands).toEqual(mocks.feature.visibleCommands());
-    expect(mocks.connection.attach).toHaveBeenCalledTimes(1);
-    expect(mocks.outboxOnChannelBroken).toHaveBeenCalledTimes(1);
-    expect(mocks.startUpdateCheck).not.toHaveBeenCalled();
-    expect(mocks.platformRuntime.start).not.toHaveBeenCalled();
+    expect(onCommandsReady).toHaveBeenCalledWith(mocks.featurePorts.visibleCommands);
+    expect(mocks.sender.wire).toHaveBeenCalledTimes(1);
+    expect(mocks.connection.start).not.toHaveBeenCalled();
+    expect(mocks.installer.start).not.toHaveBeenCalled();
+    expect(mocks.feature.start).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
     expect(() => root.wire()).toThrow('网关已 wire');
   });
 
-  it('wire 接的处理器把入站、点击与连接状态交回各层', async () => {
+  it('wire 交给平台的端口把入站、点击与命令查询送到对应层', async () => {
     const root = makeRoot();
     root.wire();
-    const handlers = mocks.connection.attach.mock.calls[0]![0] as PlatformHandlers;
+    const handlers = mocks.connection.wire.mock.calls[0]![1] as PlatformHandlers;
     const message = { text: '你好', attachments: [] };
-    mocks.senderControl.handleButton.mockReturnValue(true);
+    mocks.senderPorts.button.mockReturnValue(true);
 
     await handlers.inbound(message as never);
-    expect(mocks.senderControl.flush).toHaveBeenCalledTimes(1);
-    expect(mocks.feature.inbound.message).toHaveBeenCalledWith(message);
+    expect(mocks.featurePorts.inbound.message).toHaveBeenCalledWith(message);
     expect(handlers.button('raw', 'user-1')).toBe(true);
-    expect(mocks.senderControl.handleButton).toHaveBeenCalledWith('raw', 'user-1');
-
-    handlers.connected('ready');
-    expect(mocks.senderPort.text).toHaveBeenCalledWith('notice:started');
-    expect(mocks.feature.restoreCurrentSession).toHaveBeenCalledTimes(1);
-    expect(mocks.reloader.announce).toHaveBeenCalledTimes(1);
-    expect(mocks.installer.announce).toHaveBeenCalledTimes(1);
-    expect(mocks.platformRuntime.syncPanels).toHaveBeenCalledWith(expect.any(Function));
-    expect(mocks.platformRuntime.syncMenu).toHaveBeenCalledWith(expect.any(Function));
-    const panelCommands = (mocks.platformRuntime.syncPanels.mock.calls[0]![0] as () => readonly string[])();
-    const menuCommands = (mocks.platformRuntime.syncMenu.mock.calls[0]![0] as () => readonly string[])();
-    expect(panelCommands).toEqual(mocks.feature.visibleCommands());
-    expect(menuCommands).toEqual(mocks.feature.visibleCommands());
-
-    handlers.disconnected('offline');
-    expect(mocks.senderControl.drop).toHaveBeenCalledTimes(1);
-    expect(mocks.feature.releaseAll).toHaveBeenCalledWith('gateway');
-
-    const onChannelBroken = mocks.outboxOnChannelBroken.mock.calls[0]![0] as (reason: string) => void;
-    onChannelBroken('expired');
-    expect(mocks.feature.releaseAll).toHaveBeenLastCalledWith('auth: expired');
+    expect(mocks.senderPorts.button).toHaveBeenCalledWith('raw', 'user-1');
+    expect(handlers.visibleCommands()).toEqual(mocks.featurePorts.visibleCommands());
   });
 
-  it('start 必须先 wire，先启动连接再启动更新检查；stop 按序收尾且只做一次', async () => {
+  it('start 自下而上启动；stop 自上而下收尾且只做一次', async () => {
     const root = makeRoot();
     expect(() => root.start()).toThrow('网关尚未 wire');
 
     root.wire();
     root.start();
-    expect(mocks.platformRuntime.start).toHaveBeenCalledTimes(1);
-    expect(mocks.startUpdateCheck).toHaveBeenCalledWith(mocks.installer, logger);
+    expect(mocks.connection.start).toHaveBeenCalledTimes(1);
+    expect(mocks.installer.start).toHaveBeenCalledTimes(1);
+    expect(mocks.feature.start).toHaveBeenCalledTimes(1);
     const order = (fn: { mock: { invocationCallOrder: number[] } }): number => fn.mock.invocationCallOrder[0]!;
-    expect(order(mocks.platformRuntime.start)).toBeLessThan(order(mocks.startUpdateCheck));
+    expect(order(mocks.connection.start)).toBeLessThan(order(mocks.installer.start));
+    expect(order(mocks.installer.start)).toBeLessThan(order(mocks.feature.start));
 
     await root.stop();
-    expect(order(mocks.stopUpdateCheck)).toBeLessThan(order(mocks.platformRuntime.stop));
-    expect(order(mocks.platformRuntime.stop)).toBeLessThan(order(mocks.feature.disposeAll));
-    expect(order(mocks.feature.disposeAll)).toBeLessThan(order(mocks.senderControl.dispose));
-    expect(order(mocks.senderControl.drop)).toBeLessThan(order(mocks.platformRuntime.dispose));
+    expect(order(mocks.feature.stop)).toBeLessThan(order(mocks.installer.stop));
+    expect(order(mocks.installer.stop)).toBeLessThan(order(mocks.sender.stop));
+    expect(order(mocks.sender.stop)).toBeLessThan(order(mocks.connection.stop));
 
     await root.stop();
-    expect(mocks.stopUpdateCheck).toHaveBeenCalledTimes(1);
-    expect(mocks.platformRuntime.stop).toHaveBeenCalledTimes(1);
-    expect(mocks.feature.disposeAll).toHaveBeenCalledTimes(1);
-    expect(mocks.platformRuntime.dispose).toHaveBeenCalledTimes(1);
+    expect(mocks.feature.stop).toHaveBeenCalledTimes(1);
+    expect(mocks.installer.stop).toHaveBeenCalledTimes(1);
+    expect(mocks.sender.stop).toHaveBeenCalledTimes(1);
+    expect(mocks.connection.stop).toHaveBeenCalledTimes(1);
   });
 
   it('bootstrapGateway 只 wire 并注册宿主生命周期，启动和停止由生命周期触发', async () => {
     await bootstrapGateway({} as Context, {} as DshAgentRegistry, CONFIG, logger, options);
 
-    expect(mocks.connection.attach).toHaveBeenCalledTimes(1);
-    expect(mocks.platformRuntime.start).not.toHaveBeenCalled();
+    expect(mocks.connection.wire).toHaveBeenCalledTimes(1);
+    expect(mocks.connection.start).not.toHaveBeenCalled();
     expect(mocks.attachHostLifecycle).toHaveBeenCalledTimes(1);
     const lifecycle = mocks.attachHostLifecycle.mock.calls[0]![1] as {
       name: string;
@@ -298,85 +243,42 @@ describe('GatewayRoot 装配顺序', () => {
     expect(lifecycle.name).toBe('qqterm.lifecycle');
 
     lifecycle.onStart();
-    expect(mocks.platformRuntime.start).toHaveBeenCalledTimes(1);
-    expect(mocks.startUpdateCheck).toHaveBeenCalledTimes(1);
+    expect(mocks.connection.start).toHaveBeenCalledTimes(1);
+    expect(mocks.installer.start).toHaveBeenCalledTimes(1);
+    expect(mocks.feature.start).toHaveBeenCalledTimes(1);
 
     await lifecycle.onStop();
-    expect(mocks.platformRuntime.stop).toHaveBeenCalledTimes(1);
+    expect(mocks.connection.stop).toHaveBeenCalledTimes(1);
+    expect(mocks.installer.stop).toHaveBeenCalledTimes(1);
+    expect(mocks.feature.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('首次连接就发一次已启动：resumed 首次接上也发，重连不再重复', () => {
+  it('通道失效走正常停止流程，只停一次', async () => {
     const root = makeRoot();
     root.wire();
-    const handlers = mocks.connection.attach.mock.calls[0]![0] as PlatformHandlers;
+    const deps = mocks.sender.wire.mock.calls[0]![0] as { onChannelBroken: (reason: string) => void };
+    const onChannelBroken = deps.onChannelBroken;
 
-    handlers.connected('resumed');
-    handlers.connected('ready');
-    handlers.disconnected('offline');
-    handlers.connected('ready');
+    onChannelBroken('expired');
+    await vi.advanceTimersByTimeAsync(0);
 
-    expect(mocks.renderLifecycleNotice.mock.calls).toEqual([['started']]);
-    expect(mocks.senderPort.text.mock.calls).toEqual([['notice:started']]);
+    expect(mocks.feature.stop).toHaveBeenCalledTimes(1);
+    expect(mocks.connection.stop).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith('通道失效，停止网关: expired');
+
+    await root.stop();
+    expect(mocks.connection.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('还有连接时 stop 在断开前发已退出且只发一次', async () => {
+  it('stop 先停功能层，再停后台任务与投递，不依赖连接状态', async () => {
     const root = makeRoot();
     root.wire();
-    const handlers = mocks.connection.attach.mock.calls[0]![0] as PlatformHandlers;
-    root.start();
-    handlers.connected('ready');
-    await root.stop();
     await root.stop();
 
-    expect(mocks.senderControl.text).toHaveBeenCalledTimes(1);
-    expect(mocks.senderControl.text).toHaveBeenCalledWith('notice:stopped');
     const order = (fn: { mock: { invocationCallOrder: number[] } }): number => fn.mock.invocationCallOrder[0]!;
-    expect(order(mocks.stopUpdateCheck)).toBeLessThan(order(mocks.senderControl.text));
-    expect(order(mocks.senderControl.text)).toBeLessThan(order(mocks.platformRuntime.stop));
-  });
-
-  it('未连接或已断开时 stop 不发退出通知', async () => {
-    const root = makeRoot();
-    root.wire();
-    await root.stop();
-    expect(mocks.senderControl.text).not.toHaveBeenCalled();
-
-    const root2 = makeRoot();
-    root2.wire();
-    const handlers = mocks.connection.attach.mock.calls[1]![0] as PlatformHandlers;
-    handlers.connected('ready');
-    handlers.disconnected('offline');
-    await root2.stop();
-    expect(mocks.senderControl.text).not.toHaveBeenCalled();
-  });
-
-  it('退出通知发不出去时最多等 3 秒，然后照常停止', async () => {
-    mocks.senderControl.text.mockReturnValueOnce(new Promise(() => {}));
-    const root = makeRoot();
-    root.wire();
-    const handlers = mocks.connection.attach.mock.calls[0]![0] as PlatformHandlers;
-    handlers.connected('ready');
-
-    const stopping = root.stop();
-    await vi.advanceTimersByTimeAsync(2999);
-    expect(mocks.platformRuntime.stop).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    await stopping;
-    expect(mocks.platformRuntime.stop).toHaveBeenCalledTimes(1);
-    expect(mocks.platformRuntime.dispose).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('退出通知发送失败不阻断停止', async () => {
-    mocks.senderControl.text.mockRejectedValueOnce(new Error('offline'));
-    const root = makeRoot();
-    root.wire();
-    const handlers = mocks.connection.attach.mock.calls[0]![0] as PlatformHandlers;
-    handlers.connected('ready');
-
-    await expect(root.stop()).resolves.toBeUndefined();
-    expect(logger.warn).toHaveBeenCalledWith('退出通知发送失败: offline');
-    expect(mocks.platformRuntime.stop).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(order(mocks.feature.stop)).toBeLessThan(order(mocks.installer.stop));
+    expect(order(mocks.installer.stop)).toBeLessThan(order(mocks.sender.stop));
+    expect(order(mocks.sender.stop)).toBeLessThan(order(mocks.connection.stop));
+    expect(mocks.feature.stop).toHaveBeenCalledTimes(1);
   });
 });

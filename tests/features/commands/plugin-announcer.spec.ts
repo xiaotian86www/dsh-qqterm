@@ -29,11 +29,4 @@ describe('createPluginResultPresenter', () => {
     expect(text).not.toHaveBeenCalled();
   });
 
-  it('热重载结论渲染后再交给出站门面', () => {
-    const { presenter, text } = setup();
-
-    presenter.reload({ phase: 'done', startedAt: 1, replaced: ['a'], restartReason: 'pkg' });
-
-    expect(text).toHaveBeenCalledWith('✅ 已应用变更: a\n⚠️ 部分改动需重启 dsh 才生效');
-  });
 });

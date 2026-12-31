@@ -3,35 +3,27 @@ import type { SlashCommand, CommandDeps } from './types.ts';
 import { errorText } from '../../errors.ts';
 import { renderPluginCheck, renderPluginList } from './plugin-format.ts';
 import type { PluginInstaller } from './plugin-admin.ts';
-import type { BusySession } from '../session/index.ts';
 import { ArgError, optionValue, parseArgs, usageHint } from './args.ts';
-import { commandLink } from '../format/inline.ts';
 
-/** 没有可用的热重载能力时用法页不列 reload（按未知子命令回绝） */
-function usageFor(reloadable: boolean): string {
-  return [
-    '### 📖 /plugins 用法',
-    '',
-    '`/plugins [页码]` 列出已安装插件',
-    '`/plugins install <包名> [--allow-builds=<包名,…>]` 安装插件',
-    '`/plugins update <包名> [版本]` 更新插件',
-    '`/plugins enable <包名>` 启用插件',
-    '`/plugins disable <包名>` 停用插件',
-    '`/plugins check` 立即检查插件更新',
-    ...(reloadable ? ['`/plugins reload [--force]` 应用磁盘变更'] : []),
-  ].join('\n');
-}
+const USAGE = [
+  '### 📖 /plugins 用法',
+  '',
+  '`/plugins [页码]` 列出已安装插件',
+  '`/plugins install <包名> [--allow-builds=<包名,…>]` 安装插件',
+  '`/plugins update <包名> [版本]` 更新插件',
+  '`/plugins enable <包名>` 启用插件',
+  '`/plugins disable <包名>` 停用插件',
+  '`/plugins check` 立即检查插件更新',
+].join('\n');
 
 const ALLOW_BUILDS_MISSING = `⚠️ --allow-builds 后要跟包名${usageHint('plugins')}`;
 
-export function pluginsCommand({ installer, reloader, manager, sendText }: CommandDeps): SlashCommand {
+export function pluginsCommand({ installer, sendText }: CommandDeps): SlashCommand {
   return {
     name: 'plugins',
     group: '插件与帮助',
     description: '管理插件',
-    get usage(): string {
-      return usageFor(reloader?.available === true);
-    },
+    usage: USAGE,
     handler: async (cmdCtx) => {
       // 结果要回话给发命令的人；唯一私聊目标由装配处绑定
       const notify = true;
@@ -41,7 +33,6 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           command: 'plugins',
           options: [
             { name: 'allow-builds', kind: 'list', missing: ALLOW_BUILDS_MISSING },
-            { name: 'force', alias: 'f' },
           ],
         });
       } catch (error) {
@@ -136,49 +127,12 @@ export function pluginsCommand({ installer, reloader, manager, sendText }: Comma
           return;
         }
 
-        if (sub === 'reload') {
-          if (reloader === undefined || !reloader.available) {
-            return `⚠️ 不支持的子命令: \`${sub}\`${usageHint('plugins')}`;
-          }
-
-          // 重载会 dispose 整个 fiber，正在生成或有后台任务的会话会被一起打断；默认拦住，--force 才跳过。
-          if (optionValue<boolean>(parsed, 'force') !== true) {
-            const busy = manager.busySessions();
-            if (busy.length > 0) {
-              return busyReloadText(busy);
-            }
-          }
-
-          // 上一轮的结论可能还没送到（新 fiber 的 ready 补发之前又收到这条命令）：
-          // run() 会把状态改写成 running，那一轮「应用了什么」就再也读不到了。
-          await reloader.announce();
-
-          // 先回复再调度：重载会 dispose 当前 fiber，回复必须在此之前送出
-          sendText('🔄 正在应用插件变更…');
-          reloader.run(notify);
-          return;
-        }
-
         return `⚠️ 不支持的子命令: \`${sub}\`${usageHint('plugins')}`;
       } catch (err) {
         return `❌ 插件操作启动失败: ${errorText(err)}`;
       }
     },
   };
-}
-
-/** 不预检有没有插件变更：有会话在跑就先拦住并给跳过闸门的入口。 */
-function busyReloadText(busy: readonly BusySession[]): string {
-  const running = busy.filter((session) => session.running).length;
-  const jobs = busy.length - running;
-  const reason = running === 0
-    ? `${jobs} 个会话有后台任务在跑`
-    : jobs === 0 ? `${running} 个会话正在生成` : `${running} 个会话正在生成，${jobs} 个会话有后台任务在跑`;
-  return [
-    `⚠️ 现在不能重载: ${reason}`,
-    '',
-    commandLink('/plugins reload --force', '强制执行'),
-  ].join('\n');
 }
 
 async function listPage(

@@ -3,12 +3,12 @@
  * 硬约束：
  * - `installBundle` / `updateBundle` 内部会 reconcile profile，可能 dispose qqterm 自身：
  *   命令处理器先回执，再把工作交给脱离当前 fiber 的定时器。
- * - 结论只有落盘才能活过 dispose：新 fiber 连上时读状态文件补发。
+ * - 结论只有落盘才能活过 dispose：新 fiber 启动时读状态文件补发。
  * - 宿主的 HMR 事务是 AsyncLocalStorage：上一轮事务里创建的 fiber 直接提交会被判嵌套，须先 `exit()`。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { entryReplaced, entryUids, type LoaderLike } from '../entries.ts';
-import { errorText } from '../../errors.ts';
+import { errorMessage, errorText } from '../../errors.ts';
 import { outsideHmrTransaction } from '../lifecycle.ts';
 import type { Logger } from '../../types.ts';
 import {
@@ -22,7 +22,7 @@ import type { HostStatePersistence } from '../persistence.ts';
 import { pickLatestVersion } from './version.ts';
 import { createDeferredNotice, NOTICE_STALE_MS } from './shared.ts';
 export type { PluginInstaller, PluginOpRequest };
-export { startUpdateCheck } from './updater.ts';
+import { startUpdateCheck } from './updater.ts';
 import type {
   BundleInfoLike,
   ChangeResultLike,
@@ -92,30 +92,45 @@ function updateOutcome(outcome: UpdateOutcome): Partial<PluginOpState> {
   return { phase: 'done', from, to, application: result.application, version: to };
 }
 
-/** 装配根持有的句柄：wire 只出现在这里，功能层只看到 PluginInstaller。 */
-export interface PluginInstallerHandle extends PluginInstaller {
-  wire(options: PluginInstallerOptions): void;
+/** 装配根持有的生命周期句柄：功能层只看到 PluginInstaller。 */
+export interface PluginInstallerHandle {
+  wire(options: PluginInstallerOptions): PluginInstaller;
+  /** 启动后台更新检查并补发上一轮结果；只允许调用一次。 */
+  start(): void;
+  /** 停止后台更新检查；可重复调用。 */
+  stop(): void;
 }
 
 export function createPluginInstaller(ctx: Context, logger: Logger): PluginInstallerHandle {
   let built: PluginInstaller | undefined;
+  let stopUpdateCheck: (() => void) | undefined;
+  let started = false;
   const requireBuilt = (): PluginInstaller => {
     if (built === undefined) throw new Error('插件管理尚未 wire');
     return built;
+  };
+  const announce = (): void => {
+    void requireBuilt().announce().catch((err: unknown) => {
+      logger.warn(`插件操作结果播报失败: ${errorMessage(err)}`);
+    });
   };
   return {
     wire(options) {
       if (built !== undefined) throw new Error('插件管理已 wire');
       built = buildPluginInstaller(ctx, logger, options);
+      return built;
     },
-    list: () => requireBuilt().list(),
-    find: (name) => requireBuilt().find(name),
-    pending: () => requireBuilt().pending(),
-    run: (request) => requireBuilt().run(request),
-    announce: () => requireBuilt().announce(),
-    state: () => requireBuilt().state(),
-    updates: () => requireBuilt().updates(),
-    checkUpdates: () => requireBuilt().checkUpdates(),
+    start() {
+      const installer = requireBuilt();
+      if (started) throw new Error('插件管理已启动');
+      started = true;
+      announce();
+      stopUpdateCheck = startUpdateCheck(installer, logger);
+    },
+    stop() {
+      stopUpdateCheck?.();
+      stopUpdateCheck = undefined;
+    },
   };
 }
 
@@ -132,7 +147,7 @@ function buildPluginInstaller(
   const store = options.store;
 
   /**
-   * 后台等结果：reconcile 在 install 返回前完成，新 fiber 的 ready 常早于落盘，
+   * 后台等结果：reconcile 在 install 返回前完成，新 fiber 启动常早于落盘，
    * 所以看到「还在跑」不能直接放弃。只等自己这一轮（startedAt 变了就让位）。
    */
   const deferred = createDeferredNotice<PluginOpState>({
