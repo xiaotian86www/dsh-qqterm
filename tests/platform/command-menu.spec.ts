@@ -54,9 +54,9 @@ function putItems(calls: Call[]): MenuItemPayload[] {
 }
 
 describe('菜单来自功能层命令目录', () => {
-  it('四个平铺按钮 + 权限预设 / 思考强度两个折叠项', () => {
+  it('两个平铺按钮 + 权限预设 / 思考强度两个折叠项', () => {
     expect(menuEntries(COMMANDS).map((item) => item.name)).toEqual([
-      '会话状态', '会话列表', '重置会话', '压缩会话', '权限预设', '思考强度',
+      '会话状态', '会话列表', '权限预设', '思考强度',
     ]);
     expect(OUR_ITEMS.filter((item) => item.type === 'menu').map((item) => item.name)).toEqual(['权限预设', '思考强度']);
   });
@@ -105,7 +105,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi();
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'updated', count: 6 });
+    expect(result).toEqual({ action: 'updated', count: 4 });
     const put = calls.find((call) => call.method === 'put');
     expect(put?.path).toBe('/v2/menu');
     expect(put?.body).toEqual({ menu: { items: OUR_ITEMS } });
@@ -115,7 +115,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi(OUR_ITEMS);
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'unchanged', count: 6 });
+    expect(result).toEqual({ action: 'unchanged', count: 4 });
     expect(calls.some((call) => call.method === 'put')).toBe(false);
   });
 
@@ -130,7 +130,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi(withIcon);
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'unchanged', count: 6 });
+    expect(result).toEqual({ action: 'unchanged', count: 4 });
     expect(calls.some((call) => call.method === 'put')).toBe(false);
   });
 
@@ -139,7 +139,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi([manual]);
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'updated', count: 6 });
+    expect(result).toEqual({ action: 'updated', count: 4 });
     expect(putItems(calls)).toEqual(OUR_ITEMS);
   });
 
@@ -152,7 +152,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi(legacy);
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'updated', count: 6 });
+    expect(result).toEqual({ action: 'updated', count: 4 });
     expect(putItems(calls)).toEqual(OUR_ITEMS);
   });
 });

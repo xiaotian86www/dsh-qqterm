@@ -267,7 +267,6 @@ export function resetCommand({ manager }: CommandDeps): SlashCommand {
     name: ['clear', 'reset'],
     group: '会话',
     description: '停止并新建会话',
-    menu: { label: '重置会话', order: 2, command: 'reset' },
     usage: [
       '### 📖 /clear 用法',
       '',
@@ -304,7 +303,6 @@ export function compactCommand({ manager }: CommandDeps): SlashCommand {
     name: 'compact',
     group: '会话',
     description: '压缩会话历史',
-    menu: { label: '压缩会话', order: 3 },
     handler: async () => {
       // 没有活跃会话时从磁盘拉起：历史在磁盘上仍可压缩
       const record = await manager.getOrCreate();
