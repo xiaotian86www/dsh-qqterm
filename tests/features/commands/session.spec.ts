@@ -1,5 +1,5 @@
 /**
- * /new 与 /clear（别名 /reset）：开新会话；/new 可顺带指定工作区，/clear 会先停掉当前会话
+ * /new：开新会话；可顺带指定工作区
  *
  * manager 用替身，只验证「参数 → 调用顺序 → 文案」。关键是顺序：**先解析目标
  * 再动会话**，路径写错不能把当前会话弄丢。
@@ -10,7 +10,7 @@ import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import { WorktreeError, type SessionManager } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import type { CommandDeps } from '../../../src/features/commands/types.ts';
-import { compactCommand, newCommand, parseNewArgs, resetCommand } from '../../../src/features/commands/session.ts';
+import { compactCommand, newCommand, parseNewArgs } from '../../../src/features/commands/session.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
 import { sessionArchiveLink, sessionDiffLink, sessionPullLink, sessionReferenceLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink, sessionTasksLink } from '../../../src/features/session-source.ts';
 import type { Quote } from '../../../src/features/inbound.ts';
@@ -95,77 +95,10 @@ async function run(
   return sent.length > 0 ? sent.join('\n') : (typeof result === 'string' ? result : '');
 }
 
-function makeResetManager(stopped = true, allStopped = 0) {
-  return {
-    resetCurrentSession: vi.fn(async () => stopped),
-    resetAllSessions: vi.fn(async () => allStopped),
-    confirmAction: vi.fn(async (_action: string, run: () => Promise<string>) => run()),
-    currentSessionId: vi.fn(() => undefined as string | undefined),
-    size: 0,
-  };
-}
-
-type ResetManagerStub = ReturnType<typeof makeResetManager>;
-
-async function runReset(manager: ResetManagerStub, raw = '', name = 'reset'): Promise<string> {
-  const command = resetCommand({ manager } as unknown as CommandDeps);
-  const result = await command.handler(makeCtx(raw, 'user1', name));
-  return typeof result === 'string' ? result : '';
-}
-
 describe('/new 命令声明', () => {
   it('只有 new 一个名字，且不限作用域', () => {
     const command = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
     expect(command.name).toBe('new');
-  });
-});
-
-describe('/reset /clear 命令声明', () => {
-  it('clear 是主名，reset 是别名，且不限作用域', () => {
-    const command = resetCommand({ manager: makeResetManager() as unknown as SessionManager });
-    expect(command.name).toEqual(['clear', 'reset']);
-  });
-});
-
-describe('/reset /clear', () => {
-  it('停掉当前会话并开启新会话', async () => {
-    const manager = makeResetManager(true);
-
-    expect(await runReset(manager)).toBe('✅ 已停止当前会话，并开启新会话');
-    expect(manager.resetCurrentSession).toHaveBeenCalledWith();
-  });
-
-  it('没有当前会话时只报已开启', async () => {
-    const manager = makeResetManager(false);
-
-    expect(await runReset(manager, '', 'clear')).toBe('✅ 已开启新会话');
-    expect(manager.resetCurrentSession).toHaveBeenCalledWith();
-  });
-
-  it('带工作区参数时拒绝，并提示改用 /new', async () => {
-    const manager = makeResetManager();
-
-    const text = await runReset(manager, 'repo', 'clear');
-
-    expect(text).toBe('⚠️ /clear 不支持指定工作区\n换工作目录用 /new --dir <目录>。');
-    expect(manager.resetCurrentSession).not.toHaveBeenCalled();
-    expect(manager.resetAllSessions).not.toHaveBeenCalled();
-  });
-
-  it('/reset all 停掉所有会话，并用数量回执', async () => {
-    const manager = makeResetManager(true, 3);
-
-    expect(await runReset(manager, 'all')).toBe('✅ 已停止 3 个会话，并开启新会话');
-    expect(manager.resetAllSessions).toHaveBeenCalledWith();
-    expect(manager.resetCurrentSession).not.toHaveBeenCalled();
-  });
-
-  it('/clear all 没有可停的会话时只报已开启', async () => {
-    const manager = makeResetManager(true, 0);
-
-    expect(await runReset(manager, 'all', 'clear')).toBe('✅ 已开启新会话');
-    expect(manager.resetAllSessions).toHaveBeenCalledWith();
-    expect(manager.resetCurrentSession).not.toHaveBeenCalled();
   });
 });
 
@@ -691,98 +624,6 @@ describe('/new --dir 参数', () => {
     const command = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
     expect(command.usage).toContain('`/new --dir <目录>`');
     expect(command.usage).toContain('（`-d`）');
-  });
-});
-
-describe('有会话时的二次确认', () => {
-  function makeConfirmAction(impl?: (run: () => Promise<string>) => Promise<string | undefined>) {
-    return vi.fn((_action: 'reset' | 'reset-all', run: () => Promise<string>) =>
-      impl === undefined ? run() : impl(run));
-  }
-
-  async function runNew(manager: Record<string, unknown>, raw = ''): Promise<unknown> {
-    const command = newCommand({ manager: manager as unknown as SessionManager, config, logger });
-    return command.handler(makeCtx(raw, 'user1', 'new'));
-  }
-
-  async function runResetCmd(manager: Record<string, unknown>, raw = ''): Promise<unknown> {
-    const command = resetCommand({ manager } as unknown as CommandDeps);
-    return command.handler(makeCtx(raw, 'user1', 'clear'));
-  }
-
-  it('/new 有当前会话时直接开新会话，不调用确认动作', async () => {
-    const manager = { ...makeManager(), currentSessionId: vi.fn(() => 'sess-1'), confirmAction: makeConfirmAction() };
-
-    expect(await runNew(manager)).toBe('✅ 已开启新会话');
-    expect(manager.beginNewSession).toHaveBeenCalled();
-    expect(manager.confirmAction).not.toHaveBeenCalled();
-  });
-
-  it('/new --dir <路径> 直接换工作区，不调用确认动作', async () => {
-    const manager = { ...makeManager(), currentSessionId: vi.fn(() => 'sess-1'), confirmAction: makeConfirmAction() };
-
-    expect(await runNew(manager, '--dir D:\\repo')).toBe('✅ 已在工作区 repo · `w:a1b2c3d4` 开启新会话');
-    expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: 'D:\\repo', workspace: '', worktree: false, team: false });
-    expect(manager.confirmAction).not.toHaveBeenCalled();
-  });
-
-  it('/clear 把重置闭包交给确认动作，不直接停会话', async () => {
-    const confirmAction = makeConfirmAction(() => Promise.resolve(undefined));
-    const manager = { ...makeResetManager(true), currentSessionId: vi.fn(() => 'sess-1'), confirmAction };
-
-    expect(await runResetCmd(manager)).toBeUndefined();
-    expect(manager.resetCurrentSession).not.toHaveBeenCalled();
-    expect(confirmAction).toHaveBeenCalledWith('reset', expect.any(Function));
-
-    await expect(confirmAction.mock.calls[0]![1]()).resolves.toBe('✅ 已停止当前会话，并开启新会话');
-    expect(manager.resetCurrentSession).toHaveBeenCalledWith();
-  });
-
-  it('/clear all 把全部重置闭包交给确认动作', async () => {
-    const confirmAction = makeConfirmAction(() => Promise.resolve(undefined));
-    const manager = { ...makeResetManager(true, 0), size: 2, confirmAction };
-
-    expect(await runResetCmd(manager, 'all')).toBeUndefined();
-    expect(manager.resetAllSessions).not.toHaveBeenCalled();
-    expect(confirmAction).toHaveBeenCalledWith('reset-all', expect.any(Function));
-
-    await expect(confirmAction.mock.calls[0]![1]()).resolves.toBe('✅ 已开启新会话');
-    expect(manager.resetAllSessions).toHaveBeenCalledWith();
-  });
-
-  it('/clear all 一个会话都没有时也交给确认动作', async () => {
-    const confirmAction = makeConfirmAction();
-    const manager = { ...makeResetManager(true, 0), size: 0, confirmAction };
-
-    expect(await runResetCmd(manager, 'all')).toBe('✅ 已开启新会话');
-    expect(confirmAction).toHaveBeenCalledWith('reset-all', expect.any(Function));
-    expect(manager.resetAllSessions).toHaveBeenCalledWith();
-  });
-
-  it('确认动作没执行闭包时动作不执行', async () => {
-    const confirmAction = makeConfirmAction(() => Promise.resolve(undefined));
-    const manager = { ...makeResetManager(true), currentSessionId: vi.fn(() => 'sess-1'), confirmAction };
-
-    expect(await runResetCmd(manager)).toBeUndefined();
-    expect(manager.resetCurrentSession).not.toHaveBeenCalled();
-  });
-
-  it('/new --dir <路径> 解析失败时不动会话', async () => {
-    const manager = {
-      ...makeManager(),
-      currentSessionId: vi.fn(() => 'sess-1'),
-      beginNewSession: vi.fn(async () => ({
-        ok: false as const,
-        workspace: { ok: false as const, reason: 'missing' as const, path: 'D:\\nope' },
-      })),
-      confirmAction: makeConfirmAction(),
-    };
-
-    const text = await runNew(manager, '--dir D:\\nope');
-
-    expect(String(text)).toContain('路径不存在或不是目录');
-    expect(manager.confirmAction).not.toHaveBeenCalled();
-    expect(manager.promptNewSession).not.toHaveBeenCalled();
   });
 });
 

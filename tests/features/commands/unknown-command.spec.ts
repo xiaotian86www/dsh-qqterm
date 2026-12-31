@@ -6,7 +6,7 @@ import {
   suggestCommand,
 } from '../../../src/features/commands/unknown-command.ts';
 
-const COMMANDS = ['new', 'reset', 'clear', 'compact', 'sessions', 'session', 'to', 'ls', 'model', 'reasoning', 'think', 'cost', 'status', 'preset', 'permission', 'stop', 'help'];
+const COMMANDS = ['new', 'compact', 'sessions', 'session', 'to', 'ls', 'model', 'reasoning', 'think', 'cost', 'status', 'preset', 'permission', 'stop', 'help'];
 
 describe('parseCommandCandidate（只把明确的指令形态当指令）', () => {
   it('识别半角与全角前缀', () => {
@@ -53,7 +53,7 @@ describe('suggestCommand（编辑距离建议）', () => {
   });
 
   it('别名也算建议目标', () => {
-    expect(suggestCommand('resett', COMMANDS)).toBe('reset');
+    expect(suggestCommand('sesion', COMMANDS)).toBe('session');
   });
 });
 

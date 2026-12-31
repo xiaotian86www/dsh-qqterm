@@ -29,7 +29,6 @@ describe('ConfigSchema 访问控制（唯一绑定用户）', () => {
 
   it('嵌套配置省略时子字段默认值仍生效（不依赖对象级 default 字面量）', () => {
     const cfg = ConfigSchema({ appId: 'x' });
-    expect(cfg.retryOffer).toEqual({ enabled: true });
     expect(cfg.media).toEqual({ enabled: true, maxMB: 200, ttlHours: 24 });
     expect(cfg.panel.enabled).toBe(true);
     expect(cfg.panel.commands).toEqual([...DEFAULT_PANEL_COMMANDS]);

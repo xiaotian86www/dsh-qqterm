@@ -1,13 +1,11 @@
 /**
- * 轮次失败文案：先把宿主原文收敛成「原因 + 下一步」，再由通道决定挂不挂按钮。
+ * 轮次失败文案：把宿主原文收敛成「原因 + 重发指引」。
  */
 import { describe, it, expect } from 'vitest';
 import {
   RETRYABLE_FAILURE_CODES,
-  buildRetryOptions,
   formatReason,
   formatRetryNotice,
-  formatRetryOffer,
   formatTurnFailure,
 } from '../../src/features/retry-renderer.ts';
 
@@ -68,39 +66,17 @@ describe('formatRetryNotice', () => {
 });
 
 describe('formatTurnFailure', () => {
-  it('可重试失败降级文本时补一行 /retry', () => {
+  it('可重试失败降级文本时给出 /retry 快捷入口', () => {
     const text = formatTurnFailure({ code: 'RATE_LIMIT', message: '429: boom' }, true);
     expect(text.split('\n')[0]).toBe('❌ 本轮失败');
     expect(text).toContain('原因: `RATE_LIMIT` · 429: boom');
-    expect(text).toContain('> 💡 发送 `/retry` 重跑上一条消息');
+    expect(text).toContain('<qqbot-cmd-input text="/retry" show="重跑上一条消息"/>');
+    expect(text).not.toContain('> 💡');
   });
 
   it('没有可重试原文时只给原因', () => {
     const text = formatTurnFailure({ code: 'NO_ADAPTER', message: 'no adapter registered' }, false);
     expect(text).not.toContain('/retry');
     expect(text).toBe('❌ 本轮失败\n原因: `NO_ADAPTER` · no adapter registered');
-  });
-});
-
-describe('formatRetryOffer', () => {
-  it('带真实重试次数', () => {
-    const text = formatRetryOffer(rateLimited, 5);
-    expect(text.split('\n')[0]).toBe('⚠️ 上游服务异常，重试 5 次未成功');
-    expect(text).toContain('原因: `RATE_LIMIT` · 429');
-    expect(text).toContain('> 👇 点「重发」重跑上一条消息');
-  });
-
-  it('一次都没重试（如 Retry-After 超限）时不提次数', () => {
-    expect(formatRetryOffer(rateLimited, 0).split('\n')[0]).toBe('⚠️ 上游服务异常');
-  });
-
-});
-
-describe('buildRetryOptions', () => {
-  it('重发与放弃成对，放弃带警示样式', () => {
-    expect(buildRetryOptions()).toEqual([
-      { label: '🔁 重发', value: 'resend', visitedLabel: '✓ 已重发' },
-      { label: '❌ 放弃', value: 'discard', visitedLabel: '✓ 已放弃', danger: true },
-    ]);
   });
 });

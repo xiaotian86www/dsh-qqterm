@@ -26,7 +26,6 @@ import {
   type TurnEndEvent,
   type MessageContentBlock,
   type RawSessionEvent,
-  type RetryEvent,
 } from './events.ts';
 import { errorMessage } from '../errors.ts';
 import { closeOpenFence } from './text/markdown-fence.ts';
@@ -52,7 +51,6 @@ const SILENT_TURN_ERROR_CODES = new Set(['STREAM_CLOSED']);
 
 class OutboundRouter {
   private readonly toolCalls = new Map<string, ToolCallRecord>();
-  private readonly retryCounts = new Map<string, RetryEvent>();
   private readonly manager: SessionManager;
   private readonly sender: Pick<OutboundPort, 'text' | 'file' | 'image'>;
   private readonly config: QQTermConfig;
@@ -80,7 +78,6 @@ class OutboundRouter {
     if (event === undefined) return Promise.resolve();
 
     if (event.type === 'llm/retry') {
-      this.retryCounts.set(sessionId, event);
       if (event.retry > RETRY_NOTICE_AFTER) {
         const record = this.manager.findBySessionId(sessionId);
         if (record !== undefined) {
@@ -188,19 +185,16 @@ class OutboundRouter {
 
   private onTurnEnd(sessionId: string, record: SessionRecord, event: TurnEndEvent): Promise<void> {
     const failure = extractTurnError(event.reason);
-    const retries = this.retryCounts.get(sessionId)?.retry ?? 0;
-    this.retryCounts.delete(sessionId);
-    return this.enqueue(() => this.finishTurn(sessionId, record, failure, retries), `turn end sessionId=${sessionId}`);
+    return this.enqueue(() => this.finishTurn(sessionId, record, failure), `turn end sessionId=${sessionId}`);
   }
 
   private async finishTurn(
     sessionId: string,
     record: SessionRecord,
     failure: { code: string; message: string } | undefined,
-    retries: number,
   ): Promise<void> {
     if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
-      await this.reportFailure(record, failure, retries);
+      await this.reportFailure(record, failure);
     }
     this.logger.debug(`qqterm: turn/end sessionId=${sessionId}`);
   }
@@ -208,10 +202,7 @@ class OutboundRouter {
   private async reportFailure(
     record: SessionRecord,
     failure: { code: string; message: string },
-    retries: number,
   ): Promise<void> {
-    if (RETRYABLE_FAILURE_CODES.has(failure.code)
-      && await this.manager.offerRetry(record, failure, retries)) return;
     const canRetry = RETRYABLE_FAILURE_CODES.has(failure.code) && (record.lastPrompt ?? '').trim() !== '';
     await this.send(record, formatTurnFailure(failure, canRetry));
   }

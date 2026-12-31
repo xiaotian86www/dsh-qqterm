@@ -183,6 +183,28 @@ describe('ApprovalChannel.handleRequest', () => {
     await expect(second).resolves.toBe('allowed-once');
   });
 
+  it('replayPending 沿用原问题与按钮重发，旧卡片仍可作答', async () => {
+    const sent: SentMessage[] = [];
+    const { ch, ask, handler } = setup({ sent });
+
+    const p = handler(makeRequest({ id: 'sess-qq' }), () => Promise.resolve('unavailable' as ApprovalOutcome));
+    await sleep(20);
+    const oldAllow = buttonDataOf(sent, 'allow');
+
+    expect(await ch.replayPending('sess-qq')).toBe(true);
+    await sleep(20);
+    expect(sent).toHaveLength(2);
+    expect(buttonDataOf(sent, 'allow')).toBe(oldAllow);
+    expect(ask.handleButton(oldAllow, 'peer-qq')).toBe(true);
+    await expect(p).resolves.toBe('allowed-once');
+  });
+
+  it('没有挂起审批时 replayPending 返回 false', async () => {
+    const { ch } = setup();
+
+    expect(await ch.replayPending('sess-qq')).toBe(false);
+  });
+
   it('点击者身份缺失（无 openid）拒绝（fail-closed）', async () => {
     const sent: SentMessage[] = [];
     const { ch, ask, handler } = setup({ sent });

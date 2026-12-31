@@ -1,4 +1,4 @@
-import type { AskOption } from './ports.ts';
+import { commandLink } from './format/inline.ts';
 
 /** 只列重发可能变好的瞬时故障；鉴权、参数类错误重发也不会变好 */
 export const RETRYABLE_FAILURE_CODES: ReadonlySet<string> = new Set([
@@ -59,24 +59,6 @@ export function formatRetryNotice(event: {
  */
 export function formatTurnFailure(failure: TurnFailureInfo, canRetry: boolean): string {
   const lines = ['❌ 本轮失败', formatReason(failure.code, failure.message)];
-  if (canRetry) lines.push('', '> 💡 发送 `/retry` 重跑上一条消息');
+  if (canRetry) lines.push('', commandLink('/retry', '重跑上一条消息'));
   return lines.join('\n');
-}
-
-/**
- * 可重试失败的卡片正文。
- *
- * `retries` 是宿主本轮实际重试次数（0 = 一次都没重试，如 Retry-After 超限直接放弃），
- * 不要写死配置里的配额。
- */
-export function formatRetryOffer(failure: TurnFailureInfo, retries: number): string {
-  const title = retries > 0 ? `⚠️ 上游服务异常，重试 ${retries} 次未成功` : '⚠️ 上游服务异常';
-  return [title, formatReason(failure.code, failure.message), '', '> 👇 点「重发」重跑上一条消息'].join('\n');
-}
-
-export function buildRetryOptions(): AskOption[] {
-  return [
-    { label: '🔁 重发', value: 'resend', visitedLabel: '✓ 已重发' },
-    { label: '❌ 放弃', value: 'discard', visitedLabel: '✓ 已放弃', danger: true },
-  ];
 }

@@ -16,7 +16,7 @@ export interface MediaConfig {
 
 /** steer / unqueue 属于进阶操作，留给用户按需勾选。 */
 export const DEFAULT_PANEL_COMMANDS = [
-  'new', 'sessions', 'status', 'model', 'reasoning', 'compact', 'clear', 'stop', 'to',
+  'new', 'sessions', 'status', 'model', 'reasoning', 'compact', 'stop', 'to',
   'ls', 'get', 'run', 'cost', 'preset', 'permission', 'retry', 'plugins', 'help',
 ] as const;
 
@@ -35,11 +35,6 @@ export interface MenuConfig {
 export interface GitSummaryConfig {
   /** 改动清单每页列出的文件数（小于 1 按 1 处理） */
   maxFiles: number;
-}
-
-export interface RetryOfferConfig {
-  /** 用「重发 / 放弃」卡片代替纯文本失败告知 */
-  enabled: boolean;
 }
 
 /**
@@ -67,7 +62,6 @@ export interface QQTermConfig {
   maxQueue: number;
   /** 待答问题超时(ms)，超时自动拒绝并提示（ask_user_question） */
   askTimeoutMs: number;
-  retryOffer: RetryOfferConfig;
   access: AccessControlConfig;
   /** 成功与失败结果都受此开关控制 */
   showToolResults: boolean;
@@ -96,9 +90,6 @@ export const ConfigSchema: Schema<QQTermConfig> = Schema.object({
   appSecret: Schema.string().default('').description('QQ 机器人 AppSecret'),
   maxQueue: Schema.number().default(20).description('并发队列最大长度'),
   askTimeoutMs: Schema.number().default(5 * 60 * 1000).description('待答问题超时(ms)，超时自动拒绝并提示，0=不超时'),
-  retryOffer: Schema.object({
-    enabled: Schema.boolean().default(true).description('轮次失败后是否用「重发 / 放弃」卡片询问'),
-  }).description('失败重发询问配置'),
   access: AccessControlSchema.description('访问控制'),
   showToolResults: Schema.boolean().default(false).description('是否展示工具调用结果（成功与失败都受此开关控制）'),
   debug: Schema.boolean().default(false),

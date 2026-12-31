@@ -262,42 +262,6 @@ function describeChangeFailure(outcome: ChangeWorkspaceOutcome): string {
   return `⚠️ ${workspaceTargetFailureText(outcome)}`;
 }
 
-export function resetCommand({ manager }: CommandDeps): SlashCommand {
-  return {
-    name: ['clear', 'reset'],
-    group: '会话',
-    description: '停止并新建会话',
-    usage: [
-      '### 📖 /clear 用法',
-      '',
-      '`/clear` 停止当前会话并新建',
-      '`/clear all` 停止全部会话并新建',
-    ].join('\n'),
-    handler: async (cmdCtx) => {
-      const arg = (cmdCtx.raw ?? '').trim();
-      const name = cmdCtx.name ?? 'clear';
-
-      if (arg !== '') {
-        if (arg.toLowerCase() !== 'all') {
-          return `⚠️ /${name} 不支持指定工作区\n换工作目录用 /new --dir <目录>。`;
-        }
-
-        return manager.confirmAction('reset-all', async () => {
-          const stopped = await manager.resetAllSessions();
-          return stopped === 0
-            ? '✅ 已开启新会话'
-            : `✅ 已停止 ${stopped} 个会话，并开启新会话`;
-        });
-      }
-
-      return manager.confirmAction('reset', async () => {
-        const stopped = await manager.resetCurrentSession();
-        return stopped ? '✅ 已停止当前会话，并开启新会话' : '✅ 已开启新会话';
-      });
-    },
-  };
-}
-
 export function compactCommand({ manager }: CommandDeps): SlashCommand {
   return {
     name: 'compact',

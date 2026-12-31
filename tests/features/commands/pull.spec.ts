@@ -47,7 +47,7 @@ function record(): SessionRecord {
 }
 
 function snapshot(over: Partial<PullSnapshot> = {}): PullSnapshot {
-  return { events: [], live: true, awaitingQuestion: false, ...over };
+  return { events: [], awaitingApproval: false, awaitingQuestion: false, ...over };
 }
 
 function makeManager(over: {
@@ -174,7 +174,7 @@ describe('/pull', () => {
   });
 
   it('指定会话走列表寻址，命中完整 id', async () => {
-    const manager = makeManager({ snapshot: snapshot({ live: true, events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'hi' }] } } }] }) });
+    const manager = makeManager({ snapshot: snapshot({ events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'hi' }] } } }] }) });
     const replay = { replayDelivery: vi.fn(async () => {}) };
 
     await run(manager, '3f2a9b1c', replay);
@@ -236,8 +236,8 @@ describe('/pull', () => {
     expect(manager.pullSnapshot).not.toHaveBeenCalled();
   });
 
-  it('待审批回放审批；通道没有这条记录时说明不在本进程', async () => {
-    const asked = snapshot({ events: [{ seq: 1, type: 'turn/start', data: { turn: 1 } }, { seq: 2, type: 'approval/asked', data: { id: 'ap1' } }] });
+  it('待审批回放审批；快照之后通道已无记录时说明不在本进程', async () => {
+    const asked = snapshot({ awaitingApproval: true });
     const absentReplay = vi.fn();
     const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, approval: { hasPending: () => false, replayPending: absentReplay } });
     expect(await run(absent, '')).toBe('❌ 这条审批不在本进程，无法回放');
@@ -249,11 +249,8 @@ describe('/pull', () => {
     expect(sentReplay).toHaveBeenCalledWith(CURRENT);
   });
 
-  it('待回答回放问题；通道没有这条记录时说明不在本进程', async () => {
-    const asked = snapshot({
-      events: [{ seq: 1, type: 'turn/start', data: { turn: 1 } }],
-      awaitingQuestion: true,
-    });
+  it('待回答回放问题；快照之后通道已无记录时说明不在本进程', async () => {
+    const asked = snapshot({ awaitingQuestion: true });
     const absentReplay = vi.fn();
     const absent = makeManager({ current: CURRENT, record: record(), snapshot: asked, question: { hasPending: () => false, replayPending: absentReplay } });
     expect(await run(absent, '')).toBe('❌ 这个问题不在本进程，无法回放');

@@ -354,7 +354,7 @@ describe('切换权限', () => {
     await manager.setPermissionPreset('auto');
     await manager.getOrCreate();
 
-    await manager.resetCurrentSession();
+    await manager.beginNewSession({ arg: '', worktree: false, team: false });
     set.mockClear();
     await manager.getOrCreate();
 

@@ -58,7 +58,6 @@ function setup(opts?: {
   record?: SessionRecord | undefined;
   config?: QQTermConfig;
   current?: boolean;
-  retryChannel?: { offer: ReturnType<typeof vi.fn> };
   /** 图片转发器（不传则不转发 image 块） */
   images?: { send: ReturnType<typeof vi.fn> };
   /** 会话工作目录（本地文件链接按它解析相对路径） */
@@ -84,12 +83,6 @@ function setup(opts?: {
       return title;
     }),
     sessionReferencesAvailable: vi.fn(() => false),
-    ...(opts?.retryChannel !== undefined
-      ? {
-          offerRetry: vi.fn((record: SessionRecord, failure: { code: string; message: string }, retries: number) =>
-            opts.retryChannel!.offer(record.sessionId, record.lastPrompt, failure, retries)),
-        }
-      : {}),
   } as unknown as SessionManager;
   const logger = createLogger();
   const config = opts?.config ?? createConfig();
@@ -300,10 +293,9 @@ describe('OutboundRouter: 轮末处理与重试提示', () => {
 
   const turnEnd = { type: 'turn/end', data: { reason: { kind: 'stop' } } };
 
-  it('可重试失败交给重发通道，不再直出原始 code + JSON', async () => {
-    const offer = vi.fn().mockReturnValue(true);
+  it('可重试失败直接发失败文案并指向 /retry，不发确认卡片', async () => {
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
-    const { outbound, bot } = setup({ record, retryChannel: { offer } });
+    const { outbound, bot } = setup({ record });
 
     await outbound.routeSessionEvent('sess-qq', {
       type: 'turn/end',
@@ -312,26 +304,9 @@ describe('OutboundRouter: 轮末处理与重试提示', () => {
     await vi.advanceTimersByTimeAsync(0);
     for (let i = 0; i < 4; i++) await Promise.resolve();
 
-    expect(offer).toHaveBeenCalledWith(record.sessionId, '原文', { code: 'RATE_LIMIT', message: '429: {"type":"server_error"}' }, 0);
-    expect(bot.sendMarkdown).not.toHaveBeenCalled();
-  });
-
-  it('llm/retry 的次数带进失败告知', async () => {
-    const offer = vi.fn().mockReturnValue(true);
-    const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
-    const { outbound } = setup({ record, retryChannel: { offer } });
-    const session = 'sess-qq';
-
-    await outbound.routeSessionEvent(session, { type: 'llm/retry', data: { retry: 1, provider: 'opencode-go' } });
-    await outbound.routeSessionEvent(session, { type: 'llm/retry', data: { retry: 3, provider: 'opencode-go' } });
-    await outbound.routeSessionEvent(session, {
-      type: 'turn/end',
-      data: { reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: '429: boom' } } },
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    for (let i = 0; i < 4; i++) await Promise.resolve();
-
-    expect(offer.mock.calls[0]?.[3]).toBe(3);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, expect.stringContaining('❌ 本轮失败'));
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, expect.stringContaining('/retry'));
+    expect(bot.sendMarkdown).not.toHaveBeenCalledWith(c2cTarget, expect.stringContaining('点「重发」'));
   });
 
   it('第 4 次起每次重试都提示，前三次静默', async () => {
@@ -360,9 +335,8 @@ describe('OutboundRouter: 轮末处理与重试提示', () => {
   });
 
   it('配置类失败只给原因，不再指向 /retry', async () => {
-    const offer = vi.fn().mockReturnValue(true);
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
-    const { outbound, bot } = setup({ record, retryChannel: { offer } });
+    const { outbound, bot } = setup({ record });
 
     await outbound.routeSessionEvent('sess-qq', {
       type: 'turn/end',
@@ -376,7 +350,6 @@ describe('OutboundRouter: 轮末处理与重试提示', () => {
     await vi.advanceTimersByTimeAsync(0);
     for (let i = 0; i < 4; i++) await Promise.resolve();
 
-    expect(offer).not.toHaveBeenCalled();
     expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, expect.stringContaining('❌ 本轮失败'));
     expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, expect.stringContaining('原因: `NO_ADAPTER` · no adapter'));
     expect(bot.sendMarkdown).not.toHaveBeenCalledWith(c2cTarget, expect.stringContaining('/retry'));

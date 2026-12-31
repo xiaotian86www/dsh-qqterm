@@ -3,7 +3,7 @@ import type { Logger } from '../../types.ts';
 import type { SessionPrefs } from './prefs.ts';
 import type { SessionWorktrees } from './session-worktrees.ts';
 import type { DshAgentRegistry } from './types.ts';
-import type { SessionRecord, WorkspaceGroup, WorkspaceSession } from './types.ts';
+import type { PendingUserAction, SessionRecord, WorkspaceGroup, WorkspaceSession } from './types.ts';
 import { isDirectory, workspaceShortId } from './workspace.ts';
 import { errorMessage } from '../../errors.ts';
 
@@ -28,6 +28,7 @@ export interface SessionListingContext {
   sessionKey(): string;
   currentSessionId(key: string): string | undefined;
   recordOf(sessionId: string): SessionRecord | undefined;
+  pendingUserAction(sessionId: string): PendingUserAction | undefined;
 }
 
 export class SessionListing {
@@ -75,6 +76,7 @@ export class SessionListing {
     const liveJobs = await this.loadLiveJobCounts(ids.filter((id) => this.ctx.recordOf(id) !== undefined));
     const asEntry = (session: HostSessionInfo, workspace: string): WorkspaceSession => {
       const record = this.ctx.recordOf(session.id);
+      const pending = this.ctx.pendingUserAction(session.id);
       return {
         id: session.id,
         // 宿主摘要已带回来的投影值直接沿用，fillSessionDetails 只补缺的，不再为已展示行读日志
@@ -87,6 +89,7 @@ export class SessionListing {
         running: record?.agent.status === 'running',
         liveJobs: liveJobs.get(session.id) ?? 0,
         runningChildren: runningDescendantCount(session.id, this.agents),
+        ...(pending === undefined ? {} : { pendingUserAction: pending }),
         isSeeded: session.isSeeded,
         archived: archived.has(session.id),
         workspace,

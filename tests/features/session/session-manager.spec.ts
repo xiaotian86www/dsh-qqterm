@@ -1799,7 +1799,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it('清指针（/new、/clear 走同一条路）不清新会话开关', async () => {
+  it('清指针（/new 走同一条路）不清新会话开关', async () => {
     const repo = makeRepo();
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const manager = createManagerWithCtx(registry, worktreeCtx().ctx);
@@ -2022,7 +2022,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(manager.chatDirectory()).toBe(plain);
   });
 
-  it('/new、/clear 清指针不清开关：下一条消息仍建树，建好才复位', async () => {
+  it('/new 清指针不清开关：下一条消息仍建树，建好才复位', async () => {
     const repo = makeRepo();
     const tree: WorktreeTree = {
       path: join(repo, '.agents', 'worktrees', 'dsh-x'),
@@ -2044,7 +2044,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(manager.pendingWorktreeEnabled()).toBe(false);
   });
 
-  it('建树后意图已消费：/clear 回工作区就地开始', async () => {
+  it('建树后意图已消费：/new 清指针后回工作区就地开始', async () => {
     const repo = makeRepo();
     const tree: WorktreeTree = {
       path: join(repo, '.agents', 'worktrees', 'dsh-x'),
@@ -2059,7 +2059,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     await manager.setWorktreeMode(true);
     await manager.getOrCreate();
 
-    await manager.resetCurrentSession();
+    await manager.beginNewSession({ arg: '', worktree: false, team: false });
     await manager.getOrCreate();
 
     expect(create).toHaveBeenCalledTimes(1);

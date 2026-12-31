@@ -1,5 +1,5 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
-import type { SessionContextUsage, SessionManager, SessionTurnProgress } from '../session/index.ts';
+import type { PendingUserAction, SessionContextUsage, SessionManager, SessionTurnProgress } from '../session/index.ts';
 import { num } from '../format/num.ts';
 import {
   sessionLinkRow,
@@ -40,6 +40,13 @@ function formatDuration(ms: number): string {
   return minutes === 0 ? `${hours}h` : `${hours}h${minutes}m`;
 }
 
+function pendingActionText(action: PendingUserAction): string {
+  switch (action) {
+    case 'question': return '等待回答';
+    case 'approval': return '等待审批';
+  }
+}
+
 function renderState(progress: SessionTurnProgress | undefined): string {
   if (!progress) return `${RUNNING_MARK} 生成中`;
   const parts: string[] = [];
@@ -76,7 +83,8 @@ async function renderStatus(
   // 后台任务只属于已获取的会话：没有会话时不查，免得把宿主残留读成状态
   const jobs = active ? manager.liveJobCount(sessionId) : 0;
   const children = active ? await manager.runningChildCount(sessionId) : 0;
-  const activity = sessionActivity(running, jobs, children);
+  const pending = active ? manager.pendingUserAction(sessionId) : undefined;
+  const activity = sessionActivity(running, jobs, children, pending);
   if (record && displaySessionId) {
     const title = await manager.sessionTitle(displaySessionId);
     lines.push(`**会话**: ${sessionTargetLabel(displaySessionId, title)}`);
@@ -93,9 +101,11 @@ async function renderStatus(
       ? renderState(progress)
       : activity === 'waiting'
         ? `${WAITING_MARK} 等待 ${waiting.join('、')}结束`
-        : '空闲';
-    // 生成中也并入后台任务与子会话数，不让用户以为只有主会话在跑
-    const alongside = activity === 'running'
+        : activity === 'waiting-user' && pending !== undefined
+          ? `${WAITING_MARK} ${pendingActionText(pending)}`
+          : '空闲';
+    // 生成中或等用户操作时也并入后台任务与子会话数，不让用户以为只有主会话在跑
+    const alongside = activity === 'running' || activity === 'waiting-user'
       ? [
         ...(jobs > 0 ? [`后台任务 ${jobs} 个正在运行`] : []),
         ...(children > 0 ? [`子会话 ${children} 个正在生成`] : []),
