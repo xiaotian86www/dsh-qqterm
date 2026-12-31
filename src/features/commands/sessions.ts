@@ -263,10 +263,11 @@ export function sessionMark(activity: SessionActivity): string {
 function renderRow(entry: WorkspaceSession): string {
   const body: string[] = [];
   const id = displayId(entry.id);
-  body.push(entry.worktree === true ? `${id} ${WORKTREE_MARK}` : id);
+  body.push(id);
   body.push(shortTitle(entry));
   const time = formatRelativeTime(entry.updatedAt);
   if (time !== '—') body.push(time);
+  if (entry.worktree === true) body.push(WORKTREE_MARK);
   // 当前项标记放行尾，与 /model、/preset 的按钮标签一致
   const tail = entry.current ? ' ✅' : '';
   return `${body.join(' · ')}${tail}`;

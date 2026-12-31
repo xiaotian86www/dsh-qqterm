@@ -11,6 +11,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - Startup and shutdown notices are now each submitted once by the feature layer when it starts and stops, without depending on QQ connection state: delivery queues them while the channel is unavailable and retries them on its own, and shutdown waits up to 3 seconds for submitted deliveries before stopping the platform.
 
 - Removed the `/plugins reload` command along with its reload state, result announcements, and busy-session checks; restart the host after updating a plugin package.
+- The custom menu no longer writes the "权限预设" and "思考强度" submenus, leaving only "会话状态" and "会话列表" after sync; the `/permission` and `/reasoning` commands themselves still work.
 
 - Session short ids now use the `s:` prefix (for example `s:04de1556`) and workspace short ids use the `w:` prefix (for example `w:833b9a88`); commands, receipts, source headers, quick links, cross-session references, and list handles all use the new prefixes, and the old `#` / `$` prefixes are no longer recognized.
 
@@ -60,6 +61,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - Media (images, files) now share the text failure policy: one retry on network errors, queuing while the channel is unavailable, and an honest result for content failures; retry and outcome live in one place in the delivery layer.
 
 - In `/sessions`, each session's quick actions now sit on their own line, so their position no longer shifts with title length.
+- In `/sessions`, the worktree marker `🌳` now appears as its own field after the time instead of sitting between the short id and the title, keeping it distinct from a `🌳` in the title.
 - Every `/tasks` row now uses only a status icon — `✅` done, `⚡` in progress, `⏳` pending, `⏸️` paused, or `⛔` blocked — instead of an icon plus a text label.
 - `/tasks` now shows task-tree hierarchy with multi-level numbering: top-level tasks are `1. `, subtasks continue their parent's number as `1.1. `, `1.1.1. `, and numbering on later pages still follows the whole tree.
 

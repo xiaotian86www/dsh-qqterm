@@ -20,17 +20,6 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
     name: ['reasoning', 'think'],
     group: '模型与权限',
     description: '查看或切换思考强度',
-    menu: {
-      label: '思考强度',
-      order: 5,
-      items: [
-        { label: '查看强度' },
-        { label: '关闭', args: 'off' },
-        { label: '低', args: 'low' },
-        { label: '高', args: 'high' },
-        { label: '最高', args: 'max' },
-      ],
-    },
     usage: [
       '### 📖 /reasoning 用法',
       '',

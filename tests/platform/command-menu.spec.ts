@@ -5,6 +5,7 @@ import type { CommandDeps } from '../../src/features/commands/types.ts';
 import type { ShellPort } from '../../src/features/shell-port.ts';
 import type { SessionManager } from '../../src/features/session/index.ts';
 import { findCommandInvocation } from '../../src/features/commands/dispatch.ts';
+import type { SlashCommand } from '../../src/features/commands/types.ts';
 import {
   MENU_MAX_CHILDREN,
   MENU_MAX_ITEMS,
@@ -55,33 +56,11 @@ function putItems(calls: Call[]): MenuItemPayload[] {
 }
 
 describe('菜单来自功能层命令目录', () => {
-  it('两个平铺按钮 + 权限预设 / 思考强度两个折叠项', () => {
+  it('只剩会话状态与会话列表两个平铺按钮', () => {
     expect(menuEntries(COMMANDS).map((item) => item.name)).toEqual([
-      '会话状态', '会话列表', '权限预设', '思考强度',
+      '会话状态', '会话列表',
     ]);
-    expect(OUR_ITEMS.filter((item) => item.type === 'menu').map((item) => item.name)).toEqual(['权限预设', '思考强度']);
-  });
-
-  it('权限子菜单列出查看与四个预设', () => {
-    const permission = OUR_ITEMS.find((item) => item.name === '权限预设');
-    expect(permission?.sub_menu_items?.map((child) => child.send_message)).toEqual([
-      '/permission',
-      '/permission\u3000read-only',
-      '/permission\u3000workspace-write',
-      '/permission\u3000danger-full-access',
-      '/permission\u3000auto',
-    ]);
-  });
-
-  it('思考强度子菜单列出查看与四个档位', () => {
-    const reasoning = OUR_ITEMS.find((item) => item.name === '思考强度');
-    expect(reasoning?.sub_menu_items?.map((child) => child.send_message)).toEqual([
-      '/reasoning',
-      '/reasoning\u3000off',
-      '/reasoning\u3000low',
-      '/reasoning\u3000high',
-      '/reasoning\u3000max',
-    ]);
+    expect(OUR_ITEMS.filter((item) => item.type === 'menu')).toEqual([]);
   });
 
   it('符合平台限制：顶层 ≤10 项、折叠项 1–5 个子菜单、名字长度', () => {
@@ -102,17 +81,25 @@ describe('菜单来自功能层命令目录', () => {
     }
   });
 
-  it('折叠项点击后填入的命令能被命令解析识别出参数', () => {
-    for (const item of OUR_ITEMS) {
-      for (const child of item.sub_menu_items ?? []) {
-        const invocation = findCommandInvocation(child.send_message ?? '', COMMANDS);
-        expect(invocation?.command.name).toBeDefined();
-      }
-    }
-    const permissionAuto = OUR_ITEMS
-      .find((item) => item.name === '权限预设')
-      ?.sub_menu_items?.find((child) => child.name === '自动审查');
-    expect(findCommandInvocation(permissionAuto?.send_message ?? '', COMMANDS)?.raw).toBe('auto');
+  it('带参数的折叠子项用全角空格分隔，命令解析能识别参数', () => {
+    const command = {
+      name: 'permission',
+      group: '模型与权限',
+      description: '查看或切换权限预设',
+      menu: {
+        label: '权限预设',
+        order: 4,
+        items: [{ label: '自动审查', args: 'auto' }],
+      },
+      handler: () => '',
+    } as SlashCommand;
+    const [submenu] = menuItems([command]);
+    expect(submenu?.sub_menu_items?.map((child) => child.send_message)).toEqual([
+      '/permission\u3000auto',
+    ]);
+    const invocation = findCommandInvocation(submenu?.sub_menu_items?.[0]?.send_message ?? '', COMMANDS);
+    expect(invocation?.command.name).toBeDefined();
+    expect(invocation?.raw).toBe('auto');
   });
 });
 
@@ -121,7 +108,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi();
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'updated', count: 4 });
+    expect(result).toEqual({ action: 'updated', count: 2 });
     const put = calls.find((call) => call.method === 'put');
     expect(put?.path).toBe('/v2/menu');
     expect(put?.body).toEqual({ menu: { items: OUR_ITEMS } });
@@ -131,7 +118,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi(OUR_ITEMS);
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'unchanged', count: 4 });
+    expect(result).toEqual({ action: 'unchanged', count: 2 });
     expect(calls.some((call) => call.method === 'put')).toBe(false);
   });
 
@@ -146,7 +133,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi(withIcon);
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'unchanged', count: 4 });
+    expect(result).toEqual({ action: 'unchanged', count: 2 });
     expect(calls.some((call) => call.method === 'put')).toBe(false);
   });
 
@@ -155,7 +142,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi([manual]);
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'updated', count: 4 });
+    expect(result).toEqual({ action: 'updated', count: 2 });
     expect(putItems(calls)).toEqual(OUR_ITEMS);
   });
 
@@ -168,7 +155,7 @@ describe('syncCommandMenu', () => {
     const { api, calls } = makeApi(legacy);
     const result = await syncCommandMenu(api, COMMANDS);
 
-    expect(result).toEqual({ action: 'updated', count: 4 });
+    expect(result).toEqual({ action: 'updated', count: 2 });
     expect(putItems(calls)).toEqual(OUR_ITEMS);
   });
 });
