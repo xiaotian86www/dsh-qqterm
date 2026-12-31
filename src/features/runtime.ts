@@ -19,7 +19,7 @@ import { ApprovalChannel } from './approval-channel.ts';
 import { RetryChannel } from './retry-channel.ts';
 import { SessionConfirmChannel } from './session-confirm.ts';
 import { commandLink } from './format/inline.ts';
-import { shortSessionId } from './session/session-id.ts';
+import { displaySessionId } from './session/session-id.ts';
 import type { SessionPrefs } from './session/prefs.ts';
 import { createSessionLinkRewriter } from './file-links.ts';
 
@@ -84,7 +84,7 @@ export function createFeatureRuntime(config: QQTermConfig, logger: Logger): Feat
           const reason = outcome.locked ? '另一个客户端正在使用' : '宿主报错';
           const text = [
             `⚠️ 上次的会话没能恢复（${reason}）`,
-            commandLink(`/sessions resume #${shortSessionId(outcome.sessionId)}`, '重试恢复'),
+            commandLink(`/sessions resume ${displaySessionId(outcome.sessionId)}`, '重试恢复'),
           ].join('\n');
           requireReady().outbound.text(text);
         })

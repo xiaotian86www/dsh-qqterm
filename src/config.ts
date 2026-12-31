@@ -76,7 +76,7 @@ export interface QQTermConfig {
   panel: PanelConfig;
   menu: MenuConfig;
   exec: ExecConfig;
-  /** 改动清单（`/diff #<会话>` 列文件用） */
+  /** 改动清单（`/diff s:<会话>` 列文件用） */
   gitSummary: GitSummaryConfig;
 }
 

@@ -82,7 +82,7 @@ export function sessionPathCommand(
   if (short.length < 4) return plain;
   const rel = sessionRelativePath(absolute, cwd);
   if (rel === undefined) return plain;
-  return `/${kind} #${short} ${rel}`;
+  return `/${kind} s:${short} ${rel}`;
 }
 
 export function getCommandFor(absolute: string, cwd: string | undefined, sessionId: string | undefined): string {

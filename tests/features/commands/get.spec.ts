@@ -144,39 +144,39 @@ describe('/get', () => {
   it('开头写会话短 id 时按该会话的工作目录解析相对路径', async () => {
     const send = makeSend();
     const manager = sessionManager(sessionDir);
-    const text = await run('#04de1556 inside.txt', send, manager);
+    const text = await run('s:04de1556 inside.txt', send, manager);
     expect(text).toBeUndefined();
     expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]).toEqual([
       join(sessionDir, 'inside.txt'),
     ]);
-    expect(manager.resolveSessionTarget).toHaveBeenCalledWith('#04de1556');
+    expect(manager.resolveSessionTarget).toHaveBeenCalledWith('s:04de1556');
   });
 
   it('会话目标后带引号的路径与绝对路径都照常解析', async () => {
     writeFileSync(join(sessionDir, 'my notes.txt'), 'x');
     const send = makeSend();
-    await run('#04de1556 "my notes.txt"', send, sessionManager(sessionDir));
+    await run('s:04de1556 "my notes.txt"', send, sessionManager(sessionDir));
     expect((send.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe(join(sessionDir, 'my notes.txt'));
 
     const other = makeSend();
     writeFileSync(join(outside, 'abs.txt'), 'x');
-    await run(`#04de1556 ${join(outside, 'abs.txt')}`, other, sessionManager(sessionDir));
+    await run(`s:04de1556 ${join(outside, 'abs.txt')}`, other, sessionManager(sessionDir));
     expect((other.file as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe(join(outside, 'abs.txt'));
   });
 
   it('以会话目标开头但没给路径时仍提示缺少文件路径', async () => {
     const manager = sessionManager(sessionDir);
-    const text = await run('#04de1556', makeSend(), manager);
+    const text = await run('s:04de1556', makeSend(), manager);
     expect(text).toContain('⚠️ 缺少文件路径');
     expect(manager.resolveSessionTarget).not.toHaveBeenCalled();
   });
 
   it('找不到会话或读不到它的工作目录时如实拒绝，不发文件', async () => {
     const send = makeSend();
-    const missing = await run('#99999999 notes.md', send, sessionManager(sessionDir, false));
+    const missing = await run('s:99999999 notes.md', send, sessionManager(sessionDir, false));
     expect(missing).toContain('⚠️ 没有匹配的会话');
-    const gone = await run('#04de1556 notes.md', send, sessionManager(undefined));
-    expect(gone).toBe('⚠️ 读不到这个会话的工作目录: 「修登录」 · `#04de1556`');
+    const gone = await run('s:04de1556 notes.md', send, sessionManager(undefined));
+    expect(gone).toBe('⚠️ 读不到这个会话的工作目录: 「修登录」 · `s:04de1556`');
     expect(send.file).not.toHaveBeenCalled();
   });
 });

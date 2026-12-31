@@ -548,8 +548,8 @@ describe('resolveDirectory', () => {
     });
     const { manager } = createManager(ctx);
 
-    expect(manager.resolveDirectory('$b1b2c3d4'))
-      .toEqual({ ok: false, reason: 'not-absolute', arg: '$b1b2c3d4' });
+    expect(manager.resolveDirectory('w:b1b2c3d4'))
+      .toEqual({ ok: false, reason: 'not-absolute', arg: 'w:b1b2c3d4' });
     expect(manager.resolveDirectory('other-ws'))
       .toEqual({ ok: false, reason: 'not-absolute', arg: 'other-ws' });
   });
@@ -565,7 +565,7 @@ describe('resolveDirectory', () => {
     const { manager } = createManager(ctx);
 
     expect(manager.resolveDirectory(other)).toEqual({
-      ok: true, title: '用户改过的标题', shortId: '$b1b2c3d4', path: other, isNew: false,
+      ok: true, title: '用户改过的标题', shortId: 'w:b1b2c3d4', path: other, isNew: false,
     });
     expect(manager.resolveDirectory(fresh)).toMatchObject({
       ok: true, title: 'brand-new', path: fresh, isNew: true,
@@ -587,13 +587,13 @@ describe('resolveWorkspace', () => {
     });
     const { manager } = createManager(ctx);
 
-    expect(manager.resolveWorkspace('$b1b2c3d4')).toEqual({
-      ok: true, title: '用户改过的标题', shortId: '$b1b2c3d4', path: other, isNew: false,
+    expect(manager.resolveWorkspace('w:b1b2c3d4')).toEqual({
+      ok: true, title: '用户改过的标题', shortId: 'w:b1b2c3d4', path: other, isNew: false,
     });
     expect(manager.resolveWorkspace('other-ws')).toEqual({ ok: false, reason: 'not-found', arg: 'other-ws' });
-    expect(manager.resolveWorkspace('$b1')).toEqual({ ok: false, reason: 'too-short', arg: '$b1' });
-    expect(manager.resolveWorkspace('$ffffffff')).toEqual({ ok: false, reason: 'not-found', arg: '$ffffffff' });
-    expect(manager.listWorkspaceInfos().map((info) => info.shortId)).toEqual(['$b1b2c3d4']);
+    expect(manager.resolveWorkspace('w:b1')).toEqual({ ok: false, reason: 'too-short', arg: 'w:b1' });
+    expect(manager.resolveWorkspace('w:ffffffff')).toEqual({ ok: false, reason: 'not-found', arg: 'w:ffffffff' });
+    expect(manager.listWorkspaceInfos().map((info) => info.shortId)).toEqual(['w:b1b2c3d4']);
     expect(manager.resolveWorkspace(other)).toEqual({ ok: false, reason: 'not-found', arg: other });
     expect(manager.resolveWorkspace(fresh)).toEqual({ ok: false, reason: 'not-found', arg: fresh });
     expect(manager.resolveWorkspace(join(env.home, 'nope'))).toEqual({ ok: false, reason: 'not-found', arg: join(env.home, 'nope') });
@@ -612,7 +612,7 @@ describe('resolveWorkspace', () => {
     });
     const { manager } = createManager(ctx);
 
-    expect(manager.resolveWorkspace('$b1b2')).toEqual({
+    expect(manager.resolveWorkspace('w:b1b2')).toEqual({
       ok: false, reason: 'ambiguous', matches: expect.arrayContaining([first, second]),
     });
   });
@@ -929,7 +929,7 @@ describe('changeChatDirectory（换工作目录）', () => {
     });
     const { manager } = createManager(ctx);
 
-    expect(await manager.changeChatDirectory('$B1B2C3D4')).toEqual({ ok: false, reason: 'not-absolute', arg: '$B1B2C3D4' });
+    expect(await manager.changeChatDirectory('w:B1B2C3D4')).toEqual({ ok: false, reason: 'not-absolute', arg: 'w:B1B2C3D4' });
     expect(await manager.changeChatDirectory('renamed')).toMatchObject({ ok: false, reason: 'not-absolute' });
     expect(await manager.changeChatDirectory('用户改过的标题')).toMatchObject({ ok: false, reason: 'not-absolute' });
     expect(await manager.changeChatDirectory(renamed)).toMatchObject({

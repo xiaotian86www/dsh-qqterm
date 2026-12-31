@@ -270,20 +270,20 @@ describe('/run 指定会话', () => {
     const dir = mkdtempSync(join(tmpdir(), 'qqterm-run-session-'));
     try {
       const manager = sessionManager(dir);
-      const { text, request } = await run('#04de1556 --timeout 30 -- echo hi', manager);
+      const { text, request } = await run('s:04de1556 --timeout 30 -- echo hi', manager);
       expect(request).toMatchObject({ command: 'echo hi', cwd: dir, timeoutMs: 30_000 });
       expect(text).toContain(`**目录**: \`${dir}\``);
-      expect(manager.resolveSessionTarget).toHaveBeenCalledWith('#04de1556');
+      expect(manager.resolveSessionTarget).toHaveBeenCalledWith('s:04de1556');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('找不到会话或读不到工作目录时不执行', async () => {
-    const missing = await run('#99999999 "echo hi"', sessionManager(root, false));
+    const missing = await run('s:99999999 "echo hi"', sessionManager(root, false));
     expect(missing.text).toContain('⚠️ 没有匹配的会话');
-    const gone = await run('#04de1556 "echo hi"', sessionManager(undefined));
-    expect(gone.text).toBe('⚠️ 读不到这个会话的工作目录: 「修登录」 · `#04de1556`');
+    const gone = await run('s:04de1556 "echo hi"', sessionManager(undefined));
+    expect(gone.text).toBe('⚠️ 读不到这个会话的工作目录: 「修登录」 · `s:04de1556`');
     expect(spawn).not.toHaveBeenCalled();
   });
 });
@@ -394,19 +394,19 @@ describe('parseRunArgs', () => {
     });
   });
 
-  it('最前面的 #<会话> 进 session，后续参数与命令照常解析', () => {
-    expect(parseRunArgs('#04de1556 --timeout 30 -- echo hi')).toEqual({
+  it('最前面的 s:<会话> 进 session，后续参数与命令照常解析', () => {
+    expect(parseRunArgs('s:04de1556 --timeout 30 -- echo hi')).toEqual({
       ok: true,
-      request: { command: 'echo hi', timeoutMs: 30_000, session: '#04de1556' },
+      request: { command: 'echo hi', timeoutMs: 30_000, session: 's:04de1556' },
     });
-    expect(parseRunArgs('#04de1556 "npm test"')).toEqual({
+    expect(parseRunArgs('s:04de1556 "npm test"')).toEqual({
       ok: true,
-      request: { command: 'npm test', timeoutMs: 120_000, session: '#04de1556' },
+      request: { command: 'npm test', timeoutMs: 120_000, session: 's:04de1556' },
     });
   });
 
   it('只有会话目标没有命令时回缺命令', () => {
-    expect(rejectText('#04de1556')).toContain('缺少要执行的命令');
-    expect(rejectText('#04de1556 --timeout 30')).toContain('缺少要执行的命令');
+    expect(rejectText('s:04de1556')).toContain('缺少要执行的命令');
+    expect(rejectText('s:04de1556 --timeout 30')).toContain('缺少要执行的命令');
   });
 });

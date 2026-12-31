@@ -18,7 +18,7 @@ export interface GitSummaryOptions {
   header?: string;
   /** 该绝对路径是不是可发送的普通文件；默认查文件系统 */
   isFile?(absolute: string): boolean;
-  /** 当前会话或 `/diff #<会话>` 的会话；给了才把路径与完整文件链接带上会话 */
+  /** 当前会话或 `/diff s:<会话>` 的会话；给了才把路径与完整文件链接带上会话 */
   session?: GitSummarySession;
   /** 给页码时按页列出全部文件并给翻页条；不给时沿用 maxFiles 截断 */
   page?: number;

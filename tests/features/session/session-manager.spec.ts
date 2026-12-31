@@ -2256,7 +2256,7 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
   });
 });
 
-describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
+describe('submitPrompt — @s:短id 换成宿主引用 mention', () => {
   const SID = 'session-abcdef12-3456-7890-abcd-ef1234567890';
   const MENTION = '@[目标](dsh-session:eyJpZCI6IngifQ)';
 
@@ -2275,7 +2275,7 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
     const manager = createManagerWithCtx(registry, referenceCtx([{ sessionId: SID, mention: MENTION }]));
     const record = await manager.getOrCreate();
 
-    const submitted = await manager.submitPrompt(record, '看看 @session:#abcdef12 这个会话');
+    const submitted = await manager.submitPrompt(record, '看看 @s:abcdef12 这个会话');
 
     expect(submitted.placement).toBe('started');
     expect(record.lastPrompt).toBe(`看看 ${MENTION} 这个会话`);
@@ -2287,9 +2287,9 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
     const manager = createManagerWithCtx(registry, referenceCtx([]));
     const record = await manager.getOrCreate();
 
-    await manager.submitPrompt(record, '问 @session:#deadbeef 一下');
+    await manager.submitPrompt(record, '问 @s:deadbeef 一下');
 
-    expect(record.lastPrompt).toBe('问 @session:#deadbeef 一下');
+    expect(record.lastPrompt).toBe('问 @s:deadbeef 一下');
     expect(record.agent.followup).toHaveBeenCalledTimes(1);
   });
 
@@ -2298,9 +2298,9 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
     const manager = createManagerWithCtx(registry, absentCtx());
     const record = await manager.getOrCreate();
 
-    await manager.submitPrompt(record, '问 @session:#abcdef12 一下');
+    await manager.submitPrompt(record, '问 @s:abcdef12 一下');
 
-    expect(record.lastPrompt).toBe('问 @session:#abcdef12 一下');
+    expect(record.lastPrompt).toBe('问 @s:abcdef12 一下');
     expect(manager.sessionReferencesAvailable()).toBe(false);
   });
 
@@ -2315,9 +2315,9 @@ describe('submitPrompt — @session:#短id 换成宿主引用 mention', () => {
     const manager = createManagerWithCtx(registry, base as unknown as Context, logger);
     const record = await manager.getOrCreate();
 
-    await manager.submitPrompt(record, '问 @session:#abcdef12 一下');
+    await manager.submitPrompt(record, '问 @s:abcdef12 一下');
 
-    expect(record.lastPrompt).toBe('问 @session:#abcdef12 一下');
+    expect(record.lastPrompt).toBe('问 @s:abcdef12 一下');
     expect(allLogText(logger)).toContain('会话引用翻译失败');
   });
 });

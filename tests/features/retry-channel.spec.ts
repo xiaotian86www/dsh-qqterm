@@ -156,7 +156,7 @@ describe('RetryChannel.offer', () => {
     const record = makeRecord({ sessionId: 'sess-a' });
     const { channel } = createChannel(sent, { current: false, title: '修登录' });
     await channel.offer(record.sessionId, record.lastPrompt, failure, 1);
-    expect(sent[0]?.text.startsWith('> `#')).toBe(true);
+    expect(sent[0]?.text.startsWith('> `s:')).toBe(true);
     expect(sent[0]?.text).toContain('修登录');
   });
 });

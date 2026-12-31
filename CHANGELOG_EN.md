@@ -8,15 +8,19 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- Session short ids now use the `s:` prefix (for example `s:04de1556`) and workspace short ids use the `w:` prefix (for example `w:833b9a88`); commands, receipts, source headers, quick links, cross-session references, and list handles all use the new prefixes, and the old `#` / `$` prefixes are no longer recognized.
+
+- Fixed workspace rows losing their short-id/title shortcut because QQ treated the `$` in tag attributes as inline math; `qqbot-cmd-input` `text` / `show` attribute values now percent-encode `$` and `%`, with display and click behavior unchanged.
+
 - Workspace receipts for `/sessions pin|unpin` and `/new` now show both the title and the short id; when no short id is available only the title is shown, and when no title is available only the short id is shown.
 - `/diff` now supports paging: the change list is paged by `gitSummary.maxFiles` files, single-file diffs by 300 lines or 12,000 bytes per page, and footers link to the previous/next page; the page number follows the path.
 - Workspace lines in `/sessions` and `/sessions workspaces` no longer show the working directory; the short id and title are combined into a new-session shortcut. When no short id is available or the directory is missing, only text is shown. Workspace lines in the archived list also provide the shortcut.
 
 - The plugin now hard-depends on the host's `workspaceRegistry` service (`dsh-workspace`): without it the whole plugin does not activate, and the no-registry fallbacks are gone (grouping by directory, no short ids, no archive entry, workspace targets accepting absolute paths only).
 
-- Workspace pin targets are now workspace short ids only: the short id is `$` plus the first 8 characters of the host workspace id, accepts at least 4 characters case-insensitively, and matches any unique prefix. `/sessions pin|unpin` no longer matches by title, directory name, or absolute path. Workspace headers in `/sessions`, the workspace overview, and the workspace line in `/status` show the short id, and pin links use only the short id (no entry when no short id is available).
+- Workspace pin targets are now workspace short ids only: the short id is `w:` plus the first 8 characters of the host workspace id, accepts at least 4 characters case-insensitively, and matches any unique prefix. `/sessions pin|unpin` no longer matches by title, directory name, or absolute path. Workspace headers in `/sessions`, the workspace overview, and the workspace line in `/status` show the short id, and pin links use only the short id (no entry when no short id is available).
 
-- `/new` takes an optional workspace short id (`$` plus at least 4 characters) as its first positional argument to target the next message's workspace, with an optional prompt after it; an absolute path is no longer a workspace target (use `--dir` for an absolute directory). Omitting it creates the session in the current workspace, and it cannot be combined with `--dir`. Workspace shortcut links in `/sessions` now use `/new <short id> -- ` (no entry when no short id is available).
+- `/new` takes an optional workspace short id (`w:` plus at least 4 characters) as its first positional argument to target the next message's workspace, with an optional prompt after it; an absolute path is no longer a workspace target (use `--dir` for an absolute directory). Omitting it creates the session in the current workspace, and it cannot be combined with `--dir`. Workspace shortcut links in `/sessions` now use `/new <short id> -- ` (no entry when no short id is available).
 
 - `/new --dir` now means a working directory: it accepts only an existing absolute directory and uses it as-is, without matching workspace short ids, titles, or directory names and without folding a linked worktree directory back to the main repository root.
 
@@ -36,9 +40,9 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `/worktree on|off` now rejects the change when there is a current session (changing the current session's worktree is not supported), leaving both the session and the next-session preset untouched; without a current session it still presets the next new session. `/worktree` view and setting replies no longer show a "new sessions only" hint.
 
-- File path links on session-bound `/diff` receipts now carry the session only when the file is inside that session's working directory and can be safely relativized: lists and single-file receipts for the current session or `/diff #<session>` use `/diff #<short id> <relative path>`, opening that file against the session's working directory; files outside the directory or paths that cannot be safely relativized use an absolute path without a session. `/diff #<session> <path>` also shows a single file in that session's workspace.
+- File path links on session-bound `/diff` receipts now carry the session only when the file is inside that session's working directory and can be safely relativized: lists and single-file receipts for the current session or `/diff s:<session>` use `/diff s:<short id> <relative path>`, opening that file against the session's working directory; files outside the directory or paths that cannot be safely relativized use an absolute path without a session. `/diff s:<session> <path>` also shows a single file in that session's workspace.
 
-- Directory and file entries from `/ls #<session>` and rewritten `/get` file links in messages now keep `#<short id>` only when the target is inside that session's working directory and can be safely relativized; targets outside the directory or paths that cannot be safely relativized use an absolute path without a session.
+- Directory and file entries from `/ls s:<session>` and rewritten `/get` file links in messages now keep `s:<short id>` only when the target is inside that session's working directory and can be safely relativized; targets outside the directory or paths that cannot be safely relativized use an absolute path without a session.
 
 - The usage link in argument errors is now a clickable command that fills in `/help <command>`.
 
@@ -69,9 +73,9 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `/tasks [page]` and `/tasks <id> [page]`: view the current or specified session's task tree or todo list, preferring the timeline when present, 10 items per page.
 
-- Session quick actions gain a "Tasks" link (`/tasks #<short id>`): `/status`, `/sessions`, `/new`, `/to`, unarchive receipts, and the footer of non-current session messages all link to that session's task list; `/tasks` receipts now end with the same reply, replay, status, diff, switch, and stop shortcuts.
+- Session quick actions gain a "Tasks" link (`/tasks s:<short id>`): `/status`, `/sessions`, `/new`, `/to`, unarchive receipts, and the footer of non-current session messages all link to that session's task list; `/tasks` receipts now end with the same reply, replay, status, diff, switch, and stop shortcuts.
 
-- Changes are now checked on demand: the end-of-turn change list is no longer pushed automatically. `/diff` with no argument shows the current session's working-tree changes, `/diff #<short id>` shows those of a given session, and `/diff <path>` still shows a single file. Assistant messages, the shortcut rows on receipts such as `/new`, and `/sessions` rows gain a "Diff" link. `gitSummary.maxFiles` caps the list; diff bodies no longer show `@@` hunk headers, and fence languages are left as written.
+- Changes are now checked on demand: the end-of-turn change list is no longer pushed automatically. `/diff` with no argument shows the current session's working-tree changes, `/diff s:<short id>` shows those of a given session, and `/diff <path>` still shows a single file. Assistant messages, the shortcut rows on receipts such as `/new`, and `/sessions` rows gain a "Diff" link. `gitSummary.maxFiles` caps the list; diff bodies no longer show `@@` hunk headers, and fence languages are left as written.
 
 - `/sessions workspaces [page]`: list every workspace, including ones with no sessions, showing only names and paths with no session details; each path still opens a new session; 10 workspaces per page.
 
@@ -95,15 +99,15 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `/status` now takes an optional session: `/status <id>` inspects any session listed in `/sessions` without moving the current pointer; a session that only appears in the list and is not yet acquired by QQ is opened first (the same path as `/pull` and `/to`), while an archived one is not opened and the receipt offers unarchiving instead. The state line, workspace, worktree, model, preset, permission, context, and footer links all read that session, and no argument still means the current session.
 
-- Status shortcut links: rows marked `⚡` / `⏳` in `/sessions`, the footer of messages from other sessions, `/to` receipts, and `/new --background` receipts now offer "状态" (status), which fills in `/status #short-id`.
+- Status shortcut links: rows marked `⚡` / `⏳` in `/sessions`, the footer of messages from other sessions, `/to` receipts, and `/new --background` receipts now offer "状态" (status), which fills in `/status s:short-id`.
 
 - `/status` also ends with a "状态" (status) link: checking status often happens several times in a row, so one tap opens the same card again (pinned to the viewed session when an id was given); a generating session or one with background jobs gets "停止" (stop) on the same line.
 
 - `/stop` also stops background jobs: `/stop`, `/stop <id>`, and `/stop all` now close the matching sessions' background jobs in addition to aborting generation, and the receipt counts what the host actually accepted; with no `jobs` service only generation stops. The target of `/stop <id>` is resolved from the same list as `/sessions`, and a session that only appears there is opened first without moving the current pointer.
 
-- `@session:#short-id`: write another session's short id in a message and it is swapped for the host's cross-session reference, with the host attaching a read-only snapshot of that session for the model; an unresolvable id or a deployment without the service leaves the text untouched and sends it as-is. More than 3 references or an unreadable target are rejected by the host, which fails the turn and still offers the retry card.
+- `@s:short-id`: write another session's short id in a message and it is swapped for the host's cross-session reference, with the host attaching a read-only snapshot of that session for the model; an unresolvable id or a deployment without the service leaves the text untouched and sends it as-is. More than 3 references or an unreadable target are rejected by the host, which fails the turn and still offers the retry card.
 
-- "引用" (reference) shortcut: with the cross-session reference service available, every session is referenceable — `/sessions` rows (including the current one), the footer of messages from other sessions, `/to` receipts, `/status` receipts, and unarchive receipts gain a "引用" link; tapping it fills in `@session:#short-id `.
+- "引用" (reference) shortcut: with the cross-session reference service available, every session is referenceable — `/sessions` rows (including the current one), the footer of messages from other sessions, `/to` receipts, `/status` receipts, and unarchive receipts gain a "引用" link; tapping it fills in `@s:short-id `.
 
 ### Changed
 
@@ -117,7 +121,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - `/new --worktree` no longer opens the session in place when the directory is not a Git repository: it now ends like any other tree-creation failure — no session is created, only the reason is reported, and the `-w` intent is not left for the next message.
 
-- `/sessions` is now a single all-sessions list grouped by the host's accounting, 10 per page; the current session is marked with `✅` in its row, and when that row is on another page the title is followed by `**当前**: #short-id`. The held-sessions view, the `/sessions all` alias, the archive picker, and the trailing `📌` marker are gone; `/sessions archive` now requires a target. A legacy `held` key in `model-prefs.json` is ignored and dropped on the next write.
+- `/sessions` is now a single all-sessions list grouped by the host's accounting, 10 per page; the current session is marked with `✅` in its row, and when that row is on another page the title is followed by `**当前**: s:short-id`. The held-sessions view, the `/sessions all` alias, the archive picker, and the trailing `📌` marker are gone; `/sessions archive` now requires a target. A legacy `held` key in `model-prefs.json` is ignored and dropped on the next write.
 
 - The stop link at the bottom of `/status` now always reads "停止" (stop): a generating session and one with background jobs no longer get different labels.
 - `/to` receipts for a successful send or answer now end with that session's "回复" (reply), "状态" (status), "切换" (switch), and "停止" (stop) links; when the target is the current session, only "停止" is shown.
@@ -133,7 +137,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 - Commands that take one whole value (`/ls`, `/get`, `/model`, and so on) no longer strip quotes when only the first part is quoted: the quotes are removed only when the whole text is wrapped in one matching pair, and `"a" "b"` is kept as is.
 - `/sessions archive` and `/sessions unarchive` take exactly one target argument: multiple sessions go in one word separated by commas (`#a,#b`), or as the whole text after `--`; unquoted multiple words are rejected as a malformed argument.
 - `/ls` and `/get` now resolve relative paths against the host process's current directory (`process.cwd()`) instead of the run directory; absolute paths still work as before.
-- `/to` takes the body either as a single argument (`/to <session> <text>`, quoted when it contains spaces) or verbatim after `--` (`/to <session> -- <text>`); multiple unquoted words or a body starting with `-` are rejected as bad arguments (a bare target means an empty body); the reply link at the bottom of messages from other sessions now reads `/to #short-id -- `, so the user only adds the text.
+- `/to` takes the body either as a single argument (`/to <session> <text>`, quoted when it contains spaces) or verbatim after `--` (`/to <session> -- <text>`); multiple unquoted words or a body starting with `-` are rejected as bad arguments (a bare target means an empty body); the reply link at the bottom of messages from other sessions now reads `/to s:short-id -- `, so the user only adds the text.
 - `exec.shell` and `exec.shellArgs` now default to the platform's values in the config (the actual `cmd.exe` path and `["/d","/s","/c"]` on Windows, `/bin/sh` and `["-c"]` otherwise) instead of being derived only at runtime, so they are visible and editable; both are used literally at runtime, clearing one means empty (`/run` reports "no shell configured"), and nothing is re-defaulted or rewritten for the chosen shell.
 - `/sessions` no longer shows subagent sessions: the list contains only resumable sessions, subagent children no longer appear as entries under their parent, and a session's generating state is no longer turned into `⚡` by a running subagent child.
 - `/status` now shows the model and reasoning effort on one line: the level follows the model in parentheses (`**Model**: <provider>/<model> (<level>)`), with no parentheses when no level is active; the separate "Reasoning effort" line is gone.
@@ -165,7 +169,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 - The `/sessions` workspace group header link now reads `/new --dir <path> -- `: everything after `--` is the prompt verbatim, so tapping it only needs the prompt text; prompts with spaces or a leading `-` need no extra quoting or separator.
 - `/new` no longer reports "could not open the session" when only the prompt failed to send: the session is reported normally and a second line states why the prompt did not go out.
-- `/new`'s worktree receipt is merged into the command receipt: the workspace, team mode, and background short id all go on the first line, so a background session can be found by its `#id` right from the receipt.
+- `/new`'s worktree receipt is merged into the command receipt: the workspace, team mode, and background short id all go on the first line, so a background session can be found by its `s:id` right from the receipt.
 - `/sessions` no longer lists workspaces with nothing to show: empty workspaces, and workspaces whose sessions are all archived, no longer leave a heading with no rows, and the workspace count only includes ones with an unarchived session; browse every workspace with `/sessions workspaces`, and archived sessions remain reachable from the footer.
 
 - `/sessions workspace` and `ws` no longer answer "removed": the old spellings list every workspace exactly like `/sessions workspaces`, including page numbers.

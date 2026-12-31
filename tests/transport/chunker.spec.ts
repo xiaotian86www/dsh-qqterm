@@ -11,22 +11,22 @@ describe('splitForLimit（带署名头尾的整条消息）', () => {
     const chunks = splitForLimit(decorateSessionMessage(body, id, '修登录'), 260);
 
     expect(chunks.length).toBeGreaterThan(1);
-    expect(chunks[0]!.startsWith('> `#04de1556` · 修登录')).toBe(true);
+    expect(chunks[0]!.startsWith('> `s:04de1556` · 修登录')).toBe(true);
     const tailStart = chunks.findIndex(
-      (chunk, index) => index > 0 && chunk.includes('<qqbot-cmd-input text="/to #'),
+      (chunk, index) => index > 0 && chunk.includes('<qqbot-cmd-input text="/to s:'),
     );
     expect(tailStart).toBeGreaterThan(0);
     expect(chunks.slice(tailStart).join('\n')).toContain('show="停止"');
     for (const chunk of chunks.slice(1, tailStart)) {
-      expect(chunk).not.toContain('#04de1556');
+      expect(chunk).not.toContain('s:04de1556');
     }
   });
 
   it('切完拼回原文，一个字都不丢', () => {
     const text = decorateSessionMessage(body, id, '修登录', true);
 
-    // 尾部行带 6 个入口约 400 字符，260 装不下整行；这里只验切分本身无损
-    expect(splitForLimit(text, 460).join('\n')).toBe(text);
+    // 只验切分本身无损
+    expect(splitForLimit(text, 700).join('\n')).toBe(text);
   });
 
   it('每片都不超过上限（带归档入口时也一样）', () => {
@@ -44,7 +44,7 @@ describe('splitForLimit（带署名头尾的整条消息）', () => {
     const chunks = splitForLimit(text, 270);
 
     expect(chunks.length).toBeGreaterThan(1);
-    expect(chunks[0]!.startsWith('> `#04de1556` · 修登录')).toBe(true);
+    expect(chunks[0]!.startsWith('> `s:04de1556` · 修登录')).toBe(true);
     // 头片必须带着正文一起走，不能只剩署名头
     expect(chunks[0]!).toContain('yyyyyyyyyyyyyyyyy');
     expect(chunks[chunks.length - 1]!).toContain('show="归档"');
@@ -76,6 +76,12 @@ describe('fitInlineTags', () => {
     const command = `/ls "${'x'.repeat(120)}"`;
     const attr = command.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
     expect(fitInlineTags(`见 <qqbot-cmd-input text="${attr}" show="目录"/>`)).toBe(`见 \`${command}\``);
+  });
+
+  it('降级成纯文本时还原属性里的 %24 与 %25', () => {
+    const long = `/sessions pin $id ${'x'.repeat(100)} 100%`;
+    const tag = `<qqbot-cmd-input text="/sessions pin %24id ${'x'.repeat(100)} 100%25" show="置顶"/>`;
+    expect(fitInlineTags(`看 ${tag}`)).toBe(`看 \`${long}\``);
   });
 
   it('缺 text 的标签直接去掉，句子其余部分不动', () => {

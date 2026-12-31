@@ -166,7 +166,7 @@ describe('/unqueue 当前会话', () => {
     const manager = makeManager({ current });
 
     expect(await run(manager))
-      .toBe(`✅ 已取消排队 · \`#9d2c4410\`\n\n${receiptSessionLinks(CURRENT, false)}`);
+      .toBe(`✅ 已取消排队 · \`s:9d2c4410\`\n\n${receiptSessionLinks(CURRENT, false)}`);
     expect(manager.removeQueued).toHaveBeenCalledWith(CURRENT, 'm-2');
     expect(current.agent.cancel).not.toHaveBeenCalled();
   });
@@ -176,14 +176,14 @@ describe('/unqueue 当前会话', () => {
     const manager = makeManager({ current });
 
     expect(await run(manager))
-      .toBe(`✅ 已取消排队 · \`#9d2c4410\`\n\n${receiptSessionLinks(CURRENT, false)}`);
+      .toBe(`✅ 已取消排队 · \`s:9d2c4410\`\n\n${receiptSessionLinks(CURRENT, false)}`);
     expect(manager.removeQueued).toHaveBeenCalledWith(CURRENT, 'm-1');
   });
 
   it('没有排队消息时只提示，不调用宿主', async () => {
     const manager = makeManager({ current: record(CURRENT) });
 
-    expect(await run(manager)).toBe('⚠️ 没有排队消息 · #9d2c4410');
+    expect(await run(manager)).toBe('⚠️ 没有排队消息 · s:9d2c4410');
     expect(manager.removeQueued).not.toHaveBeenCalled();
   });
 
@@ -209,7 +209,7 @@ describe('/unqueue 指定会话与消息', () => {
     const manager = makeManager({ current: record(CURRENT), acquired: [other] });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`✅ 已取消排队 · 「修登录」 · \`#04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`✅ 已取消排队 · 「修登录」 · \`s:04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
     expect(manager.removeQueued).toHaveBeenCalledWith(OTHER, 'm-1');
   });
 
@@ -217,8 +217,8 @@ describe('/unqueue 指定会话与消息', () => {
     const other = record(OTHER, { nextTurn: ['m-1', 'm-2'] });
     const manager = makeManager({ acquired: [other] });
 
-    expect(await run(manager, '#04de1556 m-1'))
-      .toBe(`✅ 已取消排队 · \`#04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
+    expect(await run(manager, 's:04de1556 m-1'))
+      .toBe(`✅ 已取消排队 · \`s:04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
     expect(manager.removeQueued).toHaveBeenCalledWith(OTHER, 'm-1');
   });
 
@@ -226,14 +226,14 @@ describe('/unqueue 指定会话与消息', () => {
     const other = record(OTHER, { nextTurn: [], nextStep: ['m-1'] });
     const manager = makeManager({ acquired: [other] });
 
-    expect(await run(manager, '#04de1556 m-1')).toBe('⚠️ 这条消息已插话 · 不能取消');
+    expect(await run(manager, 's:04de1556 m-1')).toBe('⚠️ 这条消息已插话 · 不能取消');
     expect(manager.removeQueued).not.toHaveBeenCalled();
   });
 
   it('消息既不在 next-turn 也不在 next-step：回已不在队列', async () => {
     const manager = makeManager({ acquired: [record(OTHER)] });
 
-    expect(await run(manager, '#04de1556 m-9')).toBe('⚠️ 这条消息已不在队列');
+    expect(await run(manager, 's:04de1556 m-9')).toBe('⚠️ 这条消息已不在队列');
     expect(manager.removeQueued).not.toHaveBeenCalled();
   });
 
@@ -250,7 +250,7 @@ describe('/unqueue 指定会话与消息', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`✅ 已取消排队 · 「修登录」 · \`#04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`✅ 已取消排队 · 「修登录」 · \`s:04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
     const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
     expect(switchCalls[0]?.[1]).toEqual({ openOnly: true });
     expect(manager.removeQueued).toHaveBeenCalledWith(OTHER, 'm-1');
