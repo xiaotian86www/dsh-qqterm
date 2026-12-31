@@ -12,6 +12,11 @@ export function mintSessionId(): string {
 export function shortSessionId(id: string): string {
   return id.replace(/^session-/, '').slice(0, 8);
 }
+
+/** 展示与命令里的会话句柄：固定前缀加 8 位短 id。 */
+export function displaySessionId(id: string): string {
+  return `s:${shortSessionId(id)}`;
+}
 const PRINT_MAX = 28;
 
 export type SessionIdMatch<T> =
@@ -27,7 +32,7 @@ export function matchSessionTarget<T extends { id: string }>(
   entries: readonly T[],
   raw: string,
 ): SessionIdMatch<T> {
-  const arg = raw.trim().replace(/^#/, '');
+  const arg = raw.trim().replace(/^s:/, '');
   const printable = safeArg(raw.trim());
   if (arg === '') return { ok: false, error: '缺少目标（会话短 id）' };
 
@@ -35,8 +40,8 @@ export function matchSessionTarget<T extends { id: string }>(
     return {
       ok: false,
       error: /^\d+$/.test(arg)
-        ? `不能按序号选，用列表里的 8 位短 id（收到 ${printable}）`
-        : 'id 至少 4 位，列表里的 8 位短 id 直接可用',
+        ? `不能按序号选，用 s: 开头的 8 位短 id（收到 ${printable}）`
+        : 'id 至少 4 位，列表里的 s: 短 id 直接可用',
     };
   }
 
@@ -49,6 +54,6 @@ export function matchSessionTarget<T extends { id: string }>(
 }
 
 export function targetIdCandidate(raw: string): string | undefined {
-  const arg = raw.trim().replace(/^#/, '');
+  const arg = raw.trim().replace(/^s:/, '');
   return arg.length >= 4 ? arg : undefined;
 }

@@ -5,16 +5,16 @@ import type { SessionManager } from '../session/index.ts';
 import { sessionTargetLabel } from '../session-source.ts';
 
 export interface SessionPrefix {
-  /** 带 `#` 的目标原文，交给 SessionManager 的同一套匹配 */
+  /** 带 `s:` 的目标原文，交给 SessionManager 的同一套匹配 */
   readonly target: string;
   /** 目标之后的原文，未切词 */
   readonly rest: string;
 }
 
 export function takeSessionPrefix(raw: string): SessionPrefix | undefined {
-  const match = /^\s*#(\S+)(?:\s+([\s\S]*))?$/.exec(raw);
+  const match = /^\s*s:(\S+)(?:\s+([\s\S]*))?$/.exec(raw);
   if (match === null) return undefined;
-  return { target: `#${match[1] as string}`, rest: match[2] ?? '' };
+  return { target: `s:${match[1] as string}`, rest: match[2] ?? '' };
 }
 
 export type SessionDirectoryResult =

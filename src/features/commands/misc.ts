@@ -1,7 +1,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 
-import { shortSessionId } from '../session/session-id.ts';
+import { displaySessionId } from '../session/session-id.ts';
 import {
   receiptSessionLinks,
   sourceTitle,
@@ -33,7 +33,7 @@ async function stoppedTargetReceipt(
   outcome: { cancelled: boolean; jobs: number },
   referenceable: boolean,
 ): Promise<string> {
-  const id = `#${shortSessionId(record.sessionId)}`;
+  const id = displaySessionId(record.sessionId);
   if (outcome.cancelled) {
     const title = await manager.sessionTitle(record.sessionId);
     const head = title === undefined ? '⛔ 已中止' : `⛔ 已中止「${sourceTitle(title)}」`;
@@ -59,7 +59,7 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
       '`/stop all` 中止全部已获取会话，并停止全部后台任务',
       '',
       '排队中的消息一并丢弃；只想插队用 /steer',
-      '目标用 8 位短 id（行首 `#` 后那串）',
+      '目标用 `s:` 加 8 位短 id',
     ].join('\n'),
     handler: async (cmdCtx) => {
       const arg = parseRest(cmdCtx.raw ?? '');
@@ -159,7 +159,7 @@ export function steerCommand({ manager }: CommandDeps): SlashCommand {
       let itemId: string;
 
       const { agent } = record;
-      const short = `#${shortSessionId(record.sessionId)}`;
+      const short = displaySessionId(record.sessionId);
       const queued = agent.inbox.nextTurn;
       const stepping = agent.inbox.nextStep;
 
@@ -230,7 +230,7 @@ export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
       const { record, exactId } = target;
 
       const { agent } = record;
-      const short = `#${shortSessionId(record.sessionId)}`;
+      const short = displaySessionId(record.sessionId);
       const queued = agent.inbox.nextTurn;
       const stepping = agent.inbox.nextStep;
       let itemId: string;

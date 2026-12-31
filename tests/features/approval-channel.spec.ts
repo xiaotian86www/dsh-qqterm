@@ -100,7 +100,7 @@ describe('buildApprovalText', () => {
 
   it('不带来源行：正文直接从标题开始', () => {
     const text = buildApprovalText(makeRequest({ toolName: 'bash' }), 'ls');
-    expect(text.startsWith('> `#')).toBe(false);
+    expect(text.startsWith('> `s:')).toBe(false);
   });
 });
 

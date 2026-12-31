@@ -1,5 +1,5 @@
 /** 非当前会话的署名与行内入口；只拼链接，不判断会话状态。 */
-import { shortSessionId } from './session/session-id.ts';
+import { displaySessionId } from './session/session-id.ts';
 import { actionRow, commandLink } from './format/inline.ts';
 import { sessionReferenceToken } from './session/session-reference.ts';
 
@@ -49,13 +49,13 @@ export function sourceTitle(raw?: string): string {
   return clipTitle(raw) || UNNAMED_SESSION_TITLE;
 }
 
-/** 短 id 必须包进行内代码：QQ 会把引用行里以 `#` 开头的内容渲染成大字标题。 */
+/** 短 id 必须包进行内代码，与列表和回执里的句柄样式一致。 */
 export function sessionSourceHeader(sessionId: string, title?: string): string {
-  return `> \`#${shortSessionId(sessionId)}\` · ${sourceTitle(title)}`;
+  return `> \`${displaySessionId(sessionId)}\` · ${sourceTitle(title)}`;
 }
 
 export function sessionReplyLink(sessionId: string, label = '回复'): string {
-  return commandLink(`/to #${shortSessionId(sessionId)} -- `, label);
+  return commandLink(`/to ${displaySessionId(sessionId)} -- `, label);
 }
 
 export function sessionReferenceLink(sessionId: string, label = '引用'): string {
@@ -63,40 +63,40 @@ export function sessionReferenceLink(sessionId: string, label = '引用'): strin
 }
 
 export function sessionResumeLink(sessionId: string, label = '切换'): string {
-  return commandLink(`/sessions resume #${shortSessionId(sessionId)}`, label);
+  return commandLink(`/sessions resume ${displaySessionId(sessionId)}`, label);
 }
 
 export function sessionStatusLink(sessionId: string, label = '状态'): string {
-  return commandLink(`/status #${shortSessionId(sessionId)}`, label);
+  return commandLink(`/status ${displaySessionId(sessionId)}`, label);
 }
 
 export function sessionTasksLink(sessionId: string, label = '任务'): string {
-  return commandLink(`/tasks #${shortSessionId(sessionId)}`, label);
+  return commandLink(`/tasks ${displaySessionId(sessionId)}`, label);
 }
 
 export function sessionPullLink(sessionId: string, label = '回放'): string {
-  return commandLink(`/pull #${shortSessionId(sessionId)}`, label);
+  return commandLink(`/pull ${displaySessionId(sessionId)}`, label);
 }
 
 export function sessionDiffLink(sessionId: string, label = '差异'): string {
-  return commandLink(`/diff #${shortSessionId(sessionId)}`, label);
+  return commandLink(`/diff ${displaySessionId(sessionId)}`, label);
 }
 
 export function sessionArchiveLink(sessionId: string, label = '归档'): string {
-  return commandLink(`/sessions archive #${shortSessionId(sessionId)}`, label);
+  return commandLink(`/sessions archive ${displaySessionId(sessionId)}`, label);
 }
 
 /** 停止入口恒定给出：QQ 消息发出后改不了，不能按发送那一刻的生成状态决定。 */
 export function sessionStopLink(sessionId: string, label = '停止'): string {
-  return commandLink(`/stop #${shortSessionId(sessionId)}`, label);
+  return commandLink(`/stop ${displaySessionId(sessionId)}`, label);
 }
 
 export function sessionSteerLink(sessionId: string, messageId: string, label = '插话'): string {
-  return commandLink(`/steer #${shortSessionId(sessionId)} ${messageId}`, label);
+  return commandLink(`/steer ${displaySessionId(sessionId)} ${messageId}`, label);
 }
 
 export function sessionUnqueueLink(sessionId: string, messageId: string, label = '取消'): string {
-  return commandLink(`/unqueue #${shortSessionId(sessionId)} ${messageId}`, label);
+  return commandLink(`/unqueue ${displaySessionId(sessionId)} ${messageId}`, label);
 }
 
 export function queuedPromptReceipt(
@@ -168,7 +168,7 @@ export function sessionLinkRow(
 
 export function sessionTargetLabel(sessionId: string, title?: string): string {
   const name = clipTitle(title);
-  const id = `\`#${shortSessionId(sessionId)}\``;
+  const id = `\`${displaySessionId(sessionId)}\``;
   return name === '' ? id : `「${name}」 · ${id}`;
 }
 

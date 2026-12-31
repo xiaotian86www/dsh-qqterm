@@ -166,7 +166,7 @@ describe('/steer 当前会话', () => {
     const manager = makeManager({ current });
 
     expect(await run(manager))
-      .toBe(`✅ 已插话 · \`#9d2c4410\`\n\n${receiptSessionLinks(CURRENT, false)}`);
+      .toBe(`✅ 已插话 · \`s:9d2c4410\`\n\n${receiptSessionLinks(CURRENT, false)}`);
     expect(manager.steerQueued).toHaveBeenCalledWith(CURRENT, 'm-2');
     expect(current.agent.cancel).not.toHaveBeenCalled();
   });
@@ -175,7 +175,7 @@ describe('/steer 当前会话', () => {
     const current = record(CURRENT);
     const manager = makeManager({ current });
 
-    expect(await run(manager)).toBe('⚠️ 没有排队消息 · #9d2c4410');
+    expect(await run(manager)).toBe('⚠️ 没有排队消息 · s:9d2c4410');
     expect(manager.steerQueued).not.toHaveBeenCalled();
   });
 
@@ -210,7 +210,7 @@ describe('/steer 指定会话与消息', () => {
     const manager = makeManager({ current, acquired: [other] });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`✅ 已插话 · 「修登录」 · \`#04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`✅ 已插话 · 「修登录」 · \`s:04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
     expect(manager.steerQueued).toHaveBeenCalledWith(OTHER, 'm-1');
     expect(manager.isCurrentSession).not.toHaveBeenCalled();
   });
@@ -219,8 +219,8 @@ describe('/steer 指定会话与消息', () => {
     const other = record(OTHER, { nextTurn: ['m-1', 'm-2'] });
     const manager = makeManager({ acquired: [other] });
 
-    expect(await run(manager, '#04de1556 m-1'))
-      .toBe(`✅ 已插话 · \`#04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
+    expect(await run(manager, 's:04de1556 m-1'))
+      .toBe(`✅ 已插话 · \`s:04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
     expect(manager.steerQueued).toHaveBeenCalledWith(OTHER, 'm-1');
   });
 
@@ -228,7 +228,7 @@ describe('/steer 指定会话与消息', () => {
     const other = record(OTHER, { nextTurn: [], nextStep: ['m-1'] });
     const manager = makeManager({ acquired: [other] });
 
-    expect(await run(manager, '#04de1556 m-1')).toBe('✅ 已经插话 · #04de1556');
+    expect(await run(manager, 's:04de1556 m-1')).toBe('✅ 已经插话 · s:04de1556');
     expect(manager.steerQueued).not.toHaveBeenCalled();
   });
 
@@ -236,7 +236,7 @@ describe('/steer 指定会话与消息', () => {
     const other = record(OTHER, { nextTurn: [] });
     const manager = makeManager({ acquired: [other] });
 
-    expect(await run(manager, '#04de1556 m-9')).toBe('⚠️ 这条消息已不在队列');
+    expect(await run(manager, 's:04de1556 m-9')).toBe('⚠️ 这条消息已不在队列');
     expect(manager.steerQueued).not.toHaveBeenCalled();
   });
 
@@ -253,7 +253,7 @@ describe('/steer 指定会话与消息', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`✅ 已插话 · 「修登录」 · \`#04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`✅ 已插话 · 「修登录」 · \`s:04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
     const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
     expect(switchCalls[0]?.[1]).toEqual({ openOnly: true });
     expect(manager.steerQueued).toHaveBeenCalledWith(OTHER, 'm-1');

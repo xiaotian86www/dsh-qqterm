@@ -24,7 +24,8 @@ function unescapeAttr(value: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
+    .replace(/&amp;/g, '&')
+    .replace(/%(25|24)/g, (_, code: string) => (code === '25' ? '%' : '$'));
 }
 
 function oversized(tag: string): boolean {

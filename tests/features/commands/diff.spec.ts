@@ -323,14 +323,14 @@ describe('/diff 分页', () => {
     expect(first).toContain('show="a.ts"');
     expect(first).toContain('show="b.ts"');
     expect(first).not.toContain('show="c.ts"');
-    expect(first).toContain('text="/diff #04de1556 2"');
+    expect(first).toContain('text="/diff s:04de1556 2"');
     expect(first).toContain('第 1/2 页');
     expect(first).not.toContain('上一页');
 
-    const second = await run(git, '#04de1556 2', manager, 2);
+    const second = await run(git, 's:04de1556 2', manager, 2);
     expect(second).toContain('show="c.ts"');
     expect(second).not.toContain('show="a.ts"');
-    expect(second).toContain('text="/diff #04de1556 1"');
+    expect(second).toContain('text="/diff s:04de1556 1"');
     expect(second).toContain('第 2/2 页');
     expect(second).not.toContain('下一页');
   });
@@ -362,11 +362,11 @@ describe('/diff 分页', () => {
     const diff = ['--- a/app.ts', '+++ b/app.ts', '@@ -1 +1 @@', '-a', '+b'].join('\n');
     const git = fakeGit({ root, status: ' M app.ts\0', diff });
     expect(await run(git, 'app.ts 9')).toContain('第 9 页没有内容（共 1 页）');
-    expect(await run(git, '#04de1556 9', sessionRepoManager(id, root), 2)).toContain('第 9 页没有内容');
+    expect(await run(git, 's:04de1556 9', sessionRepoManager(id, root), 2)).toContain('第 9 页没有内容');
   });
 });
 
-describe('/diff #会话 / 当前会话', () => {
+describe('/diff s:会话 / 当前会话', () => {
   const id = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
 
   it('不带参数看当前会话', async () => {
@@ -376,7 +376,7 @@ describe('/diff #会话 / 当前会话', () => {
       '',
       sessionRepoManager(id, root),
     );
-    expect(text).toContain('📝 「修登录」 · `#04de1556` · 1 个文件有改动');
+    expect(text).toContain('📝 「修登录」 · `s:04de1556` · 1 个文件有改动');
   });
 
   it('单文件回执的路径与完整文件链接都按当前会话带短 id 与相对路径', async () => {
@@ -387,19 +387,19 @@ describe('/diff #会话 / 当前会话', () => {
       diff: 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-a\n+b',
     });
     const text = await run(git, 'app.ts', sessionRepoManager(id, root));
-    expect(text).toContain('text="/diff #04de1556 app.ts"');
-    expect(text).toContain('text="/get #04de1556 app.ts"');
+    expect(text).toContain('text="/diff s:04de1556 app.ts"');
+    expect(text).toContain('text="/get s:04de1556 app.ts"');
   });
 
   it('列出指定会话工作区的全部改动，路径与完整文件链接都带该会话', async () => {
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'src', 'a.ts'), 'a\n');
     writeFileSync(join(root, 'src', 'b.ts'), 'b\n');
-    const text = await run(fakeGit({ root, status: ' M src/a.ts\0 M src/b.ts\0' }), '#04de1556', sessionRepoManager(id, root));
+    const text = await run(fakeGit({ root, status: ' M src/a.ts\0 M src/b.ts\0' }), 's:04de1556', sessionRepoManager(id, root));
 
-    expect(text).toContain('📝 「修登录」 · `#04de1556` · 2 个文件有改动');
-    expect(text).toContain(`text="/diff #04de1556 ${join('src', 'a.ts')}"`);
-    expect(text).toContain(`text="/get #04de1556 ${join('src', 'a.ts')}"`);
+    expect(text).toContain('📝 「修登录」 · `s:04de1556` · 2 个文件有改动');
+    expect(text).toContain(`text="/diff s:04de1556 ${join('src', 'a.ts')}"`);
+    expect(text).toContain(`text="/get s:04de1556 ${join('src', 'a.ts')}"`);
   });
 
   it('带会话看单个文件时按该会话工作目录解析相对路径，链接也带会话', async () => {
@@ -411,12 +411,12 @@ describe('/diff #会话 / 当前会话', () => {
         status: ' M src/a.ts\0',
         diff: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b',
       }),
-      '#04de1556 src/a.ts',
+      's:04de1556 src/a.ts',
       sessionRepoManager(id, other),
     );
     expect(text).toContain('📝 1 个文件有改动');
-    expect(text).toContain(`text="/diff #04de1556 ${join('src', 'a.ts')}"`);
-    expect(text).toContain(`text="/get #04de1556 ${join('src', 'a.ts')}"`);
+    expect(text).toContain(`text="/diff s:04de1556 ${join('src', 'a.ts')}"`);
+    expect(text).toContain(`text="/get s:04de1556 ${join('src', 'a.ts')}"`);
     expect(text).toContain('+b');
   });
 
@@ -430,40 +430,40 @@ describe('/diff #会话 / 当前会话', () => {
         status: ' M src/a.ts\0',
         diff: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b',
       }),
-      `#04de1556 ${target}`,
+      `s:04de1556 ${target}`,
       sessionRepoManager(id, other),
     );
     expect(text).toContain(`text="/diff ${target}"`);
     expect(text).toContain(`text="/get ${target}"`);
-    expect(text).not.toContain('#04de1556');
+    expect(text).not.toContain('s:04de1556');
   });
 
   it('会话工作区没有改动时如实说没有', async () => {
-    const text = await run(fakeGit({ root, status: '' }), '#04de1556', sessionRepoManager(id, root));
+    const text = await run(fakeGit({ root, status: '' }), 's:04de1556', sessionRepoManager(id, root));
     expect(text).toBe('✅ 该会话没有未提交的改动');
   });
 
   it('找不到会话时按匹配规则回绝', async () => {
-    const text = await run(fakeGit({ root, status: '' }), '#99999999', sessionRepoManager(id, root));
+    const text = await run(fakeGit({ root, status: '' }), 's:99999999', sessionRepoManager(id, root));
     expect(text).toContain('⚠️ 没有匹配的会话');
   });
 
   it('读不到会话工作区时不编清单', async () => {
-    const text = await run(fakeGit({ root, status: '' }), '#04de1556', sessionRepoManager(id, join(root, 'gone')));
-    expect(text).toBe('⚠️ 读不到这个会话的工作区: 「修登录」 · `#04de1556`');
+    const text = await run(fakeGit({ root, status: '' }), 's:04de1556', sessionRepoManager(id, join(root, 'gone')));
+    expect(text).toBe('⚠️ 读不到这个会话的工作区: 「修登录」 · `s:04de1556`');
   });
 
   it('没装 git 与不在仓库分开报', async () => {
     const noGit = vi.fn(async () => ({
       code: null, stdout: '', stderr: '', timedOut: false, failed: true,
     })) as unknown as GitRunner;
-    expect(await run(noGit, '#04de1556', sessionRepoManager(id, root)))
+    expect(await run(noGit, 's:04de1556', sessionRepoManager(id, root)))
       .toBe('❌ 无法执行 git（没找到可用的 git 命令）');
 
     const notRepo = vi.fn(async () => ({
       code: 128, stdout: '', stderr: 'not a git repository', timedOut: false, failed: false,
     })) as unknown as GitRunner;
-    expect(await run(notRepo, '#04de1556', sessionRepoManager(id, root)))
+    expect(await run(notRepo, 's:04de1556', sessionRepoManager(id, root)))
       .toBe('❌ 该会话的工作区不在 Git 仓库内');
   });
 });

@@ -133,7 +133,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
     expect(sendText).toHaveBeenCalledTimes(1);
     const body = String(sendText.mock.calls[0]?.[0]);
     expect(body).toContain('✅ 正在排队');
-    expect(body).toContain('/steer #');
+    expect(body).toContain('/steer s:');
     expect(body).toContain('插话');
     release();
     await pending;
@@ -148,7 +148,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
 
     expect(record.agent.followup).toHaveBeenCalledTimes(1);
     expect(sendText.mock.calls[0]?.[0])
-      .toBe(`✅ 已插话 · \`#a\`\n\n${receiptSessionLinks('session-a', false)}`);
+      .toBe(`✅ 已插话 · \`s:a\`\n\n${receiptSessionLinks('session-a', false)}`);
   });
 
   it('空闲会话的消息马上进 followup，不被另一个生成中的会话挡住', async () => {

@@ -35,12 +35,12 @@ export function isDirectory(path: string): boolean {
   }
 }
 
-const SHORT_ID_PREFIX = '$';
+const SHORT_ID_PREFIX = 'w:';
 const SHORT_ID_MIN = 4;
 const PRINT_MAX = 28;
 
 export function looksLikeWorkspaceTarget(raw: string): boolean {
-  return raw.trim().startsWith(SHORT_ID_PREFIX);
+  return raw.trim().toLowerCase().startsWith(SHORT_ID_PREFIX);
 }
 
 /** 工作区短 id：固定前缀加宿主 id 前 8 位；只用于展示与匹配，不持久化 */
@@ -68,14 +68,16 @@ export type WorkspaceTargetFailure =
   | { ok: false; reason: 'too-short'; arg: string }
   | { ok: false; reason: 'not-found'; arg: string };
 
-/** 工作区目标只认 `$` 短 id；标题与目录名不参与匹配。 */
+/** 工作区目标只认 `w:` 短 id；标题与目录名不参与匹配。 */
 export function matchWorkspaceTarget<T extends { path: string; shortId?: string }>(
   entries: readonly T[],
   raw: string,
 ): { ok: true; target: T } | WorkspaceTargetFailure {
   const target = raw.trim();
   if (target === '') return { ok: false, reason: 'not-found', arg: target };
-  if (!target.startsWith(SHORT_ID_PREFIX)) return { ok: false, reason: 'not-found', arg: target };
+  if (!target.toLowerCase().startsWith(SHORT_ID_PREFIX)) {
+    return { ok: false, reason: 'not-found', arg: target };
+  }
   const suffix = target.slice(SHORT_ID_PREFIX.length);
   if (suffix.length < SHORT_ID_MIN) {
     return { ok: false, reason: 'too-short', arg: target };

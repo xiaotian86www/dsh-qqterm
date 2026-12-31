@@ -141,9 +141,9 @@ describe('formatQuestion', () => {
     expect(text).not.toContain('💡');
   });
 
-  it('无按钮时只给回答入口，不塞 [#id]', () => {
+  it('无按钮时只给回答入口，不塞 [s:id]', () => {
     const text = formatQuestion(q2(), false, 'session-04de1556');
-    expect(text).not.toContain('[#');
+    expect(text).not.toContain('[s:');
     expect(text).toContain('show="回答"');
     expect(text).not.toContain('show="切换"');
     expect(text).toContain('\n\n<qqbot-cmd-input');
@@ -168,8 +168,8 @@ describe('formatQuestion', () => {
 
   it('不标来源行，无按钮时同样给回答入口', () => {
     const text = formatQuestion(q2(), false, 'session-04de1556');
-    expect(text.startsWith('> `#')).toBe(false);
-    expect(text).not.toContain('[#');
+    expect(text.startsWith('> `s:')).toBe(false);
+    expect(text).not.toContain('[s:');
     expect(text).toContain('show="回答"');
     expect(text).not.toContain('show="切换"');
   });
@@ -496,7 +496,7 @@ describe('来源行', () => {
       askTimeoutMs: 30,
       present: (sessionId, markdown, withFooter) => {
         presented.push({ sessionId, markdown, withFooter });
-        return `> #${sessionId.slice(0, 8)} · 标题\n\n${markdown}`;
+        return `> s:${sessionId.slice(0, 8)} · 标题\n\n${markdown}`;
       },
     });
 
@@ -510,7 +510,7 @@ describe('来源行', () => {
     expect(presented[0]!.withFooter).toBe(false);
     expect(presented[1]!.sessionId).toBe('session-04de1556-9c1f-4d6a-9b0e-1f2a3b4c5d6e');
     expect(presented[1]!.withFooter).toBeUndefined();
-    expect(sent[0]!.text).toContain('> #session-');
-    expect(sent[1]!.text).toBe('> #session- · 标题\n\n⚠️ 提问已超时，未收到回答。');
+    expect(sent[0]!.text).toContain('> s:session-');
+    expect(sent[1]!.text).toBe('> s:session- · 标题\n\n⚠️ 提问已超时，未收到回答。');
   });
 });

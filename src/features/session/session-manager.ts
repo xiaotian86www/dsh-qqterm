@@ -190,7 +190,7 @@ export class SessionManager {
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
   private readonly interactions?: SessionInteractions;
-  /** `/to #id --` 空文本进入的回答模式 */
+  /** `/to s:id --` 空文本进入的回答模式 */
   private answerTarget?: string;
 
 
@@ -1384,7 +1384,7 @@ export class SessionManager {
   }
 
   public async submitPrompt(record: SessionRecord, text: string): Promise<PromptSubmission> {
-    // 手打的 `@session:#短id` 由宿主层换成它认的 mention；翻不动就按原文发
+    // 手打的 `@s:短id` 由宿主层换成它认的 mention；翻不动就按原文发
     const body = await translateSessionReferences(
       text.trim(),
       this.host.sessionReferences(),

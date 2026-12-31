@@ -108,7 +108,7 @@ function makeManager(options: StubOptions = {}) {
     listPermissionPresets: vi.fn(() => [{ id: 'workspace-write', name: '工作区内修改' }]),
     chatWorkspaceInfo: vi.fn(async () => ('workspace' in options
       ? options.workspace
-      : { title: 'repo', path: 'D:\\repo', missing: false, shortId: '$a1b2c3d4', branch: 'main' })),
+      : { title: 'repo', path: 'D:\\repo', missing: false, shortId: 'w:a1b2c3d4', branch: 'main' })),
     worktreeOf: vi.fn(() => options.worktree),
     teamEnabled: vi.fn(() => options.team),
     pendingTeamEnabled: vi.fn(() => options.pendingTeam ?? false),
@@ -195,9 +195,9 @@ describe('/status（有会话）', () => {
   it('给出会话标题、短 id、工作区、模型与 preset', async () => {
     const text = await run(makeManager({ title: '修登录' }));
     expect(text).toContain('### 📊 会话状态');
-    expect(text).toContain('**会话**: 「修登录」 · `#9d2c4410`');
+    expect(text).toContain('**会话**: 「修登录」 · `s:9d2c4410`');
     expect(text).toContain('**状态**: 空闲');
-    expect(text).toContain('**工作区**: repo · `$a1b2c3d4` · `D:\\repo` (`main`)');
+    expect(text).toContain('**工作区**: repo · `w:a1b2c3d4` · `D:\\repo` (`main`)');
     expect(text).toContain('**模型**: deepseek/deepseek-v4（高）');
     expect(text).not.toContain('**思考强度**');
     expect(text).toContain('**Preset**: default');
@@ -216,7 +216,7 @@ describe('/status（有会话）', () => {
       '**工作树**: `D:\\repo\\.agents\\worktrees\\dsh-1a2b3c4d-9f0e` (`dsh-1a2b3c4d-9f0e`)',
     );
     // 树会话只显示树的分支：工作区行不再重复主仓库的分支
-    expect(text).toContain('**工作区**: repo · `$a1b2c3d4` · `D:\\repo`');
+    expect(text).toContain('**工作区**: repo · `w:a1b2c3d4` · `D:\\repo`');
     expect(text).not.toContain('`D:\\repo` (`main`)');
   });
 
@@ -247,14 +247,14 @@ describe('/status（有会话）', () => {
 
   it('宿主还没生成标题时只给短 id，不写「未命名会话」', async () => {
     const text = await run(makeManager());
-    expect(text).toContain('**会话**: `#9d2c4410`');
+    expect(text).toContain('**会话**: `s:9d2c4410`');
     expect(text).toContain('**状态**: 空闲');
     expect(text).not.toContain('未命名会话');
   });
 
   it('空标题按没有标题处理', async () => {
     const text = await run(makeManager({ title: '   ' }));
-    expect(text).toContain('**会话**: `#9d2c4410`');
+    expect(text).toContain('**会话**: `s:9d2c4410`');
     expect(text).toContain('**状态**: 空闲');
   });
 
@@ -266,10 +266,10 @@ describe('/status（有会话）', () => {
   it('生成中与空闲都收在状态一行里', async () => {
     const running = await run(makeManager({ agentStatus: 'running' }));
     expect(running).toContain('**状态**: ⚡ 生成中');
-    expect(running).not.toContain('**会话**: `#9d2c4410` · 生成中');
+    expect(running).not.toContain('**会话**: `s:9d2c4410` · 生成中');
     const idle = await run(makeManager({ agentStatus: 'idle' }));
     expect(idle).toContain('**状态**: 空闲');
-    expect(idle).not.toContain('**会话**: `#9d2c4410` · 空闲');
+    expect(idle).not.toContain('**会话**: `s:9d2c4410` · 空闲');
   });
 
   it('空闲但后台任务还在跑时显示等待任务，不再写「空闲」', async () => {
@@ -277,7 +277,7 @@ describe('/status（有会话）', () => {
     expect(text).toContain('**状态**: ⏳ 等待 2 个后台任务结束');
     expect(text).not.toContain('**状态**: 空闲');
     expect(text).not.toContain('**后台任务**:');
-    expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/stop s:9d2c4410" show="停止"/>');
   });
 
   it('空闲但子会话在生成时显示等待子会话，不再写「空闲」', async () => {
@@ -295,7 +295,7 @@ describe('/status（有会话）', () => {
  it('生成中与后台任务同时在跑时生成优先，仍给任务数', async () => {
    const text = await run(makeManager({ agentStatus: 'running', liveJobs: 1 }));
    expect(text).toContain('**状态**: ⚡ 生成中（后台任务 1 个正在运行）');
-   expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
+   expect(text).toContain('<qqbot-cmd-input text="/stop s:9d2c4410" show="停止"/>');
    expect(text).not.toContain('**后台任务**:');
  });
 
@@ -353,8 +353,8 @@ describe('/status（有会话）', () => {
   });
 
   it('工作区有短 id 时一并显示，未命名也不省略', async () => {
-    const text = await run(makeManager({ workspace: { title: '', path: 'D:\\repo', missing: false, shortId: '$a1b2c3d4' } }));
-    expect(text).toContain('**工作区**: `$a1b2c3d4` · `D:\\repo`');
+    const text = await run(makeManager({ workspace: { title: '', path: 'D:\\repo', missing: false, shortId: 'w:a1b2c3d4' } }));
+    expect(text).toContain('**工作区**: `w:a1b2c3d4` · `D:\\repo`');
   });
 
   it('工作区不是 Git 仓库时不显示分支', async () => {
@@ -412,32 +412,32 @@ describe('/status（有会话）', () => {
 
   it('生成中给可点击的 /stop 入口', async () => {
     const text = await run(makeManager({ agentStatus: 'running' }));
-    expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/stop s:9d2c4410" show="停止"/>');
     expect(text.trimEnd().endsWith('/>')).toBe(true);
   });
 
   it('空闲时底部同样给状态入口，点一下重看同一张卡', async () => {
     const text = await run(makeManager());
-    expect(text).toContain('<qqbot-cmd-input text="/status #9d2c4410" show="状态"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/status s:9d2c4410" show="状态"/>');
     expect(text.trimEnd().endsWith('/>')).toBe(true);
   });
 
   it('会话回执末尾给归档入口，排在停止之后', async () => {
     const text = await run(makeManager({ agentStatus: 'running' }));
-    expect(text).toContain('<qqbot-cmd-input text="/sessions archive #9d2c4410" show="归档"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions archive s:9d2c4410" show="归档"/>');
     expect(text.indexOf('show="停止"')).toBeLessThan(text.indexOf('show="归档"'));
   });
 
   it('有会话时给回放入口，排在回复之后、状态之前', async () => {
     const text = await run(makeManager({ referenceable: true }));
-    expect(text).toContain('<qqbot-cmd-input text="/pull #9d2c4410" show="回放"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/pull s:9d2c4410" show="回放"/>');
     expect(text.indexOf('show="引用"')).toBeLessThan(text.indexOf('show="回放"'));
     expect(text.indexOf('show="回放"')).toBeLessThan(text.indexOf('show="状态"'));
   });
 
   it('有跨会话引用服务时当前会话也给引用入口，排在状态之前', async () => {
     const text = await run(makeManager({ referenceable: true }));
-    expect(text).toContain('<qqbot-cmd-input text="@session:#9d2c4410 " show="引用"/>');
+    expect(text).toContain('<qqbot-cmd-input text="@s:9d2c4410 " show="引用"/>');
     expect(text.indexOf('show="引用"')).toBeLessThan(text.indexOf('show="状态"'));
   });
 
@@ -486,33 +486,33 @@ function makeOtherManager(): SessionManager {
 
 describe('/status <会话 id>', () => {
   it('按短 id 看另一个会话，尾部给回复、回放、状态、切换与停止', async () => {
-    const text = await run(makeOtherManager(), config, '#11112222');
-    expect(text).toContain('**会话**: 「后台会话」 · `#11112222`');
+    const text = await run(makeOtherManager(), config, 's:11112222');
+    expect(text).toContain('**会话**: 「后台会话」 · `s:11112222`');
     expect(text).toContain('**状态**: ⚡ 生成中');
-    expect(text).toContain('<qqbot-cmd-input text="/to #11112222 -- " show="回复"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/pull #11112222" show="回放"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/status #11112222" show="状态"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/sessions resume #11112222" show="切换"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/stop #11112222" show="停止"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/to s:11112222 -- " show="回复"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/pull s:11112222" show="回放"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/status s:11112222" show="状态"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions resume s:11112222" show="切换"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/stop s:11112222" show="停止"/>');
     expect(text).not.toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
   });
 
   it('有引用服务时指定当前会话也给引用入口', async () => {
-    const text = await run(makeManager({ referenceable: true }), config, '#9d2c4410');
-    expect(text).toContain('<qqbot-cmd-input text="@session:#9d2c4410 " show="引用"/>');
+    const text = await run(makeManager({ referenceable: true }), config, 's:9d2c4410');
+    expect(text).toContain('<qqbot-cmd-input text="@s:9d2c4410 " show="引用"/>');
   });
 
   it('目标是当前会话时照常给回复、回放、状态与切换', async () => {
-    const text = await run(makeManager({ agentStatus: 'running' }), config, '#9d2c4410');
-    expect(text).toContain('<qqbot-cmd-input text="/to #9d2c4410 -- " show="回复"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/pull #9d2c4410" show="回放"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/status #9d2c4410" show="状态"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/stop #9d2c4410" show="停止"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/sessions resume #9d2c4410" show="切换"/>');
+    const text = await run(makeManager({ agentStatus: 'running' }), config, 's:9d2c4410');
+    expect(text).toContain('<qqbot-cmd-input text="/to s:9d2c4410 -- " show="回复"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/pull s:9d2c4410" show="回放"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/status s:9d2c4410" show="状态"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/stop s:9d2c4410" show="停止"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions resume s:9d2c4410" show="切换"/>');
   });
 
   it('找不到目标时回警告，不展示当前会话', async () => {
-    const text = await run(makeManager(), config, '#deadbeef');
+    const text = await run(makeManager(), config, 's:deadbeef');
     expect(text).toContain('⚠️');
     expect(text).toContain('没有匹配的会话');
     expect(text).not.toContain('### 📊 会话状态');
@@ -555,11 +555,11 @@ describe('/status <会话 id>', () => {
       return { ok: true };
     });
 
-    const text = await run(manager, config, '#11112222');
+    const text = await run(manager, config, 's:11112222');
 
     expect(switchSession).toHaveBeenCalledTimes(1);
     expect(switchSession.mock.calls[0]?.[1]).toEqual({ openOnly: true });
-    expect(text).toContain('**会话**: 「后台会话」 · `#11112222`');
+    expect(text).toContain('**会话**: 「后台会话」 · `s:11112222`');
     expect(text).toContain('**状态**: ⚡ 生成中');
     expect(text).toContain('show="切换"');
   });
@@ -585,7 +585,7 @@ describe('/status <会话 id>', () => {
     mock(manager.getSessionRecord).mockReturnValue(undefined);
     mock(manager.switchSession).mockResolvedValue({ ok: false, reason: 'archived' });
 
-    const text = await run(manager, config, '#11112222');
+    const text = await run(manager, config, 's:11112222');
 
     expect(text).toContain('已归档');
     expect(text).toContain('取消归档');
@@ -612,14 +612,14 @@ describe('/status <会话 id>', () => {
     mock(manager.getSessionRecord).mockReturnValue(undefined);
     mock(manager.switchSession).mockResolvedValue({ ok: false, reason: 'locked' });
 
-    const text = await run(manager, config, '#11112222');
+    const text = await run(manager, config, 's:11112222');
 
     expect(text).toContain('正在别处使用');
     expect(text).not.toContain('### 📊 会话状态');
   });
 
   it('多给一个目标按参数错误回绝', async () => {
-    expect(await run(makeManager(), config, '#9d2c4410 #deadbeef'))
+    expect(await run(makeManager(), config, 's:9d2c4410 s:deadbeef'))
       .toBe(`⚠️ 只能看一个会话${usageHint('status')}`);
   });
 });
@@ -628,7 +628,7 @@ describe('/status（没有会话）', () => {
   it('展示模型（含思考强度）/ preset / 权限的默认值，不标「默认」', async () => {
     const text = await run(makeManager({ active: false }));
     expect(text).toContain('**会话**: 新会话');
-    expect(text).toContain('**工作区**: repo · `$a1b2c3d4` · `D:\\repo` (`main`)');
+    expect(text).toContain('**工作区**: repo · `w:a1b2c3d4` · `D:\\repo` (`main`)');
     expect(text).toContain('**模型**: deepseek/deepseek-v4（高）');
     expect(text).not.toContain('**思考强度**');
     expect(text).toContain('**Preset**: default');

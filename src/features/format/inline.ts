@@ -9,6 +9,8 @@ export function cleanInline(raw: string): string {
 
 export function attrValue(raw: string): string {
   return raw
+    .replace(/%/g, '%25')
+    .replace(/\$/g, '%24')
     .replace(/&/g, '&amp;')
     .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')

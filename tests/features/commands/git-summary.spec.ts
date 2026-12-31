@@ -68,7 +68,7 @@ describe('renderGitSummary', () => {
     expect(text).not.toContain('完整文件');
   });
 
-  it('指定会话时 /diff 与完整文件都用 #短id 加相对路径', () => {
+  it('指定会话时 /diff 与完整文件都用 s:短id 加相对路径', () => {
     const sessionId = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
     const repo = 'D:/workspace/projects/dsh-qqbot';
     const text = renderGitSummary({ root: repo, files: [file('src/transport/outbound.ts')] }, {
@@ -76,8 +76,8 @@ describe('renderGitSummary', () => {
       isFile: () => true,
       session: { id: sessionId, directory: repo },
     }) ?? '';
-    expect(text).toContain(`text="/diff #04de1556 ${join('src', 'transport', 'outbound.ts')}"`);
-    expect(text).toContain(`text="/get #04de1556 ${join('src', 'transport', 'outbound.ts')}"`);
+    expect(text).toContain(`text="/diff s:04de1556 ${join('src', 'transport', 'outbound.ts')}"`);
+    expect(text).toContain(`text="/get s:04de1556 ${join('src', 'transport', 'outbound.ts')}"`);
   });
 
   it('文件在会话工作目录外时，/diff 与完整文件都不带会话', () => {
@@ -92,7 +92,7 @@ describe('renderGitSummary', () => {
     }) ?? '';
     expect(text).toContain(`text="/diff ${absolute}"`);
     expect(text).toContain(`text="/get ${absolute}"`);
-    expect(text).not.toContain('#04de1556');
+    expect(text).not.toContain('s:04de1556');
   });
 
   it('文件路径无法安全相对化时，/diff 与完整文件也不带会话', () => {
@@ -106,6 +106,6 @@ describe('renderGitSummary', () => {
     }) ?? '';
     expect(text).toContain(`text="/diff ${absolute}"`);
     expect(text).toContain(`text="/get ${absolute}"`);
-    expect(text).not.toContain('#04de1556');
+    expect(text).not.toContain('s:04de1556');
   });
 });

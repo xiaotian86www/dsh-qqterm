@@ -102,17 +102,17 @@ describe('rewriteLocalFileLinks', () => {
     expect(rewriteLocalFileLinks(`[**报告 _v2_**](${file})`, root)).toBe(button(file, '报告 v2'));
   });
 
-  it('给了会话 id 时改用 #短id 加相对路径', () => {
+  it('给了会话 id 时改用 s:短id 加相对路径', () => {
     const sessionId = 'session-04de1556-abcd';
     expect(rewriteLocalFileLinks('[report.txt](report.txt)', root, sessionId))
-      .toBe(button('#04de1556 report.txt', 'report.txt'));
+      .toBe(button('s:04de1556 report.txt', 'report.txt'));
   });
 
-  it('有会话时即使会话形式更长也用 #短id 加相对路径', () => {
+  it('有会话时即使会话形式更长也用 s:短id 加相对路径', () => {
     const sessionId = 'session-04de1556-abcd';
     const absolute = 'C:/a/report.txt';
     const plain = `/get ${absolute}`;
-    const scoped = '/get #04de1556 report.txt';
+    const scoped = '/get s:04de1556 report.txt';
     expect(scoped.length).toBeGreaterThan(plain.length);
     expect(getCommandFor(absolute, 'C:/a', sessionId)).toBe(scoped);
   });
@@ -122,7 +122,7 @@ describe('rewriteLocalFileLinks', () => {
     writeFileSync(nested, 'x');
     const sessionId = 'session-04de1556-abcd';
     expect(rewriteLocalFileLinks(`[notes](<${nested}>)`, root, sessionId))
-      .toBe(button(`#04de1556 ${join('sub', 'notes v2.txt')}`, 'notes'));
+      .toBe(button(`s:04de1556 ${join('sub', 'notes v2.txt')}`, 'notes'));
   });
 
   it('工作目录未知或会话 id 太短时仍用绝对路径', () => {
@@ -161,7 +161,7 @@ describe('createSessionLinkRewriter', () => {
       directoryForAgent: (agent) => dirs.get(agent),
     });
     expect(rewrite(sessionId, '[report.txt](report.txt)'))
-      .toBe(button('#04de1556 report.txt', 'report.txt'));
+      .toBe(button('s:04de1556 report.txt', 'report.txt'));
     expect(rewrite('session-deadbeef-abcd', '[report.txt](report.txt)'))
       .toBe('[report.txt](report.txt)');
     expect(rewrite(undefined, '[report.txt](report.txt)'))
@@ -170,10 +170,10 @@ describe('createSessionLinkRewriter', () => {
 });
 
 describe('diffCommandFor', () => {
-  it('指定会话时用 #短id 加相对路径，无会话或缺目录、短 id 太短时保留绝对路径', () => {
+  it('指定会话时用 s:短id 加相对路径，无会话或缺目录、短 id 太短时保留绝对路径', () => {
     const sessionId = 'session-04de1556-abcd';
     const absolute = join(root, 'report.txt');
-    expect(diffCommandFor(absolute, root, sessionId)).toBe('/diff #04de1556 report.txt');
+    expect(diffCommandFor(absolute, root, sessionId)).toBe('/diff s:04de1556 report.txt');
     expect(diffCommandFor(absolute, undefined, sessionId)).toBe(`/diff ${absolute}`);
     expect(diffCommandFor(absolute, root, undefined)).toBe(`/diff ${absolute}`);
     expect(diffCommandFor(absolute, root, 'abc')).toBe(`/diff ${absolute}`);

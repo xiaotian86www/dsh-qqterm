@@ -38,7 +38,7 @@ const COMMAND_PROMPT = /(^|[\\/])cmd(\.exe)?$/i;
 
 const COMMAND_PLACEHOLDER = '{command}';
 
-/** 默认工作目录：始终是 dsh 启动目录，不跟会话工作区或运行目录走；显式 `#<会话>` 由命令层换目录。 */
+/** 默认工作目录：始终是 dsh 启动目录，不跟会话工作区或运行目录走；显式 `s:<会话>` 由命令层换目录。 */
 export function execRoot(): string {
   return resolve(process.cwd());
 }

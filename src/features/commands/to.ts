@@ -5,7 +5,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
-import { shortSessionId } from '../session/session-id.ts';
+import { displaySessionId } from '../session/session-id.ts';
 import {
   queuedPromptReceipt,
   sessionLinkRow,
@@ -31,7 +31,7 @@ const USAGE = [
 const BODY_FORMAT = `⚠️ 正文只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('to')}`;
 
 function displayId(id: string): string {
-  return `#${shortSessionId(id)}`;
+  return displaySessionId(id);
 }
 
 const TO_SPEC: CommandSpec = { command: 'to', terminator: true };
@@ -78,7 +78,7 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
 
       // live 但没有 cwd 的会话不在列表里，也允许直接用完整 id
       const resolved = await manager.resolveSessionTarget(targetArg, { acceptUnlisted: 'live' });
-      if (!resolved.ok) return `⚠️ ${resolved.error}\n用 /sessions 里的 8 位短 id。`;
+      if (!resolved.ok) return `⚠️ ${resolved.error}\n用 /sessions 里的 s: 加 8 位短 id。`;
       const target: { id: string; title?: string } = { id: resolved.target.sessionId };
       await manager.fillSessionTitles([target]);
       const sessionId = target.id;

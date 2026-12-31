@@ -122,7 +122,7 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
         '`/new` 在当前工作区新建会话，旧会话不受影响',
         '`/new <提示词>` 新建会话并把提示词发出去；有空格就用引号包起来',
         '`/new -- <提示词>` 提示词写在 `--` 之后，整段原样',
-        '`/new $<短 id> [提示词]` 在指定工作区新建',
+        '`/new w:<短 id> [提示词]` 在指定工作区新建',
         '`/new --dir <目录>` 在指定工作目录新建（`-d`）',
         ...(manager.worktreesAvailable() ? ['`/new --worktree` 新会话开在独立工作树（`-w`）'] : []),
         ...(manager.teamsAvailable() ? ['`/new --team` 新会话开团队模式（`-t`）'] : []),
@@ -131,7 +131,7 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
         '`-t` · `-w` · `-b` 可合写（如 `-tb`），带值的 `-d` 放在组合末尾（`-wbd <目录>`）',
         '`--` 之后不再解析参数：提示词里的 `-w` 会原样带过去',
         '`--dir` 只认已存在的绝对目录',
-        '第一段是 `$` 短 id 时按工作区处理；要当提示词就写到 `--` 之后',
+        '第一段是 `w:` 短 id 时按工作区处理；要当提示词就写到 `--` 之后',
         '工作区与 `--dir` 只能选一个',
       ].join('\n');
     },

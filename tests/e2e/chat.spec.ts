@@ -165,7 +165,7 @@ describe('QQ 消息全链路', () => {
 
     const originalText = `来自原当前会话\n\n${sessionLinkRow(original.sessionId, { pull: true, inspectable: true, archivable: true })}`;
     expect(bot.texts()).toEqual([originalText]);
-    for (const command of ['/to #', '/pull #', '/sessions resume #']) {
+    for (const command of ['/to s:', '/pull s:', '/sessions resume s:']) {
       expect(originalText).toContain(command);
     }
 
@@ -183,8 +183,8 @@ describe('QQ 消息全链路', () => {
     const texts = bot.texts();
     expect(texts[0]).toBe(originalText);
     expect(texts[1]).toContain('来自新当前会话');
-    expect(texts[1]).toContain('#abcdef12');
-    expect(texts[1]).not.toContain(`#${shortSessionId(original.sessionId)}`);
+    expect(texts[1]).toContain('s:abcdef12');
+    expect(texts[1]).not.toContain(`s:${shortSessionId(original.sessionId)}`);
     host.dispose();
   });
 
@@ -207,10 +207,10 @@ describe('QQ 消息全链路', () => {
 
     const [text] = bot.texts();
     expect(text).toBeDefined();
-    expect(text!.split('\n')[0]).toBe('> `#abcdef12` · 后台任务');
+    expect(text!.split('\n')[0]).toBe('> `s:abcdef12` · 后台任务');
     expect(text).toContain('这条来自另一个会话');
-    expect(text).toContain('/to #abcdef12 -- ');
-    expect(text).toContain('/sessions resume #abcdef12');
+    expect(text).toContain('/to s:abcdef12 -- ');
+    expect(text).toContain('/sessions resume s:abcdef12');
   });
 
   it('sendMarkdown 偶发失败先重试一次：这一条不丢，下一条照常', async () => {

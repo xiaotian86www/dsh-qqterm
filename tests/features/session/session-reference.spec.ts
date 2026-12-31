@@ -6,25 +6,25 @@ const SID = 'session-abcdef12-3456-7890-abcd-ef1234567890';
 const MENTION = '@[目标会话](dsh-session:eyJpZCI6IngifQ)';
 
 describe('sessionReferenceToken — 通用表达只有一处', () => {
-  it('渲染成 @session:#短id 并留一个尾随空格', () => {
-    expect(sessionReferenceToken(SID)).toBe('@session:#abcdef12 ');
+  it('渲染成 @s:短id 并留一个尾随空格', () => {
+    expect(sessionReferenceToken(SID)).toBe('@s:abcdef12 ');
   });
 });
 
-describe('collectSessionRefIds — 只认 @session:#<id>', () => {
+describe('collectSessionRefIds — 只认 @s:<id>', () => {
   it('短 id 与完整 id 都取出，重复只留一次', () => {
-    expect(collectSessionRefIds(`看 @session:#abcdef12 和 @session:#${SID}，再看 @session:#abcdef12`))
+    expect(collectSessionRefIds(`看 @s:abcdef12 和 @s:${SID}，再看 @s:abcdef12`))
       .toEqual(['abcdef12', SID]);
   });
 
   it('中文紧邻也算边界，前面是字母数字则不认', () => {
-    expect(collectSessionRefIds('对比@session:#abcdef12的内容')).toEqual(['abcdef12']);
-    expect(collectSessionRefIds('a@session:#abcdef12')).toEqual([]);
-    expect(collectSessionRefIds('@session:#abcdef12@')).toEqual(['abcdef12']);
+    expect(collectSessionRefIds('对比@s:abcdef12的内容')).toEqual(['abcdef12']);
+    expect(collectSessionRefIds('a@s:abcdef12')).toEqual([]);
+    expect(collectSessionRefIds('@s:abcdef12@')).toEqual(['abcdef12']);
   });
 
-  it('只认 session 命名空间与其他写法', () => {
-    expect(collectSessionRefIds('@session:abcdef12')).toEqual([]);
+  it('只认 @s: 语法，旧写法与其他命名空间不认', () => {
+    expect(collectSessionRefIds('@session:s:abcdef12')).toEqual([]);
     expect(collectSessionRefIds('@file:C:/a.txt')).toEqual([]);
     expect(collectSessionRefIds('没有引用')).toEqual([]);
   });
@@ -34,28 +34,28 @@ describe('applySessionMentions — 解析到的换掉，解析不到的保持原
   const map = new Map([[SID, MENTION], ['abcdef12', MENTION]]);
 
   it('短 id 与完整 id 都换成 mention', () => {
-    expect(applySessionMentions(`@session:#abcdef12 和 @session:#${SID}`, map))
+    expect(applySessionMentions(`@s:abcdef12 和 @s:${SID}`, map))
       .toBe(`${MENTION} 和 ${MENTION}`);
   });
 
   it('找不到的引用原样保留，不拦消息', () => {
-    expect(applySessionMentions('问 @session:#deadbeef 一下', map))
-      .toBe('问 @session:#deadbeef 一下');
+    expect(applySessionMentions('问 @s:deadbeef 一下', map))
+      .toBe('问 @s:deadbeef 一下');
   });
 
   it('引用块里的同样改写', () => {
-    const text = '[Quoted message begins]\n@session:#abcdef12\n[Quoted message ends]';
+    const text = '[Quoted message begins]\n@s:abcdef12\n[Quoted message ends]';
     expect(applySessionMentions(text, map)).toContain(MENTION);
   });
 
   it('空表原样返回', () => {
-    expect(applySessionMentions('@session:#abcdef12', new Map())).toBe('@session:#abcdef12');
+    expect(applySessionMentions('@s:abcdef12', new Map())).toBe('@s:abcdef12');
   });
 });
 
 describe('translateSessionReferences — 功能层筛候选并替换', () => {
   it('宿主不支持时原样返回，不调用候选查询', async () => {
-    expect(await translateSessionReferences('看 @session:#abcdef12', undefined, SID)).toBe('看 @session:#abcdef12');
+    expect(await translateSessionReferences('看 @s:abcdef12', undefined, SID)).toBe('看 @s:abcdef12');
 
     const candidates = vi.fn(async () => []);
     const refs: SessionReferencesLike = { candidates };
@@ -71,7 +71,7 @@ describe('translateSessionReferences — 功能层筛候选并替换', () => {
       ]),
     };
 
-    expect(await translateSessionReferences(`看 @session:#abcdef12 和 @session:#${SID}，别动 @session:#99999999`, refs, SID))
+    expect(await translateSessionReferences(`看 @s:abcdef12 和 @s:${SID}，别动 @s:99999999`, refs, SID))
       .toBe(`看 ${MENTION} 和 ${MENTION}，别动 @[别的](dsh-session:eyJpZCI6IngifQ)`);
     expect(refs.candidates).toHaveBeenCalledWith(SID);
   });

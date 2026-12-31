@@ -29,14 +29,14 @@ const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
 
 /** 非当前会话回执底部的入口（顺序与 sessionLinkRow 一致） */
 const TARGET_LINKS = [
-  '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/>',
-  '<qqbot-cmd-input text="/pull #3f2a9b1c" show="回放"/>',
-  '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/>',
-  '<qqbot-cmd-input text="/tasks #3f2a9b1c" show="任务"/>',
-  '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/>',
-  '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/>',
-  '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/>',
-  '<qqbot-cmd-input text="/sessions archive #3f2a9b1c" show="归档"/>',
+  '<qqbot-cmd-input text="/to s:3f2a9b1c -- " show="回复"/>',
+  '<qqbot-cmd-input text="/pull s:3f2a9b1c" show="回放"/>',
+  '<qqbot-cmd-input text="/status s:3f2a9b1c" show="状态"/>',
+  '<qqbot-cmd-input text="/tasks s:3f2a9b1c" show="任务"/>',
+  '<qqbot-cmd-input text="/diff s:3f2a9b1c" show="差异"/>',
+  '<qqbot-cmd-input text="/sessions resume s:3f2a9b1c" show="切换"/>',
+  '<qqbot-cmd-input text="/stop s:3f2a9b1c" show="停止"/>',
+  '<qqbot-cmd-input text="/sessions archive s:3f2a9b1c" show="归档"/>',
 ].join(' · ');
 
 function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
@@ -141,7 +141,7 @@ describe('/to', () => {
   it('没包引号又被切成多段时按参数错误回绝，不发送', async () => {
     const manager = makeManager();
 
-    const text = await run(manager, '#3f2a9b1c 旧 写法正文');
+    const text = await run(manager, 's:3f2a9b1c 旧 写法正文');
 
     expect(text).toBe(`⚠️ 正文只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('to')}`);
     expect(manager.sendTo).not.toHaveBeenCalled();
@@ -150,7 +150,7 @@ describe('/to', () => {
   it('一段正文可以不带 --：没有空格的词原样发', async () => {
     const manager = makeManager();
 
-    await run(manager, '#3f2a9b1c hi');
+    await run(manager, 's:3f2a9b1c hi');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
       TARGET, 'hi',
@@ -160,7 +160,7 @@ describe('/to', () => {
   it('引号包住的正文算一段：空格留在正文里', async () => {
     const manager = makeManager();
 
-    await run(manager, '#3f2a9b1c "hello world"');
+    await run(manager, 's:3f2a9b1c "hello world"');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
       TARGET, 'hello world',
@@ -170,14 +170,14 @@ describe('/to', () => {
   it('引号没闭合时回引号提示', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '#3f2a9b1c "hello')).toBe(`⚠️ 引号没有闭合${usageHint('to')}`);
+    expect(await run(manager, 's:3f2a9b1c "hello')).toBe(`⚠️ 引号没有闭合${usageHint('to')}`);
     expect(manager.sendTo).not.toHaveBeenCalled();
   });
 
   it('-- 之后原样：引号也是正文的一部分', async () => {
     const manager = makeManager();
 
-    await run(manager, '#3f2a9b1c -- "hello world"');
+    await run(manager, 's:3f2a9b1c -- "hello world"');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
       TARGET, '"hello world"',
@@ -187,10 +187,10 @@ describe('/to', () => {
   it('按短 id 找到目标，-- 之后整段是正文，且不改 current', async () => {
     const manager = makeManager();
 
-    const text = await run(manager, '#3f2a9b1c -- 继续修登录');
+    const text = await run(manager, 's:3f2a9b1c -- 继续修登录');
 
     expect(text).toBe(
-      '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
+      '✅ 已发送到「目标会话」 · `s:3f2a9b1c`\n\n'
         + TARGET_LINKS,
     );
     // 带链接的回执交给统一出口走 markdown
@@ -201,7 +201,7 @@ describe('/to', () => {
   it('-- 后面的正文不必包引号：dash 开头的词照原样发', async () => {
     const manager = makeManager();
 
-    await run(manager, '#3f2a9b1c -- --foo bar');
+    await run(manager, 's:3f2a9b1c -- --foo bar');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
       TARGET, '--foo bar',
@@ -211,22 +211,22 @@ describe('/to', () => {
   it('只有 -- 时正文为空，与不带正文同一条路', async () => {
     const manager = makeManager({ sendTo: { ok: false, reason: 'empty', sessionId: TARGET } });
 
-    expect(await run(manager, '#3f2a9b1c --')).toContain('缺少文本');
+    expect(await run(manager, 's:3f2a9b1c --')).toContain('缺少文本');
     expect(manager.sendTo).toHaveBeenCalledWith(TARGET, '');
   });
 
   it('--foo 是认不出的参数，按未知参数回绝', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '#3f2a9b1c --foo')).toBe(`⚠️ 未知参数: --foo${usageHint('to')}`);
+    expect(await run(manager, 's:3f2a9b1c --foo')).toBe(`⚠️ 未知参数: --foo${usageHint('to')}`);
     expect(manager.sendTo).not.toHaveBeenCalled();
   });
 
   it('以 - 开头的正文要包引号，包住后原样发', async () => {
     const manager = makeManager();
-    expect(await run(manager, '#3f2a9b1c -x')).toBe(`⚠️ 未知参数: -x${usageHint('to')}`);
+    expect(await run(manager, 's:3f2a9b1c -x')).toBe(`⚠️ 未知参数: -x${usageHint('to')}`);
 
-    await run(manager, '#3f2a9b1c "-x"');
+    await run(manager, 's:3f2a9b1c "-x"');
 
     expect(manager.sendTo).toHaveBeenCalledWith(
       TARGET, '-x',
@@ -236,7 +236,7 @@ describe('/to', () => {
   it('没有正文时 -- 可省：只给目标就是空正文', async () => {
     const manager = makeManager({ sendTo: { ok: true, kind: 'answer-mode', sessionId: TARGET } });
 
-    expect(await run(manager, '#3f2a9b1c')).toBe('💡 请发送回答: 「目标会话」 · `#3f2a9b1c`');
+    expect(await run(manager, 's:3f2a9b1c')).toBe('💡 请发送回答: 「目标会话」 · `s:3f2a9b1c`');
     expect(manager.sendTo).toHaveBeenCalledWith(TARGET, '');
   });
 
@@ -246,10 +246,10 @@ describe('/to', () => {
       sendTo: { ok: true, kind: 'queued', sessionId: TARGET, messageId: 'm-1' },
     });
 
-    const text = await run(manager, '#3f2a9b1c -- 继续修登录');
+    const text = await run(manager, 's:3f2a9b1c -- 继续修登录');
 
     expect(text).toContain('✅ 正在排队');
-    expect(text).toContain('/steer #3f2a9b1c m-1');
+    expect(text).toContain('/steer s:3f2a9b1c m-1');
     expect(text).toContain('插话');
     // 命令的纯文本回复不渲染标签，排队回执必须走 markdown
     expect(state.sent.at(-1)).toBe(text);
@@ -258,18 +258,18 @@ describe('/to', () => {
   it('没有引用服务时，当前会话也照常给回复、回放、状态、任务、差异、切换、停止与归档入口', async () => {
     const manager = makeManager({ current: true });
 
-    const text = await run(manager, '#3f2a9b1c -- 继续修登录');
+    const text = await run(manager, 's:3f2a9b1c -- 继续修登录');
 
     expect(text).toBe(
-      '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
-        + '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/> · '
-        + '<qqbot-cmd-input text="/pull #3f2a9b1c" show="回放"/> · '
-        + '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/> · '
-        + '<qqbot-cmd-input text="/tasks #3f2a9b1c" show="任务"/> · '
-        + '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/> · '
-        + '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/> · '
-        + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/> · '
-        + '<qqbot-cmd-input text="/sessions archive #3f2a9b1c" show="归档"/>',
+      '✅ 已发送到「目标会话」 · `s:3f2a9b1c`\n\n'
+        + '<qqbot-cmd-input text="/to s:3f2a9b1c -- " show="回复"/> · '
+        + '<qqbot-cmd-input text="/pull s:3f2a9b1c" show="回放"/> · '
+        + '<qqbot-cmd-input text="/status s:3f2a9b1c" show="状态"/> · '
+        + '<qqbot-cmd-input text="/tasks s:3f2a9b1c" show="任务"/> · '
+        + '<qqbot-cmd-input text="/diff s:3f2a9b1c" show="差异"/> · '
+        + '<qqbot-cmd-input text="/sessions resume s:3f2a9b1c" show="切换"/> · '
+        + '<qqbot-cmd-input text="/stop s:3f2a9b1c" show="停止"/> · '
+        + '<qqbot-cmd-input text="/sessions archive s:3f2a9b1c" show="归档"/>',
     );
     expect(state.sent).toHaveLength(0);
   });
@@ -277,19 +277,19 @@ describe('/to', () => {
   it('有跨会话引用服务时，当前会话的回执也给引用入口与全套入口', async () => {
     const manager = makeManager({ current: true, referenceable: true });
 
-    const text = await run(manager, '#3f2a9b1c -- 继续修登录');
+    const text = await run(manager, 's:3f2a9b1c -- 继续修登录');
 
     expect(text).toBe(
-      '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
-        + '<qqbot-cmd-input text="/to #3f2a9b1c -- " show="回复"/> · '
-        + '<qqbot-cmd-input text="@session:#3f2a9b1c " show="引用"/> · '
-        + '<qqbot-cmd-input text="/pull #3f2a9b1c" show="回放"/> · '
-        + '<qqbot-cmd-input text="/status #3f2a9b1c" show="状态"/> · '
-        + '<qqbot-cmd-input text="/tasks #3f2a9b1c" show="任务"/> · '
-        + '<qqbot-cmd-input text="/diff #3f2a9b1c" show="差异"/> · '
-        + '<qqbot-cmd-input text="/sessions resume #3f2a9b1c" show="切换"/> · '
-        + '<qqbot-cmd-input text="/stop #3f2a9b1c" show="停止"/> · '
-        + '<qqbot-cmd-input text="/sessions archive #3f2a9b1c" show="归档"/>',
+      '✅ 已发送到「目标会话」 · `s:3f2a9b1c`\n\n'
+        + '<qqbot-cmd-input text="/to s:3f2a9b1c -- " show="回复"/> · '
+        + '<qqbot-cmd-input text="@s:3f2a9b1c " show="引用"/> · '
+        + '<qqbot-cmd-input text="/pull s:3f2a9b1c" show="回放"/> · '
+        + '<qqbot-cmd-input text="/status s:3f2a9b1c" show="状态"/> · '
+        + '<qqbot-cmd-input text="/tasks s:3f2a9b1c" show="任务"/> · '
+        + '<qqbot-cmd-input text="/diff s:3f2a9b1c" show="差异"/> · '
+        + '<qqbot-cmd-input text="/sessions resume s:3f2a9b1c" show="切换"/> · '
+        + '<qqbot-cmd-input text="/stop s:3f2a9b1c" show="停止"/> · '
+        + '<qqbot-cmd-input text="/sessions archive s:3f2a9b1c" show="归档"/>',
     );
   });
 
@@ -299,9 +299,9 @@ describe('/to', () => {
       sendTo: { ok: true, kind: 'steered', sessionId: TARGET, messageId: 'm-1' },
     });
 
-    const text = await run(manager, '#3f2a9b1c -- 继续修登录');
+    const text = await run(manager, 's:3f2a9b1c -- 继续修登录');
 
-    expect(text).toBe(`✅ 已插话 · 「目标会话」 · \`#3f2a9b1c\`\n\n${TARGET_LINKS}`);
+    expect(text).toBe(`✅ 已插话 · 「目标会话」 · \`s:3f2a9b1c\`\n\n${TARGET_LINKS}`);
     expect(text).not.toContain('/steer');
     expect(state.sent.at(-1)).toBe(text);
   });
@@ -312,15 +312,15 @@ describe('/to', () => {
       sendTo: { ok: true, kind: 'queued', sessionId: TARGET, messageId: 'm-1' },
     });
 
-    expect(await run(manager, '#3f2a9b1c -- hi'))
-      .toBe('✅ 正在排队 · 「目标会话」 · `#3f2a9b1c`');
+    expect(await run(manager, 's:3f2a9b1c -- hi'))
+      .toBe('✅ 正在排队 · 「目标会话」 · `s:3f2a9b1c`');
   });
 
   it('目标在等答案时回「已回答」，不冒充新 prompt', async () => {
     const manager = makeManager({ sendTo: { ok: true, kind: 'answered', sessionId: TARGET } });
-    const text = await run(manager, `#3f2a9b1c -- 2`);
+    const text = await run(manager, `s:3f2a9b1c -- 2`);
     expect(text).toBe(
-      '✅ 已回答「目标会话」 · `#3f2a9b1c`\n\n'
+      '✅ 已回答「目标会话」 · `s:3f2a9b1c`\n\n'
         + TARGET_LINKS,
     );
     expect(state.sent).toHaveLength(0);
@@ -328,21 +328,21 @@ describe('/to', () => {
 
   it('空文本 + 有待答问题时进入回答模式', async () => {
     const manager = makeManager({ sendTo: { ok: true, kind: 'answer-mode', sessionId: TARGET } });
-    expect(await run(manager, '#3f2a9b1c --')).toBe('💡 请发送回答: 「目标会话」 · `#3f2a9b1c`');
+    expect(await run(manager, 's:3f2a9b1c --')).toBe('💡 请发送回答: 「目标会话」 · `s:3f2a9b1c`');
     expect(manager.sendTo).toHaveBeenCalledWith(TARGET, '');
   });
 
   it('没有这个会话时给短 id 提示，不再让人先 resume', async () => {
     const manager = makeManager({ sendTo: { ok: false, reason: 'not-found', sessionId: TARGET } });
-    const text = await run(manager, `#3f2a9b1c -- hi`);
+    const text = await run(manager, `s:3f2a9b1c -- hi`);
     expect(text).toContain('没有这个会话');
-    expect(text).toContain('「目标会话」 · `#3f2a9b1c`');
+    expect(text).toContain('「目标会话」 · `s:3f2a9b1c`');
     expect(text).not.toContain('/sessions resume');
   });
 
   it('目标被别的客户端占着时给原因与下一步', async () => {
     const manager = makeManager({ sendTo: { ok: false, reason: 'locked', sessionId: TARGET } });
-    const text = await run(manager, `#3f2a9b1c -- hi`);
+    const text = await run(manager, `s:3f2a9b1c -- hi`);
     expect(text).toContain('正在别处使用');
     expect(text).toContain('⚠️ 这个会话正在别处使用');
   });
@@ -357,28 +357,28 @@ describe('/to', () => {
     });
     const text = await run(manager, `${TARGET} -- hi`);
     expect(text).toBe(
-      '✅ 已发送到「日志标题」 · `#3f2a9b1c`\n\n'
+      '✅ 已发送到「日志标题」 · `s:3f2a9b1c`\n\n'
         + TARGET_LINKS,
     );
   });
 
   it('空文本且没有待答问题时提示用法', async () => {
     const manager = makeManager({ sendTo: { ok: false, reason: 'empty', sessionId: TARGET } });
-    expect(await run(manager, '#3f2a9b1c --')).toContain('缺少文本');
+    expect(await run(manager, 's:3f2a9b1c --')).toContain('缺少文本');
   });
 
   it('已归档的目标拒绝，并给取消归档入口', async () => {
     const manager = makeManager({ sendTo: { ok: false, reason: 'archived', sessionId: TARGET } });
-    const text = await run(manager, '#3f2a9b1c -- hi');
+    const text = await run(manager, 's:3f2a9b1c -- hi');
     expect(text).toContain('该会话已归档');
-    expect(text).toContain('/sessions unarchive #3f2a9b1c');
+    expect(text).toContain('/sessions unarchive s:3f2a9b1c');
     // 归档与否由会话层判定，命令不预读
     expect(manager.sendTo).toHaveBeenCalledTimes(1);
   });
 
   it('列表里没有、也没有 live agent 时给短 id 提示', async () => {
     const manager = makeManager({ groups: groups([entry({ id: CURRENT })]), live: false });
-    const text = await run(manager, '#3f2a9b1c -- hi');
+    const text = await run(manager, 's:3f2a9b1c -- hi');
     expect(text).toContain('没有匹配的会话');
   });
 
@@ -391,7 +391,7 @@ describe('/to', () => {
   it('带引用时把引用块拼在正文前面，回执不额外提引用', async () => {
     const manager = makeManager();
 
-    const text = await run(manager, '#3f2a9b1c -- 继续修登录', {
+    const text = await run(manager, 's:3f2a9b1c -- 继续修登录', {
       source: 'msg_elements',
       text: '上次的报错栈',
     });
@@ -401,7 +401,7 @@ describe('/to', () => {
       '[Quoted message begins]\n上次的报错栈\n[Quoted message ends]\n[Current message]\n继续修登录',
     );
     expect(text).toBe(
-      '✅ 已发送到「目标会话」 · `#3f2a9b1c`\n\n'
+      '✅ 已发送到「目标会话」 · `s:3f2a9b1c`\n\n'
         + TARGET_LINKS,
     );
   });
@@ -409,7 +409,7 @@ describe('/to', () => {
   it('只有引用没有正文时，整条消息就是引用块', async () => {
     const manager = makeManager();
 
-    await run(manager, '#3f2a9b1c --', { source: 'msg_elements', text: '只有引用' });
+    await run(manager, 's:3f2a9b1c --', { source: 'msg_elements', text: '只有引用' });
 
     expect(manager.sendTo).toHaveBeenCalledWith(
       TARGET,
@@ -423,7 +423,7 @@ describe('/to', () => {
       sendTo: { ok: true, kind: 'answered', sessionId: TARGET },
     });
 
-    const text = await run(manager, '#3f2a9b1c -- 2', { source: 'msg_elements', text: '引用原文' });
+    const text = await run(manager, 's:3f2a9b1c -- 2', { source: 'msg_elements', text: '引用原文' });
 
     expect(manager.sendTo).not.toHaveBeenCalled();
     expect(text).toBe('⚠️ 不支持带引用的答案');
@@ -432,7 +432,7 @@ describe('/to', () => {
   it('引用取不到时什么都不发', async () => {
     const manager = makeManager();
 
-    const text = await run(manager, '#3f2a9b1c -- hi', { source: 'none' });
+    const text = await run(manager, 's:3f2a9b1c -- hi', { source: 'none' });
 
     expect(text).toBe('❌ 引用内容取不到，没有执行');
     expect(manager.sendTo).not.toHaveBeenCalled();

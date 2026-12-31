@@ -23,6 +23,11 @@ describe('attrValue', () => {
   it('先转义 & 再处理其它字符，不会二次转义', () => {
     expect(attrValue('<')).toBe('&lt;');
   });
+
+  it('百分号编码 $ 与 %，避免 QQ 把属性里的 $ 当行内公式抠走', () => {
+    expect(attrValue('$100 · 50%')).toBe('%24100 · 50%25');
+    expect(attrValue('a%24b')).toBe('a%2524b');
+  });
 });
 
 describe('clip', () => {
@@ -38,8 +43,8 @@ describe('clip', () => {
 
 describe('commandLink', () => {
   it('拼出可点击命令，展示文本先净化', () => {
-    expect(commandLink('/to #12345678 ', '回\n复')).toBe(
-      '<qqbot-cmd-input text="/to #12345678 " show="回 复"/>',
+    expect(commandLink('/to s:12345678 ', '回\n复')).toBe(
+      '<qqbot-cmd-input text="/to s:12345678 " show="回 复"/>',
     );
   });
 
@@ -51,6 +56,12 @@ describe('commandLink', () => {
     expect(commandLink('/ls "a&b"', '目录')).toBe(
       '<qqbot-cmd-input text="/ls &quot;a&amp;b&quot;" show="目录"/>',
     );
+  });
+
+  it('工作区短 id 用 w: 前缀，同一行不再有裸 $ 触发 QQ 公式解析', () => {
+    const tag = commandLink('/new w:833b9a88 -- ', 'w:833b9a88 · dsh-qqbot');
+    expect(tag).toBe('<qqbot-cmd-input text="/new w:833b9a88 -- " show="w:833b9a88 · dsh-qqbot"/>');
+    expect(tag).not.toMatch(/\$/);
   });
 
   it('命令再长也照常拼标签，平台属性上限不在这里判断', () => {
