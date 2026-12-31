@@ -350,6 +350,45 @@ describe('QuestionChannel buttons（经 Ask）', () => {
   });
 });
 
+describe('QuestionChannel.replayPending', () => {
+  it('沿用原问题与按钮重发当前题，旧卡片仍可作答', async () => {
+    const { ch, ask, sent } = setup();
+    const p = startAsk(ch, 'c2c', 'U1', [q2()]);
+    await sleep(20);
+    const oldData = buttonDataOf(sent, 0, 0);
+
+    expect(await ch.replayPending(sessionKey('c2c', 'U1'))).toBe(true);
+    await sleep(20);
+    expect(sent).toHaveLength(2);
+    expect(buttonDataOf(sent, 1, 0)).toBe(oldData);
+    expect(ask.handleButton(oldData, 'U1')).toBe(true);
+    await expect(p).resolves.toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
+  });
+
+  it('多题重发当前题，已答的上一题不重来', async () => {
+    const { ch, sent } = setup();
+    const q1: UserQuestion = { id: 'a', question: '问题1', options: [{ label: 'A1' }, { label: 'B1' }] };
+    const q2b: UserQuestion = { id: 'b', question: '问题2', options: [{ label: 'A2' }, { label: 'B2' }] };
+    const p = startAsk(ch, 'c2c', 'U1', [q1, q2b]);
+    await sleep(20);
+    expect(answerCurrent(ch, '1')).toBe(true);
+    await sleep(20);
+
+    expect(await ch.replayPending(sessionKey('c2c', 'U1'))).toBe(true);
+    await sleep(20);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]!.text).toContain('问题2');
+    expect(answerCurrent(ch, '2')).toBe(true);
+    await expect(p).resolves.toEqual({ answers: [{ id: 'a', selected: ['A1'] }, { id: 'b', selected: ['B2'] }] });
+  });
+
+  it('没有挂起问题时返回 false', async () => {
+    const { ch } = setup();
+
+    expect(await ch.replayPending(sessionKey('c2c', 'U1'))).toBe(false);
+  });
+});
+
 describe('QuestionChannel: 多会话 routing', () => {
   it('answer(sessionId, text) 不依赖 current', async () => {
     const { ch } = setup();

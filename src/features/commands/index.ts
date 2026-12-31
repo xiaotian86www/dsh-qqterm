@@ -1,7 +1,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { createCommandRegistry, type CommandRegistry } from './availability.ts';
 import type { OutboundPort } from '../ports.ts';
-import { newCommand, resetCommand, compactCommand } from './session.ts';
+import { newCommand, compactCommand } from './session.ts';
 import { teamCommand, worktreeCommand } from './session-mode.ts';
 import { sessionsCommand } from './sessions.ts';
 import { toCommand } from './to.ts';
@@ -28,7 +28,6 @@ export function buildCommandRegistry(deps: CommandDeps): CommandRegistry {
     newCommand(deps),
     worktreeCommand(deps),
     teamCommand(deps),
-    resetCommand(deps),
     compactCommand(deps),
     sessionsCommand(deps),
     toCommand(deps),

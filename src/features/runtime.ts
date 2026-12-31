@@ -16,8 +16,6 @@ import type { SlashCommand } from './commands/types.ts';
 import { createSessionInbound } from './session/inbound.ts';
 import { QuestionChannel } from './question-channel.ts';
 import { ApprovalChannel } from './approval-channel.ts';
-import { RetryChannel } from './retry-channel.ts';
-import { SessionConfirmChannel } from './session-confirm.ts';
 import { commandLink } from './format/inline.ts';
 import { displaySessionId } from './session/session-id.ts';
 import type { SessionPrefs } from './session/prefs.ts';
@@ -126,16 +124,13 @@ function assemble(
     present(sessionId, markdown, withFooter);
   const questionChannel = new QuestionChannel(outbound, config, logger, channelPresent);
   const approvalChannel = new ApprovalChannel(outbound, logger, channelPresent);
-  const retryChannel = new RetryChannel(
-    outbound,
-    config,
-    logger,
-    (sessionId, text) => manager.retryLastPrompt(sessionId, text),
-    channelPresent,
-  );
-  const sessionConfirmChannel = new SessionConfirmChannel(outbound, logger);
   const interactions: SessionInteractions = {
     hasPendingQuestion: (sessionId) => questionChannel.hasPending(sessionId),
+    pendingUserAction: (sessionId) => {
+      if (approvalChannel.hasPending(sessionId)) return 'approval';
+      if (questionChannel.hasPending(sessionId)) return 'question';
+      return undefined;
+    },
     answerQuestion: (sessionId, text) => questionChannel.answer(sessionId, text),
     replayApproval: (sessionId) => {
       return approvalChannel.replayPending(sessionId);
@@ -143,29 +138,18 @@ function assemble(
     replayQuestion: (sessionId) => {
       return questionChannel.replayPending(sessionId);
     },
-    offerRetry: (sessionId, lastPrompt, failure, retries) =>
-      retryChannel.offer(sessionId, lastPrompt, failure, retries),
-    offerConfirmation: (action, run) => {
-      sessionConfirmChannel.offer({ action, run });
-    },
     cancelPending: (sessionId) => {
       questionChannel.cancelPending(sessionId);
       approvalChannel.cancelPending(sessionId);
-      retryChannel.cancelPending(sessionId);
-      sessionConfirmChannel.cancelPending();
     },
     handoffPending: (sessionId) => {
       questionChannel.handoffPending(sessionId);
       void approvalChannel.handoffPending(sessionId);
-      retryChannel.cancelPending(sessionId);
-    },
-    cancelConfirmation: () => {
-      sessionConfirmChannel.cancelPending();
     },
   };
   manager = new SessionManager(host, agents, config, logger, prefs, fallbackWorkspacePath, interactions);
   const basePresent = createSessionPresenter(sessionViewOf(manager));
-  // 提问、审批、重试等正文不一定走 outbound 路由，但本地文件链接也要按会话改写；
+  // 提问、审批等正文不一定走 outbound 路由，但本地文件链接也要按会话改写；
   // 只要会话已获取，即使暂时解析不出目录，绝对路径链接仍会改写。
   const rewriteSessionLinks = createSessionLinkRewriter(manager);
   present = (sessionId, markdown, withFooter) =>

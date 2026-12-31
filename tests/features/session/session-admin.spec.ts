@@ -264,14 +264,12 @@ function createManager(ctx: Context, registry = createRegistry().registry, logge
 function makeInteractions(over: Partial<SessionInteractions> = {}): SessionInteractions {
   return {
     hasPendingQuestion: vi.fn(() => false),
+    pendingUserAction: vi.fn(() => undefined),
     answerQuestion: vi.fn(() => false),
     replayApproval: vi.fn(() => false),
     replayQuestion: vi.fn(() => false),
-    offerRetry: vi.fn(() => false),
-    offerConfirmation: vi.fn(),
     cancelPending: vi.fn(),
     handoffPending: vi.fn(),
-    cancelConfirmation: vi.fn(),
     ...over,
   };
 }
@@ -1051,7 +1049,7 @@ describe('changeChatDirectory（换工作目录）', () => {
   });
 });
 
-describe('/pull 的待答问题判定', () => {
+describe('/pull 的待办判定', () => {
   const TARGET = 'session-pull-target';
   const events = [{ seq: 1, type: 'turn/start', data: { turn: 1 } }];
 
@@ -1062,32 +1060,45 @@ describe('/pull 的待答问题判定', () => {
     return { registry };
   }
 
-  it('本进程仍持有待答问题时，即使日志已到达待答阶段也标记为可回放', async () => {
+  it('本进程挂着待答问题时标记为问题', async () => {
     const { registry } = livePullRegistry();
     const ctx = createCtx({
       sessions: [{ id: TARGET, cwd: WORKSPACE() }],
       withQuery: true,
       sessionEvents: { [TARGET]: events },
     });
-    const hasPendingQuestion = vi.fn(() => true);
-    const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ hasPendingQuestion }));
+    const pendingUserAction = vi.fn(() => 'question' as const);
+    const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
 
-    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, live: true, awaitingQuestion: true });
-    expect(hasPendingQuestion).toHaveBeenCalledWith(TARGET);
+    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, awaitingApproval: false, awaitingQuestion: true });
+    expect(pendingUserAction).toHaveBeenCalledWith(TARGET);
   });
 
-  it('题已交回宿主或本地已结算时，即使会话仍 live 也不再标记待答', async () => {
+  it('本进程挂着待审批时标记为审批', async () => {
     const { registry } = livePullRegistry();
     const ctx = createCtx({
       sessions: [{ id: TARGET, cwd: WORKSPACE() }],
       withQuery: true,
       sessionEvents: { [TARGET]: events },
     });
-    const hasPendingQuestion = vi.fn(() => false);
-    const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ hasPendingQuestion }));
+    const pendingUserAction = vi.fn(() => 'approval' as const);
+    const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
 
-    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, live: true, awaitingQuestion: false });
-    expect(hasPendingQuestion).toHaveBeenCalledWith(TARGET);
+    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, awaitingApproval: true, awaitingQuestion: false });
+  });
+
+  it('本进程没有待办时两种都不标记', async () => {
+    const { registry } = livePullRegistry();
+    const ctx = createCtx({
+      sessions: [{ id: TARGET, cwd: WORKSPACE() }],
+      withQuery: true,
+      sessionEvents: { [TARGET]: events },
+    });
+    const pendingUserAction = vi.fn(() => undefined);
+    const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
+
+    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, awaitingApproval: false, awaitingQuestion: false });
+    expect(pendingUserAction).toHaveBeenCalledWith(TARGET);
   });
 
   it('冷会话不读本地待答状态', async () => {
@@ -1096,11 +1107,11 @@ describe('/pull 的待答问题判定', () => {
       withQuery: true,
       sessionEvents: { [TARGET]: events },
     });
-    const hasPendingQuestion = vi.fn(() => true);
-    const { manager } = createManager(ctx, createRegistry().registry, createLogger(), makeInteractions({ hasPendingQuestion }));
+    const pendingUserAction = vi.fn(() => 'question' as const);
+    const { manager } = createManager(ctx, createRegistry().registry, createLogger(), makeInteractions({ pendingUserAction }));
 
-    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, live: false, awaitingQuestion: false });
-    expect(hasPendingQuestion).not.toHaveBeenCalled();
+    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, awaitingApproval: false, awaitingQuestion: false });
+    expect(pendingUserAction).not.toHaveBeenCalled();
   });
 });
 
@@ -1219,71 +1230,15 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect(answer).not.toHaveBeenCalledWith(TARGET, '2');
   });
 
-  it('confirmAction：有当前会话时先发确认，确认时再执行闭包', async () => {
+  it('pendingUserAction：按已获取会话向交互层查询卡片等待', async () => {
     const { registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
-    const offerConfirmation = vi.fn();
-    const interactions = makeInteractions({ offerConfirmation });
-    const { manager } = createManager(ctx, registry, createLogger(), interactions);
-    await manager.getOrCreate();
-    const run = vi.fn(async () => '✅ 已执行');
+    const pendingUserAction = vi.fn(() => 'question' as const);
+    const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
+    const record = await manager.getOrCreate();
 
-    await expect(manager.confirmAction('reset', run)).resolves.toBeUndefined();
-    expect(run).not.toHaveBeenCalled();
-    expect(offerConfirmation).toHaveBeenCalledWith('reset', expect.any(Function));
-
-    const wrapped = offerConfirmation.mock.calls[0]![1] as () => Promise<string>;
-    await expect(wrapped()).resolves.toBe('✅ 已执行');
-    expect(run).toHaveBeenCalledTimes(1);
-  });
-
-  it('confirmAction：没有当前会话且没有已获取会话时也先发确认，确认后再执行', async () => {
-    const { registry } = liveRegistry();
-    const ctx = createCtx({ sessions: [] });
-    const offerConfirmation = vi.fn();
-    const interactions = makeInteractions({ offerConfirmation });
-    const { manager } = createManager(ctx, registry, createLogger(), interactions);
-    const run = vi.fn(async () => '✅ 已执行');
-
-    await expect(manager.confirmAction('reset', run)).resolves.toBeUndefined();
-    expect(run).not.toHaveBeenCalled();
-    expect(offerConfirmation).toHaveBeenCalledWith('reset', expect.any(Function));
-
-    const wrapped = offerConfirmation.mock.calls[0]![1] as () => Promise<string>;
-    await expect(wrapped()).resolves.toBe('✅ 已执行');
-    expect(run).toHaveBeenCalledTimes(1);
-  });
-
-  it('confirmAction：没有当前会话但有已获取会话时 reset-all 仍需确认', async () => {
-    const { registry } = liveRegistry();
-    const ctx = createCtx({ sessions: [] });
-    const offerConfirmation = vi.fn();
-    const interactions = makeInteractions({ offerConfirmation });
-    const { manager } = createManager(ctx, registry, createLogger(), interactions);
-    await manager.sendTo(TARGET, 'hi');
-    const run = vi.fn(async () => '✅ 已执行');
-
-    await expect(manager.confirmAction('reset-all', run)).resolves.toBeUndefined();
-    expect(offerConfirmation).toHaveBeenCalledWith('reset-all', expect.any(Function));
-    expect(run).not.toHaveBeenCalled();
-  });
-
-  it('confirmAction：会话在点确认前被换掉时拒绝执行', async () => {
-    const { registry } = liveRegistry();
-    const ctx = createCtx({ sessions: [{ id: TARGET, cwd: WORKSPACE() }] });
-    const offerConfirmation = vi.fn();
-    const interactions = makeInteractions({ offerConfirmation });
-    const { manager } = createManager(ctx, registry, createLogger(), interactions);
-    await manager.getOrCreate();
-    const run = vi.fn(async () => '✅ 已执行');
-
-    await manager.confirmAction('reset', run);
-    expect(offerConfirmation).toHaveBeenCalledWith('reset', expect.any(Function));
-    await manager.switchSession(TARGET);
-    const wrapped = offerConfirmation.mock.calls[0]![1] as () => Promise<string>;
-
-    await expect(wrapped()).resolves.toBe('⚠️ 当前会话已变化，重新发一次命令。');
-    expect(run).not.toHaveBeenCalled();
+    expect(manager.pendingUserAction()).toBe('question');
+    expect(pendingUserAction).toHaveBeenCalledWith(record.sessionId);
   });
 
   it('/sessions resume 到已获取会话：只改指针，不再 resume/dispose', async () => {
@@ -1386,76 +1341,6 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect(agent.cancel).not.toHaveBeenCalled();
   });
 
-  it('resetCurrentSession 停掉当前 owned 会话并清空指针，其它已获取会话不动', async () => {
-    const { registry } = liveRegistry();
-    const ctx = createCtx({ sessions: [{ id: 'session-current', cwd: WORKSPACE() }] });
-    const cancelPending = vi.fn();
-    const interactions = makeInteractions({ cancelPending });
-    const { manager } = createManager(ctx, registry, createLogger(), interactions);
-    const current = await manager.getOrCreate();
-    await manager.sendTo(TARGET, 'hi');
-
-    const stopped = await manager.resetCurrentSession();
-
-    expect(stopped).toBe(true);
-    expect(current.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(current.handle?.dispose).toHaveBeenCalled();
-    expect(manager.findBySessionId(current.sessionId)).toBeUndefined();
-    expect(manager.findBySessionId(TARGET)).toBeDefined();
-    expect(manager.currentSessionId()).toBeUndefined();
-    expect(manager.getSessionRecord()).toBeUndefined();
-    expect(cancelPending).toHaveBeenCalledWith(current.sessionId);
-  });
-
-  it('resetCurrentSession 对借来的当前会话只 cancel，不 dispose', async () => {
-    prefsStore().setSessionId(KEY, TARGET);
-    const { agent, registry } = liveRegistry();
-    const ctx = createCtx({ sessions: [] });
-    const { manager } = createManager(ctx, registry);
-    const record = await manager.getOrCreate();
-    expect(record.handle).toBeUndefined();
-
-    const stopped = await manager.resetCurrentSession();
-
-    expect(stopped).toBe(true);
-    expect(agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(manager.findBySessionId(TARGET)).toBeUndefined();
-  });
-
-  it('resetCurrentSession 没有当前会话时保持空指针', async () => {
-    const ctx = createCtx({ sessions: [] });
-    const { manager } = createManager(ctx);
-    expect(manager.currentSessionId()).toBeUndefined();
-
-    expect(await manager.resetCurrentSession()).toBe(false);
-    expect(manager.currentSessionId()).toBeUndefined();
-  });
-
-  it('resetAllSessions 停掉 owned 与借来的全部会话，并清空指针', async () => {
-    const { agent, registry } = liveRegistry();
-    const ctx = createCtx({ sessions: [{ id: 'session-current', cwd: WORKSPACE() }] });
-    const { manager } = createManager(ctx, registry);
-    const current = await manager.getOrCreate();
-    await manager.sendTo(TARGET, 'hi');
-
-    const stopped = await manager.resetAllSessions();
-
-    expect(stopped).toBe(2);
-    expect(current.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(current.handle?.dispose).toHaveBeenCalled();
-    expect(agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(manager.size).toBe(0);
-    expect(manager.currentSessionId()).toBeUndefined();
-    expect(manager.getSessionRecord()).toBeUndefined();
-  });
-
-  it('resetAllSessions 没有已获取会话时返回 0', async () => {
-    const ctx = createCtx({ sessions: [] });
-    const { manager } = createManager(ctx);
-
-    expect(await manager.resetAllSessions()).toBe(0);
-    expect(manager.size).toBe(0);
-  });
 });
 
 describe('会话改名', () => {

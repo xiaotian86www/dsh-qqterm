@@ -366,6 +366,9 @@ export interface SessionTurnProgress {
 
 
 
+/** 卡片正在等用户处理的动作；由交互层按会话汇总 */
+export type PendingUserAction = 'question' | 'approval';
+
 export interface WorkspaceSession {
   id: string;
   title?: string;
@@ -380,6 +383,8 @@ export interface WorkspaceSession {
   liveJobs: number;
   /** 仍在生成的子会话数（含隔代），不在已获取集合里；状态按宿主 agent 注册表现查 */
   runningChildren: number;
+  /** 正在等用户处理的卡片动作；没有则不处于等待用户操作 */
+  pendingUserAction?: PendingUserAction;
   isSeeded: boolean;
   /** 归档只隐藏，日志仍在，可取消归档 */
   archived: boolean;

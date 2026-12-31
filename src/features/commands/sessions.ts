@@ -13,6 +13,7 @@ import {
 } from '../session-source.ts';
 import type {
   ArchiveSessionOutcome,
+  PendingUserAction,
   SessionManager,
   SessionRecord,
   WorkspaceGroup,
@@ -246,17 +247,23 @@ export const WAITING_MARK = '⏳';
 
 export const WORKTREE_MARK = '🌳';
 
-export type SessionActivity = 'running' | 'waiting' | 'idle';
+export type SessionActivity = 'running' | 'waiting-user' | 'waiting' | 'idle';
 
-/** ⚡ 与 ⏳ 互斥，生成中优先——后台任务结束前这一轮仍会继续，不能读成「只在等任务」；判定只在这里，/status 与会话行不各自比较字段。 */
-export function sessionActivity(running: boolean, liveJobs: number, runningChildren: number): SessionActivity {
+/** ⚡ 与 ⏳ 互斥；卡片等用户处理时哪怕 agent 仍显示 running，也先报等待用户，否则用户会以为它在自己跑；判定只在这里，/status 与会话行不各自比较字段。 */
+export function sessionActivity(
+  running: boolean,
+  liveJobs: number,
+  runningChildren: number,
+  pendingUserAction?: PendingUserAction,
+): SessionActivity {
+  if (pendingUserAction !== undefined) return 'waiting-user';
   if (running) return 'running';
   return liveJobs > 0 || runningChildren > 0 ? 'waiting' : 'idle';
 }
 
 export function sessionMark(activity: SessionActivity): string {
   if (activity === 'running') return `${RUNNING_MARK} `;
-  if (activity === 'waiting') return `${WAITING_MARK} `;
+  if (activity === 'waiting-user' || activity === 'waiting') return `${WAITING_MARK} `;
   return '';
 }
 
@@ -280,7 +287,7 @@ function renderLine(entry: WorkspaceSession, label: string): string {
 
 /** 行尾快捷操作统一由 sessionLinkRow 拼；列表不给「切换」（行首标题已能打开/接回）。 */
 function quickLinks(entry: WorkspaceSession, referenceable: boolean): string {
-  const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs, entry.runningChildren));
+  const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs, entry.runningChildren, entry.pendingUserAction));
   return sessionLinkRow(entry.id, {
     referenceable,
     pull: true,

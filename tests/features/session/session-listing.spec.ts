@@ -24,6 +24,7 @@ function makeListing(sessions: readonly HostSessionInfo[]) {
     sessionKey: () => 'qqterm:app:chat',
     currentSessionId: () => undefined,
     recordOf: () => undefined,
+    pendingUserAction: () => undefined,
   };
   return {
     listing: new SessionListing(host, agents as never, prefs as never, worktrees as never, logger, ctx),

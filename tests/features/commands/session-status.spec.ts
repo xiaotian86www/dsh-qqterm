@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
-import type { SessionManager, SessionTurnProgress } from '../../../src/features/session/index.ts';
+import type { PendingUserAction, SessionManager, SessionTurnProgress } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
 import { sessionStatusCommand } from '../../../src/features/commands/session-status.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
@@ -54,6 +54,8 @@ interface StubOptions {
   liveJobs?: number;
   /** 仍在生成的子会话数（默认没有） */
   runningChildren?: number;
+  /** 正在等用户处理的卡片（默认没有） */
+  pendingUserAction?: PendingUserAction;
 }
 
 function makeManager(options: StubOptions = {}) {
@@ -98,6 +100,7 @@ function makeManager(options: StubOptions = {}) {
     getTurnProgress: vi.fn(async () => options.progress),
     liveJobCount: vi.fn(() => options.liveJobs ?? 0),
     runningChildCount: vi.fn(async () => options.runningChildren ?? 0),
+    pendingUserAction: vi.fn(() => options.pendingUserAction),
     getEffortView: vi.fn(async () => options.effort ?? {
       options: [{ id: 'high', name: 'High' }],
       current: { id: 'high', name: 'High' },
@@ -270,6 +273,27 @@ describe('/status（有会话）', () => {
     const idle = await run(makeManager({ agentStatus: 'idle' }));
     expect(idle).toContain('**状态**: 空闲');
     expect(idle).not.toContain('**会话**: `s:9d2c4410` · 空闲');
+  });
+
+  it.each([
+    ['question', '等待回答'],
+    ['approval', '等待审批'],
+  ] as const)('卡片等待用户处理（%s）时写等待，不写生成中', async (action, label) => {
+    const text = await run(makeManager({
+      agentStatus: 'running',
+      pendingUserAction: action,
+      progress: { step: 3, elapsedMs: 5000, waiting: 'model' },
+    }));
+    expect(text).toContain(`**状态**: ⏳ ${label}`);
+    expect(text).not.toContain('⚡');
+    expect(text).not.toContain('生成中');
+    expect(text).not.toContain('**重试**');
+  });
+
+  it('等用户处理时仍附上后台任务与子会话数', async () => {
+    const text = await run(makeManager({ pendingUserAction: 'approval', liveJobs: 1, runningChildren: 2 }));
+    expect(text).toContain('**状态**: ⏳ 等待审批（后台任务 1 个正在运行、子会话 2 个正在生成）');
+    expect(text).not.toContain('⚡');
   });
 
   it('空闲但后台任务还在跑时显示等待任务，不再写「空闲」', async () => {

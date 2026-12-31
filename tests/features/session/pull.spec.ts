@@ -1,7 +1,7 @@
 /**
- * /pull 的判定：从日志事件里挑「最近一次到达过 QQ 的内容」。
+ * /pull 的判定：待办只认 QQ 通道的 pending 状态，消息取自会话日志。
  *
- * 纯函数，不碰宿主；只验证判定顺序与「冷会话 / 已关闭轮次不算待办」。
+ * 纯函数，不碰宿主；只验证判定顺序与「日志里的审批事件不参与判定」。
  */
 import { describe, it, expect } from 'vitest';
 import { pickPullUnits } from '../../../src/features/session/pull.ts';
@@ -12,7 +12,7 @@ function ev(seq: number, type: string, data?: unknown): PullEventLike {
 }
 
 function snapshot(events: PullEventLike[], over: Partial<PullSnapshot> = {}): PullSnapshot {
-  return { events, live: true, awaitingQuestion: false, ...over };
+  return { events, awaitingApproval: false, awaitingQuestion: false, ...over };
 }
 
 /** 默认只回放一条时的判定 */
@@ -36,25 +36,40 @@ function assistant(seq: number, content: unknown[], turn = 1): PullEventLike {
 }
 
 describe('pickPullUnits', () => {
-  it('本轮没结束、asked 没等到 decided 时重发审批', () => {
+  it('通道挂着审批时重发审批', () => {
     const unit = pickOne(
-      snapshot([
-        ev(1, 'turn/start', { turn: 1 }),
-        ev(2, 'approval/asked', { id: 'ap1', toolName: 'bash' }),
-        assistant(3, [{ type: 'text', text: '正要执行' }]),
-      ]),
+      snapshot(
+        [
+          ev(1, 'turn/start', { turn: 1 }),
+          ev(2, 'approval/asked', { id: 'ap1', toolName: 'bash' }),
+          assistant(3, [{ type: 'text', text: '正要执行' }]),
+        ],
+        { awaitingApproval: true },
+      ),
     );
 
     expect(unit).toEqual({ kind: 'approval' });
   });
 
-  it('审批已决定就继续往下找消息', () => {
+  it('审批已从通道结算就继续往下找消息', () => {
     const unit = pickOne(
       snapshot([
         ev(1, 'turn/start', { turn: 1 }),
         ev(2, 'approval/asked', { id: 'ap1', toolName: 'bash' }),
         ev(3, 'approval/decided', { id: 'ap1', outcome: 'allowed-once' }),
         assistant(4, [{ type: 'text', text: '做完了' }]),
+      ]),
+    );
+
+    expect(unit).toMatchObject({ kind: 'message' });
+  });
+
+  it('日志里只有 asked 没有 decided、通道也没挂审批时不算待办', () => {
+    const unit = pickOne(
+      snapshot([
+        ev(1, 'turn/start', { turn: 1 }),
+        ev(2, 'approval/asked', { id: 'ap1', toolName: 'bash' }),
+        assistant(3, [{ type: 'text', text: '半截' }]),
       ]),
     );
 
@@ -71,35 +86,15 @@ describe('pickPullUnits', () => {
     expect(unit).toEqual({ kind: 'question' });
   });
 
-  it('轮次已经结束：问题与审批都不再算待办', () => {
+  it('审批与问题同时挂着时审批优先', () => {
     const unit = pickOne(
-      snapshot(
-        [
-          ev(1, 'turn/start', { turn: 1 }),
-          ev(2, 'approval/asked', { id: 'ap1', toolName: 'bash' }),
-          ev(3, 'turn/end', { turn: 1, reason: 'completed' }),
-          assistant(4, [{ type: 'text', text: '收尾' }]),
-        ],
-        { awaitingQuestion: true },
-      ),
+      snapshot([assistant(1, [{ type: 'text', text: '上一条' }])], {
+        awaitingApproval: true,
+        awaitingQuestion: true,
+      }),
     );
 
-    expect(unit).toMatchObject({ kind: 'message' });
-  });
-
-  it('冷会话：崩溃尾巴不再算待办，只重发最近一条消息', () => {
-    const unit = pickOne(
-      snapshot(
-        [
-          ev(1, 'turn/start', { turn: 1 }),
-          ev(2, 'approval/asked', { id: 'ap1', toolName: 'bash' }),
-          assistant(3, [{ type: 'text', text: '半截' }]),
-        ],
-        { live: false, awaitingQuestion: true },
-      ),
-    );
-
-    expect(unit).toMatchObject({ kind: 'message' });
+    expect(unit).toEqual({ kind: 'approval' });
   });
 
   it('没有消息也没有待办时返回 undefined', () => {
@@ -124,23 +119,26 @@ describe('pickPullUnits', () => {
     expect(unit.content[0]).toMatchObject({ type: 'text', text: '上一轮' });
   });
 
-  it('审批与消息并存时先重发审批，且只按最后一个未关闭轮次判定', () => {
+  it('审批与消息并存时先重发审批', () => {
     const unit = pickOne(
-      snapshot([
-        ev(1, 'turn/start', { turn: 1 }),
-        ev(2, 'approval/asked', { id: 'old', toolName: 'bash' }),
-        ev(3, 'approval/decided', { id: 'old', outcome: 'rejected' }),
-        ev(4, 'turn/end', { turn: 1 }),
-        ev(5, 'turn/start', { turn: 2 }),
-        ev(6, 'approval/asked', { id: 'new', toolName: 'bash' }),
-      ]),
+      snapshot(
+        [
+          ev(1, 'turn/start', { turn: 1 }),
+          ev(2, 'approval/asked', { id: 'old', toolName: 'bash' }),
+          ev(3, 'approval/decided', { id: 'old', outcome: 'rejected' }),
+          ev(4, 'turn/end', { turn: 1 }),
+          ev(5, 'turn/start', { turn: 2 }),
+          ev(6, 'approval/asked', { id: 'new', toolName: 'bash' }),
+        ],
+        { awaitingApproval: true },
+      ),
     );
 
     expect(unit).toEqual({ kind: 'approval' });
   });
 });
 
-describe('pickPullUnits', () => {
+describe('pickPullUnits 多条', () => {
   it('按时间从早到晚回放最近多条消息', () => {
     const units = pickPullUnits(
       snapshot([
@@ -162,13 +160,16 @@ describe('pickPullUnits', () => {
 
   it('待审批算最新一条，剩下的名额从消息里往前补', () => {
     const units = pickPullUnits(
-      snapshot([
-        assistant(1, [{ type: 'text', text: '上一条' }], 1),
-        ev(2, 'turn/end', { turn: 1 }),
-        ev(3, 'turn/start', { turn: 2 }),
-        assistant(4, [{ type: 'text', text: '正要执行' }], 2),
-        ev(5, 'approval/asked', { id: 'ap1', toolName: 'bash' }),
-      ]),
+      snapshot(
+        [
+          assistant(1, [{ type: 'text', text: '上一条' }], 1),
+          ev(2, 'turn/end', { turn: 1 }),
+          ev(3, 'turn/start', { turn: 2 }),
+          assistant(4, [{ type: 'text', text: '正要执行' }], 2),
+          ev(5, 'approval/asked', { id: 'ap1', toolName: 'bash' }),
+        ],
+        { awaitingApproval: true },
+      ),
       3,
     );
 

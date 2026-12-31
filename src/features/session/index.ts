@@ -40,6 +40,7 @@ export type {
   SessionTurnProgress,
   TokenUsageStats,
   WorkspaceSession,
+  PendingUserAction,
   WorkspaceGroup,
   WorkspaceInfo,
   WorkspaceDetail,

@@ -2,7 +2,7 @@
  * /worktree 与 /team：查看、设置「新会话」的两个开关，以及有会话时切换当前会话的团队模式。
  *
  * manager 用替身，只验证「参数 → 调用 → 文案」；开关的生命周期（建会话消费、
- * /new 与 /clear 不清）由 session-manager.spec.ts 覆盖。
+ * /new 不清）由 session-manager.spec.ts 覆盖。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';

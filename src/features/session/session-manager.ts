@@ -27,7 +27,6 @@ import { sessionTitleOf } from '../session-source.ts';
 import type { Logger } from '../../types.ts';
 import type { QQTermConfig } from '../../config.ts';
 import type { ModelRoute, ModelEntry } from '../model-port.ts';
-import type { SessionConfirmAction } from '../session-confirm.ts';
 import type {
   SessionEventLike,
   DshAgent,
@@ -58,6 +57,7 @@ import type {
   SessionTargetResolution,
   SessionTargetOpenOutcome,
   SessionStatus,
+  PendingUserAction,
   TokenUsageStats,
   SessionContextUsage,
   SessionTurnProgress,
@@ -115,7 +115,7 @@ interface SpawnedWorktree {
 
 /**
  * 内存里的新会话待定值，重启即丢。当前值型接到会话才清；开关型建会话时消费复位。
- * `/new`、`/clear` 不清，否则用户刚设的值会被同一条命令自己抹掉。
+ * `/new` 不清，否则用户刚设的值会被同一条命令自己抹掉。
  */
 interface PendingSession {
   model?: ModelRoute;
@@ -129,19 +129,12 @@ interface PendingSession {
 
 export interface SessionInteractions {
   hasPendingQuestion(sessionId: string): boolean;
+  pendingUserAction(sessionId: string): PendingUserAction | undefined;
   answerQuestion(sessionId: string, text: string): boolean;
   replayApproval(sessionId: string): Promise<boolean>;
   replayQuestion(sessionId: string): Promise<boolean>;
-  offerRetry(
-    sessionId: string,
-    lastPrompt: string | undefined,
-    failure: { readonly code: string; readonly message: string },
-    retries: number,
-  ): Promise<boolean>;
-  offerConfirmation(action: SessionConfirmAction, run: () => Promise<string>): void;
   cancelPending(sessionId: string): void;
   handoffPending(sessionId: string): void;
-  cancelConfirmation(): void;
 }
 
 /** 只扫内存中 live 的 agent：运行中的子会话必然活着，免为一次 /status 列全部持久化会话 */
@@ -241,6 +234,7 @@ export class SessionManager {
       sessionKey: () => this.sessionKey(),
       currentSessionId: (key) => this.currentSessionId(key),
       recordOf: (id) => this.records.get(id),
+      pendingUserAction: (id) => this.interactions?.pendingUserAction(id),
     });
     this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
     this.registerAgentDisposed();
@@ -510,6 +504,12 @@ export class SessionManager {
 
   isRunningSession(sessionId: string): boolean {
     return this.findBySessionId(sessionId)?.agent.status === 'running';
+  }
+
+  /** 卡片等待是交互层状态，不是 agent.status；没有交互层就没有等待 */
+  pendingUserAction(sessionId?: string): PendingUserAction | undefined {
+    const record = this.getSessionRecord(sessionId);
+    return record === undefined ? undefined : this.interactions?.pendingUserAction(record.sessionId);
   }
 
   async sessionTitle(sessionId: string): Promise<string | undefined> {
@@ -1331,8 +1331,12 @@ export class SessionManager {
   async pullSnapshot(sessionId: string): Promise<PullSnapshot | undefined> {
     const events = await this.host.sessionLog(sessionId);
     if (events === undefined) return undefined;
-    const live = this.hasLiveSession(sessionId);
-    return { events, live, awaitingQuestion: live && this.isAwaitingAnswer(sessionId) };
+    const pending = this.hasLiveSession(sessionId) ? this.interactions?.pendingUserAction(sessionId) : undefined;
+    return {
+      events,
+      awaitingApproval: pending === 'approval',
+      awaitingQuestion: pending === 'question',
+    };
   }
 
   /** 不预先铸 id：否则 `/sessions` 会显示一条点「恢复」必然失败的当前项 */
@@ -1340,35 +1344,6 @@ export class SessionManager {
     const key = this.sessionKey();
     this.clearCurrent(key);
     this.logger.info(`new session: key=${key} (current cleared; previously acquired sessions stay live)`);
-  }
-
-  async resetCurrentSession(): Promise<boolean> {
-    const key = this.sessionKey();
-    const record = this.currentRecord(key);
-    // 先清指针再释放：dispose 可能要等，期间新消息不能又落回旧会话
-    this.clearCurrent(key);
-
-    if (!record) {
-      this.logger.info(`new session: key=${key} (no current session to stop)`);
-      return false;
-    }
-
-    await this.dropRecord(record, { cancel: true, dispose: true });
-    this.logger.info(`session reset: key=${key} (stopped sessionId=${record.sessionId})`);
-    return true;
-  }
-
-  async resetAllSessions(): Promise<number> {
-    const key = this.sessionKey();
-    const records = [...this.records.values()];
-    // 先清指针：循环里的 await 期间新消息不能落回任何一个旧会话
-    this.clearCurrent(key);
-
-    for (const record of records) {
-      await this.dropRecord(record, { cancel: true, dispose: true });
-    }
-    this.logger.info(`all sessions reset: key=${key} (stopped=${records.length})`);
-    return records.length;
   }
 
   public async submitPrompt(record: SessionRecord, text: string): Promise<PromptSubmission> {
@@ -1467,31 +1442,6 @@ export class SessionManager {
 
   public async replayQuestion(sessionId: string): Promise<boolean> {
     return this.interactions?.replayQuestion(sessionId) ?? false;
-  }
-
-  public offerRetry(
-    record: SessionRecord,
-    failure: { readonly code: string; readonly message: string },
-    retries: number,
-  ): Promise<boolean> {
-    return this.interactions?.offerRetry(record.sessionId, record.lastPrompt, failure, retries) ?? Promise.resolve(false);
-  }
-
-  /** 先发确认卡；确认前当前会话变了就不执行，避免作用到换过的会话 */
-  public async confirmAction(
-    action: SessionConfirmAction,
-    run: () => Promise<string>,
-  ): Promise<string | void> {
-    const currentId = this.currentSessionId();
-    const interactions = this.interactions;
-    if (interactions === undefined) return run();
-    interactions.offerConfirmation(action, async () => {
-      if (currentId !== undefined && this.currentSessionId() !== currentId) {
-        return '⚠️ 当前会话已变化，重新发一次命令。';
-      }
-      return run();
-    });
-    return;
   }
 
   private hasPendingQuestion(sessionId: string): boolean {
@@ -2082,8 +2032,6 @@ export class SessionManager {
     const records = [...this.records.values()];
     this.records.clear();
     this.currentByKey.clear();
-    this.interactions?.cancelConfirmation();
-
     const owned: SessionRecord[] = [];
     for (const record of records) {
       if (record.handle) {

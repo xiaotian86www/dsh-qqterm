@@ -33,13 +33,7 @@ vi.mock('../../src/features/question-channel.ts', () => ({
   QuestionChannel: class { handleRequest = vi.fn(); hasPending = vi.fn(); answer = vi.fn(); replayPending = vi.fn(); cancelPending = vi.fn(); handoffPending = vi.fn(); },
 }));
 vi.mock('../../src/features/approval-channel.ts', () => ({
-  ApprovalChannel: class { handleRequest = vi.fn(); replayPending = vi.fn(); cancelPending = vi.fn(); handoffPending = vi.fn(); },
-}));
-vi.mock('../../src/features/retry-channel.ts', () => ({
-  RetryChannel: class { offer = vi.fn(); cancelPending = vi.fn(); },
-}));
-vi.mock('../../src/features/session-confirm.ts', () => ({
-  SessionConfirmChannel: class { offer = vi.fn(); cancelPending = vi.fn(); },
+  ApprovalChannel: class { handleRequest = vi.fn(); hasPending = vi.fn(); replayPending = vi.fn(); cancelPending = vi.fn(); handoffPending = vi.fn(); },
 }));
 vi.mock('../../src/features/format/inline.ts', () => ({ commandLink: (command: string, label: string) => `${label} ${command}` }));
 vi.mock('../../src/features/session/session-id.ts', () => ({ displaySessionId: (id: string) => id }));

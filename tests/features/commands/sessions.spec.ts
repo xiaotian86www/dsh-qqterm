@@ -342,6 +342,19 @@ describe('/sessions 列表', () => {
     expect(text).not.toContain('⚡');
   });
 
+  it('卡片在等用户处理时状态入口标 ⏳，即使 agent 还在生成', async () => {
+    const manager = makeManager({
+      listWorkspaceGroups: vi.fn(async () => groupsOf(
+        entry({ id: 'session-aaaa1111', title: '等回答', running: true, pendingUserAction: 'question', liveJobs: 2 }),
+      )),
+    });
+
+    const text = await run(manager, '');
+
+    expect(text).toContain('text="/status s:aaaa1111" show="⏳ 状态"');
+    expect(text).not.toContain('show="⚡ 状态"');
+  });
+
   it('当前项不在当页时不标当前，翻到该页才在行尾标 ✅', async () => {
     const many = Array.from({ length: 13 }, (_, i) => entry({
       id: `session-${String(i).padStart(8, '0')}`,
