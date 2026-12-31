@@ -1,5 +1,5 @@
 /** 列表、即时结果、ready 补发共用同一套文案：同一次操作不管从哪条路送达，用户看到的都必须是同一句话。 */
-import type { BundleInfoLike, PluginOpState, PluginUpdateCheck, ReloadState } from './plugin-admin.ts';
+import type { BundleInfoLike, PluginOpState, PluginUpdateCheck } from './plugin-admin.ts';
 import { quoteArg } from './args.ts';
 import { actionRow, cleanInline, clip, commandLink } from '../format/inline.ts';
 import { formatRelativeTime } from '../format/time.ts';
@@ -81,7 +81,6 @@ function footerLinks(): string {
     commandLink('/plugins install', '安装插件'),
     commandLink('/plugins update', '更新插件'),
     commandLink('/plugins check', '检查更新'),
-    commandLink('/plugins reload', '热重载'),
   );
 }
 
@@ -166,26 +165,6 @@ export function renderPluginResult(state: PluginOpState): string | undefined {
   return `✅ 已更新 ${cleanInline(state.target)}`;
 }
 
-/** 「换掉了谁」「什么都没换」「判不出来」必须分开：用户靠它区分「命令跑了但白跑」和「真的有新代码生效」。 */
-export function renderReloadResult(state: ReloadState): string | undefined {
-  if (state.phase === 'failed') {
-    return state.error === undefined ? '❌ 重载失败' : `❌ 重载失败: ${state.error}`;
-  }
-  if (state.phase !== 'done') return undefined;
-  const applied = describeApplied(state.replaced);
-  if (state.restartReason === undefined) return applied;
-  return `${applied}\n⚠️ 部分改动需重启 dsh 才生效`;
-}
-
-function describeApplied(replaced: string[] | undefined): string {
-  if (replaced === undefined) return '✅ 已应用变更';
-  if (replaced.length === 0) return '✅ 没有需要应用的变更';
-  const names = replaced.slice(0, 3).join(' · ');
-  return replaced.length > 3
-    ? `✅ 已应用变更: ${names} 等 ${replaced.length} 个`
-    : `✅ 已应用变更: ${names}`;
-}
-
 export function renderPluginOpStatus(state: PluginOpState | undefined): string | undefined {
   if (state === undefined) return undefined;
   const when = formatRelativeTime(state.startedAt);
@@ -195,14 +174,4 @@ export function renderPluginOpStatus(state: PluginOpState | undefined): string |
   if (state.phase === undefined) return `🔄 ${label}中 · ${when}`;
   if (state.phase === 'failed') return `❌ ${label}失败 · ${when}`;
   return `✅ 已${label} · ${when}`;
-}
-
-export function renderReloadStatus(state: ReloadState | undefined): string | undefined {
-  if (state === undefined) return undefined;
-  const when = formatRelativeTime(state.startedAt);
-  if (state.phase === undefined) return `🔄 进行中 · ${when}`;
-  if (state.phase === 'failed') return `❌ 失败 · ${when}`;
-  return state.restartReason === undefined
-    ? `✅ 已应用 · ${when}`
-    : `⚠️ 已应用，部分改动需重启 · ${when}`;
 }

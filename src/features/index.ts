@@ -69,8 +69,4 @@ export type {
   PluginUpdateCache,
   PluginUpdateCheck,
   PluginVersionLike,
-  ReloadNotice,
-  ReloadPhase,
-  ReloadState,
-  Reloader,
 } from './commands/plugin-admin.ts';

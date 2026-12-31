@@ -57,7 +57,6 @@ import type {
   BackgroundSessionOutcome,
   SessionTargetResolution,
   SessionTargetOpenOutcome,
-  BusySession,
   SessionStatus,
   TokenUsageStats,
   SessionContextUsage,
@@ -588,17 +587,6 @@ export class SessionManager {
 
   listAcquiredSessions(): readonly SessionRecord[] {
     return [...this.records.values()];
-  }
-
-  /** 重载会 dispose 整个 fiber，正在生成或有后台任务的已获取会话会被一起打断 */
-  busySessions(): BusySession[] {
-    const busy: BusySession[] = [];
-    for (const record of this.records.values()) {
-      const running = record.agent.status === 'running';
-      const liveJobs = this.host.liveJobCount(record.sessionId);
-      if (running || liveJobs > 0) busy.push({ sessionId: record.sessionId, running, liveJobs });
-    }
-    return busy;
   }
 
   /**

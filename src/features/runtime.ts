@@ -4,7 +4,7 @@ import { errorMessage } from '../errors.ts';
 import type { HostPort } from './host-port.ts';
 import type { ShellPort } from './shell-port.ts';
 import type { InboundPort, OutboundPort } from './ports.ts';
-import type { Reloader, PluginInstaller } from './commands/plugin-admin.ts';
+import type { PluginInstaller } from './commands/plugin-admin.ts';
 import type { DshAgentRegistry } from './session/index.ts';
 import { SessionManager } from './session/index.ts';
 import type { SessionInteractions } from './session/session-manager.ts';
@@ -28,7 +28,6 @@ export interface FeatureRuntimeDeps {
   host: HostPort;
   outbound: OutboundPort;
   shell: ShellPort;
-  reloader: Reloader;
   installer: PluginInstaller;
   prefs: SessionPrefs;
   fallbackWorkspacePath: string;
@@ -107,7 +106,7 @@ function assemble(
   config: QQTermConfig,
   logger: Logger,
 ): Assembled {
-  const { agents, host, outbound, shell, reloader, installer, prefs, fallbackWorkspacePath } = deps;
+  const { agents, host, outbound, shell, installer, prefs, fallbackWorkspacePath } = deps;
   let manager!: SessionManager;
   let present!: SessionPresenter;
   const channelPresent: SessionPresenter = (sessionId, markdown, withFooter) =>
@@ -165,7 +164,6 @@ function assemble(
   const commands = buildCommandRegistry({
     manager,
     logger,
-    reloader,
     installer,
     replay,
     sendText,

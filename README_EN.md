@@ -84,7 +84,7 @@ Credentials saved on the binding page and plugin configuration are written to th
 
 ## Notes and limitations
 
-- Supports QQ private chats with a single user only. Model providers, presets, team mode, plugin hot reload and similar capabilities depend on the DSH version and the plugins enabled.
+- Supports QQ private chats with a single user only. Model providers, presets, team mode and similar capabilities depend on the DSH version and the plugins enabled.
 - Archiving keeps session records; sessions cannot be physically deleted. When a session with a worktree is archived, DSH cleans up the worktree as part of archiving: a clean worktree’s directory is removed and its branch is kept. On restart, the previous current session is restored; if restoration fails, no replacement session is created.
 
 ## More

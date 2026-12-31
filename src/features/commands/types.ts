@@ -3,15 +3,13 @@ import type { Quote } from '../inbound.ts';
 import type { SessionManager } from '../session/index.ts';
 import type { OutboundFeature } from '../outbound.ts';
 import type { Logger } from '../../types.ts';
-import type { PluginInstaller, Reloader } from './plugin-admin.ts';
+import type { PluginInstaller } from './plugin-admin.ts';
 import type { ShellPort } from '../shell-port.ts';
 
 
 export interface CommandDeps {
   manager: SessionManager;
   logger?: Logger;
-  /** 未启用 HMR 时 available=false；单测可缺省 */
-  reloader?: Reloader;
   /** 宿主没有 pluginManager 时缺省 */
   installer?: PluginInstaller;
   /** 出站重发入口（/pull 用）；单测可缺省 */

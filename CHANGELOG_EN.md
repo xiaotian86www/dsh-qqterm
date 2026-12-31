@@ -8,6 +8,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- Removed the `/plugins reload` command along with its reload state, result announcements, and busy-session checks; restart the host after updating a plugin package.
+
 - Session short ids now use the `s:` prefix (for example `s:04de1556`) and workspace short ids use the `w:` prefix (for example `w:833b9a88`); commands, receipts, source headers, quick links, cross-session references, and list handles all use the new prefixes, and the old `#` / `$` prefixes are no longer recognized.
 
 - Fixed workspace rows losing their short-id/title shortcut because QQ treated the `$` in tag attributes as inline math; `qqbot-cmd-input` `text` / `show` attribute values now percent-encode `$` and `%`, with display and click behavior unchanged.

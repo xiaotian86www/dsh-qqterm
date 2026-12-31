@@ -1,7 +1,4 @@
-/**
- * Loader entry 快照：热重载与插件安装共用「操作前后各拍一次 fiber uid」的判定，
- * 两份实现漂移会让补发通知时有时无（结果发不出去或重复发）。
- */
+/** Loader entry 快照：插件安装用「操作前后各拍一次 fiber uid」判定是否换掉了自身。 */
 
 /** fiber 的唯一编号；fiber 已停则为 null。 */
 export type EntryUid = string | number;
@@ -33,23 +30,6 @@ export function entryUids(loader: LoaderLike | undefined): Map<string, EntryUid>
     // loader 在重载期间可能已经失效，判不出就交给调用方兜底
     return undefined;
   }
-}
-
-/** 被替换的 entry：uid 变了或整个消失了；两边有一边读不到时返回 undefined */
-export function changedEntries(
-  before: Map<string, EntryUid> | undefined,
-  after: Map<string, EntryUid> | undefined,
-): string[] | undefined {
-  if (before === undefined || after === undefined) return undefined;
-  const changed: string[] = [];
-  for (const [id, uid] of after) {
-    const previous = before.get(id);
-    if (previous !== undefined && previous !== uid) changed.push(id);
-  }
-  for (const id of before.keys()) {
-    if (!after.has(id)) changed.push(id);
-  }
-  return changed;
 }
 
 export function entryReplaced(

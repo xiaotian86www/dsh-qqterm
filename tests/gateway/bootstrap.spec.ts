@@ -42,10 +42,9 @@ const mocks = vi.hoisted(() => {
   class HostStateStore {}
   class SessionPrefsStore {}
   const host = { kind: 'host' };
-  const reloader = { wire: vi.fn(), announce: vi.fn(() => Promise.resolve()) };
   const installer = { wire: vi.fn(), announce: vi.fn(() => Promise.resolve()) };
   const shell = { kind: 'shell' };
-  const presenter = { pluginOp: vi.fn(), reload: vi.fn() };
+  const presenter = { pluginOp: vi.fn() };
   const feature = {
     visibleCommands: vi.fn(() => ['/help']),
     inbound: { message: vi.fn() },
@@ -72,7 +71,6 @@ const mocks = vi.hoisted(() => {
     HostStateStore,
     SessionPrefsStore,
     host,
-    reloader,
     installer,
     shell,
     presenter,
@@ -81,7 +79,6 @@ const mocks = vi.hoisted(() => {
     startUpdateCheck,
     attachHostLifecycle,
     createHostAdapter: vi.fn(() => host),
-    createReloader: vi.fn(() => reloader),
     createPluginInstaller: vi.fn(() => installer),
     createShellPort: vi.fn(() => shell),
     createFeatureRuntime: vi.fn(() => feature),
@@ -108,7 +105,6 @@ vi.mock('../../src/persistence/index.ts', () => ({
 }));
 vi.mock('../../src/host/index.ts', () => ({
   createHostAdapter: mocks.createHostAdapter,
-  createReloader: mocks.createReloader,
   createPluginInstaller: mocks.createPluginInstaller,
   startUpdateCheck: mocks.startUpdateCheck,
   attachHostLifecycle: mocks.attachHostLifecycle,
@@ -151,14 +147,12 @@ describe('GatewayRoot 装配顺序', () => {
     });
     expect(mocks.createFeatureRuntime).toHaveBeenCalledWith(CONFIG, logger);
     expect(mocks.createOutbound).toHaveBeenCalledWith(logger);
-    expect(mocks.createReloader).toHaveBeenCalledWith(expect.anything(), logger);
     expect(mocks.createPluginInstaller).toHaveBeenCalledWith(expect.anything(), logger);
     expect(mocks.createShellPort).toHaveBeenCalledWith(CONFIG);
     expect(root.features).toBe(mocks.feature);
     expect(mocks.connection.wire).not.toHaveBeenCalled();
     expect(mocks.outboxWire).not.toHaveBeenCalled();
     expect(mocks.sender.wire).not.toHaveBeenCalled();
-    expect(mocks.reloader.wire).not.toHaveBeenCalled();
     expect(mocks.installer.wire).not.toHaveBeenCalled();
     expect(mocks.feature.wire).not.toHaveBeenCalled();
     expect(mocks.feature.install).not.toHaveBeenCalled();
@@ -187,10 +181,6 @@ describe('GatewayRoot 装配顺序', () => {
       sendImage: mocks.connection.sendImage,
       isOwner: mocks.chat.isOwner,
     });
-    expect(mocks.reloader.wire).toHaveBeenCalledWith({
-      store: expect.any(mocks.HostStateStore),
-      present: expect.any(Function),
-    });
     expect(mocks.installer.wire).toHaveBeenCalledWith({
       store: expect.any(mocks.HostStateStore),
       present: expect.any(Function),
@@ -201,18 +191,13 @@ describe('GatewayRoot 装配顺序', () => {
       host: mocks.host,
       outbound: mocks.senderPort,
       shell: mocks.shell,
-      reloader: mocks.reloader,
       installer: mocks.installer,
       prefs: expect.any(mocks.SessionPrefsStore),
       fallbackWorkspacePath: expect.any(String),
     });
-    const reloadState = { phase: 'done', startedAt: 1 };
     const pluginState = { phase: 'done', action: 'enable', target: 'dsh-x', startedAt: 2 };
-    const reloadPresent = mocks.reloader.wire.mock.calls[0]![0].present as (state: unknown) => void;
     const installerPresent = mocks.installer.wire.mock.calls[0]![0].present as (state: unknown) => void;
-    reloadPresent(reloadState);
     installerPresent(pluginState);
-    expect(mocks.presenter.reload).toHaveBeenCalledWith(reloadState);
     expect(mocks.presenter.pluginOp).toHaveBeenCalledWith(pluginState);
     expect(mocks.feature.install).toHaveBeenCalledTimes(1);
     expect(onCommandsReady).toHaveBeenCalledWith(expect.any(Function));
@@ -242,7 +227,6 @@ describe('GatewayRoot 装配顺序', () => {
     handlers.connected('ready');
     expect(mocks.senderPort.text).toHaveBeenCalledWith('notice:started');
     expect(mocks.feature.restoreCurrentSession).toHaveBeenCalledTimes(1);
-    expect(mocks.reloader.announce).toHaveBeenCalledTimes(1);
     expect(mocks.installer.announce).toHaveBeenCalledTimes(1);
     expect(mocks.platformRuntime.syncPanels).toHaveBeenCalledWith(expect.any(Function));
     expect(mocks.platformRuntime.syncMenu).toHaveBeenCalledWith(expect.any(Function));

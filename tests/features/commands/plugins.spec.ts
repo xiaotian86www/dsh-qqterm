@@ -1,20 +1,13 @@
 /**
- * /plugins 命令单测：列表 / 安装 / 更新 / 热重载 / 用法与占用保护
+ * /plugins 命令单测：列表 / 安装 / 更新 / 用法
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
-import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { PluginInstaller } from '../../../src/host/plugins/index.ts';
 import type { PluginOpState, PluginUpdateCheck } from '../../../src/features/index.ts';
 import type { BundleInfoLike } from '../../../src/host/plugins/types.ts';
-import type { Reloader } from '../../../src/host/reload/index.ts';
-import type { BusySession, SessionManager } from '../../../src/features/session/index.ts';
-import type { Logger } from '../../../src/types.ts';
 import { pluginsCommand } from '../../../src/features/commands/plugins.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
-
-const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
-const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
 
 function bundle(over: Partial<BundleInfoLike> & { name: string }): BundleInfoLike {
   return { official: false, installed: true, enabled: true, update: 'registry', removable: true, ...over };
@@ -30,9 +23,6 @@ interface Harness {
   run: ReturnType<typeof vi.fn>;
   list: ReturnType<typeof vi.fn>;
   find: ReturnType<typeof vi.fn>;
-  reloadAnnounce: ReturnType<typeof vi.fn>;
-  reloadRun: ReturnType<typeof vi.fn>;
-  busySessions: ReturnType<typeof vi.fn>;
   checkUpdates: ReturnType<typeof vi.fn>;
   order: string[];
   bot: { sendMarkdown: ReturnType<typeof vi.fn> };
@@ -43,8 +33,6 @@ function harness(options?: {
   bundles?: BundleInfoLike[];
   info?: BundleInfoLike;
   noInstaller?: boolean;
-  reloadAvailable?: boolean;
-  busy?: BusySession[];
   check?: () => Promise<PluginUpdateCheck>;
 }): Harness {
   const order: string[] = [];
@@ -54,16 +42,9 @@ function harness(options?: {
   const run = vi.fn(() => {
     order.push('run');
   });
-  const reloadAnnounce = vi.fn(async () => {
-    order.push('reload-announce');
-  });
-  const reloadRun = vi.fn(() => {
-    order.push('reload-run');
-  });
   const list = vi.fn(async () => options?.bundles ?? [bundle({ name: 'dsh-x', version: '1.0.0' })]);
   const find = vi.fn(async () => options?.info ?? bundle({ name: 'dsh-x', version: '1.0.0' }));
   const pending = vi.fn(() => options?.running);
-  const busySessions = vi.fn(() => options?.busy ?? []);
   const checkUpdates = vi.fn(options?.check ?? (async () => ({ checked: 0, versions: {}, failed: [] })));
   const bot = {
     sendMarkdown: vi.fn(async () => {
@@ -84,18 +65,8 @@ function harness(options?: {
       updates: vi.fn(() => undefined),
       checkUpdates,
     } as unknown as PluginInstaller;
-  const reloader = {
-    available: options?.reloadAvailable ?? true,
-    announce: reloadAnnounce,
-    run: reloadRun,
-    state: vi.fn(),
-  } as unknown as Reloader;
   const command = pluginsCommand({
-      manager: { busySessions } as unknown as SessionManager,
-      config,
-      logger,
       installer,
-      reloader,
       sendText: async (content) => {
         await bot.sendMarkdown({ scope: 'c2c', targetId: 'user1' }, String(content));
       },
@@ -106,9 +77,6 @@ function harness(options?: {
     run,
     list,
     find,
-    reloadAnnounce,
-    reloadRun,
-    busySessions,
     checkUpdates,
     order,
     bot,
@@ -360,75 +328,6 @@ describe('/plugins check', () => {
   });
 });
 
-describe('/plugins reload', () => {
-  it('先补发上一轮，再回执，最后调度重载', async () => {
-    const h = harness();
-    const result = await h.command.handler(makeCtx('reload', h.bot));
-
-    expect(h.order).toEqual(['reload-announce', 'ack', 'reload-run']);
-    expect(h.reloadAnnounce).toHaveBeenCalled();
-    expect(h.reloadRun).toHaveBeenCalledWith(true);
-    expect(h.bot.sendMarkdown.mock.calls[0]?.[1]).toBe('🔄 正在应用插件变更…');
-    expect(result).toBeUndefined();
-  });
-
-  it('profile 未启用热重载时按未知子命令处理，不补发也不调度', async () => {
-    const h = harness({ reloadAvailable: false });
-    const result = await h.command.handler(makeCtx('reload', h.bot));
-
-    expect(result).toBe(`⚠️ 不支持的子命令: \`reload\`${usageHint('plugins')}`);
-    expect(h.reloadAnnounce).not.toHaveBeenCalled();
-    expect(h.reloadRun).not.toHaveBeenCalled();
-  });
-
-  it('没有 pluginManager 也能重载', async () => {
-    const h = harness({ noInstaller: true });
-    await h.command.handler(makeCtx('reload', h.bot));
-    expect(h.reloadRun).toHaveBeenCalledTimes(1);
-  });
-
-  it('有会话正在生成时默认不执行，回执给强制执行入口', async () => {
-    const h = harness({ busy: [{ sessionId: 'session-a', running: true, liveJobs: 0 }] });
-    const result = await h.command.handler(makeCtx('reload', h.bot));
-
-    expect(h.order).toEqual([]);
-    expect(h.reloadAnnounce).not.toHaveBeenCalled();
-    expect(h.reloadRun).not.toHaveBeenCalled();
-    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
-    expect(result).toBe(
-      '⚠️ 现在不能重载: 1 个会话正在生成\n\n<qqbot-cmd-input text="/plugins reload --force" show="强制执行"/>',
-    );
-  });
-
-  it('只剩后台任务的会话也算在跑，回执分项说明', async () => {
-    const h = harness({
-      busy: [
-        { sessionId: 'session-a', running: true, liveJobs: 2 },
-        { sessionId: 'session-b', running: false, liveJobs: 1 },
-      ],
-    });
-    const result = await h.command.handler(makeCtx('reload', h.bot));
-
-    expect(h.reloadRun).not.toHaveBeenCalled();
-    expect(h.bot.sendMarkdown).not.toHaveBeenCalled();
-    expect(result).toContain(
-      '⚠️ 现在不能重载: 1 个会话正在生成，1 个会话有后台任务在跑',
-    );
-  });
-
-  it('--force / -f 跳过会话检查，照常重载', async () => {
-    const busy = [{ sessionId: 'session-a', running: true, liveJobs: 0 }];
-    for (const raw of ['reload --force', 'reload -f']) {
-      const h = harness({ busy });
-      const result = await h.command.handler(makeCtx(raw, h.bot));
-
-      expect(h.order).toEqual(['reload-announce', 'ack', 'reload-run']);
-      expect(h.busySessions).not.toHaveBeenCalled();
-      expect(result).toBeUndefined();
-    }
-  });
-});
-
 describe('/plugins 用法', () => {
   it('不认识的子命令给出用法', async () => {
     const h = harness();
@@ -436,9 +335,8 @@ describe('/plugins 用法', () => {
     expect(result).toBe(`⚠️ 不支持的子命令: \`remove\`${usageHint('plugins')}`);
   });
 
-  it('用法页列出 check，只在有 hmr 时列 reload', () => {
+  it('用法页列出 check，不列已移除的 reload', () => {
     expect(harness().command.usage).toContain('/plugins check');
-    expect(harness().command.usage).toContain('/plugins reload [--force]');
-    expect(harness({ reloadAvailable: false }).command.usage).not.toContain('/plugins reload');
+    expect(harness().command.usage).not.toContain('/plugins reload');
   });
 });

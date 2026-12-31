@@ -2,7 +2,7 @@
  * 连接可用回调：ready 与 resumed 都要触发恢复流程
  *
  * 热重载后的新实例是 RESUME 接上的，SDK 只发 resumed——只挂 ready 的话，
- * 「补发重载结果」和「接回上次会话」都会静默失效。
+ * 「接回上次会话」会静默失效。
  */
 import { describe, it, expect, vi } from 'vitest';
 import { onGatewayConnected } from '../../src/platform/runtime.ts';

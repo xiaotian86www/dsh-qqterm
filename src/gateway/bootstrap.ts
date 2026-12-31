@@ -16,10 +16,8 @@ import {
   attachHostLifecycle,
   createHostAdapter,
   createPluginInstaller,
-  createReloader,
   startUpdateCheck,
   type PluginInstallerHandle,
-  type ReloaderHandle,
 } from '../host/index.ts';
 import { createShellPort } from '../shell/index.ts';
 import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
@@ -55,7 +53,6 @@ export class GatewayRoot {
   private readonly sender: Outbound;
   private readonly connection: PlatformConnection;
   private readonly outbox: Outbox;
-  private readonly reloader: ReloaderHandle;
   private readonly installer: PluginInstallerHandle;
   private readonly replyPersistence: ReplyIdsStore;
   private readonly hostState: HostStateStore;
@@ -103,7 +100,6 @@ export class GatewayRoot {
     });
     this.outbox = new Outbox({ logger });
     this.sender = createOutbound(logger);
-    this.reloader = createReloader(ctx, logger);
     this.installer = createPluginInstaller(ctx, logger);
     this.shell = createShellPort(config);
     this.features = createFeatureRuntime(config, logger);
@@ -113,7 +109,7 @@ export class GatewayRoot {
   wire(): void {
     if (this.wired) throw new Error('网关已 wire');
     this.wired = true;
-    const { config, connection, outbox, sender, reloader, installer, features, logger } = this;
+    const { config, connection, outbox, sender, installer, features, logger } = this;
     connection.wire({ replyPersistence: this.replyPersistence });
     outbox.wire({ classify: connection.chat.classify });
     sender.wire({
@@ -124,14 +120,12 @@ export class GatewayRoot {
       isOwner: connection.chat.isOwner,
     });
     const presenter = createPluginResultPresenter(sender.port);
-    reloader.wire({ store: this.hostState, present: presenter.reload });
     installer.wire({ store: this.hostState, present: presenter.pluginOp });
     features.wire({
       agents: this.agents,
       host: this.host,
       outbound: sender.port,
       shell: this.shell,
-      reloader,
       installer,
       prefs: this.prefs,
       fallbackWorkspacePath: this.fallbackWorkspacePath,
@@ -151,15 +145,12 @@ export class GatewayRoot {
         logger.info(`Bot ${event} appId=${config.appId}`);
         this.connected = true;
         void sender.control.flush();
-        // 热重载后的新实例以 resumed 首次接上，也要算作一次启动
+        // 宿主重载后的新实例以 resumed 首次接上，也要算作一次启动
         if (!this.startAnnounced) {
           this.startAnnounced = true;
           sender.port.text(renderLifecycleNotice('started'));
         }
         features.restoreCurrentSession();
-        void reloader.announce().catch((err: unknown) => {
-          logger.warn(`热重载结果播报失败: ${errorMessage(err)}`);
-        });
         void installer.announce().catch((err: unknown) => {
           logger.warn(`插件操作结果播报失败: ${errorMessage(err)}`);
         });

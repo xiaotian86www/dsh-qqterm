@@ -35,7 +35,6 @@ export type {
   SessionTargetRef,
   SessionTargetResolution,
   SessionTargetOpenOutcome,
-  BusySession,
   SessionStatus,
   SessionContextUsage,
   SessionTurnProgress,

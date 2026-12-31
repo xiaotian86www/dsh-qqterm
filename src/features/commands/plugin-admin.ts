@@ -99,35 +99,3 @@ export interface PluginInstaller {
   /** 查一遍 registry，把可更新的版本写进缓存；失败按包跳过，不抛错 */
   checkUpdates(): Promise<PluginUpdateCheck>;
 }
-
-/** 重载结果的通知：唯一绑定用户是固定目标，这里只标记「需要补发结果」 */
-export type ReloadNotice = true;
-
-export type ReloadPhase = 'done' | 'failed';
-
-export interface ReloadState {
-  phase?: ReloadPhase;
-  /** 这一轮重载的发起时间（毫秒） */
-  startedAt: number;
-  notify?: ReloadNotice;
-  /** 这一轮实际被替换的 entry（空数组 = 没有任何变化）；undefined = 判不出来 */
-  replaced?: string[];
-  /** `reconcileProfile` 返回值里的重启原因：非空表示部分改动要重启才生效 */
-  restartReason?: string;
-  /** 失败原因（已截断） */
-  error?: string;
-}
-
-export interface Reloader {
-  /** 当前 profile 是否可用热重载（未启用时为 false，命令据此提示） */
-  readonly available: boolean;
-  /** 写状态并调度一次重载；结论由功能层从落盘状态补发 */
-  run(notice?: ReloadNotice): void;
-  /** 上一轮重载的状态事实（展示文案由功能层渲染） */
-  state(): ReloadState | undefined;
-  /**
-   * 新 fiber 连上、或下一条命令开始前：补发上一次重载留下的结果。
-   * 结论还没落盘时交给后台轮询，不阻塞调用方。
-   */
-  announce(): Promise<void>;
-}

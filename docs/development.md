@@ -39,7 +39,7 @@ pnpm dsh web --patch /absolute/path/to/dsh-qqterm/cordis.dev.yml
 
 主 profile 禁止 `link:` 开发目录，只装已发布版本或 `file:` 冻结快照。
 
-开发用独立 profile：装 tgz 实体副本，HMR 常开，快照不删不移。仓库改动不会自动进入 profile；部署脚本会在安装后同步触发一次 HMR 重算，其他途径更新包后用 `/plugins reload`（组合里没有 hmr 时才重启宿主），客户端改动另需刷新页面。profile 的 pnpm 版本要匹配它的依赖目录，不匹配会报 store 错误。
+开发用独立 profile：装 tgz 实体副本，HMR 常开，快照不删不移。仓库改动不会自动进入 profile；部署脚本会在安装后同步触发一次 HMR 重算，其他途径更新包后需重启宿主，客户端改动另需刷新页面。profile 的 pnpm 版本要匹配它的依赖目录，不匹配会报 store 错误。
 
 要从磁盘上的 checkout 反复构建并验证安装形态，可以建一个专用开发 profile：
 

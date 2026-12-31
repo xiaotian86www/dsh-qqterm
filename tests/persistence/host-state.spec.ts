@@ -16,7 +16,6 @@ import { describe, expect, it } from 'vitest';
 import {
   parsePluginOpState,
   parsePluginUpdateCache,
-  parseReloadState,
 } from '../../src/persistence/host-state.ts';
 
 describe('parsePluginOpState', () => {
@@ -114,57 +113,5 @@ describe('parsePluginUpdateCache', () => {
     const cache = { checkedAt: 1_700_000_000_000, versions: { 'dsh-a': '2.0.0', 'dsh-b': '1.1.0' } };
     expect(parsePluginUpdateCache({ ...cache, unknown: 'ignored' })).toStrictEqual(cache);
     expect(parsePluginUpdateCache({ checkedAt: 5, versions: {} })).toStrictEqual({ checkedAt: 5, versions: {} });
-  });
-});
-
-describe('parseReloadState', () => {
-  it('不是对象时当作没有记录', () => {
-    for (const parsed of [undefined, null, 'text', 1, []]) {
-      expect(parseReloadState(parsed)).toBeUndefined();
-    }
-  });
-
-  it('必填字段缺失或类型不对时当作没有记录', () => {
-    for (const parsed of [
-      {},
-      { phase: 'done' },
-      { startedAt: '5' },
-      { startedAt: Number.NaN },
-      { startedAt: Number.POSITIVE_INFINITY },
-    ]) expect(parseReloadState(parsed)).toBeUndefined();
-  });
-
-  it('可选字段类型不对时整份记录不交给上层', () => {
-    const base = { phase: 'done', startedAt: 5 };
-    const cases: unknown[] = [
-      { ...base, phase: 'running' },
-      { ...base, phase: null },
-      { ...base, notify: false },
-      { ...base, replaced: null },
-      { ...base, replaced: 'dsh-a' },
-      { ...base, replaced: ['dsh-a', 1] },
-      { ...base, restartReason: 1 },
-      { ...base, error: ['boom'] },
-    ];
-    for (const parsed of cases) expect(parseReloadState(parsed)).toBeUndefined();
-  });
-
-  it('合法记录保留已声明字段，不带未知字段', () => {
-    const state = {
-      phase: 'done',
-      startedAt: 1_700_000_000_000,
-      notify: true,
-      replaced: ['dsh-a', 'dsh-b'],
-      restartReason: 'package-moved',
-      error: '',
-    };
-    expect(parseReloadState({ ...state, unknown: 'ignored' })).toStrictEqual(state);
-  });
-
-  it('可选字段没写就保持没写，不补默认值', () => {
-    const parsed = parseReloadState({ startedAt: 5 });
-    expect(parsed).toStrictEqual({ startedAt: 5 });
-    expect(parsed).not.toHaveProperty('phase');
-    expect(parsed).not.toHaveProperty('notify');
   });
 });
