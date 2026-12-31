@@ -5,6 +5,7 @@ import type { CommandArgs, CommandSpec } from './args.ts';
 import { errorMessage } from '../../errors.ts';
 import { ShellRunError, type ShellRunResult, type ShellStartResult } from '../shell-port.ts';
 import { resolveSessionDirectory, takeSessionPrefix } from './session-cwd.ts';
+import { commandLinkRaw } from '../format/inline.ts';
 
 /** 默认超时：够跑构建与测试，又不至于让一句命令挂到说不出话 */
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -163,10 +164,10 @@ async function execute(
 function renderDetached(outcome: ShellStartResult, directory: string): string {
   const invoked = outcome.argv.map(displayArg).join(' ');
   return [
-    `✅ 已启动 · PID ${outcome.pid}`,
+    `✅ 已脱离父进程启动 · PID ${outcome.pid}`,
     invoked.includes('\n') ? `**命令**:\n${fence(invoked)}` : `**命令**: ${inlineCode(invoked)}`,
     `**目录**: ${inlineCode(directory)}`,
-    `**日志**: ${inlineCode(outcome.logFile)}`,
+    `**日志**: ${commandLinkRaw(`/get ${outcome.logFile}`, outcome.logFile)}`,
   ].join('\n');
 }
 

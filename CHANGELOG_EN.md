@@ -8,6 +8,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- The `/run --detach` receipt now states the command started detached from the parent process with its PID, and offers a clickable `/get` link for the log file.
+
 - Startup and shutdown notices are now each submitted once by the feature layer when it starts and stops, without depending on QQ connection state: delivery queues them while the channel is unavailable and retries them on its own, and shutdown waits up to 3 seconds for submitted deliveries before stopping the platform.
 
 - Removed the `/plugins reload` command along with its reload state, result announcements, and busy-session checks; restart the host after updating a plugin package.
