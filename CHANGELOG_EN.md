@@ -71,6 +71,8 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Added
 
+- qqterm sends `🔌 qqterm 已启动` once it connects to QQ, and sends `🔌 qqterm 已退出` before disconnecting when the plugin stops while still connected; reconnects do not repeat the start notice, and a hot reload that first reconnects via resume also sends it.
+- `/run --detach` (`-d`): start a command without waiting for it to finish; it keeps running in a detached process, and the receipt immediately gives the PID, command, directory, and log path. Output goes to a log file under `~/.dsh-qqterm/run-logs/` in the host user directory; logs are not cleaned up automatically. `--detach` cannot be combined with `--timeout`.
 - `/run --detach` (`-d`): start a command without waiting for it to finish; it keeps running in a detached process, and the receipt immediately gives the PID, command, directory, and log path. Output goes to a log file under `~/.dsh-qqterm/run-logs/` in the host user directory; logs are not cleaned up automatically. `--detach` cannot be combined with `--timeout`.
 
 - `/tasks [page]` and `/tasks <id> [page]`: view the current or specified session's task tree or todo list, preferring the timeline when present, 10 items per page.
