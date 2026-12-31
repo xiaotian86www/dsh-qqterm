@@ -8,12 +8,13 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
-- The `/run --detach` receipt now states the command started detached from the parent process with its PID, and offers a clickable `/get` link for the log file.
+- `/run --background` (`-b`): start a command without waiting for it to finish; it keeps running in the background, and the receipt immediately gives the PID, command, directory, and log path, with a clickable `/get` link for the log file. `--detach` / `-d` are no longer recognized. It cannot be combined with `--timeout`.
 - `/pull` now only lists approvals and questions pending in the QQ channel, the same source as the `/status` waiting state, while the session log only supplies recent messages; replaying an approval or question resends the same card with the original question id and buttons, and both cards remain answerable.
 - When a session is waiting for the user to answer a question or approve an action, `/status` and `/sessions` now show `⏳` waiting (with the reason in `/status`) instead of `⚡` generating just because the host agent is still running; background job and child session counts are folded into the same status value.
 - A failed turn now returns the failure text directly instead of a "Retry / Discard" confirmation card, and there is no waiting-for-retry-confirmation status; when the failure is retryable the text includes a clickable `/retry` shortcut, and the `retryOffer` configuration option is removed.
 - Removed the `/clear` (alias `/reset`) and `/clear all` commands, along with their confirmation card and waiting-for-confirmation status; use `/new` to start a new session.
 
+- Startup and shutdown notice copy is friendlier: when starting it sends "👋 欢迎使用 qqterm", and before exiting it sends "👋 qqterm 先休息了，回头见".
 - Startup and shutdown notices are now each submitted once by the feature layer when it starts and stops, without depending on QQ connection state: delivery queues them while the channel is unavailable and retries them on its own, and shutdown waits up to 3 seconds for submitted deliveries before stopping the platform.
 
 - Removed the `/plugins reload` command along with its reload state, result announcements, and busy-session checks; restart the host after updating a plugin package.
@@ -84,8 +85,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 ### Added
 
 - qqterm sends `🔌 qqterm 已启动` once it connects to QQ, and sends `🔌 qqterm 已退出` before disconnecting when the plugin stops while still connected; reconnects do not repeat the start notice, and a hot reload that first reconnects via resume also sends it.
-- `/run --detach` (`-d`): start a command without waiting for it to finish; it keeps running in a detached process, and the receipt immediately gives the PID, command, directory, and log path. Output goes to a log file under `~/.dsh-qqterm/run-logs/` in the host user directory; logs are not cleaned up automatically. `--detach` cannot be combined with `--timeout`.
-- `/run --detach` (`-d`): start a command without waiting for it to finish; it keeps running in a detached process, and the receipt immediately gives the PID, command, directory, and log path. Output goes to a log file under `~/.dsh-qqterm/run-logs/` in the host user directory; logs are not cleaned up automatically. `--detach` cannot be combined with `--timeout`.
+- `/run --background` (`-b`): start a command without waiting for it to finish; it keeps running in the background, and the receipt immediately gives the PID, command, directory, and log path. Output goes to a log file under `~/.dsh-qqterm/run-logs/` in the host user directory; logs are not cleaned up automatically. `--background` cannot be combined with `--timeout`.
 
 - `/tasks [page]` and `/tasks <id> [page]`: view the current or specified session's task tree or todo list, preferring the timeline when present, 10 items per page.
 
