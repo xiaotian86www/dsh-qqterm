@@ -30,7 +30,7 @@ const foregroundLinks = (sessionId: string): string =>
   `${sessionReplyLink(sessionId)} · ${sessionPullLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionTasksLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)} · ${sessionArchiveLink(sessionId)}`;
 const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionPullLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionTasksLink('session-abcdef123')} · ${sessionDiffLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')} · ${sessionArchiveLink('session-abcdef123')}`;
 
-const WORKSPACE = { ok: true as const, title: 'repo', path: 'D:\\repo', isNew: false };
+const WORKSPACE = { ok: true as const, title: 'repo', shortId: '$a1b2c3d4', path: 'D:\\repo', isNew: false };
 
 function makeManager() {
   const manager = {
@@ -322,7 +322,7 @@ describe('/new <工作区>', () => {
 
     expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false });
     expect(manager.promptNewSession).toHaveBeenCalledWith('修一下');
-    expect(text).toContain('✅ 已在工作区 repo 开启新会话');
+    expect(text).toContain('✅ 已在工作区 repo · `$a1b2c3d4` 开启新会话');
   });
 
   it('工作区解析失败时报告原因，不动当前会话', async () => {
@@ -357,7 +357,7 @@ describe('/new <工作区>', () => {
     const text = await run(manager, '-b $a1b2c3d4 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith({ arg: '', workspace: '$a1b2c3d4', worktree: false, team: false, prompt: '修一下' });
-    expect(text).toContain('✅ 已在工作区 repo 开启后台会话');
+    expect(text).toContain('✅ 已在工作区 repo · `$a1b2c3d4` 开启后台会话');
   });
 
   it('用法页列出位置工作区的目标写法与互斥规则', () => {
@@ -376,7 +376,7 @@ describe('/new --dir', () => {
 
     expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: 'repo', workspace: '', worktree: false, team: false });
     expect(manager.promptNewSession).not.toHaveBeenCalled();
-    expect(text).toBe('✅ 已在工作区 repo 开启新会话');
+    expect(text).toBe('✅ 已在工作区 repo · `$a1b2c3d4` 开启新会话');
   });
 
   it('目标解析失败时不动当前会话', async () => {
@@ -446,7 +446,7 @@ describe('/new --dir', () => {
       worktree: true,
       team: false,
     });
-    expect(text).toBe('✅ 已在工作区 repo 开启新会话');
+    expect(text).toBe('✅ 已在工作区 repo · `$a1b2c3d4` 开启新会话');
   });
 
   it('用法页只在有 worktrees 服务时列 --worktree', () => {
@@ -545,7 +545,7 @@ describe('/new <提示词>', () => {
 
     expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: 'repo', workspace: '', worktree: false, team: false });
     expect(manager.promptNewSession).toHaveBeenCalledWith('修一下');
-    expect(text).toBe(`✅ 已在工作区 repo 开启新会话\n\n${foregroundLinks('s1')}`);
+    expect(text).toBe(`✅ 已在工作区 repo · \`$a1b2c3d4\` 开启新会话\n\n${foregroundLinks('s1')}`);
   });
 
   it('--worktree 与提示词同时给：建树回执就是首行', async () => {
@@ -557,7 +557,7 @@ describe('/new <提示词>', () => {
     const text = await run(manager, '--worktree 查一下为什么启动慢');
 
     expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: '', workspace: '', worktree: true, team: false });
-    expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${foregroundLinks('s2')}`);
+    expect(text).toBe(`✅ 已在工作区 repo · \`$a1b2c3d4\` 开启新会话（从 \`main\` 拉出新工作树）\n\n${foregroundLinks('s2')}`);
   });
 
   it('--worktree 在非 Git 目录：动会话之前回绝，不留下意图', async () => {
@@ -598,7 +598,7 @@ describe('/new <提示词>', () => {
 
     const text = await run(manager, '--dir repo --worktree 查一下');
 
-    expect(text).toBe(`✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n\n${foregroundLinks('s2')}`);
+    expect(text).toBe(`✅ 已在工作区 repo · \`$a1b2c3d4\` 开启新会话（从 \`main\` 拉出新工作树）\n\n${foregroundLinks('s2')}`);
   });
 
   it('建树回执与团队失败并存：首行不写团队模式，另起一行交代失败', async () => {
@@ -614,7 +614,7 @@ describe('/new <提示词>', () => {
     const text = await run(manager, '--worktree --team 查一下');
 
     expect(text).toBe(
-      `✅ 已在工作区 repo 开启新会话（从 \`main\` 拉出新工作树）\n`
+      `✅ 已在工作区 repo · \`$a1b2c3d4\` 开启新会话（从 \`main\` 拉出新工作树）\n`
       + `⚠️ 团队模式没开: flush failed\n\n${foregroundLinks('s2')}`,
     );
   });
@@ -677,7 +677,7 @@ describe('/new --dir 参数', () => {
 
     expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: 'repo', workspace: '', worktree: false, team: false });
     expect(manager.promptNewSession).not.toHaveBeenCalled();
-    expect(text).toBe('✅ 已在工作区 repo 开启新会话');
+    expect(text).toBe('✅ 已在工作区 repo · `$a1b2c3d4` 开启新会话');
   });
 
   it('--dir 缺值：报参数错，不动会话', async () => {
@@ -721,7 +721,7 @@ describe('有会话时的二次确认', () => {
   it('/new --dir <路径> 直接换工作区，不调用确认动作', async () => {
     const manager = { ...makeManager(), currentSessionId: vi.fn(() => 'sess-1'), confirmAction: makeConfirmAction() };
 
-    expect(await runNew(manager, '--dir D:\\repo')).toBe('✅ 已在工作区 repo 开启新会话');
+    expect(await runNew(manager, '--dir D:\\repo')).toBe('✅ 已在工作区 repo · `$a1b2c3d4` 开启新会话');
     expect(manager.beginNewSession).toHaveBeenCalledWith({ arg: 'D:\\repo', workspace: '', worktree: false, team: false });
     expect(manager.confirmAction).not.toHaveBeenCalled();
   });
@@ -858,7 +858,7 @@ describe('/new --background', () => {
     const text = await run(manager, '-b --dir repo 修一下');
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ arg: 'repo', prompt: '修一下' }));
-    expect(text).toBe('✅ 已在工作区 repo 开启后台会话\n\n' + BACKGROUND_LINKS);
+    expect(text).toBe('✅ 已在工作区 repo · `$a1b2c3d4` 开启后台会话\n\n' + BACKGROUND_LINKS);
   });
 
   it('--worktree 的建树回执并进首行，后台会话不贴短 id', async () => {
@@ -875,7 +875,7 @@ describe('/new --background', () => {
 
     expect(manager.startBackgroundSession).toHaveBeenCalledWith(expect.objectContaining({ worktree: true }));
     // 后台会话靠 `/sessions` 找；没有 --dir 时工作区取当前会话的
-    expect(text).toBe(`✅ 已在工作区 repo 开启后台会话（从 \`main\` 拉出新工作树）\n\n` + BACKGROUND_LINKS);
+    expect(text).toBe(`✅ 已在工作区 repo · \`$a1b2c3d4\` 开启后台会话（从 \`main\` 拉出新工作树）\n\n` + BACKGROUND_LINKS);
     expect(text).toContain(sessionStatusLink('session-abcdef123'));
   });
 
@@ -891,7 +891,7 @@ describe('/new --background', () => {
 
     const text = await run(manager, '--background --dir repo --worktree 查一下');
 
-    expect(text).toBe(`✅ 已在工作区 repo 开启后台会话（从 \`main\` 拉出新工作树）\n\n` + BACKGROUND_LINKS);
+    expect(text).toBe(`✅ 已在工作区 repo · \`$a1b2c3d4\` 开启后台会话（从 \`main\` 拉出新工作树）\n\n` + BACKGROUND_LINKS);
   });
 
   it('提示词没发出去时后台会话照常回执，另起一行说明', async () => {

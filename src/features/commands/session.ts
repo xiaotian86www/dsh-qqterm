@@ -5,6 +5,7 @@ import {
   looksLikeWorkspaceTarget,
   workspaceTargetFailureText,
   sessionOpenedHead,
+  workspaceReceiptLabel,
   WorktreeError,
   worktreeErrorText,
   worktreeReceipt,
@@ -27,7 +28,7 @@ const PROMPT_FORMAT = `⚠️ 提示词只能一段：有空格就用引号包�
 
 function workspaceLabelOf(info: { title: string; path: string } | undefined): string | undefined {
   if (info === undefined) return undefined;
-  return info.title !== '' ? info.title : `\`${info.path}\``;
+  return workspaceReceiptLabel(info);
 }
 
 /** 团队模式没开成：会话照常保留，另起一行只说事实，不回滚也不说成成功。 */

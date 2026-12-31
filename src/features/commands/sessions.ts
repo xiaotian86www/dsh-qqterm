@@ -5,7 +5,7 @@ import type { CommandArgs } from './args.ts';
 import { matchSessionTarget, type SessionIdMatch } from '../session/session-id.ts';
 import { formatRelativeTime } from '../format/time.ts';
 import { shortSessionId } from '../session/session-id.ts';
-import { matchWorkspaceTarget, workspaceTargetFailureText } from '../session/index.ts';
+import { matchWorkspaceTarget, workspaceReceiptLabel, workspaceTargetFailureText } from '../session/index.ts';
 import { actionRow, cleanInline, clip, commandLink } from '../format/inline.ts';
 import {
   sessionLinkRow,
@@ -115,10 +115,6 @@ export function openSessionFailure(
 export type WorkspaceTargetResult =
   | { ok: true; group: WorkspaceGroup }
   | { ok: false; error: string };
-
-function workspaceLabel(group: WorkspaceGroup): string {
-  return group.title.trim() !== '' ? group.title : group.path;
-}
 
 /** 只认 `$` 短 id；未分组没有路径，不参与置顶。 */
 export function resolveWorkspaceTarget(
@@ -474,17 +470,18 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
             if (!target.ok) {
               return `⚠️ ${target.error} · ${commandLink('/sessions workspaces', '全部工作区')}`;
             }
-            const label = clip(cleanInline(workspaceLabel(target.group)), TITLE_MAX);
+            const label = workspaceReceiptLabel(target.group, { quoteTitle: true, titleMax: TITLE_MAX });
+            const plainLabel = workspaceReceiptLabel(target.group, { titleMax: TITLE_MAX });
             if (pinning && target.group.pinned) {
-              return `✅ 已置顶: ${label}`;
+              return `✅ 已置顶: ${plainLabel}`;
             }
             if (!pinning && !target.group.pinned) {
-              return `✅ 这个工作区本来就没有置顶: ${label}`;
+              return `✅ 这个工作区本来就没有置顶: ${plainLabel}`;
             }
             manager.setWorkspacePinned(target.group.id, pinning);
             return pinning
-              ? `✅ 已置顶工作区「${label}」`
-              : `✅ 已取消置顶工作区「${label}」`;
+              ? `✅ 已置顶工作区${label}`
+              : `✅ 已取消置顶工作区${label}`;
           }
 
           case 'archive':
