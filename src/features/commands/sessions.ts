@@ -246,6 +246,9 @@ export const WAITING_MARK = '⏳';
 
 export const WORKTREE_MARK = '🌳';
 
+/** 会话与归档按工作区分组：块间只靠空行时，同名样式的标题与会话按钮会连成一片。 */
+const WORKSPACE_DIVIDER = '────────';
+
 export type SessionActivity = 'running' | 'waiting' | 'idle';
 
 /** ⚡ 与 ⏳ 互斥，生成中优先——后台任务结束前这一轮仍会继续，不能读成「只在等任务」；判定只在这里，/status 与会话行不各自比较字段。 */
@@ -695,7 +698,7 @@ function renderGroups(
   let lastGroupId: string | undefined;
   for (const [i, { group, entry }] of shown.entries()) {
     if (group.id !== lastGroupId) {
-      if (lastGroupId !== undefined) lines.push('');
+      if (lastGroupId !== undefined) lines.push('', WORKSPACE_DIVIDER, '');
       lines.push(...workspaceHeader(group, { pinLink: workspacePinLink(group) }));
       lastGroupId = group.id;
     }
@@ -764,7 +767,7 @@ function renderArchived(
   let lastGroupId: string | undefined;
   for (const { group, entry } of shown) {
     if (group.id !== lastGroupId) {
-      if (lastGroupId !== undefined) lines.push('');
+      if (lastGroupId !== undefined) lines.push('', WORKSPACE_DIVIDER, '');
       lines.push(...workspaceHeader(group), '');
       lastGroupId = group.id;
     }
