@@ -233,15 +233,15 @@ describe('/run 执行', () => {
     expect(request).toMatchObject({ command: 'npm test', timeoutMs: 30_000 });
   });
 
-  it('--detach 立即返回启动结果，给 PID 与日志路径，不等待命令输出', async () => {
+  it('--detach 立即返回启动结果，写明脱离父进程、给 PID 与可点击的日志入口，不等待命令输出', async () => {
     startDetached.mockResolvedValue({ pid: 4321, logFile: '/tmp/qqterm-run.log' });
     const { text } = await run('--detach -- echo hi');
 
     expect(text).toBe([
-      '✅ 已启动 · PID 4321',
+      '✅ 已脱离父进程启动 · PID 4321',
       `**命令**: \`${invokedOf('echo hi')}\``,
       `**目录**: \`${root}\``,
-      '**日志**: `/tmp/qqterm-run.log`',
+      '**日志**: <qqbot-cmd-input text="/get /tmp/qqterm-run.log" show="/tmp/qqterm-run.log"/>',
     ].join('\n'));
     expect(spawn).not.toHaveBeenCalled();
     expect(startDetached).toHaveBeenCalledWith(
