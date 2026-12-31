@@ -21,7 +21,7 @@ const USAGE = [
   '`/run <命令>` 在当前目录执行，默认 120 秒超时',
   '`/run s:<会话> -- <命令>` 在该会话的工作目录执行，会话目标写在最前',
   '`/run --timeout <秒> <命令>` 改超时（1–600 秒，`-t` 同义）',
-  '`/run --detach <命令>` 不等待命令结束，独立进程继续运行，输出写入日志（`-d` 同义）',
+  '`/run --background <命令>` 不等待命令结束，后台继续运行，输出写入日志（`-b` 同义）',
   '',
   '整条命令写在 `--` 之后，原样交给 shell，例如 `/run -- cd /d D:\\source && dir`',
   '整条用引号包起来也一样，例如 `/run "cd /d D:\\source && dir"`；多出来的词按参数错误回绝',
@@ -33,7 +33,7 @@ export interface RunRequest {
   readonly command: string;
   readonly timeoutMs: number;
   /** 只启动不等待，输出写到独立日志文件；不能和 timeoutMs 同时成立 */
-  readonly detach?: boolean;
+  readonly background?: boolean;
   /** 开头指定的会话目标（带 `s:`）；不写时在宿主进程当前目录执行 */
   readonly session?: string;
 }
@@ -46,7 +46,7 @@ const MISSING_COMMAND = `⚠️ 缺少要执行的命令${usageHint('run')}`;
 const TIMEOUT_MISSING = `⚠️ --timeout 后要跟秒数${usageHint('run')}`;
 const EXTRA_WORDS = `⚠️ 只能给一条命令 · 有空格就用引号包起来，或写到 -- 之后${usageHint('run')}`;
 const TIMEOUT_RANGE = `⚠️ 超时秒数要在 1–600 之间${usageHint('run')}`;
-const DETACH_TIMEOUT = `⚠️ --detach 不能和 --timeout 同时用${usageHint('run')}`;
+const BACKGROUND_TIMEOUT = `⚠️ --background 不能和 --timeout 同时用${usageHint('run')}`;
 
 const RUN_SPEC: CommandSpec = {
   command: 'run',
@@ -65,7 +65,7 @@ const RUN_SPEC: CommandSpec = {
         return timeoutMs;
       },
     },
-    { name: 'detach', alias: 'd' },
+    { name: 'background', alias: 'b' },
   ],
 };
 
@@ -107,12 +107,12 @@ export function parseRunArgs(raw: string): RunParse {
   }
 
   const timeoutMs = optionValue<number>(parsed, 'timeout') ?? DEFAULT_TIMEOUT_MS;
-  const detach = optionValue<boolean>(parsed, 'detach') === true;
-  if (detach && parsed.options.timeout !== undefined) return { ok: false, text: DETACH_TIMEOUT };
+  const background = optionValue<boolean>(parsed, 'background') === true;
+  if (background && parsed.options.timeout !== undefined) return { ok: false, text: BACKGROUND_TIMEOUT };
   const requestOf = (command: string): RunRequest => ({
     command,
     timeoutMs,
-    ...(detach ? { detach: true } : {}),
+    ...(background ? { background: true } : {}),
     ...(scoped === undefined ? {} : { session: scoped.target }),
   });
 
@@ -135,10 +135,10 @@ async function execute(
   cwd: string,
   logger: Logger | undefined,
 ): Promise<string> {
-  if (request.detach === true) {
+  if (request.background === true) {
     try {
       const started = await shell.start({ command: request.command, cwd });
-      return renderDetached(started, cwd);
+      return renderBackground(started, cwd);
     } catch (err) {
       logger?.warn(`/run 后台启动失败: ${errorMessage(err)}`);
       return runFailureText(err);
@@ -161,10 +161,10 @@ async function execute(
   return renderRun(outcome, elapsed, cwd, request.timeoutMs);
 }
 
-function renderDetached(outcome: ShellStartResult, directory: string): string {
+function renderBackground(outcome: ShellStartResult, directory: string): string {
   const invoked = outcome.argv.map(displayArg).join(' ');
   return [
-    `✅ 已脱离父进程启动 · PID ${outcome.pid}`,
+    `✅ 已在后台启动 · PID ${outcome.pid}`,
     invoked.includes('\n') ? `**命令**:\n${fence(invoked)}` : `**命令**: ${inlineCode(invoked)}`,
     `**目录**: ${inlineCode(directory)}`,
     `**日志**: ${commandLinkRaw(`/get ${outcome.logFile}`, outcome.logFile)}`,

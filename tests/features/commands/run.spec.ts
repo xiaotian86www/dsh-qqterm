@@ -233,12 +233,12 @@ describe('/run 执行', () => {
     expect(request).toMatchObject({ command: 'npm test', timeoutMs: 30_000 });
   });
 
-  it('--detach 立即返回启动结果，写明脱离父进程、给 PID 与可点击的日志入口，不等待命令输出', async () => {
+  it('--background 立即返回启动结果，写明已在后台启动、给 PID 与可点击的日志入口，不等待命令输出', async () => {
     startDetached.mockResolvedValue({ pid: 4321, logFile: '/tmp/qqterm-run.log' });
-    const { text } = await run('--detach -- echo hi');
+    const { text } = await run('--background -- echo hi');
 
     expect(text).toBe([
-      '✅ 已脱离父进程启动 · PID 4321',
+      '✅ 已在后台启动 · PID 4321',
       `**命令**: \`${invokedOf('echo hi')}\``,
       `**目录**: \`${root}\``,
       '**日志**: <qqbot-cmd-input text="/get /tmp/qqterm-run.log" show="/tmp/qqterm-run.log"/>',
@@ -250,9 +250,9 @@ describe('/run 执行', () => {
     );
   });
 
-  it('--detach 起不了进程时如实说失败并 warn', async () => {
+  it('--background 起不了进程时如实说失败并 warn', async () => {
     startDetached.mockRejectedValue(new Error('spawn EPERM'));
-    const { text } = await run('-d -- ls');
+    const { text } = await run('-b -- ls');
 
     expect(text).toContain('❌ 执行失败: spawn EPERM');
     expect(logger.warn).toHaveBeenCalled();
@@ -389,31 +389,31 @@ describe('parseRunArgs', () => {
     expect(rejectText('echo hi -- echo there')).toBe(`⚠️ 只能给一条命令 · 有空格就用引号包起来，或写到 -- 之后${usageHint('run')}`);
   });
 
-  it('--detach 只启动不等待，命令照常从 -- 之后整段取', () => {
-    expect(parseRunArgs('--detach -- echo hi | sort')).toEqual({
+  it('--background 只启动不等待，命令照常从 -- 之后整段取', () => {
+    expect(parseRunArgs('--background -- echo hi | sort')).toEqual({
       ok: true,
-      request: { command: 'echo hi | sort', timeoutMs: 120_000, detach: true },
+      request: { command: 'echo hi | sort', timeoutMs: 120_000, background: true },
     });
-    expect(parseRunArgs('-d -- ls -la')).toEqual({
+    expect(parseRunArgs('-b -- ls -la')).toEqual({
       ok: true,
-      request: { command: 'ls -la', timeoutMs: 120_000, detach: true },
+      request: { command: 'ls -la', timeoutMs: 120_000, background: true },
     });
   });
 
-  it('--detach 不能和 --timeout 同时用', () => {
-    const text = rejectText('--detach --timeout 30 -- npm test');
-    expect(text).toContain('--detach 不能和 --timeout 同时用');
+  it('--background 不能和 --timeout 同时用', () => {
+    const text = rejectText('--background --timeout 30 -- npm test');
+    expect(text).toContain('--background 不能和 --timeout 同时用');
     expect(text).toContain(usageHint('run'));
   });
 
-  it('命令里的 --detach 属于命令本身：整段用引号或 -- 保留', () => {
-    expect(parseRunArgs('"ls --detach"')).toEqual({
+  it('命令里的 --background 属于命令本身：整段用引号或 -- 保留', () => {
+    expect(parseRunArgs('"ls --background"')).toEqual({
       ok: true,
-      request: { command: 'ls --detach', timeoutMs: 120_000 },
+      request: { command: 'ls --background', timeoutMs: 120_000 },
     });
-    expect(parseRunArgs('-- echo --detach')).toEqual({
+    expect(parseRunArgs('-- echo --background')).toEqual({
       ok: true,
-      request: { command: 'echo --detach', timeoutMs: 120_000 },
+      request: { command: 'echo --background', timeoutMs: 120_000 },
     });
   });
 

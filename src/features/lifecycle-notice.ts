@@ -2,5 +2,5 @@
 export type LifecycleNotice = 'started' | 'stopped';
 
 export function renderLifecycleNotice(notice: LifecycleNotice): string {
-  return notice === 'started' ? '🔌 qqterm 已启动' : '🔌 qqterm 已退出';
+  return notice === 'started' ? '👋 欢迎使用 qqterm' : '👋 qqterm 先休息了，回头见';
 }

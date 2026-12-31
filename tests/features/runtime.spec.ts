@@ -88,7 +88,7 @@ describe('FeatureRuntime 生命周期', () => {
     runtime.start();
     await Promise.resolve();
 
-    expect(mocks.outbound.text.mock.calls).toEqual([['🔌 qqterm 已启动']]);
+    expect(mocks.outbound.text.mock.calls).toEqual([['👋 欢迎使用 qqterm']]);
     expect(mocks.manager.restoreCurrentSession).toHaveBeenCalledTimes(1);
     expect(() => runtime.start()).toThrow('功能层已启动');
   });
@@ -101,7 +101,7 @@ describe('FeatureRuntime 生命周期', () => {
     await runtime.stop();
     await runtime.stop();
 
-    expect(mocks.outbound.text.mock.calls.map(call => call[0])).toEqual(['🔌 qqterm 已启动', '🔌 qqterm 已退出']);
+    expect(mocks.outbound.text.mock.calls.map(call => call[0])).toEqual(['👋 欢迎使用 qqterm', '👋 qqterm 先休息了，回头见']);
     expect(mocks.manager.disposeAll).toHaveBeenCalledTimes(1);
 
     const idle = makeRuntime();
@@ -122,7 +122,7 @@ describe('FeatureRuntime 生命周期', () => {
     await Promise.resolve();
 
     expect(mocks.outbound.text.mock.calls).toEqual([
-      ['🔌 qqterm 已启动'],
+      ['👋 欢迎使用 qqterm'],
       [`⚠️ 上次的会话没能恢复（宿主报错）\n重试恢复 /sessions resume s1`],
     ]);
 
@@ -152,6 +152,6 @@ describe('FeatureRuntime 生命周期', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(logger.warn).toHaveBeenCalledWith('启动恢复会话失败: boom');
-    expect(mocks.outbound.text).toHaveBeenCalledWith('🔌 qqterm 已启动');
+    expect(mocks.outbound.text).toHaveBeenCalledWith('👋 欢迎使用 qqterm');
   });
 });
