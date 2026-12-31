@@ -200,23 +200,30 @@ describe('/sessions 列表', () => {
     expect(text).not.toContain('/sessions archived');
   });
 
-  it('带工作树的会话在短 id 后标 🌳，其余行不标', async () => {
+  it('带工作树的会话在时间后单列 🌳，不与标题文本混在一起', async () => {
+    const recent = Date.now() - 15_000;
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '有树的', worktree: true }),
-        entry({ id: 'session-bbbb2222', title: '明说没树', worktree: false }),
+        entry({ id: 'session-aaaa1111', title: '有树的', worktree: true, updatedAt: recent }),
+        entry({ id: 'session-bbbb2222', title: '明说没树', worktree: false, updatedAt: recent }),
         entry({ id: 'session-cccc3333', title: '还没查' }),
+        entry({ id: 'session-dddd4444', title: '标题里的 🌳', worktree: false, updatedAt: recent }),
+        entry({ id: 'session-eeee5555', title: '标题里的 🌳', worktree: true, updatedAt: recent }),
       )),
     });
 
     const text = await run(manager, '');
     const lineOf = (id: string): string => text.split('\n').find((line) => line.includes(id)) ?? '';
 
-    expect(lineOf('s:aaaa1111')).toContain('show="s:aaaa1111 🌳 · 有树的 · ');
-    expect(lineOf('s:bbbb2222')).toContain('show="s:bbbb2222 · 明说没树 · ');
+    expect(lineOf('s:aaaa1111')).toMatch(/show="s:aaaa1111 · 有树的 · \d+s 前 · 🌳"\/>/);
+    expect(lineOf('s:bbbb2222')).toMatch(/show="s:bbbb2222 · 明说没树 · \d+s 前"\/>/);
     expect(lineOf('s:cccc3333')).toContain('show="s:cccc3333 · 还没查 · ');
+    expect(lineOf('s:dddd4444')).toMatch(/show="s:dddd4444 · 标题里的 🌳 · \d+s 前"\/>/);
+    expect(lineOf('s:eeee5555')).toMatch(/show="s:eeee5555 · 标题里的 🌳 · \d+s 前 · 🌳"\/>/);
     expect(lineOf('s:bbbb2222')).not.toContain('🌳');
     expect(lineOf('s:cccc3333')).not.toContain('🌳');
+    expect(lineOf('s:dddd4444').match(/🌳/g)).toHaveLength(1);
+    expect(lineOf('s:eeee5555').match(/🌳/g)).toHaveLength(2);
   });
 
   it('当前行只在行尾标 ✅，同样给回复入口', async () => {
