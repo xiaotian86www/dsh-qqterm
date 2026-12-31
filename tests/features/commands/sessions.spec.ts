@@ -194,7 +194,7 @@ describe('/sessions 列表', () => {
     expect(text).toContain('text="/status #cccc3333" show="状态"');
     expect(text).not.toContain('📌');
     expect(text).not.toContain('持有');
-    expect(text).not.toContain('────────');
+    expect(text).not.toContain('\n***\n');
     // 页脚常给「全部工作区」入口；没有归档会话就不给归档页入口
     expect(text.endsWith('<qqbot-cmd-input text="/sessions workspaces" show="全部工作区"/>')).toBe(true);
     expect(text).not.toContain('/sessions archived');
@@ -867,8 +867,8 @@ describe('/sessions pin', () => {
     expect(text).toContain('📌 <qqbot-cmd-input text="/new $e1b2c3d4 -- " show="$e1b2c3d4 · 空项目"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions unpin $e1b2c3d4" show="取消置顶"/>');
     expect(text).not.toContain('（暂无会话）');
-    expect(text).toContain('show="取消置顶"/>\n\n────────\n\n<qqbot-cmd-input text="/new $b1b2c3d4 -- " show="$b1b2c3d4 · 最近的"/>');
-    expect(text.split('────────')).toHaveLength(2);
+    expect(text).toContain('show="取消置顶"/>\n***\n<qqbot-cmd-input text="/new $b1b2c3d4 -- " show="$b1b2c3d4 · 最近的"/>');
+    expect(text.split('\n***\n')).toHaveLength(2);
     expect(text.indexOf('📌 <qqbot-cmd-input')).toBeLessThan(text.indexOf('show="$b1b2c3d4 · 最近的"'));
   });
 
@@ -1102,8 +1102,8 @@ describe('/sessions archived', () => {
     expect(text).toContain('⚠️ 目录不存在');
     // 未归档的会话不出现
     expect(text).not.toContain('甲的工作中');
-    // 组与组之间空一行、一条分割线、再空一行
-    expect(text).toMatch(/\n\n────────\n\n\*\*beta\*\*/);
+    // 组与组之间直接一条分割线，前后不空行
+    expect(text).toMatch(/\n\*\*\*\n\*\*beta\*\*/);
     expect(text).toContain('<qqbot-cmd-input text="/sessions unarchive #aaaa1111"');
     expect(text).toContain('<qqbot-cmd-input text="/sessions unarchive #bbbb2222"');
   });
