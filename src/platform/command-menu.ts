@@ -27,6 +27,9 @@ function primaryName(command: SlashCommand): string {
   return Array.isArray(command.name) ? (command.name[0] ?? '') : command.name;
 }
 
+/** QQ 客户端会把 send_message 里的半角空格显示成 `+`，命令与参数之间只能用全角空格。 */
+const MENU_ARG_SEPARATOR = '\u3000';
+
 export function menuEntries(commands: readonly SlashCommand[]): MenuEntry[] {
   const entries: Array<{ order: number; entry: MenuEntry }> = [];
   for (const command of commands) {
@@ -39,7 +42,7 @@ export function menuEntries(commands: readonly SlashCommand[]): MenuEntry[] {
           name: menu.label,
           children: menu.items.map((item) => ({
             name: item.label,
-            command: item.args === undefined ? `/${name}` : `/${name} ${item.args}`,
+            command: item.args === undefined ? `/${name}` : `/${name}${MENU_ARG_SEPARATOR}${item.args}`,
           })),
         };
     entries.push({ order: menu.order, entry });

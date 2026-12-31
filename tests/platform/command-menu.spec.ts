@@ -4,6 +4,7 @@ import { buildCommandRegistry } from '../../src/features/commands/index.ts';
 import type { CommandDeps } from '../../src/features/commands/types.ts';
 import type { ShellPort } from '../../src/features/shell-port.ts';
 import type { SessionManager } from '../../src/features/session/index.ts';
+import { findCommandInvocation } from '../../src/features/commands/dispatch.ts';
 import {
   MENU_MAX_CHILDREN,
   MENU_MAX_ITEMS,
@@ -65,10 +66,10 @@ describe('菜单来自功能层命令目录', () => {
     const permission = OUR_ITEMS.find((item) => item.name === '权限预设');
     expect(permission?.sub_menu_items?.map((child) => child.send_message)).toEqual([
       '/permission',
-      '/permission read-only',
-      '/permission workspace-write',
-      '/permission danger-full-access',
-      '/permission auto',
+      '/permission\u3000read-only',
+      '/permission\u3000workspace-write',
+      '/permission\u3000danger-full-access',
+      '/permission\u3000auto',
     ]);
   });
 
@@ -76,10 +77,10 @@ describe('菜单来自功能层命令目录', () => {
     const reasoning = OUR_ITEMS.find((item) => item.name === '思考强度');
     expect(reasoning?.sub_menu_items?.map((child) => child.send_message)).toEqual([
       '/reasoning',
-      '/reasoning off',
-      '/reasoning low',
-      '/reasoning high',
-      '/reasoning max',
+      '/reasoning\u3000off',
+      '/reasoning\u3000low',
+      '/reasoning\u3000high',
+      '/reasoning\u3000max',
     ]);
   });
 
@@ -94,9 +95,24 @@ describe('菜单来自功能层命令目录', () => {
         for (const child of children) {
           expect(child.type).toBe('send_message');
           expect(child.name.length * 2).toBeLessThanOrEqual(14);
+          // 半角空格会被 QQ 客户端显示成 `+`，菜单文字不能含半角空格。
+          expect(child.send_message).not.toContain(' ');
         }
       }
     }
+  });
+
+  it('折叠项点击后填入的命令能被命令解析识别出参数', () => {
+    for (const item of OUR_ITEMS) {
+      for (const child of item.sub_menu_items ?? []) {
+        const invocation = findCommandInvocation(child.send_message ?? '', COMMANDS);
+        expect(invocation?.command.name).toBeDefined();
+      }
+    }
+    const permissionAuto = OUR_ITEMS
+      .find((item) => item.name === '权限预设')
+      ?.sub_menu_items?.find((child) => child.name === '自动审查');
+    expect(findCommandInvocation(permissionAuto?.send_message ?? '', COMMANDS)?.raw).toBe('auto');
   });
 });
 
