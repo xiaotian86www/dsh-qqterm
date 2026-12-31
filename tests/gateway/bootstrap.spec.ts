@@ -24,7 +24,13 @@ const mocks = vi.hoisted(() => {
     attach: vi.fn(),
   };
   const senderPort = { text: vi.fn(), file: vi.fn(), image: vi.fn(), ask: vi.fn() };
-  const senderControl = { flush: vi.fn(), handleButton: vi.fn(), drop: vi.fn(), dispose: vi.fn() };
+  const senderControl = {
+    text: vi.fn(() => Promise.resolve(undefined)),
+    flush: vi.fn(),
+    handleButton: vi.fn(),
+    drop: vi.fn(),
+    dispose: vi.fn(),
+  };
   const sender = { port: senderPort, control: senderControl, wire: vi.fn() };
   const outboxWire = vi.fn();
   const outboxOnChannelBroken = vi.fn();
@@ -80,6 +86,7 @@ const mocks = vi.hoisted(() => {
     createShellPort: vi.fn(() => shell),
     createFeatureRuntime: vi.fn(() => feature),
     createPluginResultPresenter: vi.fn(() => presenter),
+    renderLifecycleNotice: vi.fn((notice: 'started' | 'stopped') => `notice:${notice}`),
     createPlatformConnection: vi.fn(() => connection),
     createOutbound: vi.fn(() => sender),
   };
@@ -88,6 +95,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('../../src/features/index.ts', () => ({
   createFeatureRuntime: mocks.createFeatureRuntime,
   createPluginResultPresenter: mocks.createPluginResultPresenter,
+  renderLifecycleNotice: mocks.renderLifecycleNotice,
 }));
 vi.mock('../../src/platform/index.ts', () => ({
   createPlatformConnection: mocks.createPlatformConnection,
@@ -232,6 +240,7 @@ describe('GatewayRoot 装配顺序', () => {
     expect(mocks.senderControl.handleButton).toHaveBeenCalledWith('raw', 'user-1');
 
     handlers.connected('ready');
+    expect(mocks.senderPort.text).toHaveBeenCalledWith('notice:started');
     expect(mocks.feature.restoreCurrentSession).toHaveBeenCalledTimes(1);
     expect(mocks.reloader.announce).toHaveBeenCalledTimes(1);
     expect(mocks.installer.announce).toHaveBeenCalledTimes(1);
@@ -294,5 +303,80 @@ describe('GatewayRoot 装配顺序', () => {
 
     await lifecycle.onStop();
     expect(mocks.platformRuntime.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('首次连接就发一次已启动：resumed 首次接上也发，重连不再重复', () => {
+    const root = makeRoot();
+    root.wire();
+    const handlers = mocks.connection.attach.mock.calls[0]![0] as PlatformHandlers;
+
+    handlers.connected('resumed');
+    handlers.connected('ready');
+    handlers.disconnected('offline');
+    handlers.connected('ready');
+
+    expect(mocks.renderLifecycleNotice.mock.calls).toEqual([['started']]);
+    expect(mocks.senderPort.text.mock.calls).toEqual([['notice:started']]);
+  });
+
+  it('还有连接时 stop 在断开前发已退出且只发一次', async () => {
+    const root = makeRoot();
+    root.wire();
+    const handlers = mocks.connection.attach.mock.calls[0]![0] as PlatformHandlers;
+    root.start();
+    handlers.connected('ready');
+    await root.stop();
+    await root.stop();
+
+    expect(mocks.senderControl.text).toHaveBeenCalledTimes(1);
+    expect(mocks.senderControl.text).toHaveBeenCalledWith('notice:stopped');
+    const order = (fn: { mock: { invocationCallOrder: number[] } }): number => fn.mock.invocationCallOrder[0]!;
+    expect(order(mocks.stopUpdateCheck)).toBeLessThan(order(mocks.senderControl.text));
+    expect(order(mocks.senderControl.text)).toBeLessThan(order(mocks.platformRuntime.stop));
+  });
+
+  it('未连接或已断开时 stop 不发退出通知', async () => {
+    const root = makeRoot();
+    root.wire();
+    await root.stop();
+    expect(mocks.senderControl.text).not.toHaveBeenCalled();
+
+    const root2 = makeRoot();
+    root2.wire();
+    const handlers = mocks.connection.attach.mock.calls[1]![0] as PlatformHandlers;
+    handlers.connected('ready');
+    handlers.disconnected('offline');
+    await root2.stop();
+    expect(mocks.senderControl.text).not.toHaveBeenCalled();
+  });
+
+  it('退出通知发不出去时最多等 3 秒，然后照常停止', async () => {
+    mocks.senderControl.text.mockReturnValueOnce(new Promise(() => {}));
+    const root = makeRoot();
+    root.wire();
+    const handlers = mocks.connection.attach.mock.calls[0]![0] as PlatformHandlers;
+    handlers.connected('ready');
+
+    const stopping = root.stop();
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(mocks.platformRuntime.stop).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await stopping;
+    expect(mocks.platformRuntime.stop).toHaveBeenCalledTimes(1);
+    expect(mocks.platformRuntime.dispose).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('退出通知发送失败不阻断停止', async () => {
+    mocks.senderControl.text.mockRejectedValueOnce(new Error('offline'));
+    const root = makeRoot();
+    root.wire();
+    const handlers = mocks.connection.attach.mock.calls[0]![0] as PlatformHandlers;
+    handlers.connected('ready');
+
+    await expect(root.stop()).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith('退出通知发送失败: offline');
+    expect(mocks.platformRuntime.stop).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

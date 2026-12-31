@@ -26,6 +26,7 @@ import { createOutbound, Outbox, type Outbound } from '../transport/index.ts';
 import {
   createFeatureRuntime,
   createPluginResultPresenter,
+  renderLifecycleNotice,
   type DshAgentRegistry,
   type FeatureRuntime,
   type HostPort,
@@ -39,6 +40,9 @@ export interface BootstrapOptions {
   /** 装配根解析一次的 profile 目录；状态文件按它隔离 */
   profileDir?: string;
 }
+
+/** 退出通知必须在断开连接前发完，但网络异常时不能拖住宿主停止。 */
+const STOP_NOTICE_TIMEOUT_MS = 3000;
 
 /** 装配根句柄：持有所有长生命周期对象并决定停止顺序。 */
 export class GatewayRoot {
@@ -61,6 +65,8 @@ export class GatewayRoot {
   private readonly fallbackWorkspacePath: string;
   private readonly logger: Logger;
   private stopUpdateCheck: (() => void) | undefined;
+  private connected = false;
+  private startAnnounced = false;
   private wired = false;
   private stopped = false;
 
@@ -143,7 +149,13 @@ export class GatewayRoot {
       button: (raw, clicker) => sender.control.handleButton(raw, clicker),
       connected: (event) => {
         logger.info(`Bot ${event} appId=${config.appId}`);
+        this.connected = true;
         void sender.control.flush();
+        // 热重载后的新实例以 resumed 首次接上，也要算作一次启动
+        if (!this.startAnnounced) {
+          this.startAnnounced = true;
+          sender.port.text(renderLifecycleNotice('started'));
+        }
         features.restoreCurrentSession();
         void reloader.announce().catch((err: unknown) => {
           logger.warn(`热重载结果播报失败: ${errorMessage(err)}`);
@@ -155,6 +167,7 @@ export class GatewayRoot {
         this.platform.syncMenu(visibleCommands);
       },
       disconnected: () => {
+        this.connected = false;
         sender.control.drop();
         features.releaseAll('gateway');
       },
@@ -178,11 +191,31 @@ export class GatewayRoot {
     this.stopped = true;
     this.logger.info('Shutting down');
     this.stopUpdateCheck?.();
+    await this.announceStopped();
     await this.platform.stop();
     await this.features.disposeAll();
     this.sender.control.dispose();
     this.sender.control.drop();
     this.platform.dispose();
+  }
+
+  private async announceStopped(): Promise<void> {
+    if (!this.connected) return;
+    this.connected = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.sender.control.text(renderLifecycleNotice('stopped')),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, STOP_NOTICE_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ]);
+    } catch (err) {
+      this.logger.warn(`退出通知发送失败: ${errorMessage(err)}`);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 }
 
