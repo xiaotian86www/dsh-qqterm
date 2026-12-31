@@ -480,7 +480,7 @@ export interface ArchiveSessionOutcome {
 
 export interface WorkspaceInfo {
   id: string;
-  /** 工作区短 id：`$` 加 id 前 8 位 */
+  /** 工作区短 id：`w:` 加 id 前 8 位 */
   shortId: string;
   /** 显示标题（宿主自动标题 = 目录名） */
   title: string;

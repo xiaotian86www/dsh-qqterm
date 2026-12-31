@@ -46,7 +46,7 @@ function usageFor(): string {
     '`/sessions archive <id>[,…]` 归档会话',
     '`/sessions unarchive <id>[,…]` 取消归档',
     '',
-    '会话目标用 8 位短 id（行首 `#` 后那串）；工作区目标用 `$` 开头的短 id；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
+    '会话目标用 `s:` 加 8 位短 id；工作区目标用 `w:` 开头的短 id；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
   ].join('\n');
 }
 
@@ -106,7 +106,7 @@ export function openSessionFailure(
     case 'locked':
       return `⚠️ 这个会话正在别处使用: ${label}`;
     case 'archived':
-      return `⚠️ 这个会话已归档 · ${commandLink(`/sessions unarchive #${shortId(sessionId)}`, '取消归档')}`;
+      return `⚠️ 这个会话已归档 · ${commandLink(`/sessions unarchive s:${shortId(sessionId)}`, '取消归档')}`;
     default:
       return `❌ ${verb}失败: ${label}\n${outcome.message ?? '未知错误'}`;
   }
@@ -116,7 +116,7 @@ export type WorkspaceTargetResult =
   | { ok: true; group: WorkspaceGroup }
   | { ok: false; error: string };
 
-/** 只认 `$` 短 id；未分组没有路径，不参与置顶。 */
+/** 只认 `w:` 短 id；未分组没有路径，不参与置顶。 */
 export function resolveWorkspaceTarget(
   groups: readonly WorkspaceGroup[],
   raw: string,
@@ -191,9 +191,9 @@ export function shortId(id: string): string {
   return shortSessionId(id);
 }
 
-/** 列表行首唯一的句柄；`#` 便于在正文中辨认，也能直接粘进命令里 */
+/** 列表行首唯一的句柄；`s:` 便于在正文中辨认，也能直接粘进命令里 */
 function displayId(id: string): string {
-  return `#${shortId(id)}`;
+  return `s:${shortId(id)}`;
 }
 
 /** 换行会打散列表，引号会破坏命令标签属性 */

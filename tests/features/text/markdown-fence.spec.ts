@@ -50,7 +50,7 @@ describe('closeOpenFence', () => {
 
     expect(balanced).toBe(`${text}\n\`\`\``);
     // 封口后再追加入口行：整段仍没有未闭合围栏（幂等）
-    const withFooter = `${balanced}\n\n<qqbot-cmd-input text="/diff #s" show="差异"/>`;
+    const withFooter = `${balanced}\n\n<qqbot-cmd-input text="/diff s:04de1556" show="差异"/>`;
     expect(closeOpenFence(withFooter)).toBe(withFooter);
   });
 });

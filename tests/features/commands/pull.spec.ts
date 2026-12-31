@@ -137,34 +137,34 @@ describe('/pull', () => {
   it('只收一个会话', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '#3f2a9b1c #9d2c4410')).toBe(`⚠️ 只能指定一个会话${usageHint('pull')}`);
+    expect(await run(manager, 's:3f2a9b1c s:9d2c4410')).toBe(`⚠️ 只能指定一个会话${usageHint('pull')}`);
   });
 
   it('短到不可能是 id 的目标回没有匹配', async () => {
     const manager = makeManager();
 
-    expect(await run(manager, '#abc')).toBe('❌ 没有匹配的会话: #abc');
+    expect(await run(manager, 's:abc')).toBe('❌ 没有匹配的会话: s:abc');
     expect(manager.pullSnapshot).not.toHaveBeenCalled();
   });
 
   it('不指定会话时拉当前会话；没有消息时带标题与短 id', async () => {
     const manager = makeManager({ current: CURRENT, snapshot: snapshot(), title: '当前会话' });
 
-    expect(await run(manager, '')).toBe('⚠️ 没有消息 · 「当前会话」 · `#9d2c4410`');
+    expect(await run(manager, '')).toBe('⚠️ 没有消息 · 「当前会话」 · `s:9d2c4410`');
     expect(manager.pullSnapshot).toHaveBeenCalledWith(CURRENT);
   });
 
   it('指定会话没有消息时用列表里的标题与短 id', async () => {
     const manager = makeManager({ snapshot: snapshot() });
 
-    expect(await run(manager, '3f2a9b1c')).toBe('⚠️ 没有消息 · 「目标会话」 · `#3f2a9b1c`');
+    expect(await run(manager, '3f2a9b1c')).toBe('⚠️ 没有消息 · 「目标会话」 · `s:3f2a9b1c`');
     expect(manager.pullSnapshot).toHaveBeenCalledWith(TARGET);
   });
 
   it('取不到标题时用兜底名，不只剩一个 id', async () => {
     const manager = makeManager({ current: CURRENT, snapshot: snapshot() });
 
-    expect(await run(manager, '')).toBe('⚠️ 没有消息 · 「未命名会话」 · `#9d2c4410`');
+    expect(await run(manager, '')).toBe('⚠️ 没有消息 · 「未命名会话」 · `s:9d2c4410`');
   });
 
   it('读不到日志时如实回绝', async () => {

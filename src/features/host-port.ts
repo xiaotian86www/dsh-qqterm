@@ -315,7 +315,7 @@ export interface HostInteractionPort {
   commands(): CommandsRegistryLike;
   /** 会话 projection 注册表：模型选择、工作树、团队状态都从这里读 */
   sessionProjections(): SessionProjectionsLike;
-  /** 跨会话引用服务（可选）：缺时 `@session:#id` 原样留在正文里 */
+  /** 跨会话引用服务（可选）：缺时 `@s:id` 原样留在正文里 */
   sessionReferences(): SessionReferencesLike | undefined;
   /** 排队消息改写入口（可选）：只有 web 组合包挂载，缺时 /steer、/unqueue 按未知指令处理 */
   queueMutation(): QueueMutationLike | undefined;

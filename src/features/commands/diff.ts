@@ -15,7 +15,7 @@ import { fileDiff, splitDiffPages, type FileDiffResult } from './file-diff.ts';
 import { renderChangeLine, renderGitSummary, type GitSummarySession } from './git-summary.ts';
 import { pageCount, pageLinks, pageOutOfRange } from './paging.ts';
 import { sessionTargetLabel } from '../session-source.ts';
-import { shortSessionId } from '../session/session-id.ts';
+import { displaySessionId } from '../session/session-id.ts';
 import { errorMessage } from '../../errors.ts';
 import type { SessionManager } from '../session/index.ts';
 import type { Logger } from '../../types.ts';
@@ -26,8 +26,8 @@ const USAGE = [
   '',
   '`/diff [页码]` 查看当前会话的未提交改动',
   '`/diff <路径> [页码]` 查看文件的未提交改动',
-  '`/diff #<会话> [页码]` 查看该会话工作区的全部未提交改动',
-  '`/diff #<会话> <路径> [页码]` 查看该会话工作区里单个文件的未提交改动',
+  '`/diff s:<会话> [页码]` 查看该会话工作区的全部未提交改动',
+  '`/diff s:<会话> <路径> [页码]` 查看该会话工作区里单个文件的未提交改动',
   '',
   '会话按该会话自己的工作区；路径相对当前目录（dsh 进程启动时所在的位置），也可用绝对路径或 `~`；未跟踪文件按新增文件展示；文件或目录名是纯数字时写成 `./<名字>`',
 ].join('\n');
@@ -56,7 +56,7 @@ function parseFileRequest(text: string): { path: string; page: number } {
 }
 
 function listPageCommand(sessionId: string, page: number): string {
-  return `/diff #${shortSessionId(sessionId)} ${page}`;
+  return `/diff ${displaySessionId(sessionId)} ${page}`;
 }
 
 async function directoryForDiff(

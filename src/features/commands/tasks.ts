@@ -144,7 +144,7 @@ export function tasksCommand({ manager, logger }: CommandDeps): SlashCommand {
         const record = manager.getSessionRecord(sessionId);
         const list = (record === undefined ? undefined : manager.taskListOf(record.sessionId))
           ?? { kind: 'empty' as const, tasks: [] as [] };
-        const target = targetArg === undefined || record === undefined ? undefined : `#${shortId(record.sessionId)}`;
+        const target = targetArg === undefined || record === undefined ? undefined : `s:${shortId(record.sessionId)}`;
         return renderTaskList(manager, record, list, page, target);
       } catch (err) {
         const message = errorMessage(err);

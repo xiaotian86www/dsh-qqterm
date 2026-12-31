@@ -191,22 +191,22 @@ describe('/ls <路径>', () => {
 describe('/ls（指定会话）', () => {
   it('按会话的工作目录列出，条目沿用会话短 id 与相对路径', async () => {
     const manager = sessionManager(sessionDir);
-    const text = await run('#04de1556', 'user1', manager);
+    const text = await run('s:04de1556', 'user1', manager);
     expect(text).toContain(`### 📁 ${basename(sessionDir)} · \`${sessionDir}\``);
-    expect(text).toContain(buttonText('/ls #04de1556 alpha', 'alpha'));
-    expect(text).toContain(buttonText('/get #04de1556 gamma.txt', 'gamma.txt'));
-    expect(manager.resolveSessionTarget).toHaveBeenCalledWith('#04de1556');
+    expect(text).toContain(buttonText('/ls s:04de1556 alpha', 'alpha'));
+    expect(text).toContain(buttonText('/get s:04de1556 gamma.txt', 'gamma.txt'));
+    expect(manager.resolveSessionTarget).toHaveBeenCalledWith('s:04de1556');
   });
 
   it('子目录按会话基准给出相对路径，点开仍落在同一工作目录', async () => {
-    const text = await run('#04de1556 alpha', 'user1', sessionManager(sessionDir));
+    const text = await run('s:04de1556 alpha', 'user1', sessionManager(sessionDir));
     expect(text).toContain(`### 📁 alpha · \`${join(sessionDir, 'alpha')}\``);
-    expect(text).toContain(buttonText(`/ls #04de1556 ${join('alpha', 'inner')}`, 'inner'));
+    expect(text).toContain(buttonText(`/ls s:04de1556 ${join('alpha', 'inner')}`, 'inner'));
   });
 
   it('会话里的带空格目录用引号指定，条目命令保留空格也能执行', async () => {
-    const text = await run('#04de1556 "space dir"', 'user1', sessionManager(sessionDir));
-    expect(text).toContain(buttonText(`/get #04de1556 ${join('space dir', 'note.txt')}`, 'note.txt'));
+    const text = await run('s:04de1556 "space dir"', 'user1', sessionManager(sessionDir));
+    expect(text).toContain(buttonText(`/get s:04de1556 ${join('space dir', 'note.txt')}`, 'note.txt'));
   });
 
   it('条目路径无法安全相对化时不带会话短 id，直接用绝对路径', async () => {
@@ -214,27 +214,27 @@ describe('/ls（指定会话）', () => {
     const quotedFile = join(sessionDir, "'quoted.txt");
     mkdirSync(quotedDir);
     writeFileSync(quotedFile, 'x');
-    const text = await run('#04de1556', 'user1', sessionManager(sessionDir));
+    const text = await run('s:04de1556', 'user1', sessionManager(sessionDir));
     expect(text).toContain(buttonText(`/ls ${quotedDir}`, "'quoted dir"));
     expect(text).toContain(buttonText(`/get ${quotedFile}`, "'quoted.txt"));
-    expect(text).not.toContain(`/ls #04de1556 ${quotedDir}`);
-    expect(text).not.toContain(`/get #04de1556 ${quotedFile}`);
+    expect(text).not.toContain(`/ls s:04de1556 ${quotedDir}`);
+    expect(text).not.toContain(`/get s:04de1556 ${quotedFile}`);
   });
 
   it('会话目录外的目标，条目用绝对路径且不带会话', async () => {
     const manager = sessionManager(sessionDir);
-    const text = await run(`#04de1556 ${root}`, 'user1', manager);
+    const text = await run(`s:04de1556 ${root}`, 'user1', manager);
     expect(text).toContain(`### 📁 ${basename(root)} · \`${root}\``);
     expect(text).toContain(buttonText(`/ls ${join(root, 'alpha')}`, 'alpha'));
     expect(text).toContain(buttonText(`/get ${join(root, 'gamma.txt')}`, 'gamma.txt'));
-    expect(text).not.toContain('#04de1556');
+    expect(text).not.toContain('s:04de1556');
   });
 
   it('找不到会话或读不到工作目录时如实回执，不列目录', async () => {
-    const missing = await run('#99999999', 'user1', sessionManager(sessionDir, false));
+    const missing = await run('s:99999999', 'user1', sessionManager(sessionDir, false));
     expect(missing).toContain('⚠️ 没有匹配的会话');
-    const gone = await run('#04de1556', 'user1', sessionManager(undefined));
-    expect(gone).toBe('⚠️ 读不到这个会话的工作目录: 「修登录」 · `#04de1556`');
+    const gone = await run('s:04de1556', 'user1', sessionManager(undefined));
+    expect(gone).toBe('⚠️ 读不到这个会话的工作目录: 「修登录」 · `s:04de1556`');
   });
 });
 

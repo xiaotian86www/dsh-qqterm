@@ -153,7 +153,7 @@ describe('/stop <id>', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`⛔ 已中止「修登录」 · #04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`⛔ 已中止「修登录」 · s:04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
     // 目标命令只按目标 id 读记录，不碰当前指针，也不批量停止
     const recordCalls = (manager.getSessionRecord as unknown as { mock: { calls: unknown[][] } }).mock.calls;
@@ -169,7 +169,7 @@ describe('/stop <id>', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`⛔ 已中止「修登录」，并停止 2 个后台任务 · #04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`⛔ 已中止「修登录」，并停止 2 个后台任务 · s:04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
   });
 
   it('目标会话空闲但有后台任务时只停任务，回执带 id', async () => {
@@ -179,8 +179,8 @@ describe('/stop <id>', () => {
       outcome: { cancelled: false, jobs: 3 },
     });
 
-    expect(await run(manager, '#' + OTHER))
-      .toBe(`⛔ 已停止 3 个后台任务 · #04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
+    expect(await run(manager, 's:' + OTHER))
+      .toBe(`⛔ 已停止 3 个后台任务 · s:04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
   });
 
@@ -189,7 +189,7 @@ describe('/stop <id>', () => {
     const manager = makeManager({ acquired: [value] });
 
     expect(await run(manager, '04de1556'))
-      .toBe('⚠️ 没有进行中的生成或后台任务 · #04de1556');
+      .toBe('⚠️ 没有进行中的生成或后台任务 · s:04de1556');
   });
 
   it('只在列表里、QQ 还没获取的会话先接回来再停，不切指针', async () => {
@@ -206,7 +206,7 @@ describe('/stop <id>', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`⛔ 已中止「修登录」 · #04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`⛔ 已中止「修登录」 · s:04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
     const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
     expect(switchCalls[0]?.[1]).toEqual({ openOnly: true });
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
@@ -225,7 +225,7 @@ describe('/stop <id>', () => {
     const manager = makeManager({ acquired: [] });
 
     expect(await run(manager, 'now'))
-      .toBe('⚠️ id 至少 4 位，列表里的 8 位短 id 直接可用');
+      .toBe('⚠️ id 至少 4 位，列表里的 s: 短 id 直接可用');
     expect(manager.listWorkspaceGroups).toHaveBeenCalledWith();
   });
 });

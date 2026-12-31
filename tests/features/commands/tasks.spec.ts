@@ -102,7 +102,7 @@ describe('/tasks 命令', () => {
     expect(out).toBe([
       '### 📋 任务（6 个）',
       '',
-      '**会话**: 「当前任务」 · `#9d2c4410`',
+      '**会话**: 「当前任务」 · `s:9d2c4410`',
       '**任务树**: 发布新版本',
       '**进度**: 已完成 2 个',
       '',
@@ -151,7 +151,7 @@ describe('/tasks 命令', () => {
     expect(out).toBe([
       '### 📋 任务（3 个）',
       '',
-      '**会话**: `#9d2c4410`',
+      '**会话**: `s:9d2c4410`',
       '**进度**: 已完成 1 个',
       '',
       '1. 写测试 · ⏳',
@@ -163,9 +163,9 @@ describe('/tasks 命令', () => {
   it('没有活动会话或没有任务时只提示还没有任务', async () => {
     expect(await run('')).toBe('### 📋 任务（0 个）\n\n还没有任务');
     expect(await run('', { current: record(CURRENT), tasks: { kind: 'empty', tasks: [] } }))
-      .toBe('### 📋 任务（0 个）\n\n**会话**: `#9d2c4410`\n\n还没有任务' + CURRENT_LINKS);
+      .toBe('### 📋 任务（0 个）\n\n**会话**: `s:9d2c4410`\n\n还没有任务' + CURRENT_LINKS);
     expect(await run('', { current: record(CURRENT), tasks: { kind: 'timeline', title: '', tasks: [] } }))
-      .toBe('### 📋 任务（0 个）\n\n**会话**: `#9d2c4410`\n\n还没有任务' + CURRENT_LINKS);
+      .toBe('### 📋 任务（0 个）\n\n**会话**: `s:9d2c4410`\n\n还没有任务' + CURRENT_LINKS);
   });
 
   it('指定冷会话时先接回并分页，翻页链接带上会话', async () => {
@@ -173,20 +173,20 @@ describe('/tasks 命令', () => {
       kind: 'todo',
       tasks: Array.from({ length: 12 }, (_, index) => ({ title: `任务 ${index + 1}`, status: 'pending' as const, depth: 0 })),
     };
-    const out = await run(`#04de1556 2`, {
+    const out = await run(`s:04de1556 2`, {
       other: record(OTHER),
       tasks,
       titles: { [OTHER]: '另一个任务' },
     });
     expect(out).toContain('### 📋 任务（12 个）');
-    expect(out).toContain('**会话**: 「另一个任务」 · `#04de1556`');
+    expect(out).toContain('**会话**: 「另一个任务」 · `s:04de1556`');
     expect(out).toContain('11. 任务 11 · ⏳');
     expect(out).toContain('12. 任务 12 · ⏳');
     expect(out).not.toContain('1. 任务 1 · ⏳');
     expect(out).toContain('上一页');
     expect(out).toContain('第 2/2 页');
-    expect(out).toContain('/tasks #04de1556 1');
-    expect(out).not.toContain('/tasks #04de1556 3');
+    expect(out).toContain('/tasks s:04de1556 1');
+    expect(out).not.toContain('/tasks s:04de1556 3');
     // 底部快捷入口排在翻页条之后，并指向这个会话的切换与停止。
     expect(out.endsWith(OTHER_LINKS)).toBe(true);
     expect(out.indexOf('上一页')).toBeLessThan(out.indexOf('show="回复"'));
@@ -219,13 +219,13 @@ describe('/tasks 命令', () => {
 
   it('拒绝非数字页码和多余参数，并给用法入口', async () => {
     const current = record(CURRENT);
-    expect(await run('#9d2c4410 x', { current })).toBe(`⚠️ 页码必须是正整数${usageHint('tasks')}`);
+    expect(await run('s:9d2c4410 x', { current })).toBe(`⚠️ 页码必须是正整数${usageHint('tasks')}`);
     expect(await run('2 extra', { current })).toBe(`⚠️ 页码之后不能再接参数${usageHint('tasks')}`);
-    expect(await run('#9d2c4410 2 extra', { current })).toBe(`⚠️ 只能给一个会话和一页${usageHint('tasks')}`);
+    expect(await run('s:9d2c4410 2 extra', { current })).toBe(`⚠️ 只能给一个会话和一页${usageHint('tasks')}`);
   });
 
   it('目标接不回来时转交它的失败回执', async () => {
-    const out = await run('#deadbeef', { current: record(CURRENT), failOpen: true });
-    expect(out).toBe('⚠️ 不认识这个会话: #deadbeef');
+    const out = await run('s:deadbeef', { current: record(CURRENT), failOpen: true });
+    expect(out).toBe('⚠️ 不认识这个会话: s:deadbeef');
   });
 });

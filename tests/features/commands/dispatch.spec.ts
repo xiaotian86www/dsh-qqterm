@@ -25,9 +25,9 @@ describe('findCommandInvocation', () => {
   });
 
   it('多行参数原样保留', () => {
-    expect(findCommandInvocation('/to #abc -- 第一行\n第二行', [command('to')])).toMatchObject({
+    expect(findCommandInvocation('/to s:abc -- 第一行\n第二行', [command('to')])).toMatchObject({
       name: 'to',
-      raw: '#abc -- 第一行\n第二行',
+      raw: 's:abc -- 第一行\n第二行',
     });
   });
 
