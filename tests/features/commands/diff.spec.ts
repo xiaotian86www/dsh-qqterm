@@ -3,6 +3,7 @@
  *
  * 假 git 只回放固定输出；文件系统用临时目录（不碰真实仓库与外网）。
  */
+import { resolveTestSessionTarget } from '../../fixtures/short-ids.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,6 @@ import type { ShellPort, ShellRunRequest, ShellRunResult } from '../../../src/fe
 import type { GitResult, GitRunner } from '../../../src/features/commands/git-status.ts';
 import type { SessionManager, WorkspaceSession } from '../../../src/features/session/index.ts';
 import { diffCommand } from '../../../src/features/commands/diff.ts';
-import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 import { createShellPort } from '../../../src/shell/local-shell.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -33,9 +33,7 @@ function noSessionManager(): SessionManager {
     listWorkspaceGroups: vi.fn(async () => []),
     resolveSessionTarget: vi.fn(async (raw: string) => {
       const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);
-      const matched = matchSessionTarget(entries, raw);
-      if (!matched.ok) return { ok: false as const, error: matched.error };
-      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+      return resolveTestSessionTarget(entries, raw);
     }),
     listAcquiredSessions: vi.fn(() => []),
     fillSessionTitles: vi.fn(async () => undefined),
@@ -54,9 +52,7 @@ function sessionRepoManager(id: string, dir: string): SessionManager {
     }]),
     resolveSessionTarget: vi.fn(async (raw: string) => {
       const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);
-      const matched = matchSessionTarget(entries, raw);
-      if (!matched.ok) return { ok: false as const, error: matched.error };
-      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+      return resolveTestSessionTarget(entries, raw);
     }),
     listAcquiredSessions: vi.fn(() => []),
     fillSessionTitles: vi.fn(async () => undefined),
@@ -159,8 +155,7 @@ let command: ReturnType<typeof diffCommand>;
 
 async function run(git: GitRunner, raw: string, manager = noSessionManager(), maxFiles = 20): Promise<string> {
   const sent: string[] = [];
-  command = diffCommand({
-    shell: shellFromGit(git),
+  command = diffCommand({ shell: shellFromGit(git),
     gitSummaryMaxFiles: maxFiles,
     logger,
     manager,
@@ -314,7 +309,7 @@ describe('/diff', () => {
 });
 
 describe('/diff 分页', () => {
-  const id = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+  const id = 's:04de1556';
 
   it('改动清单按每页文件数分页，页脚给上下页入口', async () => {
     const git = fakeGit({
@@ -370,7 +365,7 @@ describe('/diff 分页', () => {
 });
 
 describe('/diff s:会话 / 当前会话', () => {
-  const id = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+  const id = 's:04de1556';
 
   it('不带参数看当前会话', async () => {
     writeFileSync(join(root, 'app.ts'), 'a\n');

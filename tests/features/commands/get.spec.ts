@@ -48,8 +48,7 @@ async function run(
   send: Send = makeSend(),
   manager?: SessionManager,
 ): Promise<string | undefined> {
-  const command = getCommand({
-    shell: createShellPort(makeConfig()),
+  const command = getCommand({ shell: createShellPort(makeConfig()),
     sendFile: send.file,
     logger,
     ...(manager === undefined ? {} : { manager }),
@@ -60,7 +59,7 @@ async function run(
 function sessionManager(directory: string | undefined, resolved = true): SessionManager {
   return {
     resolveSessionTarget: vi.fn(async (raw: string) => resolved
-      ? { ok: true as const, target: { sessionId: 'session-04de1556-abcd', title: '修登录' } }
+      ? { ok: true as const, target: { sessionId: 's:04de1556', title: '修登录' } }
       : { ok: false as const, error: `没有匹配的会话: ${raw}` }),
     directoryForSession: vi.fn(async () => directory),
   } as unknown as SessionManager;

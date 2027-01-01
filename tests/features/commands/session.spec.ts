@@ -4,6 +4,7 @@
  * manager 用替身，只验证「参数 → 调用顺序 → 文案」。关键是顺序：**先解析目标
  * 再动会话**，路径写错不能把当前会话弄丢。
  */
+import { shortIdHasPrefix } from '../../../src/host/short-id.ts';
 import { describe, it, expect, vi } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
@@ -16,6 +17,7 @@ import { sessionArchiveLink, sessionDiffLink, sessionPullLink, sessionReferenceL
 import type { Quote } from '../../../src/features/inbound.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+const parseTestArgs = (raw: string) => parseNewArgs(raw, (candidate) => shortIdHasPrefix('workspace', candidate));
 
 const config = ConfigSchema({
   appId: 'app',
@@ -52,6 +54,7 @@ function makeManager() {
     sessionReferencesAvailable: vi.fn(() => false),
     // 默认没有当前会话：既有用例不该被确认门禁挡住
     currentSessionId: vi.fn(() => undefined as string | undefined),
+    isWorkspaceTarget: (raw: string) => shortIdHasPrefix('workspace', raw),
     size: 0,
   };
   return manager;
@@ -83,8 +86,7 @@ async function run(
   // 带端内指令的回执走 markdown 通道：把发出去的分片收起来当返回值断言
   const sent: string[] = [];
   const ctx = makeCtx(raw, senderId, 'new', quote);
-  const command = newCommand({
-    manager: manager as unknown as SessionManager,
+  const command = newCommand({ manager: manager as unknown as SessionManager,
     config,
     logger,
     sendText: async (content) => {
@@ -144,103 +146,103 @@ describe('/new（不带参数）', () => {
 
 describe('parseNewArgs', () => {
   it('一段裸文字是提示词，多段要引号或 --', () => {
-    expect(parseNewArgs('修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('"看下 这个 bug"')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '看下 这个 bug', error: undefined });
-    expect(parseNewArgs('看下这个 bug')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}` });
-    expect(parseNewArgs('')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('"看下 这个 bug"')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '看下 这个 bug', error: undefined });
+    expect(parseTestArgs('看下这个 bug')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}` });
+    expect(parseTestArgs('')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
   });
 
   it('--dir 与 -d 取后一个 token 作工作区，其余是提示词', () => {
-    expect(parseNewArgs('--dir repo')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
-    expect(parseNewArgs('-d repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('-w --dir repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: true, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('--worktree')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('--dir repo')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('-d repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('-w --dir repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: true, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('--worktree')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: false, prompt: undefined, error: undefined });
   });
 
   it('--team 与 -t 交出团队意图', () => {
-    expect(parseNewArgs('--team')).toEqual({ arg: '', workspace: '', worktree: false, team: true, background: false, prompt: undefined, error: undefined });
-    expect(parseNewArgs('-t 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: true, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('-tb')).toEqual({ arg: '', workspace: '', worktree: false, team: true, background: true, prompt: undefined, error: undefined });
-    expect(parseNewArgs('--team -w')).toEqual({ arg: '', workspace: '', worktree: true, team: true, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('--team')).toEqual({ arg: '', workspace: '', worktree: false, team: true, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('-t 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: true, background: false, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('-tb')).toEqual({ arg: '', workspace: '', worktree: false, team: true, background: true, prompt: undefined, error: undefined });
+    expect(parseTestArgs('--team -w')).toEqual({ arg: '', workspace: '', worktree: true, team: true, background: false, prompt: undefined, error: undefined });
   });
 
   it('成对引号里的空格算同一个 token', () => {
-    expect(parseNewArgs('--dir "D:\\My Repo"')).toEqual({ arg: 'D:\\My Repo', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
-    expect(parseNewArgs("-d 'D:\\My Repo' -w")).toEqual({ arg: 'D:\\My Repo', workspace: '', worktree: true, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('--dir "D:\\My Repo"')).toEqual({ arg: 'D:\\My Repo', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs("-d 'D:\\My Repo' -w")).toEqual({ arg: 'D:\\My Repo', workspace: '', worktree: true, team: false, background: false, prompt: undefined, error: undefined });
   });
 
   it('参数写在提示词前后都生效，但提示词只收一段', () => {
-    expect(parseNewArgs('--dir repo -w 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: true, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('修一下 -w')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('修一下 --dir repo 再跑测试')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}` });
+    expect(parseTestArgs('--dir repo -w 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: true, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('修一下 -w')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('修一下 --dir repo 再跑测试')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}` });
   });
 
   it('提示词带空格时用引号包住，或写到 `--` 之后', () => {
-    expect(parseNewArgs('"看下 -w 这个参数"')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '看下 -w 这个参数', error: undefined });
-    expect(parseNewArgs('-- 看下 -w 这个参数')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '看下 -w 这个参数', error: undefined });
-    expect(parseNewArgs('-d "-w"')).toEqual({ arg: '-w', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('"看下 -w 这个参数"')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '看下 -w 这个参数', error: undefined });
+    expect(parseTestArgs('-- 看下 -w 这个参数')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '看下 -w 这个参数', error: undefined });
+    expect(parseTestArgs('-d "-w"')).toEqual({ arg: '-w', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
   });
 
   it('--dir=值 与 --dir 值等价', () => {
-    expect(parseNewArgs('--dir=repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('--dir="D:\\My Repo"')).toEqual({ arg: 'D:\\My Repo', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
-    expect(parseNewArgs('--dir=')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
+    expect(parseTestArgs('--dir=repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('--dir="D:\\My Repo"')).toEqual({ arg: 'D:\\My Repo', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('--dir=')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
   });
 
   it('-- 之后一律当提示词', () => {
-    expect(parseNewArgs('--dir repo -- 看下 --prompt 这个参数')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: false, prompt: '看下 --prompt 这个参数', error: undefined });
-    expect(parseNewArgs('修一下 -- 再跑测试')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}` });
-    expect(parseNewArgs('--')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('--dir repo -- 看下 --prompt 这个参数')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: false, prompt: '看下 --prompt 这个参数', error: undefined });
+    expect(parseTestArgs('修一下 -- 再跑测试')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}` });
+    expect(parseTestArgs('--')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
   });
 
   it('不认识的参数都回未知参数', () => {
-    expect(parseNewArgs('--prompt 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: --prompt${usageHint('new')}` });
-    expect(parseNewArgs('-p 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: -p${usageHint('new')}` });
-    expect(parseNewArgs('--nope 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: --nope${usageHint('new')}` });
+    expect(parseTestArgs('--prompt 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: --prompt${usageHint('new')}` });
+    expect(parseTestArgs('-p 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: -p${usageHint('new')}` });
+    expect(parseTestArgs('--nope 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: --nope${usageHint('new')}` });
   });
 
   it('引号没闭合只回错误', () => {
-    expect(parseNewArgs('--dir "D:\\My Repo')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 引号没有闭合${usageHint('new')}` });
+    expect(parseTestArgs('--dir "D:\\My Repo')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 引号没有闭合${usageHint('new')}` });
   });
 
   it('--dir 缺值时只回参数错', () => {
-    expect(parseNewArgs('--dir')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
+    expect(parseTestArgs('--dir')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
     // 解析失败就不给部分结果：写错时开关一律按未写处理
-    expect(parseNewArgs('-w -d')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
-    expect(parseNewArgs('--dir -w')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
-    expect(parseNewArgs('--dir ""')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
+    expect(parseTestArgs('-w -d')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
+    expect(parseTestArgs('--dir -w')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
+    expect(parseTestArgs('--dir ""')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ --dir 后要跟目录${usageHint('new')}` });
   });
 
   it('--background / -b 是后台开关，不参与提示词', () => {
-    expect(parseNewArgs('-b 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: true, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('--background --dir repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: true, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('-b -w')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: true, prompt: undefined, error: undefined });
+    expect(parseTestArgs('-b 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: true, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('--background --dir repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: false, team: false, background: true, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('-b -w')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: true, prompt: undefined, error: undefined });
   });
 
   it('开关可以合写：-wb / -bw 等于 -w -b', () => {
-    expect(parseNewArgs('-wb')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: true, prompt: undefined, error: undefined });
-    expect(parseNewArgs('-bw 修一下')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: true, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('-wbd repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: true, team: false, background: true, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('-dw repo')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: -dw${usageHint('new')}` });
+    expect(parseTestArgs('-wb')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: true, prompt: undefined, error: undefined });
+    expect(parseTestArgs('-bw 修一下')).toEqual({ arg: '', workspace: '', worktree: true, team: false, background: true, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('-wbd repo 修一下')).toEqual({ arg: 'repo', workspace: '', worktree: true, team: false, background: true, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('-dw repo')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: -dw${usageHint('new')}` });
   });
 
   it('--prompt / -p 按未知参数回绝', () => {
-    expect(parseNewArgs('--prompt 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: --prompt${usageHint('new')}` });
-    expect(parseNewArgs('-p 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: -p${usageHint('new')}` });
+    expect(parseTestArgs('--prompt 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: --prompt${usageHint('new')}` });
+    expect(parseTestArgs('-p 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: -p${usageHint('new')}` });
   });
 
   it('第一段是可选工作区，只认 w: 短 id，绝对路径按提示词处理', () => {
-    expect(parseNewArgs('w:a1b2c3d4 修一下')).toEqual({ arg: '', workspace: 'w:a1b2c3d4', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('w:a1b2c3d4')).toEqual({ arg: '', workspace: 'w:a1b2c3d4', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
-    expect(parseNewArgs('w:a1b2c3d4 -- 修一下')).toEqual({ arg: '', workspace: 'w:a1b2c3d4', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
-    expect(parseNewArgs('/repo 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}` });
-    expect(parseNewArgs('/repo')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '/repo', error: undefined });
-    expect(parseNewArgs('-- w:a1b2c3d4 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: 'w:a1b2c3d4 修一下', error: undefined });
-    expect(parseNewArgs('--workspace w:a1b2c3d4 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: --workspace${usageHint('new')}` });
+    expect(parseTestArgs('w:a1b2c3d4 修一下')).toEqual({ arg: '', workspace: 'w:a1b2c3d4', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('w:a1b2c3d4')).toEqual({ arg: '', workspace: 'w:a1b2c3d4', worktree: false, team: false, background: false, prompt: undefined, error: undefined });
+    expect(parseTestArgs('w:a1b2c3d4 -- 修一下')).toEqual({ arg: '', workspace: 'w:a1b2c3d4', worktree: false, team: false, background: false, prompt: '修一下', error: undefined });
+    expect(parseTestArgs('/repo 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 提示词只能一段：有空格就用引号包起来，或写到 \`--\` 之后${usageHint('new')}` });
+    expect(parseTestArgs('/repo')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: '/repo', error: undefined });
+    expect(parseTestArgs('-- w:a1b2c3d4 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: 'w:a1b2c3d4 修一下', error: undefined });
+    expect(parseTestArgs('--workspace w:a1b2c3d4 修一下')).toEqual({ arg: '', workspace: '', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 未知参数: --workspace${usageHint('new')}` });
   });
 
   it('工作区与 --dir 不能同时给', () => {
-    expect(parseNewArgs('w:a1b2c3d4 --dir repo')).toEqual({ arg: '', workspace: 'w:a1b2c3d4', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 工作区与 --dir 只能选一个${usageHint('new')}` });
+    expect(parseTestArgs('w:a1b2c3d4 --dir repo')).toEqual({ arg: '', workspace: 'w:a1b2c3d4', worktree: false, team: false, background: false, prompt: undefined, error: `⚠️ 工作区与 --dir 只能选一个${usageHint('new')}` });
   });
 });
 
@@ -295,8 +297,8 @@ describe('/new <工作区>', () => {
 
   it('用法页列出位置工作区的目标写法与互斥规则', () => {
     const command = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
-    expect(command.usage).toContain('`/new w:<短 id> [提示词]`');
-    expect(command.usage).toContain('第一段是 `w:` 短 id 时按工作区处理；要当提示词就写到 `--` 之后');
+    expect(command.usage).toContain('`/new <工作区短 id> [提示词]`');
+    expect(command.usage).toContain('第一段是工作区短 id 时按工作区处理；要当提示词就写到 `--` 之后');
     expect(command.usage).toContain('工作区与 `--dir` 只能选一个');
     expect(command.usage).not.toContain('--workspace');
   });
@@ -362,7 +364,7 @@ describe('/new --dir', () => {
     const named = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
     expect(named.usage).toContain('`/new --dir <目录>`');
     expect(named.usage).toContain('`--dir` 只认已存在的绝对目录');
-    expect(named.usage).toContain('第一段是 `w:` 短 id 时按工作区处理；要当提示词就写到 `--` 之后');
+    expect(named.usage).toContain('第一段是工作区短 id 时按工作区处理；要当提示词就写到 `--` 之后');
     expect(named.usage).toContain('工作区与 `--dir` 只能选一个');
     expect(named.usage).not.toContain('--workspace');
     expect(named.usage).not.toContain('/new --dir <路径>');
@@ -386,8 +388,7 @@ describe('/new --dir', () => {
     const withService = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
     expect(withService.usage).toContain('`/new --worktree`');
 
-    const noService = newCommand({
-      manager: { ...makeManager(), worktreesAvailable: vi.fn(() => false) } as unknown as SessionManager,
+    const noService = newCommand({ manager: { ...makeManager(), worktreesAvailable: vi.fn(() => false) } as unknown as SessionManager,
       config,
       logger,
     });
@@ -443,8 +444,7 @@ describe('/new --team', () => {
     const withService = newCommand({ manager: makeManager() as unknown as SessionManager, config, logger });
     expect(withService.usage).toContain('`/new --team`');
 
-    const noService = newCommand({
-      manager: { ...makeManager(), teamsAvailable: vi.fn(() => false) } as unknown as SessionManager,
+    const noService = newCommand({ manager: { ...makeManager(), teamsAvailable: vi.fn(() => false) } as unknown as SessionManager,
       config,
       logger,
     });

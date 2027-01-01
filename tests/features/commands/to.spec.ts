@@ -4,6 +4,7 @@
  * manager 用替身，只验证命令拼装；会话获取与答案通道的细节由
  * session-admin.spec.ts / question-channel.spec.ts 覆盖。
  */
+import { resolveTestSessionTarget } from '../../fixtures/short-ids.ts';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
@@ -11,7 +12,6 @@ import type { SessionManager, SessionRecord, WorkspaceGroup, WorkspaceSession } 
 import type { Logger } from '../../../src/types.ts';
 import { toCommand } from '../../../src/features/commands/to.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
-import { matchSessionTarget, targetIdCandidate } from '../../../src/features/session/session-id.ts';
 import type { InboundQuoteState } from '../../../src/platform/inbound-state.ts';
 import type { Quote } from '../../../src/features/inbound.ts';
 
@@ -24,8 +24,8 @@ const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
-const TARGET = 'session-3f2a9b1c-1111-1111-1111-111111111111';
-const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
+const TARGET = 's:3f2a9b1c';
+const CURRENT = 's:9d2c4410';
 
 /** 非当前会话回执底部的入口（顺序与 sessionLinkRow 一致） */
 const TARGET_LINKS = [
@@ -77,15 +77,10 @@ function makeManager(over: {
     resolveSessionTarget: vi.fn(async (raw: string, options: { acceptUnlisted?: 'live' | 'any' } = {}) => {
       const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions)
         .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
-      const matched = matchSessionTarget(entries, raw);
-      if (matched.ok) {
-        return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
-      }
-      const candidate = targetIdCandidate(raw);
-      if (options.acceptUnlisted === 'live' && candidate !== undefined && manager.hasLiveSession(candidate)) {
-        return { ok: true as const, target: { sessionId: candidate } };
-      }
-      return { ok: false as const, error: matched.error };
+      return resolveTestSessionTarget(entries, raw, {
+        ...options,
+        hasLive: (id) => manager.hasLiveSession(id),
+      });
     }),
     fillSessionTitles: vi.fn(async (entries: { id: string; title?: string }[]) => {
       const sessions = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions);

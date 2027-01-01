@@ -5,7 +5,6 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
-import { displaySessionId } from '../session/session-id.ts';
 import {
   queuedPromptReceipt,
   sessionLinkRow,
@@ -31,7 +30,7 @@ const USAGE = [
 const BODY_FORMAT = `⚠️ 正文只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('to')}`;
 
 function displayId(id: string): string {
-  return displaySessionId(id);
+  return id;
 }
 
 const TO_SPEC: CommandSpec = { command: 'to', terminator: true };

@@ -39,7 +39,6 @@ vi.mock('../../src/features/approval-channel.ts', () => ({
   ApprovalChannel: class { handleRequest = mocks.approvalHandle; hasPending = vi.fn(); replayPending = vi.fn(); cancelPending = vi.fn(); handoffPending = vi.fn(); },
 }));
 vi.mock('../../src/features/format/inline.ts', () => ({ commandLink: (command: string, label: string) => `${label} ${command}` }));
-vi.mock('../../src/features/session/session-id.ts', () => ({ displaySessionId: (id: string) => id }));
 vi.mock('../../src/features/file-links.ts', () => ({ createSessionLinkRewriter: () => (_sessionId: string, text: string) => text }));
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };

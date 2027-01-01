@@ -4,7 +4,7 @@ import type { SessionPrefs } from './prefs.ts';
 import type { SessionWorktrees } from './session-worktrees.ts';
 import type { DshAgentRegistry } from './types.ts';
 import type { PendingUserAction, SessionRecord, WorkspaceGroup, WorkspaceSession } from './types.ts';
-import { isDirectory, workspaceShortId } from './workspace.ts';
+import { isDirectory } from './workspace.ts';
 import { errorMessage } from '../../errors.ts';
 
 function runningDescendantCount(rootId: string, agents: DshAgentRegistry): number {
@@ -44,11 +44,7 @@ export class SessionListing {
   /** 与 Web 列表同一口径：子会话不列出，blank 只留当前打开的一个 */
   async listVisibleSessions(): Promise<HostSessionInfo[]> {
     const currentId = this.ctx.currentSessionId(this.ctx.sessionKey());
-    const all = await this.host.listSessions();
-    return all
-      .filter((session) => session.origin !== 'subagent')
-      .filter((session) => session.live || session.cwd !== undefined)
-      .filter((session) => !session.blank || session.id === currentId);
+    return this.host.listVisibleSessions(currentId);
   }
 
   /** 分组只认 registry 的 `sessionIds` 记账；记账之外（哪怕 cwd 落在某个工作区）一律进「未分组」 */
@@ -122,7 +118,7 @@ export class SessionListing {
 
       groups.push({
         id: workspace.id,
-        shortId: workspaceShortId(workspace.id),
+        shortId: workspace.id,
         title: workspace.title,
         path: workspace.path,
         missing: !isDirectory(workspace.path),

@@ -5,6 +5,7 @@ import type { OutboundFeature } from '../outbound.ts';
 import type { Logger } from '../../types.ts';
 import type { PluginInstaller } from './plugin-admin.ts';
 import type { ShellPort } from '../shell-port.ts';
+import type { SchedulePort } from '../schedule-port.ts';
 
 
 export interface CommandDeps {
@@ -22,6 +23,8 @@ export interface CommandDeps {
   gitSummaryMaxFiles: number;
   /** 会话功能开关变化后让 QQ 菜单与面板按最新可见命令刷新 */
   refreshCommands?: () => void | Promise<void>;
+  /** 宿主没有 schedule 服务时缺省 */
+  schedule?: () => SchedulePort | undefined;
 }
 
 export interface CommandContext {

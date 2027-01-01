@@ -2,7 +2,7 @@ import { basename, isAbsolute, resolve } from 'node:path';
 import { realpathSync, statSync } from 'node:fs';
 import type { Logger } from '../../types.ts';
 import type { SessionPrefs } from './prefs.ts';
-import type { HostPort } from '../host-port.ts';
+import type { HostPort, HostWorkspaceTargetLookup } from '../host-port.ts';
 import { cleanInline, clip } from '../format/inline.ts';
 import type { WorkspaceDetail, WorkspaceInfo, ChangeWorkspaceOutcome } from './types.ts';
 
@@ -35,18 +35,7 @@ export function isDirectory(path: string): boolean {
   }
 }
 
-const SHORT_ID_PREFIX = 'w:';
-const SHORT_ID_MIN = 4;
 const PRINT_MAX = 28;
-
-export function looksLikeWorkspaceTarget(raw: string): boolean {
-  return raw.trim().toLowerCase().startsWith(SHORT_ID_PREFIX);
-}
-
-/** 工作区短 id：固定前缀加宿主 id 前 8 位；只用于展示与匹配，不持久化 */
-export function workspaceShortId(id: string): string {
-  return `${SHORT_ID_PREFIX}${id.slice(0, 8)}`;
-}
 
 /** 回执里的工作区标签：标题在前、短 id 在后；未做成入口的短 id 包行内代码，取不到标题只留短 id。 */
 export function workspaceReceiptLabel(
@@ -68,29 +57,20 @@ export type WorkspaceTargetFailure =
   | { ok: false; reason: 'too-short'; arg: string }
   | { ok: false; reason: 'not-found'; arg: string };
 
-/** 工作区目标只认 `w:` 短 id；标题与目录名不参与匹配。 */
-export function matchWorkspaceTarget<T extends { path: string; shortId?: string }>(
-  entries: readonly T[],
-  raw: string,
-): { ok: true; target: T } | WorkspaceTargetFailure {
-  const target = raw.trim();
-  if (target === '') return { ok: false, reason: 'not-found', arg: target };
-  if (!target.toLowerCase().startsWith(SHORT_ID_PREFIX)) {
-    return { ok: false, reason: 'not-found', arg: target };
+/** 宿主解析失败后换成路径口径，供调用方展示。 */
+export function workspaceTargetFailureFromHost(
+  host: Pick<HostPort, 'workspaceList'>,
+  failure: Extract<HostWorkspaceTargetLookup, { ok: false }>,
+): WorkspaceTargetFailure {
+  if (failure.reason === 'ambiguous') {
+    const ids = new Set(failure.matches ?? []);
+    const matches = host.workspaceList()
+      .filter((workspace) => workspace.path !== '' && ids.has(workspace.id))
+      .map((workspace) => workspace.path);
+    return { ok: false, reason: 'ambiguous', matches };
   }
-  const suffix = target.slice(SHORT_ID_PREFIX.length);
-  if (suffix.length < SHORT_ID_MIN) {
-    return { ok: false, reason: 'too-short', arg: target };
-  }
-  const needle = target.toLowerCase();
-  const matches = entries.filter((entry) => entry.shortId !== undefined
-    && entry.shortId.toLowerCase().startsWith(needle));
-  const [only] = matches;
-  if (matches.length === 1 && only !== undefined) return { ok: true, target: only };
-  if (matches.length > 1) {
-    return { ok: false, reason: 'ambiguous', matches: matches.map((entry) => entry.path) };
-  }
-  return { ok: false, reason: 'not-found', arg: target };
+  if (failure.reason === 'too-short') return { ok: false, reason: 'too-short', arg: failure.input };
+  return { ok: false, reason: 'not-found', arg: failure.input };
 }
 
 function safeArg(raw: string): string {
@@ -108,7 +88,7 @@ export function workspaceTargetFailureText(
     case 'ambiguous':
       return `工作区短 id 匹配到 ${failure.matches.length} 个工作区，多写几位再试`;
     case 'too-short':
-      return `工作区短 id 至少 ${SHORT_ID_MIN} 位: \`${safeArg(failure.arg)}\``;
+      return `工作区短 id 位数不足: \`${safeArg(failure.arg)}\``;
     case 'not-found':
       return `没有匹配的工作区: \`${safeArg(failure.arg)}\``;
     case 'not-absolute':
@@ -120,7 +100,10 @@ export class SessionWorkspace {
   private chatDir: string;
 
   constructor(
-    private readonly host: Pick<HostPort, 'defaultWorkspacePath' | 'workspaceList'>,
+    private readonly host: Pick<
+      HostPort,
+      'defaultWorkspacePath' | 'workspaceList' | 'isWorkspaceTarget' | 'resolveWorkspaceTarget'
+    >,
     private readonly prefs: SessionPrefs,
     private readonly chatKey: () => string,
     fallbackWorkspacePath: string,
@@ -146,7 +129,7 @@ export class SessionWorkspace {
     if (info) {
       return {
         id: info.id,
-        shortId: workspaceShortId(info.id),
+        shortId: info.id,
         title: info.title,
         path: info.path,
         missing: !isDirectory(info.path),
@@ -158,7 +141,7 @@ export class SessionWorkspace {
   listWorkspaceInfos(): WorkspaceInfo[] {
     return this.host.workspaceList().map((item) => ({
       id: item.id,
-      shortId: workspaceShortId(item.id),
+      shortId: item.id,
       title: item.title,
       path: item.path,
       missing: !isDirectory(item.path),
@@ -184,13 +167,41 @@ export class SessionWorkspace {
 
   /** 命中登记工作区后目录必须存在。 */
   resolveWorkspace(arg: string): ChangeWorkspaceOutcome {
+    const resolved = this.resolveWorkspaceTargetInfo(arg);
+    if (!resolved.ok) return resolved;
+    if (resolved.info.missing) return { ok: false, reason: 'missing', path: resolved.info.path };
+    return {
+      ok: true,
+      title: resolved.info.title,
+      shortId: resolved.info.shortId,
+      path: resolved.info.path,
+      isNew: false,
+    };
+  }
+
+  /** 只按宿主解析结果命中登记工作区；目录是否存在由调用方决定是否拒绝。 */
+  resolveWorkspaceTargetInfo(
+    arg: string,
+  ): { ok: true; info: WorkspaceInfo } | WorkspaceTargetFailure {
     const target = arg.trim();
     if (target === '') return { ok: false, reason: 'not-found', arg: target };
-    const infos = this.listWorkspaceInfos().filter((info) => info.path !== '');
-    const picked = matchWorkspaceTarget(infos, target);
-    if (!picked.ok) return picked;
-    if (picked.target.missing) return { ok: false, reason: 'missing', path: picked.target.path };
-    return { ok: true, title: picked.target.title, shortId: picked.target.shortId, path: picked.target.path, isNew: false };
+    const resolved = this.host.resolveWorkspaceTarget(target);
+    if (!resolved.ok) return workspaceTargetFailureFromHost(this.host, resolved);
+    const workspace = resolved.workspace;
+    return {
+      ok: true,
+      info: {
+        id: workspace.id,
+        shortId: workspace.id,
+        title: workspace.title,
+        path: workspace.path,
+        missing: !isDirectory(workspace.path),
+      },
+    };
+  }
+
+  isWorkspaceTarget(raw: string): boolean {
+    return this.host.isWorkspaceTarget(raw);
   }
 
   async changeChatDirectory(arg: string, logger: Logger): Promise<ChangeWorkspaceOutcome> {

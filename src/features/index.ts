@@ -5,7 +5,7 @@ export { renderLifecycleNotice } from './lifecycle-notice.ts';
 export type { LifecycleNotice } from './lifecycle-notice.ts';
 export type { SessionPrefs } from './session/prefs.ts';
 export type { FeatureRuntime, FeatureRuntimeDeps } from './runtime.ts';
-export type { DshAgentRegistry } from './session/index.ts';
+export type { DshAgent, DshAgentHandle, DshAgentRegistry } from './session/index.ts';
 export type {
   AskAnswer,
   AskHandle,
@@ -30,6 +30,8 @@ export type {
   HostSelection,
   HostSessionEvent,
   HostSessionInfo,
+  HostSessionTargetLookup,
+  HostWorkspaceTargetLookup,
   HostUserQuestion,
   HostUserQuestionRequest,
   HostUserQuestionResult,
@@ -44,6 +46,7 @@ export type {
   SettingsLike,
   TeamServiceLike,
   WorkspaceInfo,
+  WorkspaceLike,
   WorkspaceRegistryLike,
   WorktreeServiceLike,
 } from './host-port.ts';
@@ -57,6 +60,15 @@ export type {
 } from './model-port.ts';
 export { ShellRunError } from './shell-port.ts';
 export type { ShellPort } from './shell-port.ts';
+export type {
+  ScheduleActionResult,
+  ScheduleClearResult,
+  ScheduleFailureReason,
+  SchedulePort,
+  ScheduleTargetKind,
+  ScheduleTaskInfo,
+  ScheduleTaskStatus,
+} from './schedule-port.ts';
 export type { SlashCommand } from './commands/types.ts';
 export type {
   BundleInfoLike,

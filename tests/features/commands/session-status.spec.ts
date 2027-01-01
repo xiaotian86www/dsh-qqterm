@@ -4,6 +4,7 @@
  * manager 用替身，只验证「状态 → 文案」这条链路；宿主交互由 session-admin.spec.ts
  * 覆盖，计费口径由 /cost 负责。
  */
+import { resolveTestSessionTarget } from '../../fixtures/short-ids.ts';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
@@ -11,7 +12,6 @@ import type { PendingUserAction, SessionManager, SessionTurnProgress } from '../
 import type { Logger } from '../../../src/types.ts';
 import { sessionStatusCommand } from '../../../src/features/commands/session-status.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
-import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -22,7 +22,7 @@ const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
 
-const SESSION_ID = 'session-9d2c4410-1111-1111-1111-111111111111';
+const SESSION_ID = 's:9d2c4410';
 
 interface StubOptions {
   active?: boolean;
@@ -136,9 +136,7 @@ function makeManager(options: StubOptions = {}) {
       const entries = (await manager.listWorkspaceGroups())
         .flatMap((group) => group.sessions)
         .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
-      const matched = matchSessionTarget(entries, raw);
-      if (!matched.ok) return { ok: false as const, error: matched.error };
-      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+      return resolveTestSessionTarget(entries, raw);
     }),
     openSessionTarget: vi.fn(async (raw: string) => {
       const resolved = await manager.resolveSessionTarget(raw);
@@ -479,7 +477,7 @@ describe('/status（有会话）', () => {
   });
 });
 
-const OTHER_ID = 'session-11112222-3333-4444-5555-666666666666';
+const OTHER_ID = 's:11112222';
 
 /** 再造一个正在生成的后台会话，同时保留当前会话 */
 function makeOtherManager(): SessionManager {

@@ -2,10 +2,8 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import { ArgError, parseArgs, usageHint } from './args.ts';
 import type { CommandArgs } from './args.ts';
-import { matchSessionTarget, type SessionIdMatch } from '../session/session-id.ts';
 import { formatRelativeTime } from '../format/time.ts';
-import { shortSessionId } from '../session/session-id.ts';
-import { matchWorkspaceTarget, workspaceReceiptLabel, workspaceTargetFailureText } from '../session/index.ts';
+import { workspaceReceiptLabel, workspaceTargetFailureText } from '../session/index.ts';
 import { actionRow, cleanInline, clip, commandLink } from '../format/inline.ts';
 import {
   sessionLinkRow,
@@ -47,19 +45,8 @@ function usageFor(): string {
     '`/sessions archive <id>[,…]` 归档会话',
     '`/sessions unarchive <id>[,…]` 取消归档',
     '',
-    '会话目标用 `s:` 加 8 位短 id；工作区目标用 `w:` 开头的短 id；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
+    '会话目标用列表里的会话短 id；工作区目标用列表里的工作区短 id；多个会话用逗号写在同一个词里，或整段写到 `--` 之后',
   ].join('\n');
-}
-
-export { matchSessionTarget };
-
-export type SessionTargetResult = SessionIdMatch<WorkspaceSession>;
-
-export function resolveSessionTarget(
-  entries: readonly WorkspaceSession[],
-  raw: string,
-): SessionTargetResult {
-  return matchSessionTarget(entries, raw);
 }
 
 /** 同一会话可能出现在多个工作区分组里，只能算一次。 */
@@ -107,7 +94,7 @@ export function openSessionFailure(
     case 'locked':
       return `⚠️ 这个会话正在别处使用: ${label}`;
     case 'archived':
-      return `⚠️ 这个会话已归档 · ${commandLink(`/sessions unarchive s:${shortId(sessionId)}`, '取消归档')}`;
+      return `⚠️ 这个会话已归档 · ${commandLink(`/sessions unarchive ${sessionId}`, '取消归档')}`;
     default:
       return `❌ ${verb}失败: ${label}\n${outcome.message ?? '未知错误'}`;
   }
@@ -117,16 +104,22 @@ export type WorkspaceTargetResult =
   | { ok: true; group: WorkspaceGroup }
   | { ok: false; error: string };
 
-/** 只认 `w:` 短 id；未分组没有路径，不参与置顶。 */
+/** 只认工作区短 id；未分组没有路径，不参与置顶。 */
 export function resolveWorkspaceTarget(
   groups: readonly WorkspaceGroup[],
   raw: string,
+  manager: Pick<SessionManager, 'resolveWorkspaceTargetInfo'>,
 ): WorkspaceTargetResult {
-  const target = raw.trim();
-  if (target === '') return { ok: false, error: '缺少目标（工作区短 id）' };
-  const picked = matchWorkspaceTarget(groups.filter((group) => group.path !== ''), target);
-  if (picked.ok) return { ok: true, group: picked.target };
-  return { ok: false, error: workspaceTargetFailureText(picked) };
+  const resolved = manager.resolveWorkspaceTargetInfo(raw);
+  if (!resolved.ok) {
+    if (resolved.reason === 'not-found' && raw.trim() === '') {
+      return { ok: false, error: '缺少目标（工作区短 id）' };
+    }
+    return { ok: false, error: workspaceTargetFailureText(resolved) };
+  }
+  const group = groups.find((candidate) => candidate.path !== '' && candidate.id === resolved.info.id);
+  if (group === undefined) return { ok: false, error: `没有匹配的工作区: ${safeArg(raw)}` };
+  return { ok: true, group };
 }
 
 export function parseTargetTokens(raw: string): string[] {
@@ -187,14 +180,9 @@ function parseTargetsOrError(raw: string): { tokens: string[] } | { message: str
   return { tokens };
 }
 
-/** 展示用短 id：去掉统一的 `session-` 前缀，避免只显示出一个前缀 */
-export function shortId(id: string): string {
-  return shortSessionId(id);
-}
-
-/** 列表行首唯一的句柄；`s:` 便于在正文中辨认，也能直接粘进命令里 */
+/** 列表行首唯一的句柄；端口给的字符串可直接粘进命令里 */
 function displayId(id: string): string {
-  return `s:${shortId(id)}`;
+  return id;
 }
 
 /** 换行会打散列表，引号会破坏命令标签属性 */
@@ -343,7 +331,8 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
         }
       };
 
-      const resolveOne = async (arg: string): Promise<SessionIdMatch<NamedSession> | string> => {
+      type NamedTarget = { ok: true; entry: NamedSession } | { ok: false; error: string };
+      const resolveOne = async (arg: string): Promise<NamedTarget | string> => {
         const resolved = await manager.resolveSessionTarget(arg);
         return resolved.ok
           ? {
@@ -471,7 +460,7 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
 
             const groups = await loadGroups();
             if (typeof groups === 'string') return groups;
-            const target = resolveWorkspaceTarget(groups, rawTarget);
+            const target = resolveWorkspaceTarget(groups, rawTarget, manager);
             if (!target.ok) {
               return `⚠️ ${target.error} · ${commandLink('/sessions workspaces', '全部工作区')}`;
             }

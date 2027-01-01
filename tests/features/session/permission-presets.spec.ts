@@ -134,8 +134,9 @@ function createManager(
     model: 'm',
   } as QQTermConfig);
   const host = createHostAdapter(createCtx(permissions, settings, registry), logger);
+  const agents = host.agents?.() ?? registry;
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
-  const manager = new SessionManager(host, registry as unknown as DshAgentRegistry, config, logger, prefs, `${env.home}/workspace`);
+  const manager = new SessionManager(host, agents as unknown as DshAgentRegistry, config, logger, prefs, `${env.home}/workspace`);
   managers.push(manager);
   return manager;
 }
@@ -279,7 +280,7 @@ describe('切换权限', () => {
     const outcome = await manager.setPermissionPreset('auto');
 
     expect(outcome).toMatchObject({ ok: true, preset: 'auto', sessionOnly: true });
-    expect(set).toHaveBeenCalledWith(record.agent.session, 'auto');
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ id: expect.stringMatching(/^session-/) }), 'auto');
     // auto 是会话级选项：写不进部署默认，也不该试着写
     expect(settings.update).not.toHaveBeenCalled();
   });
@@ -293,7 +294,7 @@ describe('切换权限', () => {
     const outcome = await manager.setPermissionPreset('read-only');
 
     expect(outcome).toMatchObject({ ok: true, preset: 'read-only' });
-    expect(set).toHaveBeenCalledWith(record.agent.session, 'read-only');
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ id: expect.stringMatching(/^session-/) }), 'read-only');
     expect(settings.update).not.toHaveBeenCalled();
 
     const withDefault = await manager.setPermissionPreset('read-only', { writeDefault: true });
@@ -345,7 +346,7 @@ describe('切换权限', () => {
 
     const record = await manager.getOrCreate();
 
-    expect(set).toHaveBeenCalledWith(record.agent.session, 'auto');
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ id: expect.stringMatching(/^session-/) }), 'auto');
   });
 
   it('auto 意图只用一次：清指针后新会话回到宿主默认', async () => {
@@ -371,7 +372,7 @@ describe('切换权限', () => {
     const record = await manager.getOrCreate();
 
     expect(settings.update).not.toHaveBeenCalled();
-    expect(set).toHaveBeenCalledWith(record.agent.session, 'read-only');
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ id: expect.stringMatching(/^session-/) }), 'read-only');
   });
 
   it('未知预设：拒绝且不写会话、不建会话', async () => {

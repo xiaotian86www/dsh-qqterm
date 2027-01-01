@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { applySessionMentions, collectSessionRefIds, sessionReferenceToken, translateSessionReferences } from '../../../src/features/session/session-reference.ts';
+import { sessionReferenceToken, translateSessionReferences } from '../../../src/features/session/session-reference.ts';
 import type { SessionReferencesLike } from '../../../src/features/host-port.ts';
 
-const SID = 'session-abcdef12-3456-7890-abcd-ef1234567890';
+const SID = 's:abcdef12';
 const MENTION = '@[目标会话](dsh-session:eyJpZCI6IngifQ)';
 
 describe('sessionReferenceToken — 通用表达只有一处', () => {
@@ -11,68 +11,15 @@ describe('sessionReferenceToken — 通用表达只有一处', () => {
   });
 });
 
-describe('collectSessionRefIds — 只认 @s:<id>', () => {
-  it('短 id 与完整 id 都取出，重复只留一次', () => {
-    expect(collectSessionRefIds(`看 @s:abcdef12 和 @s:${SID}，再看 @s:abcdef12`))
-      .toEqual(['abcdef12', SID]);
-  });
-
-  it('中文紧邻也算边界，前面是字母数字则不认', () => {
-    expect(collectSessionRefIds('对比@s:abcdef12的内容')).toEqual(['abcdef12']);
-    expect(collectSessionRefIds('a@s:abcdef12')).toEqual([]);
-    expect(collectSessionRefIds('@s:abcdef12@')).toEqual(['abcdef12']);
-  });
-
-  it('只认 @s: 语法，旧写法与其他命名空间不认', () => {
-    expect(collectSessionRefIds('@session:s:abcdef12')).toEqual([]);
-    expect(collectSessionRefIds('@file:C:/a.txt')).toEqual([]);
-    expect(collectSessionRefIds('没有引用')).toEqual([]);
-  });
-});
-
-describe('applySessionMentions — 解析到的换掉，解析不到的保持原样', () => {
-  const map = new Map([[SID, MENTION], ['abcdef12', MENTION]]);
-
-  it('短 id 与完整 id 都换成 mention', () => {
-    expect(applySessionMentions(`@s:abcdef12 和 @s:${SID}`, map))
-      .toBe(`${MENTION} 和 ${MENTION}`);
-  });
-
-  it('找不到的引用原样保留，不拦消息', () => {
-    expect(applySessionMentions('问 @s:deadbeef 一下', map))
-      .toBe('问 @s:deadbeef 一下');
-  });
-
-  it('引用块里的同样改写', () => {
-    const text = '[Quoted message begins]\n@s:abcdef12\n[Quoted message ends]';
-    expect(applySessionMentions(text, map)).toContain(MENTION);
-  });
-
-  it('空表原样返回', () => {
-    expect(applySessionMentions('@s:abcdef12', new Map())).toBe('@s:abcdef12');
-  });
-});
-
-describe('translateSessionReferences — 功能层筛候选并替换', () => {
-  it('宿主不支持时原样返回，不调用候选查询', async () => {
+describe('translateSessionReferences — 识别与替换都交给宿主', () => {
+  it('宿主不支持时原样返回', async () => {
     expect(await translateSessionReferences('看 @s:abcdef12', undefined, SID)).toBe('看 @s:abcdef12');
-
-    const candidates = vi.fn(async () => []);
-    const refs: SessionReferencesLike = { candidates };
-    expect(await translateSessionReferences('普通消息', refs, SID)).toBe('普通消息');
-    expect(candidates).not.toHaveBeenCalled();
   });
 
-  it('只收这次引用的会话，短 id 与完整 id 都能换成宿主 mention', async () => {
-    const refs: SessionReferencesLike = {
-      candidates: vi.fn(async () => [
-        { sessionId: SID, mention: MENTION },
-        { sessionId: 'session-99999999-3456-7890-abcd-ef1234567890', mention: '@[别的](dsh-session:eyJpZCI6IngifQ)' },
-      ]),
-    };
-
-    expect(await translateSessionReferences(`看 @s:abcdef12 和 @s:${SID}，别动 @s:99999999`, refs, SID))
-      .toBe(`看 ${MENTION} 和 ${MENTION}，别动 @[别的](dsh-session:eyJpZCI6IngifQ)`);
-    expect(refs.candidates).toHaveBeenCalledWith(SID);
+  it('转发原会话与正文，结果原样返回', async () => {
+    const resolve = vi.fn(async () => `看 ${MENTION}`);
+    const refs: SessionReferencesLike = { resolve };
+    expect(await translateSessionReferences('看 @s:abcdef12', refs, SID)).toBe(`看 ${MENTION}`);
+    expect(resolve).toHaveBeenCalledWith(SID, '看 @s:abcdef12');
   });
 });

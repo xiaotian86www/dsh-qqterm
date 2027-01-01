@@ -170,6 +170,7 @@ function assemble(
     sendFile: (path) => outbound.file(path),
     shell,
     refreshCommands: deps.refreshCommands,
+    schedule: () => host.schedule(),
     gitSummaryMaxFiles: config.gitSummary.maxFiles,
   });
   const inbound = createSessionInbound({

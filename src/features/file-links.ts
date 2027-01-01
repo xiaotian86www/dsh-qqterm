@@ -3,7 +3,6 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { cleanInline, clip, commandLink } from './format/inline.ts';
-import { shortSessionId } from './session/session-id.ts';
 
 const LOCAL_PATH = /^(?:[\/\\]|\.{1,2}[\/\\]|[a-z]:[\/\\])/i;
 
@@ -78,11 +77,9 @@ export function sessionPathCommand(
 ): string {
   const plain = `/${kind} ${absolute}`;
   if (sessionId === undefined || cwd === undefined) return plain;
-  const short = shortSessionId(sessionId);
-  if (short.length < 4) return plain;
   const rel = sessionRelativePath(absolute, cwd);
   if (rel === undefined) return plain;
-  return `/${kind} s:${short} ${rel}`;
+  return `/${kind} ${sessionId} ${rel}`;
 }
 
 export function getCommandFor(absolute: string, cwd: string | undefined, sessionId: string | undefined): string {

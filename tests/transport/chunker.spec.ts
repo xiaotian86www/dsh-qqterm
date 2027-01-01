@@ -4,7 +4,7 @@ import { splitForLimit } from '../../src/transport/markdown-chunk.ts';
 import { decorateSessionMessage } from '../../src/features/session-source.ts';
 
 describe('splitForLimit（带署名头尾的整条消息）', () => {
-  const id = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+  const id = 's:04de1556';
   const body = Array.from({ length: 30 }, (_, i) => `第 ${i} 行：内容内容内容内容`).join('\n');
 
   it('装饰后的整条消息：首片带来源头、末片带尾部行、中间片不重复', () => {

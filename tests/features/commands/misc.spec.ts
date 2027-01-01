@@ -4,16 +4,16 @@
  * manager 用替身，只验证命令的目标解析与文案；生成中止、后台任务关闭与
  * pending 清理的筛选由 session-manager.spec.ts 覆盖。
  */
+import { resolveTestSessionTarget } from '../../fixtures/short-ids.ts';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandDeps, CommandContext } from '../../../src/features/commands/types.ts';
 import type { SessionManager } from '../../../src/features/session/index.ts';
 import type { SessionRecord } from '../../../src/features/session/types.ts';
 import { stopCommand } from '../../../src/features/commands/misc.ts';
-import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 import { receiptSessionLinks } from '../../../src/features/session-source.ts';
 
-const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
-const OTHER = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+const CURRENT = 's:9d2c4410';
+const OTHER = 's:04de1556';
 
 function record(
   status: 'idle' | 'running',
@@ -64,9 +64,7 @@ function makeManager(over: {
     resolveSessionTarget: vi.fn(async (raw: string) => {
       const groups = await manager.listWorkspaceGroups();
       const entries = groups.flatMap((group) => group.sessions.map((entry) => ({ id: entry.id, ...(entry.title === undefined ? {} : { title: entry.title }) })));
-      const matched = matchSessionTarget(entries, raw);
-      if (!matched.ok) return { ok: false as const, error: matched.error };
-      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+      return resolveTestSessionTarget(entries, raw);
     }),
     openSessionTarget: vi.fn(async (raw: string) => {
       const resolved = await manager.resolveSessionTarget(raw);
@@ -179,7 +177,7 @@ describe('/stop <id>', () => {
       outcome: { cancelled: false, jobs: 3 },
     });
 
-    expect(await run(manager, 's:' + OTHER))
+    expect(await run(manager, OTHER.toUpperCase()))
       .toBe(`⛔ 已停止 3 个后台任务 · s:04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
   });
@@ -225,14 +223,14 @@ describe('/stop <id>', () => {
     const manager = makeManager({ acquired: [] });
 
     expect(await run(manager, 'now'))
-      .toBe('⚠️ id 至少 4 位，列表里的 s: 短 id 直接可用');
+      .toBe('⚠️ 会话短 id 位数不足，列表里的短 id 可只写开头几位');
     expect(manager.listWorkspaceGroups).toHaveBeenCalledWith();
   });
 });
 
 describe('/stop all', () => {
   it('批量中止，并用数量回执', async () => {
-    const manager = makeManager({ allOutcome: { cancelled: ['session-a', 'session-b'], jobs: 0 } });
+    const manager = makeManager({ allOutcome: { cancelled: ['s:a', 's:b'], jobs: 0 } });
 
     expect(await run(manager, 'all')).toBe('⛔ 已中止 2 个会话');
     expect(manager.stopAllActivity).toHaveBeenCalledWith();
@@ -241,7 +239,7 @@ describe('/stop all', () => {
 
   it('生成与后台任务都有时一起回执', async () => {
     const manager = makeManager({
-      allOutcome: { cancelled: ['session-a', 'session-b'], jobs: 3 },
+      allOutcome: { cancelled: ['s:a', 's:b'], jobs: 3 },
     });
 
     expect(await run(manager, 'all'))
