@@ -4,7 +4,7 @@ import type { SessionRecord } from '../session/index.ts';
 import { sessionLinkRow, sessionTargetLabel } from '../session-source.ts';
 import { cleanInline, actionRow } from '../format/inline.ts';
 import { ArgError, parseArgs, usageHint } from './args.ts';
-import { openTargetSession, shortId } from './sessions.ts';
+import { openTargetSession } from './sessions.ts';
 import { PAGE_SIZE, pageCount, pageLinks, pageOutOfRange, pageSlice } from './paging.ts';
 import { errorMessage } from '../../errors.ts';
 
@@ -144,7 +144,7 @@ export function tasksCommand({ manager, logger }: CommandDeps): SlashCommand {
         const record = manager.getSessionRecord(sessionId);
         const list = (record === undefined ? undefined : manager.taskListOf(record.sessionId))
           ?? { kind: 'empty' as const, tasks: [] as [] };
-        const target = targetArg === undefined || record === undefined ? undefined : `s:${shortId(record.sessionId)}`;
+        const target = targetArg === undefined || record === undefined ? undefined : record.sessionId;
         return renderTaskList(manager, record, list, page, target);
       } catch (err) {
         const message = errorMessage(err);

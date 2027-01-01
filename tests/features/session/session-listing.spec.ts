@@ -7,6 +7,7 @@ function makeListing(sessions: readonly HostSessionInfo[]) {
   const sessionWorktrees = vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, true])));
   const host = {
     listSessions: vi.fn(async () => sessions),
+    listVisibleSessions: vi.fn(async () => sessions),
     archivedSessionIds: () => new Set<string>(),
     pinnedSessionIds: () => new Set<string>(),
     liveJobCounts: () => new Map<string, number>(),

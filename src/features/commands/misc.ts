@@ -1,7 +1,6 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 
-import { displaySessionId } from '../session/session-id.ts';
 import {
   receiptSessionLinks,
   sourceTitle,
@@ -33,7 +32,7 @@ async function stoppedTargetReceipt(
   outcome: { cancelled: boolean; jobs: number },
   referenceable: boolean,
 ): Promise<string> {
-  const id = displaySessionId(record.sessionId);
+  const id = record.sessionId;
   if (outcome.cancelled) {
     const title = await manager.sessionTitle(record.sessionId);
     const head = title === undefined ? '⛔ 已中止' : `⛔ 已中止「${sourceTitle(title)}」`;
@@ -159,7 +158,7 @@ export function steerCommand({ manager }: CommandDeps): SlashCommand {
       let itemId: string;
 
       const { agent } = record;
-      const short = displaySessionId(record.sessionId);
+      const short = record.sessionId;
       const queued = agent.inbox.nextTurn;
       const stepping = agent.inbox.nextStep;
 
@@ -230,7 +229,7 @@ export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
       const { record, exactId } = target;
 
       const { agent } = record;
-      const short = displaySessionId(record.sessionId);
+      const short = record.sessionId;
       const queued = agent.inbox.nextTurn;
       const stepping = agent.inbox.nextStep;
       let itemId: string;

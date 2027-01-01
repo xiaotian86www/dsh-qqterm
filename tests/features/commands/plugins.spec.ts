@@ -65,8 +65,7 @@ function harness(options?: {
       updates: vi.fn(() => undefined),
       checkUpdates,
     } as unknown as PluginInstaller;
-  const command = pluginsCommand({
-      installer,
+  const command = pluginsCommand({ installer,
       sendText: async (content) => {
         await bot.sendMarkdown({ scope: 'c2c', targetId: 'user1' }, String(content));
       },

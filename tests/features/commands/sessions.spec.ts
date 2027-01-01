@@ -10,9 +10,10 @@ import type { CommandContext } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { SessionManager, WorkspaceGroup, WorkspaceSession } from '../../../src/features/session/index.ts';
 import type { Logger } from '../../../src/types.ts';
-import { resolveSessionTarget, sessionsCommand } from '../../../src/features/commands/sessions.ts';
+import { sessionsCommand } from '../../../src/features/commands/sessions.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
-import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
+import { resolveShortId } from '../../../src/host/short-id.ts';
+import { resolveTestSessionTarget } from '../../fixtures/short-ids.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -30,7 +31,7 @@ const logger: Logger = {
 
 function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
   return {
-    id: 'session-11111111-1111-1111-1111-111111111111',
+    id: 's:11111111',
     title: '修复登录 bug',
     createdAt: Date.now() - 60_000,
     updatedAt: Date.now() - 60_000,
@@ -47,7 +48,7 @@ function entry(over: Partial<WorkspaceSession> = {}): WorkspaceSession {
 
 /** 一个工作区里的一组会话；列表只有一个数据源，用例直接注进 listWorkspaceGroups */
 function groupsOf(...sessions: WorkspaceSession[]): WorkspaceGroup[] {
-  return [{ id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:a1b2c3d4', title: 'repo', path: '/repo', missing: false, sessions }];
+  return [{ id: 'w:a1b2c3d4', shortId: 'w:a1b2c3d4', title: 'repo', path: '/repo', missing: false, sessions }];
 }
 
 type ManagerStub = Partial<Record<
@@ -61,6 +62,7 @@ type ManagerStub = Partial<Record<
 
 function makeManager(over: ManagerStub = {}, options: { acceptAll?: boolean } = {}) {
   let acceptAll = options.acceptAll ?? false;
+  let cachedGroups: WorkspaceGroup[] = [];
   const manager = {
     // 默认一个 repo 工作区里只有一条会话；用例直接注入 listWorkspaceGroups
     listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ workspace: 'repo' }))),
@@ -69,9 +71,28 @@ function makeManager(over: ManagerStub = {}, options: { acceptAll?: boolean } = 
     resolveSessionTarget: vi.fn(async (raw: string) => {
       const entries = (await manager.listWorkspaceGroups()).flatMap((group) => group.sessions)
         .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
-      const matched = matchSessionTarget(entries, raw);
-      if (!matched.ok) return { ok: false as const, error: matched.error };
-      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+      return resolveTestSessionTarget(entries, raw);
+    }),
+    resolveWorkspaceTargetInfo: vi.fn((raw: string) => {
+      const workspaces = cachedGroups.filter((group) => group.path !== '');
+      const resolved = resolveShortId('workspace', workspaces.map((group) => group.id), raw);
+      if (!resolved.ok) {
+        if (resolved.reason === 'ambiguous') {
+          return {
+            ok: false as const,
+            reason: 'ambiguous' as const,
+            matches: workspaces.filter((group) => resolved.matches?.includes(group.id) === true).map((group) => group.path),
+          };
+        }
+        if (resolved.reason === 'too-short') return { ok: false as const, reason: 'too-short' as const, arg: resolved.input };
+        return { ok: false as const, reason: 'not-found' as const, arg: resolved.input };
+      }
+      const group = workspaces.find((candidate) => candidate.id === resolved.id);
+      if (group === undefined) return { ok: false as const, reason: 'not-found' as const, arg: raw };
+      return {
+        ok: true as const,
+        info: { id: group.id, shortId: group.id, title: group.title, path: group.path, missing: group.missing },
+      };
     }),
     switchSession: vi.fn(async () => ({ ok: true })),
     renameSessionWithOpen: vi.fn(async () => ({ ok: true, title: '改好的名字' })),
@@ -94,6 +115,11 @@ function makeManager(over: ManagerStub = {}, options: { acceptAll?: boolean } = 
     setAcceptAllSessions: vi.fn((enabled: boolean) => { acceptAll = enabled; }),
     ...over,
   };
+  const listGroups = manager.listWorkspaceGroups;
+  manager.listWorkspaceGroups = vi.fn(async () => {
+    cachedGroups = await listGroups();
+    return cachedGroups;
+  });
   return manager as unknown as SessionManager;
 }
 
@@ -113,74 +139,13 @@ beforeEach(() => {
   state.sent.length = 0;
 });
 
-describe('resolveSessionTarget', () => {
-  const entries = [
-    entry({ id: 'session-aaaaaaaa-1' }),
-    entry({ id: 'session-bbbbbbbb-2' }),
-    entry({ id: 'session-aaaaaaaa-3' }),
-  ];
-
-  it('按短 id 取，数字不按序号解释', () => {
-    expect(resolveSessionTarget(entries, '2').ok).toBe(false);
-    const byId = resolveSessionTarget(entries, 's:bbbbbbbb');
-    expect(byId.ok && byId.entry.id).toBe('session-bbbbbbbb-2');
-  });
-
-  it('纯数字目标按 id 前缀解析，短数字明确拒绝', () => {
-    const digitId = 'session-12345678-1111-2222-3333-444444444444';
-    const byDigits = resolveSessionTarget([entry({ id: digitId })], '12345678');
-    expect(byDigits.ok && byDigits.entry.id).toBe(digitId);
-
-    const short = resolveSessionTarget(entries, '9');
-    expect(short.ok).toBe(false);
-    if (!short.ok) expect(short.error).toContain('不能按序号选');
-  });
-
-  it('唯一前缀命中', () => {
-    const result = resolveSessionTarget(entries, 'session-bbb');
-    expect(result.ok && result.entry.id).toBe('session-bbbbbbbb-2');
-  });
-
-  it('歧义前缀要求写长', () => {
-    const result = resolveSessionTarget(entries, 'session-aaaa');
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain('匹配到 2 个');
-  });
-
-  it('过短 id 与空参数都拒绝', () => {
-    expect(resolveSessionTarget(entries, 'ses').ok).toBe(false);
-    expect(resolveSessionTarget(entries, '').ok).toBe(false);
-  });
-
-  it('没有匹配时给出提示', () => {
-    const result = resolveSessionTarget(entries, 'session-zzz');
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain('没有匹配');
-  });
-
-  it('列表里展示的 8 位短 id（带不带 # 都行）能命中', () => {
-    const list = [entry({ id: 'session-3f2a9b1c-1111-2222-3333-444444444444' })];
-    expect(resolveSessionTarget(list, '3f2a9b1c').ok).toBe(true);
-    expect(resolveSessionTarget(list, 's:3f2a9b1c').ok).toBe(true);
-    // s: 也能标在完整 id 上
-    const byFull = resolveSessionTarget(entries, 's:session-bbbbbbbb-2');
-    expect(byFull.ok && byFull.entry.id).toBe('session-bbbbbbbb-2');
-  });
-
-  it('全数字的短 id 不会被当成页码或序号', () => {
-    const id = 'session-12345678-1111-2222-3333-444444444444';
-    const result = resolveSessionTarget([entry({ id })], '12345678');
-    expect(result.ok && result.entry.id).toBe(id);
-  });
-});
-
 describe('/sessions 列表', () => {
   it('按工作区分组列出全部会话，状态入口标生成中与等任务', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '生成中的', running: true, live: true }),
-        entry({ id: 'session-bbbb2222', title: '等任务的', liveJobs: 2 }),
-        entry({ id: 'session-cccc3333', title: '空闲的' }),
+        entry({ id: 's:aaaa1111', title: '生成中的', running: true, live: true }),
+        entry({ id: 's:bbbb2222', title: '等任务的', liveJobs: 2 }),
+        entry({ id: 's:cccc3333', title: '空闲的' }),
       )),
     });
 
@@ -206,11 +171,11 @@ describe('/sessions 列表', () => {
     const recent = Date.now() - 15_000;
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '有树的', worktree: true, updatedAt: recent }),
-        entry({ id: 'session-bbbb2222', title: '明说没树', worktree: false, updatedAt: recent }),
-        entry({ id: 'session-cccc3333', title: '还没查' }),
-        entry({ id: 'session-dddd4444', title: '标题里的 🌳', worktree: false, updatedAt: recent }),
-        entry({ id: 'session-eeee5555', title: '标题里的 🌳', worktree: true, updatedAt: recent }),
+        entry({ id: 's:aaaa1111', title: '有树的', worktree: true, updatedAt: recent }),
+        entry({ id: 's:bbbb2222', title: '明说没树', worktree: false, updatedAt: recent }),
+        entry({ id: 's:cccc3333', title: '还没查' }),
+        entry({ id: 's:dddd4444', title: '标题里的 🌳', worktree: false, updatedAt: recent }),
+        entry({ id: 's:eeee5555', title: '标题里的 🌳', worktree: true, updatedAt: recent }),
       )),
     });
 
@@ -231,8 +196,8 @@ describe('/sessions 列表', () => {
   it('当前行只在行尾标 ✅，同样给回复入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '当前的', current: true }),
-        entry({ id: 'session-bbbb2222', title: '别的' }),
+        entry({ id: 's:aaaa1111', title: '当前的', current: true }),
+        entry({ id: 's:bbbb2222', title: '别的' }),
       )),
     });
 
@@ -254,8 +219,8 @@ describe('/sessions 列表', () => {
   it('行尾给回复、回放、状态、任务、差异、停止与归档入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '生成中的', running: true, live: true }),
-        entry({ id: 'session-bbbb2222', title: '未打开的会话' }),
+        entry({ id: 's:aaaa1111', title: '生成中的', running: true, live: true }),
+        entry({ id: 's:bbbb2222', title: '未打开的会话' }),
       )),
     });
 
@@ -294,8 +259,8 @@ describe('/sessions 列表', () => {
     const manager = makeManager({
       sessionReferencesAvailable: vi.fn(() => true),
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '当前的', current: true }),
-        entry({ id: 'session-bbbb2222', title: '别的' }),
+        entry({ id: 's:aaaa1111', title: '当前的', current: true }),
+        entry({ id: 's:bbbb2222', title: '别的' }),
       )),
     });
 
@@ -316,8 +281,8 @@ describe('/sessions 列表', () => {
   it('空闲但名下有后台任务的会话在状态入口标 ⏳', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '等任务', liveJobs: 1 }),
-        entry({ id: 'session-bbbb2222', title: '也在等', liveJobs: 3 }),
+        entry({ id: 's:aaaa1111', title: '等任务', liveJobs: 1 }),
+        entry({ id: 's:bbbb2222', title: '也在等', liveJobs: 3 }),
       )),
     });
 
@@ -334,7 +299,7 @@ describe('/sessions 列表', () => {
   it('空闲但有子会话在生成时也在状态入口标 ⏳', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '等子会话', runningChildren: 2 }),
+        entry({ id: 's:aaaa1111', title: '等子会话', runningChildren: 2 }),
       )),
     });
 
@@ -348,7 +313,7 @@ describe('/sessions 列表', () => {
   it('卡片在等用户处理时状态入口标 ⏳，即使 agent 还在生成', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '等回答', running: true, pendingUserAction: 'question', liveJobs: 2 }),
+        entry({ id: 's:aaaa1111', title: '等回答', running: true, pendingUserAction: 'question', liveJobs: 2 }),
       )),
     });
 
@@ -360,7 +325,7 @@ describe('/sessions 列表', () => {
 
   it('当前项不在当页时不标当前，翻到该页才在行尾标 ✅', async () => {
     const many = Array.from({ length: 13 }, (_, i) => entry({
-      id: `session-${String(i).padStart(8, '0')}`,
+      id: `s:${String(i).padStart(8, '0')}`,
       createdAt: 0,
       updatedAt: 1000,
       current: i === 12,
@@ -379,7 +344,7 @@ describe('/sessions 列表', () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ title: '后台会话' }))),
       // 即使 manager 还能报出指针，列表也不该去读
-      ...{ currentSessionId: vi.fn(() => 'session-dead0000') },
+      ...{ currentSessionId: vi.fn(() => 's:dead0000') },
     });
 
     const text = await run(manager, '');
@@ -391,7 +356,7 @@ describe('/sessions 列表', () => {
   it('重启后还没打开的会话不加状态标记，不出现「待恢复」', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-cold1111', title: '旧会话', live: false, running: false }),
+        entry({ id: 's:cold1111', title: '旧会话', live: false, running: false }),
       )),
     });
     const text = await run(manager, '');
@@ -405,20 +370,20 @@ describe('/sessions 列表', () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
         {
-          id: 'a1b2c3d4-1111-4111-8111-111111111111',
+          id: 'w:a1b2c3d4',
           shortId: 'w:a1b2c3d4',
           title: 'repo',
           path: '/repo',
           missing: false,
-          sessions: [entry({ id: 'session-aaaa1111', title: '本区会话', workspace: 'repo', updatedAt: 2000 })],
+          sessions: [entry({ id: 's:aaaa1111', title: '本区会话', workspace: 'repo', updatedAt: 2000 })],
         },
         {
-          id: 'b1b2c3d4-1111-4111-8111-111111111111',
+          id: 'w:b1b2c3d4',
           shortId: 'w:b1b2c3d4',
           title: 'docs',
           path: '/docs',
           missing: false,
-          sessions: [entry({ id: 'session-bbbb2222', title: '别的项目', workspace: 'docs', updatedAt: 1000 })],
+          sessions: [entry({ id: 's:bbbb2222', title: '别的项目', workspace: 'docs', updatedAt: 1000 })],
         },
       ]),
     });
@@ -470,7 +435,7 @@ describe('/sessions 列表', () => {
           path: '/old',
           missing: false,
           sessions: [entry({
-            id: 'session-cccc3333-1111-2222-3333-444444444444',
+            id: 's:cccc3333',
             title: '归档的活',
             workspace: '旧项目',
             archived: true,
@@ -503,7 +468,7 @@ describe('/sessions 列表', () => {
           path: '/docs',
           missing: false,
           sessions: [entry({
-            id: 'session-dddd4444-1111-2222-3333-444444444444',
+            id: 's:dddd4444',
             title: '文档',
             workspace: 'docs',
             archived: true,
@@ -530,14 +495,14 @@ describe('/sessions 列表', () => {
           title: 'repo',
           path: '/repo',
           missing: false,
-          sessions: [entry({ id: 'session-live1111', title: '还开着' })],
+          sessions: [entry({ id: 's:live1111', title: '还开着' })],
         },
         {
           id: 'ungrouped',
           title: '未分组',
           path: '',
           missing: false,
-          sessions: [entry({ id: 'session-gone1111', title: '旧会话', archived: true })],
+          sessions: [entry({ id: 's:gone1111', title: '旧会话', archived: true })],
         },
       ]),
     });
@@ -608,8 +573,8 @@ describe('/sessions 列表', () => {
   it('工作区标题重名时置顶入口靠各自短 id 区分', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
-        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:a1b2c3d4', title: 'dup', path: '/a', missing: false, sessions: [] },
-        { id: 'b1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:b1b2c3d4', title: 'dup', path: '/b', missing: false, sessions: [] },
+        { id: 'w:a1b2c3d4', shortId: 'w:a1b2c3d4', title: 'dup', path: '/a', missing: false, sessions: [] },
+        { id: 'w:b1b2c3d4', shortId: 'w:b1b2c3d4', title: 'dup', path: '/b', missing: false, sessions: [] },
       ]),
     });
 
@@ -652,7 +617,7 @@ describe('/sessions 列表', () => {
 
   it('按会话分页，跨页行序连续且可用短 id 恢复', async () => {
     const many = Array.from({ length: 13 }, (_, i) => entry({
-      id: `session-${String(i).padStart(8, '0')}`,
+      id: `s:${String(i).padStart(8, '0')}`,
       title: `第${i + 1}个`,
       createdAt: 0,
       updatedAt: 1000,
@@ -670,7 +635,7 @@ describe('/sessions 列表', () => {
     expect(page2).not.toContain('show="下一页"');
 
     await run(manager, 'resume s:00000010');
-    expect(manager.switchSession).toHaveBeenCalledWith('session-00000010');
+    expect(manager.switchSession).toHaveBeenCalledWith('s:00000010');
   });
 
   it('没有会话时留空态与「全部工作区」入口', async () => {
@@ -687,8 +652,8 @@ describe('/sessions 列表', () => {
   it('有归档会话时页脚给「全部工作区」与「已归档」入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa1111', title: '还开着' }),
-        entry({ id: 'session-bbbb2222', title: '归档了', archived: true }),
+        entry({ id: 's:aaaa1111', title: '还开着' }),
+        entry({ id: 's:bbbb2222', title: '归档了', archived: true }),
       )),
     });
     const text = await run(manager, '');
@@ -735,7 +700,7 @@ describe('/sessions pin', () => {
     const text = await run(manager, 'pin w:a1b2c3d4');
 
     expect(text).toBe('✅ 已置顶工作区「repo」 · `w:a1b2c3d4`');
-    expect(setWorkspacePinned).toHaveBeenCalledWith('a1b2c3d4-1111-4111-8111-111111111111', true);
+    expect(setWorkspacePinned).toHaveBeenCalledWith('w:a1b2c3d4', true);
   });
 
   it('绝对路径不再定位工作区', async () => {
@@ -754,7 +719,7 @@ describe('/sessions pin', () => {
     const setWorkspacePinned = vi.fn();
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [{
-        id: 'c1b2c3d4-1111-4111-8111-111111111111',
+        id: 'w:c1b2c3d4',
         shortId: 'w:c1b2c3d4',
         title: '带空格的',
         path: '/repo with space',
@@ -768,14 +733,14 @@ describe('/sessions pin', () => {
     const text = await run(manager, 'unpin w:c1b2c3d4');
 
     expect(text).toBe('✅ 已取消置顶工作区「带空格的」 · `w:c1b2c3d4`');
-    expect(setWorkspacePinned).toHaveBeenCalledWith('c1b2c3d4-1111-4111-8111-111111111111', false);
+    expect(setWorkspacePinned).toHaveBeenCalledWith('w:c1b2c3d4', false);
   });
 
   it('已置顶再置顶 / 未置顶再取消都幂等，不写管理器', async () => {
     const setWorkspacePinned = vi.fn();
     const pinned = makeManager({
       listWorkspaceGroups: vi.fn(async () => [{
-        id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:a1b2c3d4', title: 'repo', path: '/repo', missing: false, pinned: true,
+        id: 'w:a1b2c3d4', shortId: 'w:a1b2c3d4', title: 'repo', path: '/repo', missing: false, pinned: true,
         sessions: [entry()],
       }]),
       setWorkspacePinned,
@@ -791,22 +756,22 @@ describe('/sessions pin', () => {
     const setWorkspacePinned = vi.fn();
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
-        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:a1b2c3d4', title: 'repo', path: '/a', missing: false, sessions: [] },
-        { id: 'd4c3b2a1-1111-4111-8111-111111111111', shortId: 'w:d4c3b2a1', title: 'docs', path: '/d', missing: false, sessions: [] },
+        { id: 'w:a1b2c3d4', shortId: 'w:a1b2c3d4', title: 'repo', path: '/a', missing: false, sessions: [] },
+        { id: 'w:d4c3b2a1', shortId: 'w:d4c3b2a1', title: 'docs', path: '/d', missing: false, sessions: [] },
       ]),
       setWorkspacePinned,
     });
 
     expect(await run(manager, 'pin w:A1B2C3')).toBe('✅ 已置顶工作区「repo」 · `w:a1b2c3d4`');
-    expect(setWorkspacePinned).toHaveBeenCalledWith('a1b2c3d4-1111-4111-8111-111111111111', true);
+    expect(setWorkspacePinned).toHaveBeenCalledWith('w:a1b2c3d4', true);
   });
 
   it('短 id 前缀有歧义时说明匹配到几个，不写管理器', async () => {
     const setWorkspacePinned = vi.fn();
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
-        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:a1b2c3d4', title: '甲', path: '/a', missing: false, sessions: [] },
-        { id: 'a1b2c9ff-1111-4111-8111-111111111111', shortId: 'w:a1b2c9ff', title: '乙', path: '/b', missing: false, sessions: [] },
+        { id: 'w:a1b2c3d4', shortId: 'w:a1b2c3d4', title: '甲', path: '/a', missing: false, sessions: [] },
+        { id: 'w:a1b2c9ff', shortId: 'w:a1b2c9ff', title: '乙', path: '/b', missing: false, sessions: [] },
       ]),
       setWorkspacePinned,
     });
@@ -828,12 +793,12 @@ describe('/sessions pin', () => {
 
     const byName = makeManager({
       listWorkspaceGroups: vi.fn(async () => [{
-        id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:a1b2c3d4', title: 'repo', path: '/a', missing: false, sessions: [],
+        id: 'w:a1b2c3d4', shortId: 'w:a1b2c3d4', title: 'repo', path: '/a', missing: false, sessions: [],
       }]),
     });
     // 标题与目录名不参与匹配
     expect(await run(byName, 'pin repo')).toContain('没有匹配的工作区: `repo`');
-    expect(await run(byName, 'pin w:a1b')).toContain('工作区短 id 至少 4 位: `w:a1b`');
+    expect(await run(byName, 'pin w:a1b')).toContain('工作区短 id 位数不足: `w:a1b`');
     expect(await run(byName, 'pin w:a1b2c9')).toContain('没有匹配的工作区: `w:a1b2c9`');
   });
 
@@ -855,15 +820,15 @@ describe('/sessions pin', () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
         {
-          id: 'b1b2c3d4-1111-4111-8111-111111111111',
+          id: 'w:b1b2c3d4',
           shortId: 'w:b1b2c3d4',
           title: '最近的',
           path: '/busy',
           missing: false,
-          sessions: [entry({ id: 'session-busy1111', workspace: '最近的', updatedAt: Date.now() })],
+          sessions: [entry({ id: 's:busy1111', workspace: '最近的', updatedAt: Date.now() })],
         },
         {
-          id: 'e1b2c3d4-1111-4111-8111-111111111111',
+          id: 'w:e1b2c3d4',
           shortId: 'w:e1b2c3d4',
           title: '空项目',
           path: '/empty',
@@ -900,7 +865,7 @@ describe('/sessions pin', () => {
           path: '/old',
           missing: false,
           pinned: true,
-          sessions: [entry({ id: 'session-old11111', workspace: '旧项目', archived: true })],
+          sessions: [entry({ id: 's:old11111', workspace: '旧项目', archived: true })],
         },
       ]),
     });
@@ -916,8 +881,8 @@ describe('/sessions pin', () => {
   it('工作区视图把置顶工作区排在最前并标 📌', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
-        { id: 'a1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:a1b2c3d4', title: '甲', path: '/a', missing: false, sessions: [] },
-        { id: 'b1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:b1b2c3d4', title: '乙', path: '/b', missing: false, pinned: true, sessions: [] },
+        { id: 'w:a1b2c3d4', shortId: 'w:a1b2c3d4', title: '甲', path: '/a', missing: false, sessions: [] },
+        { id: 'w:b1b2c3d4', shortId: 'w:b1b2c3d4', title: '乙', path: '/b', missing: false, pinned: true, sessions: [] },
       ]),
     });
 
@@ -936,17 +901,17 @@ describe('/sessions workspaces', () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
         {
-          id: 'a1b2c3d4-1111-4111-8111-111111111111',
+          id: 'w:a1b2c3d4',
           shortId: 'w:a1b2c3d4',
           title: 'repo',
           path: '/repo',
           missing: false,
           sessions: [
             entry({ workspace: 'repo' }),
-            entry({ id: 'session-22222222', workspace: 'repo' }),
+            entry({ id: 's:22222222', workspace: 'repo' }),
           ],
         },
-        { id: 'e1b2c3d4-1111-4111-8111-111111111111', shortId: 'w:e1b2c3d4', title: '空项目', path: '/empty', missing: false, sessions: [] },
+        { id: 'w:e1b2c3d4', shortId: 'w:e1b2c3d4', title: '空项目', path: '/empty', missing: false, sessions: [] },
       ]),
     });
 
@@ -972,7 +937,7 @@ describe('/sessions workspaces', () => {
   it('目录不存在时补一行警示', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [{
-        id: 'f1b2c3d4-1111-4111-8111-111111111111',
+        id: 'w:f1b2c3d4',
         shortId: 'w:f1b2c3d4',
         title: 'gone',
         path: '/gone',
@@ -1056,10 +1021,10 @@ describe('/sessions workspace（workspaces 的别名）', () => {
 
 describe('/sessions archived', () => {
   it('只列已归档会话：按工作区分组，按钮带短 id', async () => {
-    const archivedId = 'session-22222222-2222-2222-2222-222222222222';
+    const archivedId = 's:22222222';
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-cccc1111' }),
+        entry({ id: 's:cccc1111' }),
         entry({ id: archivedId, title: '旧需求', archived: true }),
       )),
     });
@@ -1090,8 +1055,8 @@ describe('/sessions archived', () => {
           path: '/alpha',
           missing: false,
           sessions: [
-            entry({ id: 'session-aaaa1111', title: '甲的归档', archived: true, workspace: 'alpha' }),
-            entry({ id: 'session-live1111', title: '甲的工作中', workspace: 'alpha' }),
+            entry({ id: 's:aaaa1111', title: '甲的归档', archived: true, workspace: 'alpha' }),
+            entry({ id: 's:live1111', title: '甲的工作中', workspace: 'alpha' }),
           ],
         },
         {
@@ -1099,7 +1064,7 @@ describe('/sessions archived', () => {
           title: 'beta',
           path: '/beta',
           missing: true,
-          sessions: [entry({ id: 'session-bbbb2222', title: '乙的归档', archived: true, workspace: 'beta' })],
+          sessions: [entry({ id: 's:bbbb2222', title: '乙的归档', archived: true, workspace: 'beta' })],
         },
       ]),
     });
@@ -1122,7 +1087,7 @@ describe('/sessions archived', () => {
 
   it('归档超过一页时给出下一页链接', async () => {
     const many = Array.from({ length: 13 }, (_, i) => entry({
-      id: `session-${String(i).padStart(8, '0')}`,
+      id: `s:${String(i).padStart(8, '0')}`,
       createdAt: 0,
       updatedAt: 1000,
       archived: true,
@@ -1148,7 +1113,7 @@ describe('/sessions archived', () => {
 
 describe('/sessions resume', () => {
   it('短 id 从全部会话里解析，不再分持有清单', async () => {
-    const targetId = 'session-target01';
+    const targetId = 's:target01';
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
         {
@@ -1156,7 +1121,7 @@ describe('/sessions resume', () => {
           title: 'repo',
           path: '/repo',
           missing: false,
-          sessions: [entry({ id: 'session-other01', title: '别的' })],
+          sessions: [entry({ id: 's:other01', title: '别的' })],
         },
         {
           id: 'ws-docs',
@@ -1230,18 +1195,18 @@ describe('/sessions resume', () => {
 describe('/sessions rename', () => {
   it('按短 id 改会话，标题与接回参数整份交给 manager', async () => {
     const manager = makeManager({
-      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 'session-held01' }))),
+      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 's:held01' }))),
     });
 
     const text = await run(manager, 'rename s:held01 -- 新的 会话名');
 
-    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith('session-held01', '新的 会话名');
+    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith('s:held01', '新的 会话名');
     expect(text).toBe('✅ 会话名已改为「改好的名字」 · `s:held01`');
   });
 
   it('没包引号又写成多段时按参数错误回绝', async () => {
     const manager = makeManager({
-      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 'session-held01' }))),
+      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 's:held01' }))),
     });
 
     expect(await run(manager, 'rename s:held01 新的 会话名')).toBe(`⚠️ 标题只能一段：有空格就用引号包起来，或写到 -- 之后${usageHint('sessions')}`);
@@ -1250,12 +1215,12 @@ describe('/sessions rename', () => {
 
   it('标题带空格时加引号也照收，引号不进标题', async () => {
     const manager = makeManager({
-      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 'session-held01' }))),
+      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 's:held01' }))),
     });
 
     await run(manager, 'rename s:held01 "新的 会话名"');
 
-    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith('session-held01', '新的 会话名');
+    expect(manager.renameSessionWithOpen).toHaveBeenCalledWith('s:held01', '新的 会话名');
   });
 
   it('认不出的参数回绝，不当目标也不当标题', async () => {
@@ -1265,7 +1230,7 @@ describe('/sessions rename', () => {
   });
 
   it('冷会话也能从全部会话里解析：先接回来再改名', async () => {
-    const id = 'session-cold1234';
+    const id = 's:cold1234';
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id }))),
       renameSessionWithOpen: vi.fn(async () => ({ ok: true, title: '新名字' })),
@@ -1326,13 +1291,13 @@ describe('/sessions archive', () => {
   it('按短 id 归档会话', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-held01', title: '要归档的' }),
+        entry({ id: 's:held01', title: '要归档的' }),
       )),
     });
 
     const text = await run(manager, 'archive s:held01');
 
-    expect(manager.archiveSession).toHaveBeenCalledWith('session-held01');
+    expect(manager.archiveSession).toHaveBeenCalledWith('s:held01');
     expect(text).toContain('要归档的');
     // 没有工作树就不提清理
     expect(text).not.toContain('工作树随归档清理');
@@ -1340,7 +1305,7 @@ describe('/sessions archive', () => {
 
   it('归档带工作树的会话：附一行清理策略', async () => {
     const manager = makeManager({
-      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 'session-held01' }))),
+      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 's:held01' }))),
       hasWorktree: vi.fn(() => true),
     });
 
@@ -1381,14 +1346,14 @@ describe('/sessions archive', () => {
   it('已经归档的会话不再重复写，并提示跳过', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-active' }),
-        entry({ id: 'session-old', archived: true }),
+        entry({ id: 's:active' }),
+        entry({ id: 's:old1', archived: true }),
       )),
     });
-    const text = await run(manager, 'archive session-old');
+    const text = await run(manager, 'archive s:old1');
     expect(text.startsWith('⚠️ 没有可归档的会话')).toBe(true);
     expect(text).toContain('本来就在归档里');
-    expect(manager.archiveSession).toHaveBeenCalledWith('session-old');
+    expect(manager.archiveSession).toHaveBeenCalledWith('s:old1');
   });
 
   it('会话仍在运行时如实报告', async () => {
@@ -1404,29 +1369,29 @@ describe('/sessions archive', () => {
   it('英文逗号分隔批量归档，逐个执行并汇总', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa0001', title: '一' }),
-        entry({ id: 'session-bbbb0002', title: '二' }),
-        entry({ id: 'session-cccc0003', title: '三' }),
+        entry({ id: 's:aaaa0001', title: '一' }),
+        entry({ id: 's:bbbb0002', title: '二' }),
+        entry({ id: 's:cccc0003', title: '三' }),
       )),
     });
 
     const text = await run(manager, 'archive s:aaaa0001,s:bbbb0002');
 
     expect(manager.archiveSession).toHaveBeenCalledTimes(2);
-    expect(manager.archiveSession).toHaveBeenNthCalledWith(1, 'session-aaaa0001');
-    expect(manager.archiveSession).toHaveBeenNthCalledWith(2, 'session-bbbb0002');
+    expect(manager.archiveSession).toHaveBeenNthCalledWith(1, 's:aaaa0001');
+    expect(manager.archiveSession).toHaveBeenNthCalledWith(2, 's:bbbb0002');
     expect(text).toContain('已归档 2 个会话');
     expect(text).toContain('✅ 1. 一');
     expect(text).toContain('✅ 2. 二');
     expect(text).toContain('<qqbot-cmd-input text="/sessions archived" show="已归档"/>');
-    expect(manager.archiveSession).not.toHaveBeenCalledWith('session-cccc0003');
+    expect(manager.archiveSession).not.toHaveBeenCalledWith('s:cccc0003');
   });
 
   it('目标写成多段又没包引号时按参数错误回绝', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa0001' }),
-        entry({ id: 'session-bbbb0002' }),
+        entry({ id: 's:aaaa0001' }),
+        entry({ id: 's:bbbb0002' }),
       )),
     });
 
@@ -1439,8 +1404,8 @@ describe('/sessions archive', () => {
   it('整段目标可以写到 -- 之后', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa0001', title: '一' }),
-        entry({ id: 'session-bbbb0002', title: '二' }),
+        entry({ id: 's:aaaa0001', title: '一' }),
+        entry({ id: 's:bbbb0002', title: '二' }),
       )),
     });
 
@@ -1453,12 +1418,12 @@ describe('/sessions archive', () => {
   it('全角逗号与 id 混用也能识别，重复目标只执行一次', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa0001', title: '一' }),
-        entry({ id: 'session-bbbb0002', title: '二' }),
+        entry({ id: 's:aaaa0001', title: '一' }),
+        entry({ id: 's:bbbb0002', title: '二' }),
       )),
     });
 
-    const text = await run(manager, 'archive s:aaaa0001，session-aaaa0001,session-bbbb0002');
+    const text = await run(manager, 'archive s:aaaa0001，s:aaaa0001,s:bbbb0002');
 
     expect(manager.archiveSession).toHaveBeenCalledTimes(2);
     expect(text).toContain('已归档 2 个会话');
@@ -1467,10 +1432,10 @@ describe('/sessions archive', () => {
   it('批量里单个失败不影响其它，并在清单里标出原因', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-okkk0001', title: '好的' }),
-        entry({ id: 'session-busy0002', title: '忙的' }),
+        entry({ id: 's:okkk0001', title: '好的' }),
+        entry({ id: 's:busy0002', title: '忙的' }),
       )),
-      archiveSession: vi.fn(async (id: string) => (id === 'session-busy0002'
+      archiveSession: vi.fn(async (id: string) => (id === 's:busy0002'
         ? { ok: false, reason: 'busy', message: '会话仍在运行：generating' }
         : { ok: true })),
     });
@@ -1486,8 +1451,8 @@ describe('/sessions archive', () => {
   it('批量全部失败时首行用警告，不写成「已归档 0 个」', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa0001', title: '一' }),
-        entry({ id: 'session-bbbb0002', title: '二' }),
+        entry({ id: 's:aaaa0001', title: '一' }),
+        entry({ id: 's:bbbb0002', title: '二' }),
       )),
       archiveSession: vi.fn(async () => ({ ok: false, reason: 'busy', message: '会话仍在运行' })),
     });
@@ -1500,7 +1465,7 @@ describe('/sessions archive', () => {
 
   it('部分目标无效时报告该条，其余照常执行', async () => {
     const manager = makeManager({
-      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 'session-aaaa0001' }))),
+      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 's:aaaa0001' }))),
     });
 
     const text = await run(manager, 'archive s:aaaa0001,s:nope0009');
@@ -1523,13 +1488,13 @@ describe('/sessions unarchive', () => {
   it('按短 id 取消归档', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-cccc1111' }),
-        entry({ id: 'session-22222222', title: '旧活儿', archived: true }),
+        entry({ id: 's:cccc1111' }),
+        entry({ id: 's:22222222', title: '旧活儿', archived: true }),
       )),
     });
     const text = await run(manager, 'unarchive s:22222222');
 
-    expect(manager.unarchiveSession).toHaveBeenCalledWith('session-22222222');
+    expect(manager.unarchiveSession).toHaveBeenCalledWith('s:22222222');
     expect(text).toContain('已取消归档');
     // 底部是统一的一行快捷入口：取消归档后会话重新可见，状态与停止入口都成立
     expect(text).toContain(
@@ -1547,8 +1512,8 @@ describe('/sessions unarchive', () => {
   it('有跨会话引用服务时，取消归档回执也给引用入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-cccc1111' }),
-        entry({ id: 'session-22222222', title: '旧活儿', archived: true }),
+        entry({ id: 's:cccc1111' }),
+        entry({ id: 's:22222222', title: '旧活儿', archived: true }),
       )),
       sessionReferencesAvailable: vi.fn(() => true),
     });
@@ -1570,8 +1535,8 @@ describe('/sessions unarchive', () => {
   it('纯短数字不按序号解释，直接拒绝', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-cccc1111' }),
-        entry({ id: 'session-22222222', archived: true }),
+        entry({ id: 's:cccc1111' }),
+        entry({ id: 's:22222222', archived: true }),
       )),
     });
     const text = await run(manager, 'unarchive 1');
@@ -1587,18 +1552,18 @@ describe('/sessions unarchive', () => {
   it('目标没有归档时不重复操作', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-cccc1111' }),
-        entry({ id: 'session-22222222', archived: true }),
+        entry({ id: 's:cccc1111' }),
+        entry({ id: 's:22222222', archived: true }),
       )),
     });
     const text = await run(manager, 'unarchive s:cccc1111');
-    expect(manager.unarchiveSession).toHaveBeenCalledWith('session-cccc1111');
+    expect(manager.unarchiveSession).toHaveBeenCalledWith('s:cccc1111');
     expect(text).toContain('没有归档');
   });
 
   it('取消归档失败时如实报告', async () => {
     const manager = makeManager({
-      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 'session-22222222', archived: true }))),
+      listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ id: 's:22222222', archived: true }))),
       unarchiveSession: vi.fn(async () => ({ ok: false, reason: 'failed', message: 'EIO' })),
     });
     const text = await run(manager, 'unarchive s:22222222');
@@ -1609,17 +1574,17 @@ describe('/sessions unarchive', () => {
   it('英文逗号分隔批量恢复', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa0001', title: '甲', archived: true }),
-        entry({ id: 'session-bbbb0002', title: '乙', archived: true }),
-        entry({ id: 'session-cccc0003', title: '当前' }),
+        entry({ id: 's:aaaa0001', title: '甲', archived: true }),
+        entry({ id: 's:bbbb0002', title: '乙', archived: true }),
+        entry({ id: 's:cccc0003', title: '当前' }),
       )),
     });
 
     const text = await run(manager, 'unarchive s:aaaa0001,s:bbbb0002');
 
     expect(manager.unarchiveSession).toHaveBeenCalledTimes(2);
-    expect(manager.unarchiveSession).toHaveBeenNthCalledWith(1, 'session-aaaa0001');
-    expect(manager.unarchiveSession).toHaveBeenNthCalledWith(2, 'session-bbbb0002');
+    expect(manager.unarchiveSession).toHaveBeenNthCalledWith(1, 's:aaaa0001');
+    expect(manager.unarchiveSession).toHaveBeenNthCalledWith(2, 's:bbbb0002');
     expect(text).toContain('已取消归档 2 个会话');
     expect(text).toContain('<qqbot-cmd-input text="/sessions" show="全部会话"/>');
   });
@@ -1627,8 +1592,8 @@ describe('/sessions unarchive', () => {
   it('目标写成多段又没包引号时按参数错误回绝', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa0001', archived: true }),
-        entry({ id: 'session-bbbb0002', archived: true }),
+        entry({ id: 's:aaaa0001', archived: true }),
+        entry({ id: 's:bbbb0002', archived: true }),
       )),
     });
 
@@ -1641,8 +1606,8 @@ describe('/sessions unarchive', () => {
   it('整段目标可以写到 -- 之后', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
-        entry({ id: 'session-aaaa0001', archived: true }),
-        entry({ id: 'session-bbbb0002', archived: true }),
+        entry({ id: 's:aaaa0001', archived: true }),
+        entry({ id: 's:bbbb0002', archived: true }),
       )),
     });
 
@@ -1696,7 +1661,7 @@ describe('其它入口', () => {
 describe('/sessions 只为当前页补标题与工作树', () => {
   it('翻页时请求的明细只覆盖当前页会话', async () => {
     const sessions = Array.from({ length: 12 }, (_, index) => entry({
-      id: `session-page${String(index + 1).padStart(4, '0')}`,
+      id: `s:page${String(index + 1).padStart(4, '0')}`,
       title: undefined,
       updatedAt: 5000 - index,
     }));

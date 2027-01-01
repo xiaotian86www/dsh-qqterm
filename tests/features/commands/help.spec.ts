@@ -46,8 +46,7 @@ function makeCtx(raw: string): CommandContext {
 
 async function run(raw: string, commands: readonly SlashCommand[] = COMMANDS): Promise<string> {
   const sent: string[] = [];
-  const command = helpCommand({
-    config,
+  const command = helpCommand({ config,
     sendText: async (content) => {
       sent.push(String(content));
     },

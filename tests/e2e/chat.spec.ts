@@ -24,7 +24,6 @@ const { createOutboundRouter, sessionViewOf } = await import('../../src/features
 const { createOutbound } = await import('../../src/transport/send.ts');
 const { createPlatformPort, classifyDeliveryError } = await import('../../src/platform/platform-port.ts');
 const { sessionLinkRow, createSessionPresenter } = await import('../../src/features/session-source.ts');
-const { shortSessionId } = await import('../../src/features/session/session-id.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
 const { SessionPrefsStore } = await import('../../src/persistence/session-prefs-store.ts');
 const { fakeQQBot } = await import('../fixtures/qq.ts');
@@ -34,6 +33,8 @@ type Manager = InstanceType<typeof SessionManager>;
 type Bot = ReturnType<typeof fakeQQBot>;
 type Agent = ReturnType<typeof fakeAgent>;
 type RawEvent = Parameters<ReturnType<typeof createOutboundRouter>['routeSessionEvent']>[1];
+
+const shortSessionId = (id: string): string => `s:${id.replace(/^session-/, '').slice(0, 8).toLowerCase()}`;
 
 /** 让出站发送链（fire-and-forget 的 Promise 链）跑完 */
 async function settle(): Promise<void> {
@@ -46,7 +47,7 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const bot = fakeQQBot();
   const hostPort = createHostAdapter(host.ctx, host.logger);
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
-  const manager = new SessionManager(hostPort, host.agents, host.config, host.logger, prefs, `${env.home}/workspace`);
+  const manager = new SessionManager(hostPort, hostPort.agents?.() ?? host.agents, host.config, host.logger, prefs, `${env.home}/workspace`);
   const sender = createOutbound(host.logger);
   sender.wire({
     chat: createPlatformPort(bot, { owner: host.config.access.owner }),
@@ -168,10 +169,10 @@ describe('QQ 消息全链路', () => {
 
     const other = fakeAgent('session-abcdef123456');
     host.agents.add(other);
-    expect((await manager.sendTo(other.id, '在吗')).ok).toBe(true);
-    expect((await manager.switchSession(other.id)).ok).toBe(true);
+    expect((await manager.sendTo(shortSessionId(other.id), '在吗')).ok).toBe(true);
+    expect((await manager.switchSession(shortSessionId(other.id))).ok).toBe(true);
     expect(manager.isCurrentSession(original.sessionId)).toBe(false);
-    expect(manager.isCurrentSession(other.id)).toBe(true);
+    expect(manager.isCurrentSession(shortSessionId(other.id))).toBe(true);
 
     host.sessionEvent(other, assistant('来自新当前会话'));
     host.sessionEvent(other, TURN_END);
@@ -181,7 +182,7 @@ describe('QQ 消息全链路', () => {
     expect(texts[0]).toBe(originalText);
     expect(texts[1]).toContain('来自新当前会话');
     expect(texts[1]).toContain('s:abcdef12');
-    expect(texts[1]).not.toContain(`s:${shortSessionId(original.sessionId)}`);
+    expect(texts[1]).not.toContain(original.sessionId);
     host.dispose();
   });
 
@@ -194,9 +195,9 @@ describe('QQ 消息全链路', () => {
     host.agents.add(other);
     other.pushEvent({ type: 'session/title', data: { title: '后台任务' } });
 
-    const outcome = await manager.sendTo(other.id, '在吗');
+    const outcome = await manager.sendTo(shortSessionId(other.id), '在吗');
     expect(outcome.ok).toBe(true);
-    expect(manager.isCurrentSession(other.id)).toBe(false);
+    expect(manager.isCurrentSession(shortSessionId(other.id))).toBe(false);
 
     host.sessionEvent(other, assistant('这条来自另一个会话'));
     host.sessionEvent(other, TURN_END);

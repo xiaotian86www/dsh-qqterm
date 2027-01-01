@@ -69,7 +69,7 @@ describe('renderGitSummary', () => {
   });
 
   it('指定会话时 /diff 与完整文件都用 s:短id 加相对路径', () => {
-    const sessionId = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+    const sessionId = 's:04de1556';
     const repo = 'D:/workspace/projects/dsh-qqbot';
     const text = renderGitSummary({ root: repo, files: [file('src/transport/outbound.ts')] }, {
       maxFiles: 20,
@@ -81,7 +81,7 @@ describe('renderGitSummary', () => {
   });
 
   it('文件在会话工作目录外时，/diff 与完整文件都不带会话', () => {
-    const sessionId = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+    const sessionId = 's:04de1556';
     const repo = 'D:/workspace/projects/dsh-qqbot';
     const sessionDir = 'D:/workspace/other';
     const absolute = join(repo, 'src/transport/outbound.ts');
@@ -96,7 +96,7 @@ describe('renderGitSummary', () => {
   });
 
   it('文件路径无法安全相对化时，/diff 与完整文件也不带会话', () => {
-    const sessionId = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+    const sessionId = 's:04de1556';
     const repo = 'D:/workspace/projects/dsh-qqbot';
     const absolute = join(repo, "'quoted.ts");
     const text = renderGitSummary({ root: repo, files: [file("'quoted.ts")] }, {

@@ -61,13 +61,13 @@ export class GatewayRoot {
     logger: Logger,
     options: BootstrapOptions,
   ) {
-    this.agents = agents;
     this.options = options;
     this.logger = logger;
     const pluginHome = resolve(homedir(), '.dsh-qqterm');
     const mediaRoot = resolve(pluginHome, 'media');
     this.fallbackWorkspacePath = resolve(pluginHome, 'workspace');
     this.host = createHostAdapter(ctx, logger);
+    this.agents = this.host.agents?.() ?? agents;
     this.replyPersistence = new ReplyIdsStore({
       appId: config.appId,
       logger,

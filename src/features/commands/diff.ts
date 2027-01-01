@@ -15,7 +15,6 @@ import { fileDiff, splitDiffPages, type FileDiffResult } from './file-diff.ts';
 import { renderChangeLine, renderGitSummary, type GitSummarySession } from './git-summary.ts';
 import { pageCount, pageLinks, pageOutOfRange } from './paging.ts';
 import { sessionTargetLabel } from '../session-source.ts';
-import { displaySessionId } from '../session/session-id.ts';
 import { errorMessage } from '../../errors.ts';
 import type { SessionManager } from '../session/index.ts';
 import type { Logger } from '../../types.ts';
@@ -56,7 +55,7 @@ function parseFileRequest(text: string): { path: string; page: number } {
 }
 
 function listPageCommand(sessionId: string, page: number): string {
-  return `/diff ${displaySessionId(sessionId)} ${page}`;
+  return `/diff ${sessionId} ${page}`;
 }
 
 async function directoryForDiff(

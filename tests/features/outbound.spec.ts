@@ -31,7 +31,7 @@ const c2cTarget: ReplyTarget = { scope: 'c2c', targetId: 'user1' };
 
 function createRecord(
   target: ReplyTarget,
-  sessionId = 'sess-qq',
+  sessionId = 's:sess-qq',
   events: readonly { type?: string; data?: { title?: unknown } }[] = [],
 ): SessionRecord {
   return {
@@ -71,7 +71,7 @@ function setup(opts?: {
 }) {
   const bot = createBot();
   const record = 'record' in (opts ?? {}) ? opts!.record : createRecord(c2cTarget);
-  const findRecord = vi.fn((id: string) => (id === 'sess-qq' ? record : undefined));
+  const findRecord = vi.fn((id: string) => (id === 's:sess-qq' ? record : undefined));
   const manager = {
     findBySessionId: findRecord,
     acceptsSession: vi.fn((id: string) => findRecord(id) !== undefined || opts?.acceptAll === true),
@@ -79,8 +79,8 @@ function setup(opts?: {
     directoryForAgent: vi.fn(() => opts?.dir),
     directoryForSession: vi.fn(async () => opts?.dir),
     sessionTitle: vi.fn(async (id: string) => {
-      if (id === 'sess-o') return opts?.otherTitle;
-      if (id !== 'sess-qq') return undefined;
+      if (id === 's:sess-o') return opts?.otherTitle;
+      if (id !== 's:sess-qq') return undefined;
       const events = await record?.agent.session.readEvents() ?? [];
       let title: string | undefined;
       for (const event of events as readonly { type: string; data?: { title?: unknown } }[]) {
@@ -110,23 +110,23 @@ function setup(opts?: {
   return { outbound, bot, record, outbox, sendFile };
 }
 
-const diffLinkOf = (id: string): string => `<qqbot-cmd-input text="/diff s:${id}" show="差异"/>`;
-const sourceOf = (id: string, title = '未命名会话'): string => `> \`s:${id}\` · ${title}`;
+const diffLinkOf = (id: string): string => `<qqbot-cmd-input text="/diff ${id}" show="差异"/>`;
+const sourceOf = (id: string, title = '未命名会话'): string => `> \`${id}\` · ${title}`;
 const footerOf = (id: string): string =>
-  `<qqbot-cmd-input text="/to s:${id} -- " show="回复"/>`
-  + ` · <qqbot-cmd-input text="/pull s:${id}" show="回放"/>`
-  + ` · <qqbot-cmd-input text="/status s:${id}" show="状态"/>`
-  + ` · <qqbot-cmd-input text="/tasks s:${id}" show="任务"/>`
+  `<qqbot-cmd-input text="/to ${id} -- " show="回复"/>`
+  + ` · <qqbot-cmd-input text="/pull ${id}" show="回放"/>`
+  + ` · <qqbot-cmd-input text="/status ${id}" show="状态"/>`
+  + ` · <qqbot-cmd-input text="/tasks ${id}" show="任务"/>`
   + ` · ${diffLinkOf(id)}`
-  + ` · <qqbot-cmd-input text="/sessions resume s:${id}" show="切换"/>`
-  + ` · <qqbot-cmd-input text="/stop s:${id}" show="停止"/>`
-  + ` · <qqbot-cmd-input text="/sessions archive s:${id}" show="归档"/>`;
+  + ` · <qqbot-cmd-input text="/sessions resume ${id}" show="切换"/>`
+  + ` · <qqbot-cmd-input text="/stop ${id}" show="停止"/>`
+  + ` · <qqbot-cmd-input text="/sessions archive ${id}" show="归档"/>`;
 const currentFooterOf = footerOf;
 
 describe('OutboundRouter: 接收全部会话总开关', () => {
   it('开关关闭时不接收未获取会话的消息', async () => {
     const { outbound, bot } = setup();
-    await outbound.routeSessionEvent('sess-o', {
+    await outbound.routeSessionEvent('s:sess-o', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
@@ -136,7 +136,7 @@ describe('OutboundRouter: 接收全部会话总开关', () => {
 
   it('开关打开时未获取会话的消息也带来源头发回 QQ，且不获取该会话', async () => {
     const { outbound, bot } = setup({ acceptAll: true, otherTitle: '后台会话', current: false });
-    await outbound.routeSessionEvent('sess-o', {
+    await outbound.routeSessionEvent('s:sess-o', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
@@ -144,7 +144,7 @@ describe('OutboundRouter: 接收全部会话总开关', () => {
     await Promise.resolve();
     expect(bot.sendMarkdown).toHaveBeenCalledWith(
       c2cTarget,
-      `${sourceOf('sess-o', '后台会话')}\n\nhello\n\n${footerOf('sess-o')}`,
+      `${sourceOf('s:sess-o', '后台会话')}\n\nhello\n\n${footerOf('s:sess-o')}`,
     );
   });
 });
@@ -154,7 +154,7 @@ describe('OutboundRouter: 多会话标记', () => {
   it('非当前会话：来源头 + 正文 + 动作链接行', async () => {
     const { outbound, bot } = setup({ current: false });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
@@ -162,7 +162,7 @@ describe('OutboundRouter: 多会话标记', () => {
 
     expect(bot.sendMarkdown).toHaveBeenCalledWith(
       c2cTarget,
-      `${sourceOf('sess-qq')}\n\nhello\n\n${footerOf('sess-qq')}`,
+      `${sourceOf('s:sess-qq')}\n\nhello\n\n${footerOf('s:sess-qq')}`,
     );
   });
 
@@ -170,26 +170,26 @@ describe('OutboundRouter: 多会话标记', () => {
     // QQ 消息发出去就改不了，发送那一刻的状态到用户点开时早已过期
     const { outbound, bot } = setup({ current: false });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
     await Promise.resolve();
 
     const body = String((bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]);
-    expect(body).toBe(`${sourceOf('sess-qq')}\n\nhello\n\n${footerOf('sess-qq')}`);
+    expect(body).toBe(`${sourceOf('s:sess-qq')}\n\nhello\n\n${footerOf('s:sess-qq')}`);
     expect(body).toContain('show="停止"');
   });
 
   it('来源头带会话标题（取日志里最新的 session/title）', async () => {
-    const record = createRecord(c2cTarget, 'sess-qq', [
+    const record = createRecord(c2cTarget, 's:sess-qq', [
       { type: 'session/title', data: { title: '旧标题' } },
       { type: 'assistant/message', data: {} },
       { type: 'session/title', data: { title: '修登录' } },
     ]);
     const { outbound, bot } = setup({ current: false, record });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
@@ -197,20 +197,20 @@ describe('OutboundRouter: 多会话标记', () => {
 
     expect(bot.sendMarkdown).toHaveBeenCalledWith(
       c2cTarget,
-      `${sourceOf('sess-qq', '修登录')}\n\nhello\n\n${footerOf('sess-qq')}`,
+      `${sourceOf('s:sess-qq', '修登录')}\n\nhello\n\n${footerOf('s:sess-qq')}`,
     );
   });
 
   it('当前会话不加来源头，尾部动作与其他会话一致', async () => {
     const { outbound, bot } = setup({ current: true });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'hello' }] } },
     });
     await Promise.resolve();
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `hello\n\n${currentFooterOf('sess-qq')}`);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `hello\n\n${currentFooterOf('s:sess-qq')}`);
   });
 });
 
@@ -219,7 +219,7 @@ describe('OutboundRouter: 围栏完整性', () => {
     const { outbound, bot } = setup({ current: false });
     const body = ['📝 1 个文件有改动', '', '```diff', '+ 新增'].join('\n');
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: body }] } },
     });
@@ -227,7 +227,7 @@ describe('OutboundRouter: 围栏完整性', () => {
 
     expect(bot.sendMarkdown).toHaveBeenCalledWith(
       c2cTarget,
-      `${sourceOf('sess-qq')}\n\n${body}\n\`\`\`\n\n${footerOf('sess-qq')}`,
+      `${sourceOf('s:sess-qq')}\n\n${body}\n\`\`\`\n\n${footerOf('s:sess-qq')}`,
     );
   });
 
@@ -235,13 +235,13 @@ describe('OutboundRouter: 围栏完整性', () => {
     const { outbound, bot } = setup({ current: true });
     const body = ['```diff', '+ 新增'].join('\n');
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: body }] } },
     });
     await Promise.resolve();
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `${body}\n\`\`\`\n\n${currentFooterOf('sess-qq')}`);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `${body}\n\`\`\`\n\n${currentFooterOf('s:sess-qq')}`);
   });
 });
 
@@ -269,7 +269,7 @@ describe('OutboundRouter: 工具结果开关', () => {
       error: { name: 'FsError', code },
     },
   });
-  const session = 'sess-qq';
+  const session = 's:sess-qq';
 
   it('开关关闭：成功与失败都不发', async () => {
     const { outbound, bot } = setup();
@@ -295,7 +295,7 @@ describe('OutboundRouter: 工具结果开关', () => {
     expect(bot.sendMarkdown).toHaveBeenCalledWith(
       c2cTarget,
       '❌ 工具 `edit` 执行失败: `a.ts`\n原因: `FsError: FS_AMBIGUOUS_EDIT` · matched 2 times'
-        + `\n\n${currentFooterOf('sess-qq')}`,
+        + `\n\n${currentFooterOf('s:sess-qq')}`,
     );
   });
 
@@ -307,7 +307,7 @@ describe('OutboundRouter: 工具结果开关', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `🔧 \`read\` 完成\nhello\n\n${currentFooterOf('sess-qq')}`);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `🔧 \`read\` 完成\nhello\n\n${currentFooterOf('s:sess-qq')}`);
   });
 
   it('没记录到 tool/call 的结果直接丢弃（不猜工具名）', async () => {
@@ -331,7 +331,7 @@ describe('OutboundRouter: 轮末处理与重试提示', () => {
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound, bot } = setup({ record });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'turn/end',
       data: { reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: '429: {"type":"server_error"}' } } },
     });
@@ -346,7 +346,7 @@ describe('OutboundRouter: 轮末处理与重试提示', () => {
   it('第 4 次起每次重试都提示，前三次静默', async () => {
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound, bot } = setup({ record });
-    const session = 'sess-qq';
+    const session = 's:sess-qq';
     const retryEvent = (retry: number) => ({
       type: 'llm/retry',
       data: {
@@ -372,7 +372,7 @@ describe('OutboundRouter: 轮末处理与重试提示', () => {
     const record = { ...createRecord(c2cTarget), lastPrompt: '原文' } as unknown as SessionRecord;
     const { outbound, bot } = setup({ record });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'turn/end',
       data: {
         reason: {
@@ -393,7 +393,7 @@ describe('OutboundRouter: 轮末处理与重试提示', () => {
 
 describe('OutboundRouter assistant/message 图片', () => {
   const imageMessage = (content: unknown[]) => ({
-    session: 'sess-qq',
+    session: 's:sess-qq',
     event: { type: 'assistant/message', data: { message: { content } } },
   });
 
@@ -409,7 +409,7 @@ describe('OutboundRouter assistant/message 图片', () => {
     // 发送链跨多个 async 层，等一个宏任务把排队的微任务全部跑完
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `看图\n\n${currentFooterOf('sess-qq')}`);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(c2cTarget, `看图\n\n${currentFooterOf('s:sess-qq')}`);
     expect(images.send).toHaveBeenCalledTimes(1);
     expect(images.send.mock.calls[0]).toEqual([new Uint8Array([1])]);
     const sendOrder = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
@@ -460,7 +460,7 @@ describe('OutboundRouter assistant/message 图片', () => {
 
     const markdown = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock;
     expect(markdown.calls.map((call) => call[1]))
-      .toEqual(['先看图', `图后还有话\n\n${currentFooterOf('sess-qq')}`]);
+      .toEqual(['先看图', `图后还有话\n\n${currentFooterOf('s:sess-qq')}`]);
     expect(images.send).toHaveBeenCalledTimes(1);
     expect(images.send.mock.invocationCallOrder[0]).toBeGreaterThan(markdown.invocationCallOrder[0]!);
     expect(images.send.mock.invocationCallOrder[0]).toBeLessThan(markdown.invocationCallOrder[1]!);
@@ -494,7 +494,7 @@ describe('OutboundRouter 本地文件链接', () => {
   it('发送前把本地文件链接换成会话级 /get 命令', async () => {
     const { outbound, bot } = setup({ dir });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: '看[notes.md](notes.md)' }] } },
     });
@@ -511,7 +511,7 @@ describe('OutboundRouter 本地文件链接', () => {
     const images = { send: vi.fn().mockResolvedValue(undefined) };
     const { outbound, bot, sendFile } = setup({ dir, images, config: createConfig() });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: {
         message: {
@@ -525,7 +525,7 @@ describe('OutboundRouter 本地文件链接', () => {
     expect(sendFile.mock.calls[0]?.[0]).toBe(join(dir, 'path.png'));
     const sent = (bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1] as string);
     expect(sent.map((text) => text.trim()))
-      .toEqual(['图与数据', `后面还有话\n\n${currentFooterOf('sess-qq')}`]);
+      .toEqual(['图与数据', `后面还有话\n\n${currentFooterOf('s:sess-qq')}`]);
     expect(sent.join('')).not.toContain('![');
   });
 });
@@ -533,7 +533,7 @@ describe('OutboundRouter 轮末改动推送', () => {
   it('turn/end 不再主动补改动清单', async () => {
     const { outbound, bot } = setup();
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'turn/end',
       data: { reason: { kind: 'stop' } },
     });
@@ -559,13 +559,13 @@ describe('OutboundRouter 投递失败', () => {
       .mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValueOnce(undefined);
 
-    await outbound.routeSessionEvent('sess-qq', event);
+    await outbound.routeSessionEvent('s:sess-qq', event);
     await drain();
 
     expect(bot.sendMarkdown).toHaveBeenCalledTimes(2);
     expect(outbox.pendingCount()).toBe(0);
     expect((bot.sendMarkdown as ReturnType<typeof vi.fn>).mock.calls[1]?.[1])
-      .toBe(`你好\n\n${currentFooterOf('sess-qq')}`);
+      .toBe(`你好\n\n${currentFooterOf('s:sess-qq')}`);
   });
 
   it('两次都失败就整条挂起，网络恢复后补发', async () => {
@@ -573,17 +573,17 @@ describe('OutboundRouter 投递失败', () => {
     const send = bot.sendMarkdown as ReturnType<typeof vi.fn>;
     send.mockRejectedValue(new Error('timeout'));
 
-    await outbound.routeSessionEvent('sess-qq', event);
+    await outbound.routeSessionEvent('s:sess-qq', event);
     await drain();
 
     expect(send).toHaveBeenCalledTimes(2);
-    expect(outbox.pendingCount('sess-qq')).toBe(1);
+    expect(outbox.pendingCount('s:sess-qq')).toBe(1);
 
     send.mockResolvedValue(undefined);
     await outbox.flush();
 
     expect(outbox.pendingCount()).toBe(0);
-    expect(send.mock.calls.at(-1)?.[1]).toBe(`你好\n\n${currentFooterOf('sess-qq')}`);
+    expect(send.mock.calls.at(-1)?.[1]).toBe(`你好\n\n${currentFooterOf('s:sess-qq')}`);
   });
 
   it('分片后仍被判超长：换成提示语，不再对半重切', async () => {
@@ -593,7 +593,7 @@ describe('OutboundRouter 投递失败', () => {
       if (text.length > 1200) throw httpError(40054007, 'message too long');
     });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'a'.repeat(9000) }] } },
     });
@@ -616,7 +616,7 @@ describe('OutboundRouter 投递失败', () => {
     });
     const body = Array.from({ length: 200 }, (_, i) => `段落 ${i} 内容内容内容内容内容内容`).join('\n\n');
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: body }] } },
     });
@@ -634,7 +634,7 @@ describe('OutboundRouter 投递失败', () => {
       accepted.push(text);
     });
 
-    await outbound.routeSessionEvent('sess-qq', {
+    await outbound.routeSessionEvent('s:sess-qq', {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'a'.repeat(9000) }] } },
     });
@@ -651,7 +651,7 @@ describe('OutboundRouter 投递失败', () => {
     const send = bot.sendMarkdown as ReturnType<typeof vi.fn>;
     send.mockRejectedValue(new Error('sensitive content detected'));
 
-    await outbound.routeSessionEvent('sess-qq', event);
+    await outbound.routeSessionEvent('s:sess-qq', event);
     await drain();
 
     expect(send).toHaveBeenCalledTimes(2);
@@ -664,7 +664,7 @@ describe('OutboundRouter 投递失败', () => {
     const { outbound, bot, outbox } = setup({ onChannelBroken });
     (bot.sendMarkdown as ReturnType<typeof vi.fn>).mockRejectedValue(httpError(401, 'unauthorized'));
 
-    await outbound.routeSessionEvent('sess-qq', event);
+    await outbound.routeSessionEvent('s:sess-qq', event);
     await drain();
 
     expect(onChannelBroken).toHaveBeenCalledTimes(1);

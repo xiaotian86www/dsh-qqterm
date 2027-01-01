@@ -1,4 +1,4 @@
-import { matchSessionTarget, mintSessionId, targetIdCandidate } from './session-id.ts';
+import { sessionTargetFailureText } from './session-id.ts';
 import { samePath, SessionWorkspace } from './workspace.ts';
 import { SessionWorktrees } from './session-worktrees.ts';
 import { SessionPermissions } from './session-permissions.ts';
@@ -19,7 +19,6 @@ import type {
   CreatedWorktreeLike,
   HostPort,
   HostSelection,
-  HostSessionInfo,
   SessionProjectionsLike,
 } from '../host-port.ts';
 import { mkdirSync } from 'node:fs';
@@ -252,12 +251,11 @@ export class SessionManager {
    * 事件按 agent 作用域派发，根作用域监听器必须带 `global` 才能收到。
    */
   private registerAgentDisposed(): void {
-    this.host.onAgentDisposed((payload) => {
-      const agent = (payload as { agent?: DshAgent } | null)?.agent;
-      if (!agent) return;
-      this.selectionChains.delete(agent.id);
-      this.cancelPendingFor(agent.id);
-      this.logger.info(`session agent disposed: sessionId=${agent.id}`);
+    this.host.onAgentDisposed((sessionId) => {
+      if (!sessionId) return;
+      this.selectionChains.delete(sessionId);
+      this.cancelPendingFor(sessionId);
+      this.logger.info(`session agent disposed: sessionId=${sessionId}`);
     });
   }
 
@@ -981,7 +979,7 @@ export class SessionManager {
     key: string,
   ): Promise<SessionOpenResult> {
     const mapped = this.prefs.getSessionId(key);
-    const sessionId = mapped ?? mintSessionId();
+    let sessionId = mapped ?? this.host.mintSessionId();
     this.logger.info(`getOrCreate: key=${key} sessionId=${sessionId}`);
 
     let directory = this.chatDirectory();
@@ -1075,7 +1073,7 @@ export class SessionManager {
 
     const record: SessionRecord = {
       sessionKey: key,
-      sessionId,
+      sessionId: agent.id,
       agent,
       ...(handle ? { handle } : {}),
       ...(agentPreset ? { agentPreset } : {}),
@@ -1095,6 +1093,7 @@ export class SessionManager {
       ...(settingWarning === undefined ? {} : { settingWarning }),
     };
 
+    sessionId = agent.id;
     this.setCurrent(key, sessionId);
 
     // 落点取工作区 header.cwd，不是树里的运行目录
@@ -1331,37 +1330,22 @@ export class SessionManager {
     raw: string,
     options: { acceptUnlisted?: 'live' | 'any' } = {},
   ): Promise<SessionTargetResolution> {
-    let entries: { id: string; title?: string }[];
-    try {
-      entries = (await this.listVisibleSessions()).map((session) => ({ id: session.id }));
-    } catch (err) {
-      this.logger.warn(`session list unavailable while resolving target: ${errorMessage(err)}`);
-      entries = [];
-      for (const record of this.listAcquiredSessions()) {
-        const title = await sessionTitleOf(record);
-        entries.push({ id: record.sessionId, ...(title === undefined ? {} : { title }) });
-      }
-    }
-
-    const matched = matchSessionTarget(entries, raw);
-    if (matched.ok) {
-      const title = (await this.loadSessionTitles([matched.entry.id])).get(matched.entry.id);
+    const current = this.currentSessionId();
+    const resolved = await this.host.resolveSessionTarget(raw, {
+      ...(current === undefined ? {} : { current }),
+      ...(options.acceptUnlisted === undefined ? {} : { acceptUnlisted: options.acceptUnlisted }),
+    });
+    if (resolved.ok) {
+      const title = (await this.loadSessionTitles([resolved.id])).get(resolved.id);
       return {
         ok: true,
         target: {
-          sessionId: matched.entry.id,
+          sessionId: resolved.id,
           ...(title === undefined ? {} : { title }),
         },
       };
     }
-
-    const candidate = targetIdCandidate(raw);
-    if (candidate !== undefined) {
-      const accepted = options.acceptUnlisted === 'any'
-        || (options.acceptUnlisted === 'live' && this.hasLiveSession(candidate));
-      if (accepted) return { ok: true, target: { sessionId: candidate } };
-    }
-    return { ok: false, error: matched.error };
+    return { ok: false, error: sessionTargetFailureText(resolved) };
   }
 
   async ensureSessionAttached(
@@ -1440,7 +1424,7 @@ export class SessionManager {
   }
 
   public async submitPrompt(record: SessionRecord, text: string): Promise<PromptSubmission> {
-    // 手打的 `@s:短id` 由宿主层换成它认的 mention；翻不动就按原文发
+    // 手打的会话引用由宿主层换成它认的 mention；翻不动就按原文发
     const body = await translateSessionReferences(
       text.trim(),
       this.host.sessionReferences(),
@@ -1739,7 +1723,7 @@ export class SessionManager {
     if (worktree && !this.worktreeAvailableAt(directory)) {
       throw new WorktreeError('create', WORKTREE_NOT_REPO_REASON);
     }
-    const sessionId = mintSessionId();
+    const sessionId = this.host.mintSessionId();
     const persistedPreset = await this.resolvePersistedPreset(sessionId);
     const presetId = this.pendingSession.preset ?? persistedPreset;
     const composed = await this.composePreset(presetId);
@@ -1760,14 +1744,15 @@ export class SessionManager {
 
     const record: SessionRecord = {
       sessionKey: key,
-      sessionId,
+      sessionId: created.agent.id,
       agent: created.agent,
       handle: created.handle,
       ...(composed.agentPreset ? { agentPreset: composed.agentPreset } : {}),
     };
     this.adoptRecord(record);
+    const finalSessionId = created.agent.id;
     const attachCwd = this.headerCwd(created.agent) ?? directory;
-    if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
+    if (attachCwd) void this.host.attachSessionToWorkspace(finalSessionId, attachCwd);
 
     // 会话已经建好：提示词发不出去只说这一句，回执照给短 id
     let promptError: string | undefined;
@@ -1775,10 +1760,10 @@ export class SessionManager {
       await this.submitPrompt(record, input.prompt);
     } catch (err) {
       promptError = errorMessage(err);
-      this.logger.warn(`background prompt failed: sessionId=${sessionId} err=${promptError}`);
+      this.logger.warn(`background prompt failed: sessionId=${finalSessionId} err=${promptError}`);
     }
     this.logger.info(
-      `background session started: sessionId=${sessionId} dir=${created.directory} worktree=${worktree}`,
+      `background session started: sessionId=${finalSessionId} dir=${created.directory} worktree=${worktree}`,
     );
 
     const receipt: WorktreeReceiptFacts | undefined = created.worktree !== undefined
@@ -1788,7 +1773,7 @@ export class SessionManager {
         }
       : undefined;
     return {
-      sessionId,
+      sessionId: finalSessionId,
       ...(workspace === undefined ? {} : { workspace }),
       ...(receipt === undefined ? {} : { worktreeReceipt: receipt }),
       ...(teamError === undefined ? {} : { teamError }),
@@ -1862,6 +1847,14 @@ export class SessionManager {
     return this.workspace.resolveWorkspace(arg);
   }
 
+  resolveWorkspaceTargetInfo(raw: string) {
+    return this.workspace.resolveWorkspaceTargetInfo(raw);
+  }
+
+  isWorkspaceTarget(raw: string): boolean {
+    return this.workspace.isWorkspaceTarget(raw);
+  }
+
   async changeChatDirectory(
     arg: string,
   ): Promise<ChangeWorkspaceOutcome> {
@@ -1871,8 +1864,6 @@ export class SessionManager {
   setWorkspacePinned(workspaceId: string, pinned: boolean): void {
     this.workspace.setWorkspacePinned(workspaceId, pinned);
   }
-
-  private listVisibleSessions(): Promise<HostSessionInfo[]> { return this.listing.listVisibleSessions(); }
 
   async listWorkspaceGroups(): Promise<WorkspaceGroup[]> { return this.listing.listWorkspaceGroups(); }
 
@@ -1902,7 +1893,9 @@ export class SessionManager {
     }
 
     try {
-      await this.getOrCreate();
+      const record = await this.getOrCreate();
+      this.logger.info(`启动已恢复会话: sessionId=${record.sessionId}`);
+      return { kind: 'ok', sessionId: record.sessionId };
     } catch (err) {
       const message = errorMessage(err);
       const locked = (err as { name?: string } | null)?.name === 'SessionAlreadyOwnedError'
@@ -1910,8 +1903,6 @@ export class SessionManager {
       this.logger.warn(`启动恢复会话失败: sessionId=${sessionId} err=${message}`);
       return { kind: 'failed', sessionId, locked, message };
     }
-    this.logger.info(`启动已恢复会话: sessionId=${sessionId}`);
-    return { kind: 'ok', sessionId };
   }
 
   async switchSession(

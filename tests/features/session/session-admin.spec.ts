@@ -27,6 +27,7 @@ const APP_ID = 'app1';
 const KEY = `qqterm:${APP_ID}:chat`;
 
 const WORKSPACE = () => join(env.home, 'workspace');
+const shortWorkspaceId = (id: string): string => 'w:' + id.slice(0, 8).toLowerCase();
 
 /** 最近一次 createCtx 造的归档集（断言用；每个用例都会被重建） */
 let archivedIds = new Set<string>();
@@ -256,7 +257,7 @@ function createManager(ctx: Context, registry = createRegistry().registry, logge
   const hostCtx = Object.create(ctx) as Context & { get(name: string): unknown };
   hostCtx.get = (name: string) => name === 'agents' ? registry : (ctx as unknown as { get(name: string): unknown }).get(name);
   const host = createHostAdapter(hostCtx, logger);
-  const manager = new SessionManager(host, registry as DshAgentRegistry, config, logger, prefsStore(), `${env.home}/workspace`, interactions);
+  const manager = new SessionManager(host, host.agents?.() ?? (registry as DshAgentRegistry), config, logger, prefsStore(), `${env.home}/workspace`, interactions);
   managers.push(manager);
   return { manager, registry, logger };
 }
@@ -281,6 +282,9 @@ function persistedId(key = KEY): string | undefined {
   return prefsStore().getSessionId(key);
 }
 
+/** 宿主会话 id 在功能层的短 id 形态 */
+const shortSessionId = (id: string): string => `s:${id.replace(/^session-/, '').slice(0, 8).toLowerCase()}`;
+
 beforeEach(() => {
   env.home = mkdtempSync(join(tmpdir(), 'qqterm-admin-'));
   mkdirSync(WORKSPACE(), { recursive: true });
@@ -302,11 +306,11 @@ describe('listWorkspaceGroups', () => {
       workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [id] }],
     });
     const { manager } = createManager(ctx);
-    await manager.switchSession(id);
+    await manager.switchSession(shortSessionId(id));
     manager.findBySessionId(id)!.agent.status = 'running';
 
     const groups = await manager.listWorkspaceGroups();
-    const entry = groups.flatMap((group) => group.sessions).find((session) => session.id === id);
+    const entry = groups.flatMap((group) => group.sessions).find((session) => session.id === shortSessionId(id));
 
     expect(entry).toMatchObject({ running: true, workspace: 'repo' });
     expect(entry).not.toHaveProperty('held');
@@ -348,18 +352,18 @@ describe('listWorkspaceGroups', () => {
     const groups = await manager.listWorkspaceGroups();
     const entryOfParent = (): unknown => groups
       .flatMap((group) => group.sessions)
-      .find((session) => session.id === parent);
+      .find((session) => session.id === shortSessionId(parent));
 
     expect(entryOfParent()).toMatchObject({ running: false, runningChildren: 1 });
 
-    await manager.switchSession(parent);
-    expect(await manager.runningChildCount(parent)).toBe(1);
+    await manager.switchSession(shortSessionId(parent));
+    expect(await manager.runningChildCount(shortSessionId(parent))).toBe(1);
 
     registry.get(child)!.status = 'running';
     const again = await manager.listWorkspaceGroups();
     const updated = again
       .flatMap((group) => group.sessions)
-      .find((session) => session.id === parent);
+      .find((session) => session.id === shortSessionId(parent));
     expect(updated).toMatchObject({ runningChildren: 2 });
     expect(await manager.runningChildCount()).toBe(2);
   });
@@ -380,7 +384,7 @@ describe('listWorkspaceGroups', () => {
     const groups = await manager.listWorkspaceGroups();
 
     expect(groups.flatMap((group) => group.sessions.map((session) => session.id)))
-      .toEqual(['session-a', 'session-b', 'session-c']);
+      .toEqual(['session-a', 'session-b', 'session-c'].map(shortSessionId));
   });
 
   it('cwd 落在工作区但未记账的会话进「未分组」（与 Web 一致，不再按 cwd 兜底）', async () => {
@@ -393,9 +397,9 @@ describe('listWorkspaceGroups', () => {
 
     const groups = await manager.listWorkspaceGroups();
 
-    expect(groups.find((group) => group.id === 'w1')?.sessions).toEqual([]);
+    expect(groups.find((group) => group.id === shortWorkspaceId('w1'))?.sessions).toEqual([]);
     expect(groups.find((group) => group.id === 'ungrouped')?.sessions.map((session) => session.id))
-      .toEqual(['session-loose']);
+      .toEqual([shortSessionId('session-loose')]);
   });
 
   it('分组只认 workspace.sessionIds：成员 cwd 不一致也留在原工作区', async () => {
@@ -408,8 +412,8 @@ describe('listWorkspaceGroups', () => {
 
     const groups = await manager.listWorkspaceGroups();
 
-    expect(groups.find((group) => group.id === 'w1')?.sessions.map((session) => session.id))
-      .toEqual(['session-moved']);
+    expect(groups.find((group) => group.id === shortWorkspaceId('w1'))?.sessions.map((session) => session.id))
+      .toEqual([shortSessionId('session-moved')]);
     expect(groups.some((group) => group.id === 'ungrouped')).toBe(false);
   });
 
@@ -425,13 +429,13 @@ describe('listWorkspaceGroups', () => {
     const { manager } = createManager(ctx);
 
     const before = await manager.listWorkspaceGroups();
-    expect(before.find((group) => group.id === 'w1')?.sessions.map((session) => session.id))
-      .toEqual(['session-live']);
+    expect(before.find((group) => group.id === shortWorkspaceId('w1'))?.sessions.map((session) => session.id))
+      .toEqual([shortSessionId('session-live')]);
 
-    await manager.switchSession('session-blank');
+    await manager.switchSession(shortSessionId('session-blank'));
     const after = await manager.listWorkspaceGroups();
-    expect(after.find((group) => group.id === 'w1')?.sessions.map((session) => session.id))
-      .toEqual(['session-blank', 'session-live']);
+    expect(after.find((group) => group.id === shortWorkspaceId('w1'))?.sessions.map((session) => session.id))
+      .toEqual(['session-blank', 'session-live'].map(shortSessionId));
   });
 
   it('没有 cwd 的会话只留 live 的（Web 的列表口径）', async () => {
@@ -447,8 +451,8 @@ describe('listWorkspaceGroups', () => {
 
     const groups = await manager.listWorkspaceGroups();
 
-    expect(groups.find((group) => group.id === 'w1')?.sessions.map((session) => session.id))
-      .toEqual(['session-live']);
+    expect(groups.find((group) => group.id === shortWorkspaceId('w1'))?.sessions.map((session) => session.id))
+      .toEqual([shortSessionId('session-live')]);
   });
 
 });
@@ -497,16 +501,16 @@ describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
       },
     });
     const { manager } = createManager(ctx);
-    await manager.switchSession(liveId);
+    await manager.switchSession(shortSessionId(liveId));
 
     const entries = (await manager.listWorkspaceGroups())
       .flatMap((group) => group.sessions);
     await manager.fillSessionDetails(entries);
 
-    expect(entries.find((entry) => entry.id === liveId)?.worktree).toBe(true);
-    expect(entries.find((entry) => entry.id === coldId)?.worktree).toBe(true);
+    expect(entries.find((entry) => entry.id === shortSessionId(liveId))?.worktree).toBe(true);
+    expect(entries.find((entry) => entry.id === shortSessionId(coldId))?.worktree).toBe(true);
     // 冷会话只读，不因列表而接回来
-    expect(manager.findBySessionId(coldId)).toBeUndefined();
+    expect(manager.findBySessionId(shortSessionId(coldId))).toBeUndefined();
   });
 
   it('没有建树记录标 false，读不到就保持 undefined', async () => {
@@ -621,19 +625,20 @@ describe('switchSession', () => {
   it('恢复成功：只切 current，旧 agent 保留并继续接收', async () => {
     const target = 'session-target';
     const ctx = createCtx({ sessions: [{ id: target, cwd: WORKSPACE() }] });
-    const { manager } = createManager(ctx);
+    const created = createRegistry();
+    const { manager } = createManager(ctx, created.registry);
 
     const before = await manager.getOrCreate();
     expect(before.sessionId).not.toBe(target);
 
-    const outcome = await manager.switchSession(target);
+    const outcome = await manager.switchSession(shortSessionId(target));
 
     expect(outcome).toEqual({ ok: true });
     // 切走不 dispose、不 cancel，切走的会话仍在已获取集合里继续回 QQ
-    expect(before.handle?.dispose).not.toHaveBeenCalled();
+    expect(created.handles[0]?.dispose).not.toHaveBeenCalled();
     expect(manager.findBySessionId(before.sessionId)).toBe(before);
-    expect(manager.getSessionRecord()?.sessionId).toBe(target);
-    expect(persistedId()).toBe(target);
+    expect(manager.getSessionRecord()?.sessionId).toBe(shortSessionId(target));
+    expect(persistedId()).toBe(shortSessionId(target));
   });
 
   it('恢复归档会话：先取消归档，成功结果带 unarchived 标记', async () => {
@@ -641,26 +646,26 @@ describe('switchSession', () => {
     const ctx = createCtx({ sessions: [{ id: target, cwd: WORKSPACE() }], archived: [target] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.switchSession(target);
+    const outcome = await manager.switchSession(shortSessionId(target));
 
     expect(outcome.ok).toBe(true);
     expect(outcome.unarchived).toBe(true);
     expect(archivedIds.has(target)).toBe(false);
-    expect(persistedId()).toBe(target);
+    expect(persistedId()).toBe(shortSessionId(target));
   });
 
   it('取消归档失败时拒绝恢复，映射保持原样', async () => {
     const target = 'session-archived';
-    prefsStore().setSessionId(KEY, 'session-original');
+    prefsStore().setSessionId(KEY, shortSessionId('session-original'));
     const ctx = createCtx({ sessions: [{ id: target, cwd: WORKSPACE() }], archived: [target] });
     (registryStub?.['unarchiveSession'] as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('EIO'));
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.switchSession(target);
+    const outcome = await manager.switchSession(shortSessionId(target));
 
     expect(outcome.ok).toBe(false);
     expect(outcome.message).toContain('取消归档失败');
-    expect(persistedId()).toBe('session-original');
+    expect(persistedId()).toBe(shortSessionId('session-original'));
   });
 
   it('目标会话不存在：不改映射，也不触发 resume', async () => {
@@ -669,7 +674,7 @@ describe('switchSession', () => {
     await manager.getOrCreate();
     const original = persistedId();
 
-    const outcome = await manager.switchSession('session-missing');
+    const outcome = await manager.switchSession(shortSessionId('session-missing'));
 
     expect(outcome.reason).toBe('not-found');
     expect(persistedId()).toBe(original);
@@ -678,7 +683,7 @@ describe('switchSession', () => {
 
   it('恢复失败：映射保持原样，也不留下半成品记录', async () => {
     const target = 'session-target';
-    prefsStore().setSessionId(KEY, 'session-original');
+    prefsStore().setSessionId(KEY, shortSessionId('session-original'));
     // 目标会话在盘上（存在性求证为 true），但 resume 被别的进程占用
     const ctx = createCtx({ sessions: [{ id: 'session-original', cwd: WORKSPACE() }, { id: target, cwd: WORKSPACE() }] });
     const { manager, registry } = createManager(ctx);
@@ -687,36 +692,36 @@ describe('switchSession', () => {
       return fakeHandle(resumeSessionId);
     });
 
-    const outcome = await manager.switchSession(target);
+    const outcome = await manager.switchSession(shortSessionId(target));
 
     expect(outcome.ok).toBe(false);
     expect(outcome.reason).toBe('locked');
-    expect(persistedId()).toBe('session-original');
+    expect(persistedId()).toBe(shortSessionId('session-original'));
     expect(manager.getSessionRecord()).toBeUndefined();
   });
 
   it('归档不是当前的会话：不动当前映射', async () => {
-    prefsStore().setSessionId(KEY, 'session-current');
+    prefsStore().setSessionId(KEY, shortSessionId('session-current'));
     const ctx = createCtx({ sessions: [{ id: 'session-other', cwd: WORKSPACE() }] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.archiveSession('session-other');
+    const outcome = await manager.archiveSession(shortSessionId('session-other'));
 
     expect(outcome.ok).toBe(true);
-    expect(prefsStore().getSessionId(KEY)).toBe('session-current');
+    expect(prefsStore().getSessionId(KEY)).toBe(shortSessionId('session-current'));
   });
 });
 
 describe('archiveSession', () => {
   it('归档当前会话：释放记录、写归档集、清空映射', async () => {
     const id = 'session-doomed';
-    prefsStore().setSessionId(KEY, id);
+    prefsStore().setSessionId(KEY, shortSessionId(id));
     const ctx = createCtx({ sessions: [{ id, cwd: WORKSPACE() }] });
     const { registry, handles } = createRegistry();
     const { manager } = createManager(ctx, registry);
     await manager.getOrCreate();
 
-    const outcome = await manager.archiveSession(id);
+    const outcome = await manager.archiveSession(shortSessionId(id));
 
     expect(outcome.ok).toBe(true);
     expect(archivedIds.has(id)).toBe(true);
@@ -730,14 +735,14 @@ describe('archiveSession', () => {
 
   it('归档别的会话：映射不指向它就保持不变', async () => {
     const id = 'session-shared';
-    prefsStore().setSessionId(KEY, 'session-current');
+    prefsStore().setSessionId(KEY, shortSessionId('session-current'));
     const ctx = createCtx({ sessions: [{ id, cwd: WORKSPACE() }] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.archiveSession(id);
+    const outcome = await manager.archiveSession(shortSessionId(id));
 
     expect(outcome.ok).toBe(true);
-    expect(prefsStore().getSessionId(KEY)).toBe('session-current');
+    expect(prefsStore().getSessionId(KEY)).toBe(shortSessionId('session-current'));
   });
 
   it('重复归档是幂等的：仍返回成功并标记 alreadyArchived', async () => {
@@ -745,7 +750,7 @@ describe('archiveSession', () => {
     const ctx = createCtx({ sessions: [{ id, cwd: WORKSPACE() }], archived: [id] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.archiveSession(id);
+    const outcome = await manager.archiveSession(shortSessionId(id));
 
     expect(outcome.ok).toBe(true);
     expect(outcome.alreadyArchived).toBe(true);
@@ -759,7 +764,7 @@ describe('archiveSession', () => {
     });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.archiveSession(id);
+    const outcome = await manager.archiveSession(shortSessionId(id));
 
     expect(outcome.ok).toBe(false);
     expect(outcome.reason).toBe('not-found');
@@ -767,18 +772,18 @@ describe('archiveSession', () => {
 
   it('宿主报会话仍活跃时归一成 busy，且不动映射', async () => {
     const id = 'session-busy';
-    prefsStore().setSessionId(KEY, id);
+    prefsStore().setSessionId(KEY, shortSessionId(id));
     const ctx = createCtx({
       sessions: [{ id, cwd: WORKSPACE() }],
       archiveThrows: 'WorkspaceActiveSessionError',
     });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.archiveSession(id);
+    const outcome = await manager.archiveSession(shortSessionId(id));
 
     expect(outcome.ok).toBe(false);
     expect(outcome.reason).toBe('busy');
-    expect(persistedId()).toBe(id);
+    expect(persistedId()).toBe(shortSessionId(id));
   });
 
   it('归档冷会话只改宿主的归档状态，清单里仍带 archived 标记', async () => {
@@ -786,13 +791,13 @@ describe('archiveSession', () => {
     const ctx = createCtx({ sessions: [{ id, cwd: WORKSPACE() }] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.archiveSession(id);
+    const outcome = await manager.archiveSession(shortSessionId(id));
 
     expect(outcome.ok).toBe(true);
     expect(archivedIds.has(id)).toBe(true);
     const groups = await manager.listWorkspaceGroups();
-    const entry = groups.flatMap((group) => group.sessions).find((session) => session.id === id);
-    expect(entry).toMatchObject({ id, archived: true });
+    const entry = groups.flatMap((group) => group.sessions).find((session) => session.id === shortSessionId(id));
+    expect(entry).toMatchObject({ id: shortSessionId(id), archived: true });
   });
 
 });
@@ -828,14 +833,14 @@ describe('工作区跟随会话', () => {
 
     await manager.getOrCreate();
 
-    const outcome = await manager.switchSession('session-b');
+    const outcome = await manager.switchSession(shortSessionId('session-b'));
 
     expect(outcome.ok).toBe(true);
     // 工作目录跟着目标会话走
     expect((await manager.currentWorkspaceInfo())?.path).toBe(other);
     // 全部会话视图不做工作区过滤，两个工作区都列
     const groups = await manager.listWorkspaceGroups();
-    expect(groups.flatMap((group) => group.sessions.map((session) => session.id))).toContain('session-b');
+    expect(groups.flatMap((group) => group.sessions.map((session) => session.id))).toContain(shortSessionId('session-b'));
   });
 
   it('/new 之后仍然留在同一个工作区', async () => {
@@ -991,7 +996,7 @@ describe('changeChatDirectory（换工作目录）', () => {
   it('已有会话时也能改：当前会话不动，下一个会话落到新目录', async () => {
     const other = OTHER();
     mkdirSync(other, { recursive: true });
-    prefsStore().setSessionId(KEY, 'session-a');
+    prefsStore().setSessionId(KEY, shortSessionId('session-a'));
     const ctx = createCtx({
       withQuery: true,
       sessions: [{ id: 'session-a', cwd: WORKSPACE() }],
@@ -1009,7 +1014,7 @@ describe('changeChatDirectory（换工作目录）', () => {
 
     expect(outcome).toMatchObject({ ok: true, path: other });
     // 当前会话本身不动（消息仍进 session-a），工作区指针指向下一个会话
-    expect(manager.getSessionRecord()?.sessionId).toBe('session-a');
+    expect(manager.getSessionRecord()?.sessionId).toBe(shortSessionId('session-a'));
     expect((await manager.currentWorkspaceInfo())?.path).toBe(other);
 
     await manager.remove(); // = /new
@@ -1022,7 +1027,7 @@ describe('changeChatDirectory（换工作目录）', () => {
   it('/new 之后改工作区，下一个会话真的落在新目录', async () => {
     const other = OTHER();
     mkdirSync(other, { recursive: true });
-    prefsStore().setSessionId(KEY, 'session-a');
+    prefsStore().setSessionId(KEY, shortSessionId('session-a'));
     const ctx = createCtx({
       withQuery: true,
       sessions: [{ id: 'session-a', cwd: WORKSPACE() }],
@@ -1070,8 +1075,8 @@ describe('/pull 的待办判定', () => {
     const pendingUserAction = vi.fn(() => 'question' as const);
     const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
 
-    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, awaitingApproval: false, awaitingQuestion: true });
-    expect(pendingUserAction).toHaveBeenCalledWith(TARGET);
+    expect(await manager.pullSnapshot(shortSessionId(TARGET))).toEqual({ events, awaitingApproval: false, awaitingQuestion: true });
+    expect(pendingUserAction).toHaveBeenCalledWith(shortSessionId(TARGET));
   });
 
   it('本进程挂着待审批时标记为审批', async () => {
@@ -1084,7 +1089,7 @@ describe('/pull 的待办判定', () => {
     const pendingUserAction = vi.fn(() => 'approval' as const);
     const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
 
-    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, awaitingApproval: true, awaitingQuestion: false });
+    expect(await manager.pullSnapshot(shortSessionId(TARGET))).toEqual({ events, awaitingApproval: true, awaitingQuestion: false });
   });
 
   it('本进程没有待办时两种都不标记', async () => {
@@ -1097,8 +1102,8 @@ describe('/pull 的待办判定', () => {
     const pendingUserAction = vi.fn(() => undefined);
     const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
 
-    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, awaitingApproval: false, awaitingQuestion: false });
-    expect(pendingUserAction).toHaveBeenCalledWith(TARGET);
+    expect(await manager.pullSnapshot(shortSessionId(TARGET))).toEqual({ events, awaitingApproval: false, awaitingQuestion: false });
+    expect(pendingUserAction).toHaveBeenCalledWith(shortSessionId(TARGET));
   });
 
   it('冷会话不读本地待答状态', async () => {
@@ -1110,7 +1115,7 @@ describe('/pull 的待办判定', () => {
     const pendingUserAction = vi.fn(() => 'question' as const);
     const { manager } = createManager(ctx, createRegistry().registry, createLogger(), makeInteractions({ pendingUserAction }));
 
-    expect(await manager.pullSnapshot(TARGET)).toEqual({ events, awaitingApproval: false, awaitingQuestion: false });
+    expect(await manager.pullSnapshot(shortSessionId(TARGET))).toEqual({ events, awaitingApproval: false, awaitingQuestion: false });
     expect(pendingUserAction).not.toHaveBeenCalled();
   });
 });
@@ -1123,6 +1128,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const agent = fakeAgent(id);
     const { registry, handles } = createRegistry();
     registry.get.mockImplementation((sessionId: string) => (sessionId === id ? agent : undefined));
+    registry.list.mockImplementation(() => [agent]);
     return { agent, registry, handles };
   }
 
@@ -1132,31 +1138,31 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const { manager } = createManager(ctx, registry);
 
     const current = await manager.getOrCreate();
-    const outcome = await manager.sendTo(TARGET, '继续');
+    const outcome = await manager.sendTo(shortSessionId(TARGET), '继续');
 
-    expect(outcome).toEqual({ ok: true, kind: 'sent', sessionId: TARGET });
+    expect(outcome).toEqual({ ok: true, kind: 'sent', sessionId: shortSessionId(TARGET) });
     expect(agent.followup).toHaveBeenCalledTimes(1);
-    const acquired = manager.findBySessionId(TARGET);
+    const acquired = manager.findBySessionId(shortSessionId(TARGET));
     expect(acquired).toBeDefined();
     expect(acquired?.handle).toBeUndefined();
     expect(manager.getSessionRecord()?.sessionId).toBe(current.sessionId);
   });
 
   it('/to 目标还没打开时先接回来再发，不改 current', async () => {
-    const { registry } = createRegistry();
+    const { registry, handles } = createRegistry();
     const ctx = createCtx({
       sessions: [{ id: 'session-current', cwd: WORKSPACE() }, { id: 'session-cold', cwd: WORKSPACE() }],
     });
     const { manager } = createManager(ctx, registry);
 
     const current = await manager.getOrCreate();
-    const outcome = await manager.sendTo('session-cold', '接着改');
+    const outcome = await manager.sendTo(shortSessionId('session-cold'), '接着改');
 
-    expect(outcome).toEqual({ ok: true, kind: 'sent', sessionId: 'session-cold' });
+    expect(outcome).toEqual({ ok: true, kind: 'sent', sessionId: shortSessionId('session-cold') });
     expect(registry.resume).toHaveBeenCalledWith(expect.objectContaining({ resumeSessionId: 'session-cold' }));
-    const acquired = manager.findBySessionId('session-cold');
+    const acquired = manager.findBySessionId(shortSessionId('session-cold'));
     expect(acquired).toBeDefined();
-    expect(acquired?.agent.followup).toHaveBeenCalledTimes(1);
+    expect(handles.at(-1)?.agent.followup).toHaveBeenCalledTimes(1);
     // 回复别的会话不改「当前会话」
     expect(manager.getSessionRecord()?.sessionId).toBe(current.sessionId);
   });
@@ -1165,10 +1171,10 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const ctx = createCtx({ sessions: [] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.sendTo('session-cold', 'hi');
+    const outcome = await manager.sendTo(shortSessionId('session-cold'), 'hi');
 
     expect(outcome).toMatchObject({ ok: false, reason: 'not-found' });
-    expect(manager.findBySessionId('session-cold')).toBeUndefined();
+    expect(manager.findBySessionId(shortSessionId('session-cold'))).toBeUndefined();
     expect(manager.size).toBe(0);
   });
 
@@ -1180,7 +1186,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     });
     const { manager } = createManager(ctx, registry);
 
-    const outcome = await manager.sendTo('session-archived', 'hi');
+    const outcome = await manager.sendTo(shortSessionId('session-archived'), 'hi');
 
     expect(outcome).toMatchObject({ ok: false, reason: 'archived' });
     expect(archivedIds.has('session-archived')).toBe(true);
@@ -1195,10 +1201,10 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const interactions = makeInteractions({ hasPendingQuestion: () => true, answerQuestion: answer });
     const { manager } = createManager(ctx, registry, createLogger(), interactions);
 
-    const outcome = await manager.sendTo(TARGET, 'B');
+    const outcome = await manager.sendTo(shortSessionId(TARGET), 'B');
 
-    expect(outcome).toEqual({ ok: true, kind: 'answered', sessionId: TARGET });
-    expect(answer).toHaveBeenCalledWith(TARGET, 'B');
+    expect(outcome).toEqual({ ok: true, kind: 'answered', sessionId: shortSessionId(TARGET) });
+    expect(answer).toHaveBeenCalledWith(shortSessionId(TARGET), 'B');
     expect(agent.followup).not.toHaveBeenCalled();
   });
 
@@ -1209,11 +1215,11 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const interactions = makeInteractions({ hasPendingQuestion: () => true, answerQuestion: answer });
     const { manager } = createManager(ctx, registry, createLogger(), interactions);
 
-    const outcome = await manager.sendTo(TARGET, '');
+    const outcome = await manager.sendTo(shortSessionId(TARGET), '');
 
-    expect(outcome).toEqual({ ok: true, kind: 'answer-mode', sessionId: TARGET });
+    expect(outcome).toEqual({ ok: true, kind: 'answer-mode', sessionId: shortSessionId(TARGET) });
     expect(manager.tryAnswer('2')).toBe(true);
-    expect(answer).toHaveBeenCalledWith(TARGET, '2');
+    expect(answer).toHaveBeenCalledWith(shortSessionId(TARGET), '2');
   });
 
   it('tryAnswer 在待答项消失后不再消费回答', async () => {
@@ -1224,10 +1230,10 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const interactions = makeInteractions({ hasPendingQuestion: () => pending, answerQuestion: answer });
     const { manager } = createManager(ctx, registry, createLogger(), interactions);
 
-    await manager.sendTo(TARGET, '');
+    await manager.sendTo(shortSessionId(TARGET), '');
     pending = false;
     expect(manager.tryAnswer('2')).toBe(false);
-    expect(answer).not.toHaveBeenCalledWith(TARGET, '2');
+    expect(answer).not.toHaveBeenCalledWith(shortSessionId(TARGET), '2');
   });
 
   it('pendingUserAction：按已获取会话向交互层查询卡片等待', async () => {
@@ -1247,16 +1253,16 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const { manager } = createManager(ctx, registry);
 
     const first = await manager.getOrCreate();
-    await manager.sendTo(TARGET, 'hi');
+    await manager.sendTo(shortSessionId(TARGET), 'hi');
     registry.resume.mockClear();
 
-    const outcome = await manager.switchSession(TARGET);
+    const outcome = await manager.switchSession(shortSessionId(TARGET));
 
     expect(outcome).toEqual({ ok: true });
     expect(registry.resume).not.toHaveBeenCalled();
-    expect(first.handle?.dispose).not.toHaveBeenCalled();
+    expect(handles[0]?.dispose).not.toHaveBeenCalled();
     expect(manager.findBySessionId(first.sessionId)).toBe(first);
-    expect(manager.getSessionRecord()?.sessionId).toBe(TARGET);
+    expect(manager.getSessionRecord()?.sessionId).toBe(shortSessionId(TARGET));
     expect(handles).toHaveLength(1); // 首次 getOrCreate 创建的那个，仍在
   });
 
@@ -1267,7 +1273,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const { manager } = createManager(ctx, registry);
 
     await manager.getOrCreate();
-    await manager.sendTo(TARGET, 'hi');
+    await manager.sendTo(shortSessionId(TARGET), 'hi');
     await manager.disposeAll();
 
     expect(handles[0]?.dispose).toHaveBeenCalled();
@@ -1284,12 +1290,12 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const { manager } = createManager(ctx, registry, createLogger(), interactions);
 
     await manager.getOrCreate();
-    await manager.sendTo(TARGET, 'hi');
+    await manager.sendTo(shortSessionId(TARGET), 'hi');
 
     await manager.disposeAll();
 
-    expect(handoffPending).toHaveBeenCalledWith(TARGET);
-    expect(cancelPending).not.toHaveBeenCalledWith(TARGET);
+    expect(handoffPending).toHaveBeenCalledWith(shortSessionId(TARGET));
+    expect(cancelPending).not.toHaveBeenCalledWith(shortSessionId(TARGET));
     expect(agent.cancel).not.toHaveBeenCalled();
     expect(handles[0]?.dispose).toHaveBeenCalled();
   });
@@ -1298,35 +1304,35 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const { registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
     const { manager } = createManager(ctx, registry);
-    await manager.sendTo(TARGET, 'hi');
-    expect(manager.findBySessionId(TARGET)).toBeDefined();
+    await manager.sendTo(shortSessionId(TARGET), 'hi');
+    expect(manager.findBySessionId(shortSessionId(TARGET))).toBeDefined();
 
     // 宿主用同一个 sessionId 重开了另一个 agent
     const replacement = fakeAgent(TARGET);
     registry.get.mockImplementation(() => replacement);
 
-    expect(manager.findBySessionId(TARGET)).toBeUndefined();
+    expect(manager.findBySessionId(shortSessionId(TARGET))).toBeUndefined();
     expect(manager.size).toBe(0);
   });
 
   it('stopAllActivity 中止所有 running 会话，清掉待答状态', async () => {
-    const { agent, registry } = liveRegistry();
+    const { agent, registry, handles } = liveRegistry();
     const ctx = createCtx({ sessions: [{ id: 'session-current', cwd: WORKSPACE() }] });
     const cancelPending = vi.fn();
     const interactions = makeInteractions({ cancelPending });
     const { manager } = createManager(ctx, registry, createLogger(), interactions);
     const current = await manager.getOrCreate();
-    await manager.sendTo(TARGET, 'hi');
+    await manager.sendTo(shortSessionId(TARGET), 'hi');
     Object.assign(agent, { status: 'running' });
     Object.assign(current.agent, { status: 'running' });
 
     const outcome = manager.stopAllActivity();
 
-    expect([...outcome.cancelled].sort()).toEqual([TARGET, current.sessionId].sort());
+    expect([...outcome.cancelled].sort()).toEqual([shortSessionId(TARGET), current.sessionId].sort());
     expect(outcome.jobs).toBe(0);
     expect(agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(current.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
-    expect(cancelPending).toHaveBeenCalledWith(TARGET);
+    expect(handles.at(-1)!.agent.cancel).toHaveBeenCalledWith({ kind: 'user' });
+    expect(cancelPending).toHaveBeenCalledWith(shortSessionId(TARGET));
     expect(cancelPending).toHaveBeenCalledWith(current.sessionId);
   });
 
@@ -1334,7 +1340,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const { agent, registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
     const { manager } = createManager(ctx, registry);
-    await manager.sendTo(TARGET, 'hi');
+    await manager.sendTo(shortSessionId(TARGET), 'hi');
     Object.assign(agent, { status: 'idle' });
 
     expect(manager.stopAllActivity()).toEqual({ cancelled: [], jobs: 0 });
@@ -1351,7 +1357,7 @@ describe('会话改名', () => {
     const ctx = createCtx({ sessions: [{ id: TARGET, cwd: WORKSPACE() }], sessionTitle: { rename } });
     const { manager, registry } = createManager(ctx);
 
-    const outcome = await manager.renameSessionWithOpen(TARGET, ' 背景会话 ');
+    const outcome = await manager.renameSessionWithOpen(shortSessionId(TARGET), ' 背景会话 ');
 
     expect(outcome).toEqual({ ok: true, title: '背景会话' });
     expect(registry.resume).toHaveBeenCalledWith(expect.objectContaining({ resumeSessionId: TARGET }));
@@ -1365,7 +1371,7 @@ describe('会话改名', () => {
     const ctx = createCtx({ sessions: [{ id: TARGET, cwd: WORKSPACE() }], sessionTitle: { rename } });
     const { manager, registry } = createManager(ctx);
 
-    expect(await manager.renameSessionWithOpen(TARGET, '   '))
+    expect(await manager.renameSessionWithOpen(shortSessionId(TARGET), '   '))
       .toMatchObject({ ok: false, reason: 'invalid' });
     expect(registry.resume).not.toHaveBeenCalled();
     expect(rename).not.toHaveBeenCalled();
@@ -1377,7 +1383,7 @@ describe('会话改名', () => {
     const ctx = createCtx({ sessions: [{ id: TARGET, cwd: WORKSPACE() }], archived: [TARGET], sessionTitle: { rename } });
     const { manager, registry } = createManager(ctx);
 
-    expect(await manager.renameSessionWithOpen(TARGET, '新名字')).toEqual({ ok: false, reason: 'archived' });
+    expect(await manager.renameSessionWithOpen(shortSessionId(TARGET), '新名字')).toEqual({ ok: false, reason: 'archived' });
     expect(registry.resume).not.toHaveBeenCalled();
     expect(rename).not.toHaveBeenCalled();
     expect(manager.currentSessionId()).toBeUndefined();
@@ -1389,7 +1395,7 @@ describe('会话改名', () => {
     const { manager, registry } = createManager(ctx);
     registry.resume.mockRejectedValueOnce(new Error('ownership taken by web'));
 
-    expect(await manager.renameSessionWithOpen(TARGET, '新名字')).toEqual({ ok: false, reason: 'locked' });
+    expect(await manager.renameSessionWithOpen(shortSessionId(TARGET), '新名字')).toEqual({ ok: false, reason: 'locked' });
     expect(rename).not.toHaveBeenCalled();
     expect(manager.currentSessionId()).toBeUndefined();
   });
@@ -1399,14 +1405,15 @@ describe('会话改名', () => {
     const targetAgent = fakeAgent(TARGET);
     const { registry } = createRegistry();
     registry.get.mockImplementation((sessionId: string) => (sessionId === TARGET ? targetAgent : undefined));
+    registry.list.mockImplementation(() => [targetAgent]);
     const ctx = createCtx({ sessionTitle: { rename } });
     const { manager } = createManager(ctx, registry);
-    const sent = await manager.sendTo(TARGET, 'hi');
+    const sent = await manager.sendTo(shortSessionId(TARGET), 'hi');
     expect(sent.ok).toBe(true);
 
-    expect(manager.renameSession(TARGET, '背景会话')).toEqual({ ok: true, title: '背景会话' });
+    expect(manager.renameSession(shortSessionId(TARGET), '背景会话')).toEqual({ ok: true, title: '背景会话' });
     expect(rename).toHaveBeenCalledWith(targetAgent.session, '背景会话');
-    expect(manager.renameSession('session-absent', 'x')).toEqual({ ok: false, reason: 'no-session' });
+    expect(manager.renameSession(shortSessionId('session-absent'), 'x')).toEqual({ ok: false, reason: 'no-session' });
   });
 });
 
@@ -1416,7 +1423,7 @@ describe('unarchiveSession', () => {
     const ctx = createCtx({ sessions: [{ id, cwd: WORKSPACE() }], archived: [id] });
     const { manager } = createManager(ctx);
 
-    const outcome = await manager.unarchiveSession(id);
+    const outcome = await manager.unarchiveSession(shortSessionId(id));
 
     expect(outcome.ok).toBe(true);
     expect(archivedIds.has(id)).toBe(false);

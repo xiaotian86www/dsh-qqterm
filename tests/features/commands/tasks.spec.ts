@@ -18,8 +18,8 @@ import {
   sessionTasksLink,
 } from '../../../src/features/session-source.ts';
 
-const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
-const OTHER = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+const CURRENT = 's:9d2c4410';
+const OTHER = 's:04de1556';
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const sendText = async () => {};
 const CURRENT_LINKS = `

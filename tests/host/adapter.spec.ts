@@ -23,6 +23,13 @@ describe('host adapter', () => {
     vi.unstubAllGlobals();
   });
 
+  it('会话标识符合功能层短 id 定义，并在适配层登记宿主映射', () => {
+    const adapter = createHostAdapter(makeCtx({ agents: { list: () => [], get: () => undefined } }));
+    const ids = new Set(Array.from({ length: 100 }, () => adapter.mintSessionId()));
+    expect(ids.size).toBe(100);
+    for (const id of ids) expect(id).toMatch(/^s:[0-9a-f]{8}$/);
+  });
+
   it('投影读取：仅对活会话读 getProjections，缺失、失败和解绑都不冒充状态', () => {
     const session = { header: { id: 's1' } };
     let live = true;
@@ -160,8 +167,8 @@ describe('host adapter', () => {
     const sessions = await adapter.listSessions();
 
     expect(sessions.map((session) => [session.id, session.createdAt, session.updatedAt, session.blank])).toEqual([
-      ['a', 100, 900, true],
-      ['b', 200, 200, false],
+      ['s:a', 100, 900, true],
+      ['s:b', 200, 200, false],
     ]);
   });
 
@@ -217,10 +224,10 @@ describe('host adapter', () => {
 
     const listed = await adapter.listSessions();
     expect(listed.map((session) => [session.id, session.title, session.worktree])).toEqual([
-      ['a', undefined, undefined],
-      ['b', undefined, undefined],
-      ['c', undefined, undefined],
-      ['d', undefined, undefined],
+      ['s:a', undefined, undefined],
+      ['s:b', undefined, undefined],
+      ['s:c', undefined, undefined],
+      ['s:d', undefined, undefined],
     ]);
     expect(logger.warn).toHaveBeenCalledTimes(1);
     const message = logger.warn.mock.calls[0]?.[0] as string;
@@ -265,8 +272,8 @@ describe('host adapter', () => {
 
     const listed = await adapter.listSessions();
     expect(listed.map((session) => [session.id, session.title, session.worktree, session.updatedAt, session.blank])).toEqual([
-      ['a', undefined, undefined, 100, false],
-      ['b', undefined, undefined, 100, false],
+      ['s:a', undefined, undefined, 100, false],
+      ['s:b', undefined, undefined, 100, false],
     ]);
 
     // 回退路径只依赖 sessionQuery（原始日志 / 原始事件折标题），与 controller 无关
@@ -335,8 +342,8 @@ describe('会话归档（workspaceRegistry）', () => {
     const adapter = createHostAdapter(makeCtx({
       workspaceRegistry: makeRegistry({ pinnedSessionIds: ['session-p'] }),
     }));
-    expect([...adapter.archivedSessionIds()]).toEqual(['session-a']);
-    expect([...adapter.pinnedSessionIds()]).toEqual(['session-p']);
+    expect([...adapter.archivedSessionIds()]).toEqual(['s:a']);
+    expect([...adapter.pinnedSessionIds()]).toEqual(['s:p']);
   });
 
   it('未知会话 → not-found（按错误名识别，不依赖 instanceof）', async () => {
@@ -411,8 +418,8 @@ describe('workspaceRegistry 必需', () => {
     });
 
     const adapter = createHostAdapter(ctx as never);
-    expect(adapter.workspaceRegistry()).toBe(registry);
-    expect([...adapter.archivedSessionIds()]).toEqual(['s1']);
+    expect(adapter.workspaceRegistry()?.list()).toEqual([]);
+    expect([...adapter.archivedSessionIds()]).toEqual(['s:s1']);
   });
 
   it('服务形状不完整时直接报错', () => {
@@ -768,8 +775,8 @@ describe('workspaceList', () => {
     const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }));
 
     expect(adapter.workspaceList()).toEqual([
-      { id: 'w-a', title: '项目', path: '/real/proj', sessionIds: ['s1'] },
-      { id: 'w-b', title: 'other', path: '/real/other', sessionIds: [] },
+      { id: 'w:w-a', title: '项目', path: '/real/proj', sessionIds: ['s:s1'] },
+      { id: 'w:w-b', title: 'other', path: '/real/other', sessionIds: [] },
     ]);
     expect(mainDirectory).toHaveBeenCalledWith('env-a');
     expect(mainDirectory).toHaveBeenCalledWith('env-b');
@@ -791,7 +798,7 @@ describe('workspaceList', () => {
     };
     const adapter = createHostAdapter(makeCtx({ workspaceRegistry: registry }), logger);
 
-    expect(adapter.workspaceList()).toEqual([{ id: 'w-ok', title: '正常', path: '/real/ok', sessionIds: [] }]);
+    expect(adapter.workspaceList()).toEqual([{ id: 'w:w-ok', title: '正常', path: '/real/ok', sessionIds: [] }]);
     expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 
@@ -1057,13 +1064,13 @@ describe('jobs（可选服务）', () => {
       expect(on.mock.calls[0]?.[2]).toEqual({ global: true });
 
       on.mock.calls[0]?.[1]({ agent: { id: 's1' } });
-      expect(handler).toHaveBeenCalledWith('s1');
+      expect(handler).toHaveBeenCalledWith('s:s1');
 
       handler.mockClear();
       expect(on.mock.calls[1]?.[0]).toBe('workspace/session-archived');
       expect(on.mock.calls[1]?.[2]).toEqual({ global: true });
       on.mock.calls[1]?.[1]({ sessionId: 's2' });
-      expect(handler).toHaveBeenCalledWith('s2');
+      expect(handler).toHaveBeenCalledWith('s:s2');
     });
 
     it('agentPresets 走 ctx.get 软读：缺失为 undefined，注册后现读生效', () => {
@@ -1080,7 +1087,7 @@ describe('jobs（可选服务）', () => {
       expect(adapter.agentPresets()).toBe(presets);
     });
 
-    it('sessionReferenceResolver 缺失即不支持；注册后原样给出候选，不判断引用语法', async () => {
+    it('sessionReferenceResolver 缺失即不支持；注册后按正文里的短 id 换宿主 mention', async () => {
       const agent = { id: 'agent-a' };
       const services: Record<string, unknown> = { agents: { get: () => agent } };
       const adapter = createHostAdapter(makeCtx(services));
@@ -1100,14 +1107,14 @@ describe('jobs（可选服务）', () => {
 
       const refs = adapter.sessionReferences();
       expect(refs).toBeDefined();
-      expect(await refs!.candidates(SID)).toEqual([
-        { sessionId: SID, mention: MENTION },
-        { sessionId: 'session-99999999-3456-7890-abcd-ef1234567890', mention: '@[别的](dsh-session:eyJpZCI6IngifQ)' },
-      ]);
+      expect(await refs!.resolve(SID, '普通消息')).toBe('普通消息');
+      expect(remoteExportCandidates).not.toHaveBeenCalled();
+      expect(await refs!.resolve(SID, '看 @s:abcdef12 和 @s:99999999，别动 @s:deadbeef'))
+        .toBe(`看 ${MENTION} 和 @[别的](dsh-session:eyJpZCI6IngifQ)，别动 @s:deadbeef`);
       expect(remoteExportCandidates).toHaveBeenCalledWith(agent, '', expect.any(AbortSignal));
     });
 
-    it('会话不在线时不问宿主服务；候选读取失败返回空数组并记日志', async () => {
+    it('会话不在线时不问宿主服务；候选读取失败原样返回并记日志', async () => {
       const remoteExportCandidates = vi.fn(async () => { throw new Error('boom'); });
       const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       const services: Record<string, unknown> = {
@@ -1119,11 +1126,12 @@ describe('jobs（可选服务）', () => {
       }), logger);
       const refs = adapter.sessionReferences()!;
 
-      expect(await refs.candidates('session-abcdef12-3456-7890-abcd-ef1234567890')).toEqual([]);
+      const text = '看 @s:abcdef12';
+      expect(await refs.resolve('s:abcdef12', text)).toBe(text);
       expect(remoteExportCandidates).not.toHaveBeenCalled();
 
       services.agents = { get: () => ({ id: 'agent-a' }) };
-      expect(await refs.candidates('session-abcdef12-3456-7890-abcd-ef1234567890')).toEqual([]);
+      expect(await refs.resolve('session-abcdef12-3456-7890-abcd-ef1234567890', text)).toBe(text);
       expect(logger.warn).toHaveBeenCalled();
     });
 
@@ -1224,11 +1232,11 @@ describe('请求与事件边界（HostPort 适配）', () => {
     const handlers: Parameters<typeof adapter.onRequests>[0] = {
       question: async (request, next) => {
         seen.push(request);
-        return request.sessionId === 'sess-web' ? next() : { answers: [] };
+        return request.sessionId === 's:sess-web' ? next() : { answers: [] };
       },
       approval: async (request, next) => {
         seen.push(request);
-        return request.sessionId === 'sess-web' ? next() : 'unavailable';
+        return request.sessionId === 's:sess-web' ? next() : 'unavailable';
       },
     };
     adapter.onRequests(handlers);
@@ -1245,7 +1253,7 @@ describe('请求与事件边界（HostPort 适配）', () => {
     );
     expect(seen[0]).toEqual({
       questions: [{ id: 'q', question: '选哪个？' }],
-      sessionId: 'sess-qq',
+      sessionId: 's:sess-qq',
     });
     expect(nextQuestion).not.toHaveBeenCalled();
 
@@ -1264,7 +1272,7 @@ describe('请求与事件边界（HostPort 适配）', () => {
       nextApproval,
     );
     expect(seen[2]).toEqual({
-      sessionId: 'sess-qq',
+      sessionId: 's:sess-qq',
       toolName: 'bash',
       callId: 'c1',
       command: 'ls -la',
@@ -1297,7 +1305,7 @@ describe('请求与事件边界（HostPort 适配）', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(seen).toHaveLength(1);
-    expect(seen[0]!.sessionId).toBe('sess-qq');
+    expect(seen[0]!.sessionId).toBe('s:sess-qq');
     const event = seen[0]!.event as { data: { message: { content: Array<{ image?: { mediaType: string; bytes: Uint8Array } }> } } };
     const block = event.data.message.content[0];
     expect(block?.image?.mediaType).toBe('image/png');
@@ -1328,5 +1336,191 @@ describe('请求与事件边界（HostPort 适配）', () => {
     const block = event?.data.message.content[0];
     expect(block?.image?.mediaType).toBe('image/jpeg');
     expect(Array.from(block?.image?.bytes ?? [])).toEqual([4, 5]);
+  });
+});
+
+describe('schedule（可选服务）', () => {
+  const entry = {
+    id: 'schedule-aaaa1111-2222-3333-4444-555555555555',
+    kind: 'cron',
+    title: '日报',
+    prompt: '汇总',
+    scheduledAt: '2027-01-01T01:00:00.000Z',
+    status: 'active',
+    createdAt: '2026-12-30T00:00:00.000Z',
+    updatedAt: '2026-12-31T23:00:00.000Z',
+    target: { kind: 'session', sessionId: 's1' },
+    executionActive: true,
+    lastDelivery: {
+      scheduledAt: '2026-12-31T00:00:00.000Z',
+      deliveredAt: '2026-12-31T00:00:02.000Z',
+      messageId: 'm1',
+      targetSessionId: 's1',
+    },
+  };
+  const paused = {
+    ...entry,
+    id: 'schedule-bbbb2222-2222-3333-4444-555555555555',
+    status: 'paused',
+    executionActive: undefined,
+    target: { kind: 'new_once', sessionId: 's2', create: { cwd: '/w' } },
+  };
+  const ended = {
+    ...entry,
+    id: 'schedule-cccc3333-2222-3333-4444-555555555555',
+    status: 'ended',
+    executionActive: undefined,
+    lastDelivery: undefined,
+    target: { kind: 'new', create: { agentPreset: 'default' } },
+  };
+
+  function makeService(overrides: Record<string, unknown> = {}) {
+    return {
+      catalog: vi.fn(async () => [entry, paused, ended, { noId: true }]),
+      edit: vi.fn(async () => entry),
+      run: vi.fn(async () => entry),
+      deleteInactive: vi.fn(async () => ({ deleted: 2 })),
+      ...overrides,
+    };
+  }
+
+  it('缺服务时不暴露 schedule 能力', () => {
+    const adapter = createHostAdapter(makeCtx());
+    expect(adapter.schedule()).toBeUndefined();
+    expect(adapter.capabilities).not.toContain('schedule');
+  });
+
+  it('list 归一任务字段；不可归一或配置不全的服务视为缺失', async () => {
+    const service = makeService();
+    const adapter = createHostAdapter(makeCtx({ schedule: service }));
+    expect(adapter.capabilities).toContain('schedule');
+    const tasks = await adapter.schedule()!.list();
+    expect(tasks).toEqual([
+      {
+        id: 't:aaaa1111',
+        title: '日报',
+        status: 'active',
+        targetKind: 'session',
+        scheduledAt: entry.scheduledAt,
+        updatedAt: entry.updatedAt,
+        executionActive: true,
+        lastDeliveryAt: '2026-12-31T00:00:02.000Z',
+      },
+      {
+        id: 't:bbbb2222',
+        title: '日报',
+        status: 'paused',
+        targetKind: 'new_once',
+        scheduledAt: paused.scheduledAt,
+        updatedAt: paused.updatedAt,
+        lastDeliveryAt: '2026-12-31T00:00:02.000Z',
+      },
+      {
+        id: 't:cccc3333',
+        title: '日报',
+        status: 'ended',
+        targetKind: 'new',
+        scheduledAt: ended.scheduledAt,
+        updatedAt: ended.updatedAt,
+      },
+    ]);
+    expect(tasks.every((task) => !task.id.includes('schedule-') && task.id.startsWith('t:'))).toBe(true);
+
+    expect(createHostAdapter(makeCtx({ schedule: { catalog: vi.fn(async () => []) } })).schedule()).toBeUndefined();
+  });
+
+  it('管理动作转发到宿主 edit/run/deleteInactive，并保留乐观并发参数', async () => {
+    const service = makeService();
+    const adapter = createHostAdapter(makeCtx({ schedule: service }));
+    const port = adapter.schedule()!;
+
+    expect(await port.setActive('t:aaaa1111', false, entry.updatedAt)).toEqual({ ok: true });
+    expect(service.edit).toHaveBeenLastCalledWith({
+      id: entry.id,
+      action: 'update',
+      patch: { active: false },
+      expectedUpdatedAt: entry.updatedAt,
+    });
+    expect(await port.setActive('t:aaaa1111', true, null)).toEqual({ ok: true });
+    expect(service.edit).toHaveBeenLastCalledWith({
+      id: entry.id,
+      action: 'update',
+      patch: { active: true },
+      expectedUpdatedAt: null,
+    });
+    expect(await port.remove('t:aaaa1111', entry.updatedAt)).toEqual({ ok: true });
+    expect(service.edit).toHaveBeenLastCalledWith({
+      id: entry.id,
+      action: 'delete',
+      expectedUpdatedAt: entry.updatedAt,
+    });
+    expect(await port.remove('t:aaaa1111', null)).toEqual({ ok: true });
+    const removedWithoutStamp = service.edit.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(removedWithoutStamp.action).toBe('delete');
+    expect('expectedUpdatedAt' in removedWithoutStamp).toBe(false);
+    expect(await port.run('t:aaaa1111')).toEqual({ ok: true });
+    expect(service.run).toHaveBeenLastCalledWith({ id: entry.id });
+    expect(await port.clearEnded()).toEqual({ ok: true, deleted: 2 });
+    expect(service.deleteInactive).toHaveBeenCalledTimes(1);
+  });
+
+  it('动作只接收短 id：宿主完整 id 不会被转发到宿主', async () => {
+    const service = makeService();
+    const port = createHostAdapter(makeCtx({ schedule: service })).schedule()!;
+
+    expect(await port.setActive(entry.id, false, entry.updatedAt)).toEqual({ ok: false, reason: 'not-found' });
+    expect(await port.run(entry.id)).toEqual({ ok: false, reason: 'not-found' });
+    expect(await port.remove(entry.id, entry.updatedAt)).toEqual({ ok: false, reason: 'not-found' });
+    expect(service.edit).not.toHaveBeenCalled();
+    expect(service.run).not.toHaveBeenCalled();
+  });
+
+  it('短 id 在宿主任务里不唯一时回绝，不误操作其中一个任务', async () => {
+    const duplicate = { ...paused, id: 'schedule-aaaa1111-9999-3333-4444-555555555555' };
+    const service = makeService({ catalog: vi.fn(async () => [entry, duplicate]) });
+    const port = createHostAdapter(makeCtx({ schedule: service })).schedule()!;
+
+    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'ambiguous' });
+    expect(service.edit).not.toHaveBeenCalled();
+  });
+
+  it('动作解析短 id 时读取目录失败归入 failed，不落到宿主 edit/run', async () => {
+    const service = makeService({ catalog: vi.fn(async () => { throw new Error('catalog boom'); }) });
+    const port = createHostAdapter(makeCtx({ schedule: service })).schedule()!;
+
+    expect(await port.run('t:aaaa1111')).toEqual({ ok: false, reason: 'failed' });
+    expect(service.edit).not.toHaveBeenCalled();
+    expect(service.run).not.toHaveBeenCalled();
+  });
+
+  it('宿主结果码与异常归一为失败类别，未知码或无效计数归入 failed', async () => {
+    const service = makeService({
+      edit: vi.fn()
+        .mockResolvedValueOnce({ id: 'x', code: 'schedule_conflict' })
+        .mockResolvedValueOnce({ id: 'x', code: 'schedule_not_found' })
+        .mockResolvedValueOnce({ id: 'x', code: 'schedule_something_new' })
+        .mockRejectedValueOnce(Object.assign(new Error('no future'), { name: 'ScheduleInputError', code: 'not_future' })),
+      run: vi.fn()
+        .mockResolvedValueOnce({ id: 'x', code: 'schedule_execution_pending' })
+        .mockRejectedValueOnce(Object.assign(new Error('archived'), { name: 'RemoteError', code: 'schedule/target-archived' }))
+        .mockRejectedValueOnce(new Error('boom')),
+      deleteInactive: vi.fn()
+        .mockResolvedValueOnce({ deleted: -1 })
+        .mockResolvedValueOnce({ deleted: '2' })
+        .mockRejectedValueOnce(Object.assign(new Error('invalid'), { name: 'ScheduleInputError', code: 'invalid_rule' })),
+    });
+    const adapter = createHostAdapter(makeCtx({ schedule: service }));
+    const port = adapter.schedule()!;
+
+    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'conflict' });
+    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'not-found' });
+    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'failed' });
+    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'invalid' });
+    expect(await port.run('t:aaaa1111')).toEqual({ ok: false, reason: 'pending' });
+    expect(await port.run('t:aaaa1111')).toEqual({ ok: false, reason: 'archived' });
+    expect(await port.run('t:aaaa1111')).toEqual({ ok: false, reason: 'failed' });
+    expect(await port.clearEnded()).toEqual({ ok: false, reason: 'failed' });
+    expect(await port.clearEnded()).toEqual({ ok: false, reason: 'failed' });
+    expect(await port.clearEnded()).toEqual({ ok: false, reason: 'invalid' });
   });
 });

@@ -103,13 +103,13 @@ describe('rewriteLocalFileLinks', () => {
   });
 
   it('给了会话 id 时改用 s:短id 加相对路径', () => {
-    const sessionId = 'session-04de1556-abcd';
+    const sessionId = 's:04de1556';
     expect(rewriteLocalFileLinks('[report.txt](report.txt)', root, sessionId))
       .toBe(button('s:04de1556 report.txt', 'report.txt'));
   });
 
   it('有会话时即使会话形式更长也用 s:短id 加相对路径', () => {
-    const sessionId = 'session-04de1556-abcd';
+    const sessionId = 's:04de1556';
     const absolute = 'C:/a/report.txt';
     const plain = `/get ${absolute}`;
     const scoped = '/get s:04de1556 report.txt';
@@ -120,22 +120,22 @@ describe('rewriteLocalFileLinks', () => {
   it('会话内嵌套文件与带空格文件名都用相对路径，保持可点击命令', () => {
     const nested = join(dir, 'notes v2.txt');
     writeFileSync(nested, 'x');
-    const sessionId = 'session-04de1556-abcd';
+    const sessionId = 's:04de1556';
     expect(rewriteLocalFileLinks(`[notes](<${nested}>)`, root, sessionId))
       .toBe(button(`s:04de1556 ${join('sub', 'notes v2.txt')}`, 'notes'));
   });
 
-  it('工作目录未知或会话 id 太短时仍用绝对路径', () => {
-    expect(rewriteLocalFileLinks(`[report.txt](${file})`, undefined, 'session-04de1556-abcd'))
+  it('工作目录未知时仍用绝对路径；会话 id 本身按不透明字符串处理', () => {
+    expect(rewriteLocalFileLinks(`[report.txt](${file})`, undefined, 's:04de1556'))
       .toBe(button(file, 'report.txt'));
     expect(rewriteLocalFileLinks('[report.txt](report.txt)', root, 'abc'))
-      .toBe(button(file, 'report.txt'));
+      .toBe(button('abc report.txt', 'report.txt'));
   });
 
   it('路径无法安全相对化时用不带会话的绝对路径', () => {
     const quoted = join(root, "'report.txt");
     writeFileSync(quoted, 'x');
-    const sessionId = 'session-04de1556-abcd';
+    const sessionId = 's:04de1556';
     expect(rewriteLocalFileLinks(`[report.txt](<${quoted}>)`, root, sessionId))
       .toBe(button(quoted, 'report.txt'));
   });
@@ -143,7 +143,7 @@ describe('rewriteLocalFileLinks', () => {
   it('文件在会话目录外时不带会话，直接用绝对路径', () => {
     const external = join(outside, 'report.txt');
     writeFileSync(external, 'x');
-    const sessionId = 'session-04de1556-abcd';
+    const sessionId = 's:04de1556';
     expect(rewriteLocalFileLinks(`[report.txt](<${external}>)`, root, sessionId))
       .toBe(button(external, 'report.txt'));
     expect(getCommandFor(external, root, sessionId)).toBe(`/get ${external}`);
@@ -154,7 +154,7 @@ describe('rewriteLocalFileLinks', () => {
 
 describe('createSessionLinkRewriter', () => {
   it('按消息所属会话的工作目录改写，未获取会话或无会话时原样返回', () => {
-    const sessionId = 'session-04de1556-abcd';
+    const sessionId = 's:04de1556';
     const dirs = new Map<string, string>([[sessionId, root]]);
     const rewrite = createSessionLinkRewriter({
       findBySessionId: (id) => (dirs.has(id) ? { agent: id } : undefined),
@@ -162,7 +162,7 @@ describe('createSessionLinkRewriter', () => {
     });
     expect(rewrite(sessionId, '[report.txt](report.txt)'))
       .toBe(button('s:04de1556 report.txt', 'report.txt'));
-    expect(rewrite('session-deadbeef-abcd', '[report.txt](report.txt)'))
+    expect(rewrite('s:deadbeef', '[report.txt](report.txt)'))
       .toBe('[report.txt](report.txt)');
     expect(rewrite(undefined, '[report.txt](report.txt)'))
       .toBe('[report.txt](report.txt)');
@@ -170,23 +170,23 @@ describe('createSessionLinkRewriter', () => {
 });
 
 describe('diffCommandFor', () => {
-  it('指定会话时用 s:短id 加相对路径，无会话或缺目录、短 id 太短时保留绝对路径', () => {
-    const sessionId = 'session-04de1556-abcd';
+  it('指定会话时拼 s:短id 加相对路径，无会话或缺目录时保留绝对路径', () => {
+    const sessionId = 's:04de1556';
     const absolute = join(root, 'report.txt');
     expect(diffCommandFor(absolute, root, sessionId)).toBe('/diff s:04de1556 report.txt');
     expect(diffCommandFor(absolute, undefined, sessionId)).toBe(`/diff ${absolute}`);
     expect(diffCommandFor(absolute, root, undefined)).toBe(`/diff ${absolute}`);
-    expect(diffCommandFor(absolute, root, 'abc')).toBe(`/diff ${absolute}`);
+    expect(diffCommandFor(absolute, root, 'abc')).toBe('/diff abc report.txt');
   });
 
   it('路径无法安全相对化时用不带会话的绝对路径', () => {
-    const sessionId = 'session-04de1556-abcd';
+    const sessionId = 's:04de1556';
     const absolute = join(root, '"quoted".txt');
     expect(diffCommandFor(absolute, root, sessionId)).toBe(`/diff ${absolute}`);
   });
 
   it('路径在会话目录外时不带会话', () => {
-    const sessionId = 'session-04de1556-abcd';
+    const sessionId = 's:04de1556';
     const external = join(outside, 'report.txt');
     expect(diffCommandFor(external, root, sessionId)).toBe(`/diff ${external}`);
   });

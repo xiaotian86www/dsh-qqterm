@@ -1,4 +1,6 @@
 import type { ModelPort, ModelSelection } from './model-port.ts';
+import type { SchedulePort } from './schedule-port.ts';
+import type { DshAgentRegistry } from './session/types.ts';
 
 export interface AdapterLogger {
   info(msg: string): void;
@@ -68,6 +70,27 @@ export interface SessionReferenceResolverLike {
     signal: AbortSignal,
   ): Promise<readonly SessionMentionCandidate[]>;
 }
+
+/** 用户输入的会话目标解析结果；候选范围与短 id 规则由宿主决定。 */
+export type HostSessionTargetLookup =
+  | { ok: true; id: string }
+  | {
+    ok: false;
+    reason: 'empty' | 'numeric' | 'too-short' | 'not-found' | 'ambiguous';
+    input: string;
+    count?: number;
+  };
+
+/** 用户输入的工作区目标解析结果；候选范围与短 id 规则由宿主决定。 */
+export type HostWorkspaceTargetLookup =
+  | { ok: true; workspace: WorkspaceInfo }
+  | {
+    ok: false;
+    reason: 'empty' | 'too-short' | 'not-found' | 'ambiguous';
+    input: string;
+    count?: number;
+    matches?: readonly string[];
+  };
 export interface HostSessionEvent {
   seq: number;
   type: string;
@@ -139,6 +162,10 @@ export type HostCreateSessionOutcome =
 export interface HostSessionPort {
   /** 宿主是否真的提供 sessionController 的 resolve/create/cancel；缺省视为没有，走旧注册表路径。 */
   readonly hostSessionControl?: boolean;
+  /** 会话代理注册表：对外提供的会话与请求使用同一套会话标识。 */
+  agents?(): DshAgentRegistry;
+  /** 生成一个新的会话 id。 */
+  mintSessionId(): string;
   /**
    * 让宿主登记或恢复一个普通会话并返回其 live agent。仅 web 组合包提供；
    * QQ 不再自己 acquire/resume，agent 的生命周期和写所有权归宿主。
@@ -173,6 +200,13 @@ export interface HostSessionPort {
    * 的取舍由调用方决定），调用方要自己按 {@link archivedSessionIds} 区分。
    */
   listSessions(): Promise<HostSessionInfo[]>;
+  /** 与 `/sessions` 列表同一口径的可见会话。 */
+  listVisibleSessions(currentId?: string): Promise<HostSessionInfo[]>;
+  /**
+   * 把用户输入的会话短 id（可缩写）解析成规范短 id。
+   * `acceptUnlisted` 只给 /to（live）与 /pull（any）用，其它命令不得据此把不存在的会话当成目标。
+   */
+  resolveSessionTarget(raw: string, options?: { current?: string; acceptUnlisted?: 'live' | 'any' }): Promise<HostSessionTargetLookup>;
   /**
    * 批量读取会话标题（日志里的 `session/title` 最新值）。
    *
@@ -277,6 +311,10 @@ export interface HostWorkspacePort {
    * 只读快照。`sessionIds` 是该工作区的会话记账。
    */
   workspaceList(): WorkspaceInfo[];
+  /** 输入是否以工作区短 id 的形式开头；/new 据此把第一段当工作区目标。 */
+  isWorkspaceTarget(raw: string): boolean;
+  /** 把用户输入的工作区短 id（可缩写）解析成登记的工作区；只匹配有主目录的工作区。 */
+  resolveWorkspaceTarget(raw: string): HostWorkspaceTargetLookup;
   /** 工作区服务；必需，由注入保证存在。 */
   workspaceRegistry(): WorkspaceRegistryLike;
   /**
@@ -340,6 +378,8 @@ export interface HostInteractionPort {
   queueMutation(): QueueMutationLike | undefined;
   /** 把一条工具结果交给宿主工具注册表投影成展示视图；服务缺失或不可投影时返回 undefined */
   presentToolResult(sessionId: string, name: string, rawArgs: string, data: unknown): unknown;
+  /** 宿主定时任务服务（可选）：缺时 /schedule 按未知指令处理 */
+  schedule(): SchedulePort | undefined;
 }
 
 export interface HostCapabilityPort {
@@ -358,9 +398,9 @@ export interface WorkspaceInfo {
   sessionIds: readonly string[];
 }
 
-/** 读取某会话能被引用的宿主候选；只给候选，引用语法与替换归功能层 */
+/** 把正文里的会话引用换成宿主认的 mention；引用语法、候选与替换规则都归宿主 */
 export interface SessionReferencesLike {
-  candidates(sessionId: string): Promise<readonly SessionMentionCandidate[]>;
+  resolve(sessionId: string, text: string): Promise<string>;
 }
 
 /** 排队消息改写入口（sessionController.updateQueue） */

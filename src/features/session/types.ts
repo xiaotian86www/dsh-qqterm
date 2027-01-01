@@ -478,7 +478,7 @@ export interface ArchiveSessionOutcome {
 
 export interface WorkspaceInfo {
   id: string;
-  /** 工作区短 id：`w:` 加 id 前 8 位 */
+  /** 工作区短 id：格式由宿主定义，功能层不解析 */
   shortId: string;
   /** 显示标题（宿主自动标题 = 目录名） */
   title: string;
@@ -502,7 +502,7 @@ export interface WorkspaceDetail {
  *
  * - missing：目标目录不存在或不是目录；
  * - ambiguous：短 id 前缀匹配到多个工作区；
- * - too-short：工作区短 id 不足 4 位；
+ * - too-short：工作区短 id 位数不足（位数门槛由宿主判定）；
  * - not-found：目标为空，或没有匹配的工作区短 id；
  * - not-absolute：目录目标不是绝对路径。
  */

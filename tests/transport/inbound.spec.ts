@@ -28,7 +28,7 @@ async function deliver(
   sendText: (body: string) => Promise<void>,
   text = 'hi',
   quote?: InboundMessage['quote'],
-  sessionId = 'session-a',
+  sessionId = 's:a',
 ): Promise<void> {
   const body = inboundBody(messageOf(text, quote));
   if (body === null) return;
@@ -107,7 +107,7 @@ function sentTexts(sendText: ReturnType<typeof vi.fn>): string[] {
 
 describe('入站端口：派发不等待本轮 turn', () => {
   it('会话生成中也立即返回，不等 whenIdle', async () => {
-    const { record, followup, whenIdle } = makeRecord('session-a');
+    const { record, followup, whenIdle } = makeRecord('s:a');
     const manager = managerOf([record]);
 
     await deliver(manager, sendTextOf(), '继续');
@@ -118,7 +118,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
   });
 
   it('排队回执不挡返回：消息已交给宿主，回执带插话链接', async () => {
-    const { record } = makeRecord('session-a');
+    const { record } = makeRecord('s:a');
     const manager = managerOf([record], 'queued', true);
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -140,7 +140,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
   });
 
   it('核心设为插话：回执说已插话并带目标标签，并仍立即返回', async () => {
-    const { record } = makeRecord('session-a');
+    const { record } = makeRecord('s:a');
     const manager = managerOf([record], 'steered', false);
     const sendText = vi.fn(async (_body: string) => {});
 
@@ -148,17 +148,17 @@ describe('入站端口：派发不等待本轮 turn', () => {
 
     expect(record.agent.followup).toHaveBeenCalledTimes(1);
     expect(sendText.mock.calls[0]?.[0])
-      .toBe(`✅ 已插话 · \`s:a\`\n\n${receiptSessionLinks('session-a', false)}`);
+      .toBe(`✅ 已插话 · \`s:a\`\n\n${receiptSessionLinks('s:a', false)}`);
   });
 
   it('空闲会话的消息马上进 followup，不被另一个生成中的会话挡住', async () => {
-    const busy = makeRecord('session-busy');
-    const idle = makeRecord('session-idle', 'idle');
+    const busy = makeRecord('s:busy');
+    const idle = makeRecord('s:idle', 'idle');
     const manager = managerOf([busy.record, idle.record]);
 
     // 第一条把「当前会话」推进生成中；第二条目标已是空闲会话
-    await deliver(manager, sendTextOf(), '第一条', undefined, 'session-busy');
-    await deliver(manager, sendTextOf(), '第二条', undefined, 'session-idle');
+    await deliver(manager, sendTextOf(), '第一条', undefined, 's:busy');
+    await deliver(manager, sendTextOf(), '第二条', undefined, 's:idle');
 
     expect(busy.followup).toHaveBeenCalledTimes(1);
     expect(idle.followup).toHaveBeenCalledTimes(1);
@@ -166,7 +166,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
   });
 
   it('同一会话连发两条：两条都交给宿主排队，按顺序', async () => {
-    const { record, followup } = makeRecord('session-a');
+    const { record, followup } = makeRecord('s:a');
     const manager = managerOf([record]);
 
     await deliver(manager, sendTextOf(), '一');
@@ -179,7 +179,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
 
 describe('入站端口：引用消息', () => {
   it('引用块在前、当前正文在后，只投递一条消息', async () => {
-    const { record, followup } = makeRecord('session-a');
+    const { record, followup } = makeRecord('s:a');
     const manager = managerOf([record]);
 
     await deliver(manager, sendTextOf(), '新文本', { text: '旧文本', truncated: false, attachments: [] });
@@ -191,7 +191,7 @@ describe('入站端口：引用消息', () => {
   });
 
   it('只有引用没有正文也照常投递：整条消息就是引用块', async () => {
-    const { record, followup } = makeRecord('session-a');
+    const { record, followup } = makeRecord('s:a');
     const manager = managerOf([record]);
 
     await deliver(manager, sendTextOf(), '', { text: '旧文本', truncated: false, attachments: [] });
@@ -203,7 +203,7 @@ describe('入站端口：引用消息', () => {
   });
 
   it('引用附件段排在引用块前面', async () => {
-    const { record, followup } = makeRecord('session-a');
+    const { record, followup } = makeRecord('s:a');
     const manager = managerOf([record]);
 
     await deliver(manager, sendTextOf(), '新文本', {
@@ -219,7 +219,7 @@ describe('入站端口：引用消息', () => {
   });
 
   it('引用取不到又没有正文：整条丢弃，不投递空消息', async () => {
-    const { record, followup } = makeRecord('session-a');
+    const { record, followup } = makeRecord('s:a');
     const manager = managerOf([record]);
 
     await deliver(manager, sendTextOf(), '', { text: '', truncated: false, attachments: [] });

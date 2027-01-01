@@ -4,6 +4,7 @@
  * manager 用替身，只验证目标解析、队列状态分支与文案；updateQueue 的真实调用
  * 由 host/adapter.spec.ts 覆盖。
  */
+import { resolveTestSessionTarget } from '../../fixtures/short-ids.ts';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CommandContext } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
@@ -11,7 +12,6 @@ import type { SessionManager, SessionRecord } from '../../../src/features/sessio
 import type { Logger } from '../../../src/types.ts';
 import { unqueueCommand } from '../../../src/features/commands/misc.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
-import { matchSessionTarget } from '../../../src/features/session/session-id.ts';
 import { buildCommandRegistry } from '../../../src/features/commands/index.ts';
 import { receiptSessionLinks } from '../../../src/features/session-source.ts';
 
@@ -24,8 +24,8 @@ const sendText = async (content: string, _ttlMs?: number): Promise<void> => {
 const config = ConfigSchema({ appId: 'app', appSecret: 'secret' } as QQTermConfig);
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
-const CURRENT = 'session-9d2c4410-2222-2222-2222-222222222222';
-const OTHER = 'session-04de1556-8c54-4b78-93e1-5714e079fca6';
+const CURRENT = 's:9d2c4410';
+const OTHER = 's:04de1556';
 
 interface RecordOptions {
   status?: 'idle' | 'running';
@@ -65,9 +65,7 @@ function makeManager(over: {
       const entries = (await manager.listWorkspaceGroups())
         .flatMap((group) => (group as { sessions?: { id: string; title?: string }[] }).sessions ?? [])
         .map((session) => ({ id: session.id, ...(session.title === undefined ? {} : { title: session.title }) }));
-      const matched = matchSessionTarget(entries, raw);
-      if (!matched.ok) return { ok: false as const, error: matched.error };
-      return { ok: true as const, target: { sessionId: matched.entry.id, ...(matched.entry.title === undefined ? {} : { title: matched.entry.title }) } };
+      return resolveTestSessionTarget(entries, raw);
     }),
     openSessionTarget: vi.fn(async (raw: string) => {
       const resolved = await manager.resolveSessionTarget(raw);

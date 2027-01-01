@@ -201,6 +201,7 @@ export function createHostFixture(options: HostFixtureOptions): HostFixture {
     },
     commands: { find: () => undefined, execute: async () => undefined },
     permissionPresets: { names: [], optionOf: () => undefined },
+    agents,
   };
   const reflect = (ctx as unknown as { reflect: { provide(name: string, service: unknown): void } }).reflect;
   for (const [name, service] of Object.entries(services)) reflect.provide(name, service);
