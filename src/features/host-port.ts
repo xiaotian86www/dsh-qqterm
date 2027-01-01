@@ -128,7 +128,26 @@ export interface HostRequestHandlers {
   ): Promise<HostApprovalOutcome>;
 }
 
+export type HostSessionAgentOutcome =
+  | { ok: true; agent: unknown }
+  | { ok: false; reason: 'not-found' | 'locked' | 'failed'; message?: string };
+
+export type HostCreateSessionOutcome =
+  | { ok: true; sessionId: string; agentPreset?: string }
+  | { ok: false; reason: 'failed' | 'locked' | 'not-found'; message?: string };
+
 export interface HostSessionPort {
+  /** 宿主是否真的提供 sessionController 的 resolve/create/cancel；缺省视为没有，走旧注册表路径。 */
+  readonly hostSessionControl?: boolean;
+  /**
+   * 让宿主登记或恢复一个普通会话并返回其 live agent。仅 web 组合包提供；
+   * QQ 不再自己 acquire/resume，agent 的生命周期和写所有权归宿主。
+   */
+  resolveSessionAgent?(sessionId: string): Promise<HostSessionAgentOutcome>;
+  /** 让宿主创建一个会话；返回宿主分配的 id 与生效的 preset。 */
+  createHostSession?(options: { cwd?: string; sessionId?: string; agentPreset?: string }): Promise<HostCreateSessionOutcome>;
+  /** 请求宿主取消会话当前工作；不获取或持有 agent。 */
+  cancelSession?(sessionId: string): Promise<{ ok: boolean; message?: string }>;
   sessionEvents(sessionId: string): Promise<readonly unknown[]>;
   /**
    * 读一条会话的完整日志（克隆、经回放校验；不 attach、不 resume、不争写所有权）。

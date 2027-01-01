@@ -1,9 +1,10 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { createCommandRegistry, type CommandRegistry } from './availability.ts';
+import { createCommandRegistry, isCommandAvailable, type CommandRegistry } from './availability.ts';
 import type { OutboundPort } from '../ports.ts';
 import { newCommand, compactCommand } from './session.ts';
 import { teamCommand, worktreeCommand } from './session-mode.ts';
 import { sessionsCommand } from './sessions.ts';
+import { sessionCommand } from './session-switch.ts';
 import { toCommand } from './to.ts';
 import { pullCommand } from './pull.ts';
 import { modelCommand } from './model.ts';
@@ -28,6 +29,7 @@ export function buildCommandRegistry(deps: CommandDeps): CommandRegistry {
     newCommand(deps),
     worktreeCommand(deps),
     teamCommand(deps),
+    sessionCommand(deps),
     compactCommand(deps),
     sessionsCommand(deps),
     toCommand(deps),
@@ -53,7 +55,13 @@ export function buildCommandRegistry(deps: CommandDeps): CommandRegistry {
   let registry: CommandRegistry;
   // help 要看到完整注册表（含自己），所以惰性引用
   commands.push(helpCommand(deps, () => registry.visible()));
-  registry = createCommandRegistry(commands.map((command) => withQueuedReply(command, deps.sendText)));
+  const core = new Set(['session', 'help', 'plugins', 'ls', 'get', 'diff', 'run']);
+  registry = createCommandRegistry(commands.map((command) => {
+    const wired = withQueuedReply(command, deps.sendText);
+    const primary = Array.isArray(command.name) ? command.name[0] : command.name;
+    if (primary !== undefined && core.has(primary)) return wired;
+    return { ...wired, available: () => (deps.manager.isSessionFeatureEnabled?.() ?? true) && isCommandAvailable(command) };
+  }));
   return registry;
 }
 

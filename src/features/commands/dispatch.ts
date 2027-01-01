@@ -3,6 +3,7 @@ import type { InboundMessage, OutboundPort } from '../ports.ts';
 import type { SessionManager } from '../session/index.ts';
 import { errorMessage } from '../../errors.ts';
 import type { CommandRegistry } from './availability.ts';
+import { isCommandAvailable, unavailableCommandReply } from './availability.ts';
 import {
   COMMAND_PREFIXES,
   buildUnknownCommandReply,
@@ -13,6 +14,9 @@ import {
 import type { CommandContext, SlashCommand } from './types.ts';
 
 const COMMAND_RE = /^(\S+)(?:\s+([\s\S]*))?$/;
+
+/** 关闭会话功能时仍可用的命令；其余按未知指令处理 */
+const CORE_COMMANDS = new Set(['session', 'help', 'plugins', 'ls', 'get', 'diff', 'run']);
 
 export interface CommandInvocation {
   readonly command: SlashCommand;
@@ -76,6 +80,11 @@ export function createCommandRouter(
           text: message.text,
           ...(message.quote === undefined ? {} : { quote: message.quote }),
         };
+        const enabled = manager.isSessionFeatureEnabled?.() ?? true;
+        if ((!enabled && !CORE_COMMANDS.has(invocation.name)) || !isCommandAvailable(invocation.command)) {
+          sendText(unavailableCommandReply(context, invocation.name));
+          return true;
+        }
         try {
           await invocation.command.handler(context);
         } catch (err) {
@@ -85,7 +94,7 @@ export function createCommandRouter(
         return true;
       }
 
-      if (manager.tryAnswer(message.text.trim())) return true;
+      if ((manager.isSessionFeatureEnabled?.() ?? true) && manager.tryAnswer(message.text.trim())) return true;
 
       const candidate = parseCommandCandidate(message.text);
       if (candidate !== undefined) {

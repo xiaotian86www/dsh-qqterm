@@ -300,7 +300,7 @@ function quickLinks(entry: WorkspaceSession, referenceable: boolean): string {
 
 export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand {
   return {
-    name: ['sessions', 'session'],
+    name: 'sessions',
     group: '会话',
     description: '管理会话',
     menu: { label: '会话列表', order: 1 },

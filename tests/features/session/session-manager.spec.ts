@@ -520,7 +520,7 @@ describe('getOrCreate — E2 并发改写映射', () => {
     expect(createdIds(registry)).toEqual([record.sessionId]);
     expect(record.sessionId).toMatch(MINTED);
     expect(handles).toHaveLength(1); // 不再产生无人回收的多余 agent
-    expect(manager.getSessionRecord()?.handle).toBe(handles[0]);
+    expect(manager.getSessionRecord()?.agent).toBe(handles[0]!.agent);
   });
 
   it('E2-3 singleflight 失败时两个调用方都收到同一错误，且不残留在途记录', async () => {
@@ -2461,5 +2461,49 @@ describe('getOrCreate — 新会话取待定开关', () => {
 
     const options = registry.create.mock.calls[0]![0];
     expect(options.meta?.cwd).toBe(repo);
+  });
+});
+
+describe('会话功能总开关', () => {
+  it('默认开启并接收全部会话，关闭后不接收任何会话，且重启后保留', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManager(registry);
+    const record = await manager.getOrCreate();
+
+    expect(manager.isSessionFeatureEnabled()).toBe(true);
+    expect(manager.acceptsSession(record.sessionId)).toBe(true);
+    expect(manager.acceptsSession('session-other')).toBe(true);
+
+    manager.setSessionFeatureEnabled(false);
+    expect(manager.isSessionFeatureEnabled()).toBe(false);
+    expect(manager.acceptsSession(record.sessionId)).toBe(false);
+    expect(manager.acceptsSession('session-other')).toBe(false);
+
+    const restarted = createManager(createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId)).registry);
+    expect(restarted.isSessionFeatureEnabled()).toBe(false);
+    expect(restarted.acceptsSession('session-other')).toBe(false);
+
+    restarted.setSessionFeatureEnabled(true);
+    expect(prefsStore().getSessionFeatureEnabled()).toBe(true);
+  });
+
+  it('未获取会话的标题从宿主标题摘要补读，不获取该会话', async () => {
+    const base = persistenceCtx(async () => ({ header: {} }));
+    const ctx = {
+      ...base,
+      sessionQuery: {
+        listSessions: async () => [],
+        readTitleSnapshots: async (ids: readonly string[]) => ids.map((sessionId) => ({
+          sessionId,
+          status: 'fulfilled',
+          value: { title: { title: '后台会话' } },
+        })),
+      },
+    } as unknown as Context;
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManagerWithCtx(registry, ctx);
+
+    expect(await manager.sessionTitle('session-other')).toBe('后台会话');
+    expect(manager.findBySessionId('session-other')).toBeUndefined();
   });
 });

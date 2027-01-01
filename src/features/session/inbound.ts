@@ -7,6 +7,7 @@ import { handleInbound, inboundBody } from '../inbound.ts';
 import type { SessionRecord } from './types.ts';
 import { createCommandRouter } from '../commands/dispatch.ts';
 import type { CommandRegistry } from '../commands/availability.ts';
+import { commandLink } from '../format/inline.ts';
 
 export interface SessionInboundDeps {
   manager: SessionManager;
@@ -25,6 +26,10 @@ export function createSessionInbound(deps: SessionInboundDeps): InboundPort {
   async function process(frame: InboundMessage): Promise<void> {
     const body = inboundBody(frame);
     if (body === null) return;
+      if (manager.isSessionFeatureEnabled?.() === false) {
+      sendText(`⚠️ 会话功能已关闭，消息未接收\n${commandLink('/session on', '开启会话功能')}`);
+      return;
+    }
     const record = await createSession(manager, logger, sendText);
     if (record === undefined) return;
     await handleInbound(body, record, manager, logger, sendText);

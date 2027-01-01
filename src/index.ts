@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type QQTermConfig } from './config.ts';
-import { bootstrapGateway } from './gateway/index.ts';
+import { bootstrapGateway, type GatewayRoot } from './gateway/index.ts';
 import type { DshAgentRegistry, SlashCommand } from './features/index.ts';
 import { outsideHmrTransaction, resolveProfileDir } from './host/index.ts';
 import { createSetupRuntime, persistCredentialsToProfile } from './setup/index.ts';
@@ -67,6 +67,13 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
   const onCommandsReady = (visibleCommands: () => readonly SlashCommand[]): void => {
     panelCommands = () => listPanelCommands({ visible: visibleCommands });
   };
+  let gateway: GatewayRoot | null = null;
+  const getSessionFeatureEnabled = (): boolean => gateway?.isSessionFeatureEnabled() ?? true;
+  const onSetSessionFeatureEnabled = async (enabled: boolean): Promise<boolean> => {
+    if (gateway === null) return false;
+    await gateway.setSessionFeatureEnabled(enabled);
+    return true;
+  };
 
   if (!appId || !appSecret) {
     logger.info('凭据未配置，启动扫码绑定...');
@@ -80,6 +87,8 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
       config: { ...config },
       boundAppId: () => boundAppId,
       panelCommands: currentPanelCommands,
+      getSessionFeatureEnabled,
+      onSetSessionFeatureEnabled,
       profileDir,
     })
       .then((credentials): void => {
@@ -107,7 +116,9 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
             ...config,
             appId: credentials.appId,
             appSecret: credentials.appSecret,
-          }, logger, { onCommandsReady, profileDir })).catch((err: unknown) => {
+          }, logger, { onCommandsReady, profileDir })).then((root) => {
+            gateway = root;
+          }).catch((err: unknown) => {
             boundAppId = null;
             logger.error(`网关启动失败: ${errorMessage(err)}`);
           });
@@ -134,9 +145,12 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
     return;
   }
 
-  setup.registerBoundCredentialRoutes(ctx, logger, appId, { ...config }, currentPanelCommands, profileDir);
+  setup.registerBoundCredentialRoutes(ctx, logger, appId, { ...config }, currentPanelCommands, profileDir, {
+    getSessionFeatureEnabled,
+    onSetSessionFeatureEnabled,
+  });
 
   const resolvedConfig: QQTermConfig = { ...config, appId, appSecret };
 
-  await outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, agents, resolvedConfig, logger, { onCommandsReady, profileDir }));
+  gateway = await outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, agents, resolvedConfig, logger, { onCommandsReady, profileDir }));
 }

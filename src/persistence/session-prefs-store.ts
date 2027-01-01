@@ -15,6 +15,7 @@ interface PrefsFile {
   dirs: Record<string, string>;
   targets: Record<string, string>;
   workspacePins: string[];
+  sessionFeatureEnabled?: boolean;
 }
 
 interface Tombstones {
@@ -36,6 +37,8 @@ export class SessionPrefsStore implements SessionPrefs {
   private dirs = new Map<string, string>();
   private targets = new Map<string, string>();
   private workspacePins: string[] = [];
+  private sessionFeatureEnabled = true;
+  private sessionFeatureEnabledDirty = false;
   private deleted: Tombstones = {
     sessionIds: new Set(),
     targets: new Set(),
@@ -115,6 +118,16 @@ export class SessionPrefsStore implements SessionPrefs {
     this.write();
   }
 
+  getSessionFeatureEnabled(): boolean {
+    return this.sessionFeatureEnabled;
+  }
+
+  setSessionFeatureEnabled(enabled: boolean): void {
+    this.sessionFeatureEnabled = enabled;
+    this.sessionFeatureEnabledDirty = true;
+    this.write();
+  }
+
   private load(): void {
     try {
       if (!existsSync(this.prefsPath)) return;
@@ -137,6 +150,9 @@ export class SessionPrefsStore implements SessionPrefs {
         for (const [key, targetId] of Object.entries(data.targets)) {
           if (typeof targetId === 'string' && targetId) this.targets.set(key, targetId);
         }
+      }
+      if (typeof data.sessionFeatureEnabled === 'boolean') {
+        this.sessionFeatureEnabled = data.sessionFeatureEnabled;
       }
     } catch (err) {
       const msg = `loadPrefs failed: ${errorMessage(err)}`;
@@ -198,6 +214,9 @@ export class SessionPrefsStore implements SessionPrefs {
       dirs: pick(this.dirs, disk?.dirs),
       targets: pick(this.targets, disk?.targets, this.deleted.targets),
       workspacePins,
+      sessionFeatureEnabled: this.sessionFeatureEnabledDirty
+        ? this.sessionFeatureEnabled
+        : (typeof disk?.sessionFeatureEnabled === 'boolean' ? disk.sessionFeatureEnabled : this.sessionFeatureEnabled),
     };
   }
 

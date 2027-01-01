@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import type { CommandDeps, SlashCommand } from './types.ts';
-import { parseRest } from './args.ts';
+import { parseRest, usageHint } from './args.ts';
 import { actionRow } from '../format/inline.ts';
 import { diffCommandFor } from '../file-links.ts';
 import { resolveLsTarget } from './ls.ts';
@@ -219,6 +219,7 @@ async function currentSessionScope(
   manager: SessionManager,
   logger: Logger | undefined,
 ): Promise<GitSummarySession | undefined> {
+  if (!(manager.isSessionFeatureEnabled?.() ?? true)) return undefined;
   const sessionId = manager.currentSessionId();
   if (sessionId === undefined) return undefined;
   try {
@@ -241,6 +242,7 @@ export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger }: Comm
       const input = (cmdCtx.raw ?? '').trim();
       const raw = parseRest(input);
       if (!isWholeQuoted(input) && (raw === '' || /^\d+$/.test(raw))) {
+        if (!(manager.isSessionFeatureEnabled?.() ?? true)) return `⚠️ 缺少文件路径${usageHint('diff')}`;
         const currentId = manager.currentSessionId();
         if (currentId === undefined) return '⚠️ 当前没有会话';
         return sessionDiffFor(
@@ -256,6 +258,7 @@ export function diffCommand({ manager, shell, gitSummaryMaxFiles, logger }: Comm
 
       const prefix = takeSessionPrefix(raw);
       if (prefix !== undefined) {
+        if (!(manager.isSessionFeatureEnabled?.() ?? true)) return '⚠️ 会话功能已关闭';
         const restText = prefix.rest.trim();
         const rest = parseRest(restText);
         if (!isWholeQuoted(restText) && (rest === '' || /^\d+$/.test(rest))) {

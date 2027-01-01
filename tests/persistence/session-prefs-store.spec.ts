@@ -223,3 +223,34 @@ describe('SessionPrefsStore 会话名册', () => {
     expect(disk.sessionIds).toEqual({ 'qqterm:app:chat': 's2' });
   });
 });
+
+describe('SessionPrefsStore 会话功能总开关', () => {
+  it('默认开启，关闭后落盘并在新实例中保留', () => {
+    const a = store();
+    expect(a.getSessionFeatureEnabled()).toBe(true);
+
+    a.setSessionFeatureEnabled(false);
+    expect(JSON.parse(readFileSync(path, 'utf8')).sessionFeatureEnabled).toBe(false);
+    expect(store().getSessionFeatureEnabled()).toBe(false);
+
+    a.setSessionFeatureEnabled(true);
+    expect(JSON.parse(readFileSync(path, 'utf8')).sessionFeatureEnabled).toBe(true);
+    expect(store().getSessionFeatureEnabled()).toBe(true);
+  });
+
+  it('旧文件缺少字段时按开启读取，其他写入不覆盖已设置的总开关', () => {
+    writeFileSync(path, JSON.stringify({ sessionIds: { k: 's1' } }), 'utf8');
+    const a = store();
+    expect(a.getSessionFeatureEnabled()).toBe(true);
+
+    a.setSessionFeatureEnabled(false);
+    const external = JSON.parse(readFileSync(path, 'utf8'));
+    external.sessionIds.k2 = 's2';
+    writeFileSync(path, JSON.stringify(external), 'utf8');
+
+    a.setSessionId('k3', 's3');
+    const disk = JSON.parse(readFileSync(path, 'utf8'));
+    expect(disk.sessionFeatureEnabled).toBe(false);
+    expect(disk.sessionIds).toEqual({ k: 's1', k2: 's2', k3: 's3' });
+  });
+});

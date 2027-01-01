@@ -64,7 +64,9 @@ async function run(
   senderId: string | undefined = 'owner',
 ): Promise<string> {
   state.sent.length = 0;
-  const command = mode === 'worktree' ? worktreeCommand({ manager, config, logger, sendText }) : teamCommand({ manager, config, logger, sendText });
+  const command = mode === 'worktree'
+    ? worktreeCommand({ manager, config, logger, sendText })
+    : teamCommand({ manager, config, logger, sendText });
   const result = await command.handler(makeCtx(raw, senderId));
   return typeof result === 'string' ? result : state.sent.at(-1) ?? '';
 }
