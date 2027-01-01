@@ -34,6 +34,7 @@ export class PendingRegistry<K, V extends PendingEntryBase> {
   set(key: K, value: V): void { this.items.set(key, value); }
   delete(key: K): boolean { return this.items.delete(key); }
   values(): IterableIterator<V> { return this.items.values(); }
+  keys(): IterableIterator<K> { return this.items.keys(); }
 
   /** 取走全部项（不清理句柄与监听），由调用方按各自终态处理 */
   takeAll(): V[] {

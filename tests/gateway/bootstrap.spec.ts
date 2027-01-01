@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => {
     wire: vi.fn(),
     start: vi.fn(),
     stop: vi.fn(() => Promise.resolve()),
+    refreshCommands: vi.fn(() => Promise.resolve()),
   };
   const senderPort = { text: vi.fn(), file: vi.fn(), image: vi.fn(), ask: vi.fn() };
   const senderPorts = { port: senderPort, button: vi.fn() };
@@ -148,7 +149,7 @@ describe('GatewayRoot 装配顺序', () => {
     root.wire();
 
     expect(mocks.connection.wire).toHaveBeenCalledWith(
-      { replyPersistence: expect.any(mocks.ReplyIdsStore) },
+      { replyPersistence: expect.any(mocks.ReplyIdsStore), isSessionFeatureEnabled: expect.any(Function) },
       {
         inbound: expect.any(Function),
         button: expect.any(Function),
@@ -176,6 +177,7 @@ describe('GatewayRoot 装配顺序', () => {
       installer: mocks.installerPort,
       prefs: expect.any(mocks.SessionPrefsStore),
       fallbackWorkspacePath: expect.any(String),
+      refreshCommands: expect.any(Function),
     });
     const pluginState = { phase: 'done', action: 'enable', target: 'dsh-x', startedAt: 2 };
     const installerPresent = mocks.installer.wire.mock.calls[0]![0].present as (state: unknown) => void;

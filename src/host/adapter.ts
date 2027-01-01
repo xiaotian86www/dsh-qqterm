@@ -245,6 +245,14 @@ interface SessionTitleLike {
  * 缺服务只丢排序与 blank，列表照常返回。
  */
 interface SessionControllerLike {
+  resolveAgent?(sessionId: string): Promise<
+    | { agent?: unknown }
+    | { error?: { code?: unknown; message?: unknown } }
+  >;
+  create?(request: { workspaceId?: string; cwd?: string; sessionId?: string; agentPreset?: string }): Promise<
+    { sessionId?: unknown; agentPreset?: unknown }
+  >;
+  cancel?(request: { sessionId: string }): Promise<unknown> | unknown;
   list?(request: object, signal?: AbortSignal): Promise<{ items?: readonly unknown[] } | undefined>;
   /**
    * 改一条仍在队列里的消息（宿主 SessionController.updateQueue）。
@@ -878,6 +886,75 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostPor
         logger?.warn?.(`host adapter: 批量读取会话标题失败: ${errorMessage(err)}`);
       }
       return titles;
+    },
+
+    get hostSessionControl() {
+      const controller = optionalSessionController(ctx);
+      return typeof controller?.resolveAgent === 'function'
+        && typeof controller.create === 'function'
+        && typeof controller.cancel === 'function';
+    },
+
+    async resolveSessionAgent(sessionId) {
+      const controller = optionalSessionController(ctx);
+      if (typeof controller?.resolveAgent !== 'function') {
+        return { ok: false, reason: 'failed', message: '宿主会话控制器不可用' };
+      }
+      try {
+        const result = await controller.resolveAgent(sessionId);
+        if (result !== null && typeof result === 'object' && 'agent' in result && result.agent !== undefined) {
+          return { ok: true, agent: result.agent };
+        }
+        const error = result !== null && typeof result === 'object' && 'error' in result ? result.error : undefined;
+        const code = typeof error?.code === 'string' ? error.code : '';
+        const message = typeof error?.message === 'string' ? error.message : undefined;
+        if (code === 'session/not-found') return { ok: false, reason: 'not-found' };
+        if (code === 'session/agent-busy' || code === 'session/writer-held') {
+          return { ok: false, reason: 'locked', ...(message === undefined ? {} : { message }) };
+        }
+        return { ok: false, reason: 'failed', ...(message === undefined ? {} : { message }) };
+      } catch (err) {
+        return { ok: false, reason: 'failed', message: errorMessage(err) };
+      }
+    },
+
+    async createHostSession(options) {
+      const controller = optionalSessionController(ctx);
+      if (typeof controller?.create !== 'function') {
+        return { ok: false, reason: 'failed', message: '宿主会话控制器不可用' };
+      }
+      try {
+        const created = await controller.create({
+          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+          ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+          ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
+        });
+        if (typeof created?.sessionId !== 'string' || created.sessionId === '') {
+          return { ok: false, reason: 'failed', message: '宿主没有返回会话 id' };
+        }
+        return {
+          ok: true,
+          sessionId: created.sessionId,
+          ...(typeof created.agentPreset === 'string' ? { agentPreset: created.agentPreset } : {}),
+        };
+      } catch (err) {
+        const raw = errorMessage(err);
+        const locked = /already ?owned|ownership|write handle|agent-busy|writer-held/i.test(raw)
+          || (err as { code?: unknown } | null)?.code === 'session/agent-busy'
+          || (err as { code?: unknown } | null)?.code === 'session/writer-held';
+        return { ok: false, reason: locked ? 'locked' : 'failed', message: raw };
+      }
+    },
+
+    async cancelSession(sessionId) {
+      const controller = optionalSessionController(ctx);
+      if (typeof controller?.cancel !== 'function') return { ok: false };
+      try {
+        await controller.cancel({ sessionId });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, message: errorMessage(err) };
+      }
     },
 
     renameSession(sessionId, title) {

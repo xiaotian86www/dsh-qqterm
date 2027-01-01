@@ -97,7 +97,10 @@ export class GatewayRoot {
     const { connection, sender, installer, features, logger } = this;
     let outbound!: ReturnType<Outbound['wire']>;
     let feature!: ReturnType<FeatureRuntime['wire']>;
-    const platform = connection.wire({ replyPersistence: this.replyPersistence }, {
+    const platform = connection.wire({
+      replyPersistence: this.replyPersistence,
+      isSessionFeatureEnabled: () => features.isSessionFeatureEnabled(),
+    }, {
       inbound: async (message) => {
         await feature.inbound.message(message);
       },
@@ -127,6 +130,7 @@ export class GatewayRoot {
       installer: plugin,
       prefs: this.prefs,
       fallbackWorkspacePath: this.fallbackWorkspacePath,
+      refreshCommands: () => connection.refreshCommands(),
     });
     this.options.onCommandsReady?.(feature.visibleCommands);
   }
@@ -148,6 +152,16 @@ export class GatewayRoot {
     await this.sender.stop();
     await this.connection.stop();
   }
+
+  isSessionFeatureEnabled(): boolean {
+    return this.features.isSessionFeatureEnabled();
+  }
+
+  /** Web 设置与 QQ 命令改同一状态；保存后立即同步 QQ 菜单与面板。 */
+  async setSessionFeatureEnabled(enabled: boolean): Promise<void> {
+    this.features.setSessionFeatureEnabled(enabled);
+    await this.connection.refreshCommands();
+  }
 }
 
 export async function bootstrapGateway(
@@ -156,7 +170,7 @@ export async function bootstrapGateway(
   config: QQTermConfig,
   logger: Logger,
   options: BootstrapOptions = {},
-): Promise<void> {
+): Promise<GatewayRoot> {
   const root = new GatewayRoot(ctx, agents, config, logger, options);
   root.wire();
   attachHostLifecycle(ctx, {
@@ -164,4 +178,5 @@ export async function bootstrapGateway(
     onStart: () => root.start(),
     onStop: () => root.stop(),
   });
+  return root;
 }

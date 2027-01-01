@@ -28,6 +28,7 @@ export async function resolveSessionDirectory(
   logger: Logger | undefined,
   command: 'get' | 'ls' | 'run',
 ): Promise<SessionDirectoryResult> {
+  if (!(manager.isSessionFeatureEnabled?.() ?? true)) return { ok: false, text: '⚠️ 会话功能已关闭' };
   let resolved;
   try {
     resolved = await manager.resolveSessionTarget(target);

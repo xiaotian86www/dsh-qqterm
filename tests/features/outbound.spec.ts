@@ -64,14 +64,22 @@ function setup(opts?: {
   dir?: string;
   /** 渠道级失效回调 */
   onChannelBroken?: (reason: string) => void;
+  /** 总开关打开，未获取会话也接收 */
+  acceptAll?: boolean;
+  /** 未获取会话的标题 */
+  otherTitle?: string;
 }) {
   const bot = createBot();
   const record = 'record' in (opts ?? {}) ? opts!.record : createRecord(c2cTarget);
+  const findRecord = vi.fn((id: string) => (id === 'sess-qq' ? record : undefined));
   const manager = {
-    findBySessionId: vi.fn((id: string) => (id === 'sess-qq' ? record : undefined)),
+    findBySessionId: findRecord,
+    acceptsSession: vi.fn((id: string) => findRecord(id) !== undefined || opts?.acceptAll === true),
     isCurrentSession: vi.fn(() => opts?.current ?? true),
     directoryForAgent: vi.fn(() => opts?.dir),
+    directoryForSession: vi.fn(async () => opts?.dir),
     sessionTitle: vi.fn(async (id: string) => {
+      if (id === 'sess-o') return opts?.otherTitle;
       if (id !== 'sess-qq') return undefined;
       const events = await record?.agent.session.readEvents() ?? [];
       let title: string | undefined;
@@ -114,6 +122,32 @@ const footerOf = (id: string): string =>
   + ` · <qqbot-cmd-input text="/stop s:${id}" show="停止"/>`
   + ` · <qqbot-cmd-input text="/sessions archive s:${id}" show="归档"/>`;
 const currentFooterOf = footerOf;
+
+describe('OutboundRouter: 接收全部会话总开关', () => {
+  it('开关关闭时不接收未获取会话的消息', async () => {
+    const { outbound, bot } = setup();
+    await outbound.routeSessionEvent('sess-o', {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: 'hello' }] } },
+    });
+    await Promise.resolve();
+    expect(bot.sendMarkdown).not.toHaveBeenCalled();
+  });
+
+  it('开关打开时未获取会话的消息也带来源头发回 QQ，且不获取该会话', async () => {
+    const { outbound, bot } = setup({ acceptAll: true, otherTitle: '后台会话', current: false });
+    await outbound.routeSessionEvent('sess-o', {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: 'hello' }] } },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(
+      c2cTarget,
+      `${sourceOf('sess-o', '后台会话')}\n\nhello\n\n${footerOf('sess-o')}`,
+    );
+  });
+});
 
 describe('OutboundRouter: 多会话标记', () => {
 

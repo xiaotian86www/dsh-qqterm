@@ -10,13 +10,16 @@ const mocks = vi.hoisted(() => {
     findBySessionId: vi.fn(() => undefined),
     currentSessionId: vi.fn(() => undefined),
     retryLastPrompt: vi.fn(),
+    acceptsSession: vi.fn(() => false),
   };
   const outbound = { text: vi.fn(), file: vi.fn(), image: vi.fn(), ask: vi.fn() };
   const router = { install: vi.fn() };
   const commands = { visible: vi.fn(() => []) };
   const inbound = { message: vi.fn() };
   const presenter = vi.fn(() => '');
-  return { manager, outbound, router, commands, inbound, presenter };
+  const questionHandle = vi.fn();
+  const approvalHandle = vi.fn();
+  return { manager, outbound, router, commands, inbound, presenter, questionHandle, approvalHandle };
 });
 
 vi.mock('../../src/features/session/index.ts', () => ({
@@ -30,10 +33,10 @@ vi.mock('../../src/features/outbound.ts', () => ({
 vi.mock('../../src/features/commands/index.ts', () => ({ buildCommandRegistry: () => mocks.commands }));
 vi.mock('../../src/features/session/inbound.ts', () => ({ createSessionInbound: () => mocks.inbound }));
 vi.mock('../../src/features/question-channel.ts', () => ({
-  QuestionChannel: class { handleRequest = vi.fn(); hasPending = vi.fn(); answer = vi.fn(); replayPending = vi.fn(); cancelPending = vi.fn(); handoffPending = vi.fn(); },
+  QuestionChannel: class { handleRequest = mocks.questionHandle; hasPending = vi.fn(); answer = vi.fn(); replayPending = vi.fn(); cancelPending = vi.fn(); handoffPending = vi.fn(); },
 }));
 vi.mock('../../src/features/approval-channel.ts', () => ({
-  ApprovalChannel: class { handleRequest = vi.fn(); hasPending = vi.fn(); replayPending = vi.fn(); cancelPending = vi.fn(); handoffPending = vi.fn(); },
+  ApprovalChannel: class { handleRequest = mocks.approvalHandle; hasPending = vi.fn(); replayPending = vi.fn(); cancelPending = vi.fn(); handoffPending = vi.fn(); },
 }));
 vi.mock('../../src/features/format/inline.ts', () => ({ commandLink: (command: string, label: string) => `${label} ${command}` }));
 vi.mock('../../src/features/session/session-id.ts', () => ({ displaySessionId: (id: string) => id }));
@@ -63,10 +66,43 @@ beforeEach(() => {
   mocks.manager.disposeAll.mockResolvedValue(undefined);
   mocks.manager.currentSessionId.mockReturnValue(undefined);
   mocks.manager.findBySessionId.mockReturnValue(undefined);
+  mocks.manager.acceptsSession.mockReturnValue(false);
   mocks.commands.visible.mockReturnValue([]);
 });
 
 describe('FeatureRuntime 生命周期', () => {
+  it('提问与审批按总开关决定交给 QQ 还是交还宿主，缺 sessionId 一律交还', () => {
+    let handlers: {
+      question: (request: { sessionId?: string }, next: () => unknown) => unknown;
+      approval: (request: { sessionId?: string }, next: () => unknown) => unknown;
+    } | undefined;
+    const onRequests = vi.fn((value: typeof handlers) => { handlers = value; });
+    makeRuntime().wire(makeDeps(onRequests));
+    expect(handlers).toBeDefined();
+
+    const next = vi.fn();
+    const request = { sessionId: 'sess-other' };
+    handlers!.question(request, next);
+    handlers!.approval(request, next);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(mocks.questionHandle).not.toHaveBeenCalled();
+    expect(mocks.approvalHandle).not.toHaveBeenCalled();
+
+    mocks.manager.acceptsSession.mockReturnValue(true);
+    mocks.questionHandle.mockReturnValueOnce('question-result');
+    mocks.approvalHandle.mockReturnValueOnce('approval-result');
+    expect(handlers!.question(request, next)).toBe('question-result');
+    expect(handlers!.approval(request, next)).toBe('approval-result');
+    expect(mocks.manager.acceptsSession).toHaveBeenCalledWith('sess-other');
+    expect(mocks.questionHandle).toHaveBeenCalledWith(request, next);
+    expect(mocks.approvalHandle).toHaveBeenCalledWith(request, next);
+
+    const missingNext = vi.fn();
+    handlers!.question({}, missingNext);
+    handlers!.approval({}, missingNext);
+    expect(missingNext).toHaveBeenCalledTimes(2);
+  });
+
   it('wire 注入依赖并在内部安装宿主回调，只允许一次', () => {
     const runtime = makeRuntime();
     const onRequests = vi.fn();
@@ -81,7 +117,7 @@ describe('FeatureRuntime 生命周期', () => {
     expect(ports.visibleCommands()).toEqual([]);
   });
 
-  it('start 提交一次启动通知并恢复当前会话；重复启动被拒绝', async () => {
+  it('start 只提交一次启动通知，不自动恢复会话；重复启动被拒绝', async () => {
     const runtime = makeRuntime();
     runtime.wire(makeDeps());
 
@@ -89,7 +125,7 @@ describe('FeatureRuntime 生命周期', () => {
     await Promise.resolve();
 
     expect(mocks.outbound.text.mock.calls).toEqual([['👋 欢迎使用 qqterm']]);
-    expect(mocks.manager.restoreCurrentSession).toHaveBeenCalledTimes(1);
+    expect(mocks.manager.restoreCurrentSession).not.toHaveBeenCalled();
     expect(() => runtime.start()).toThrow('功能层已启动');
   });
 
@@ -110,48 +146,13 @@ describe('FeatureRuntime 生命周期', () => {
     expect(mocks.manager.disposeAll).toHaveBeenCalledTimes(1);
   });
 
-  it('启动恢复失败时通过出站端口给出重试入口；已停止不再补发', async () => {
-    let resolveRestore!: (outcome: { kind: 'failed'; sessionId: string; locked: boolean; message: string }) => void;
-    mocks.manager.restoreCurrentSession.mockReturnValueOnce(new Promise((resolve) => { resolveRestore = resolve; }));
-    const runtime = makeRuntime();
-    runtime.wire(makeDeps());
-    runtime.start();
-
-    resolveRestore({ kind: 'failed', sessionId: 's1', locked: false, message: 'busy' });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(mocks.outbound.text.mock.calls).toEqual([
-      ['👋 欢迎使用 qqterm'],
-      [`⚠️ 上次的会话没能恢复（宿主报错）\n重试恢复 /sessions resume s1`],
-    ]);
-
-    let resolveStoppedRestore!: (outcome: { kind: 'failed'; sessionId: string; locked: boolean; message: string }) => void;
-    mocks.manager.restoreCurrentSession.mockReturnValueOnce(new Promise((resolve) => { resolveStoppedRestore = resolve; }));
-    const stopped = makeRuntime();
-    stopped.wire(makeDeps());
-    stopped.start();
-    const disposeBefore = mocks.manager.disposeAll.mock.calls.length;
-    const stopping = stopped.stop();
-    await Promise.resolve();
-    expect(mocks.manager.disposeAll).toHaveBeenCalledTimes(disposeBefore);
-    const callsAfterStop = mocks.outbound.text.mock.calls.length;
-    resolveStoppedRestore({ kind: 'failed', sessionId: 's1', locked: true, message: 'locked' });
-    await stopping;
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(mocks.manager.disposeAll).toHaveBeenCalledTimes(disposeBefore + 1);
-    expect(mocks.outbound.text.mock.calls).toHaveLength(callsAfterStop);
-  });
-
-  it('恢复调用抛错只记日志，不阻断启动通知', async () => {
-    mocks.manager.restoreCurrentSession.mockRejectedValueOnce(new Error('boom'));
+  it('启动不触发宿主恢复调用', async () => {
     const runtime = makeRuntime();
     runtime.wire(makeDeps());
     runtime.start();
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    expect(logger.warn).toHaveBeenCalledWith('启动恢复会话失败: boom');
+    expect(mocks.manager.restoreCurrentSession).not.toHaveBeenCalled();
     expect(mocks.outbound.text).toHaveBeenCalledWith('👋 欢迎使用 qqterm');
   });
 });

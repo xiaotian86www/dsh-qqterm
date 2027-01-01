@@ -22,6 +22,7 @@ interface PanelConfigWire {
 /** GET 回显的生效配置（appSecret 已剔除） */
 type ConfigWire = {
   showToolResults?: boolean;
+  sessionFeatureEnabled?: boolean;
   access?: AccessControlWire;
   panel?: PanelConfigWire;
 };
@@ -362,6 +363,11 @@ export function ConfigPanel(props: { bindPhase?: string } = {}): ReactElement {
     }),
 
     createElement('div', { className: 'qqterm-config-group-title' }, '基础设置'),
+    createElement(SwitchRow, {
+      label: '启用会话功能', checked: form.sessionFeatureEnabled ?? true,
+      help: '接收全部会话的回复、提问与审批；关闭后不接收会话输出',
+      onChange: (v) => { patch('sessionFeatureEnabled', v); },
+    }),
     createElement(SwitchRow, {
       label: '显示工具调用结果', checked: form.showToolResults ?? false,
       help: '在聊天中展示工具调用结果，含失败',

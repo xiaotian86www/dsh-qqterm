@@ -20,6 +20,8 @@ export interface CommandDeps {
   /** 发送本地文件（/get）：与正文共用出站队列，缺省时回「发送通道不可用」 */
   sendFile?: OutboundPort['file'];
   gitSummaryMaxFiles: number;
+  /** 会话功能开关变化后让 QQ 菜单与面板按最新可见命令刷新 */
+  refreshCommands?: () => void | Promise<void>;
 }
 
 export interface CommandContext {

@@ -1,1 +1,1 @@
-export { bootstrapGateway } from './bootstrap.ts';
+export { bootstrapGateway, GatewayRoot } from './bootstrap.ts';

@@ -5,8 +5,17 @@ import type { Logger, RawAttachment } from '../types.ts';
 import { quoteAttachmentsOf } from './inbound-state.ts';
 import { errorMessage } from '../errors.ts';
 
-export function attachmentProcessor(config: QQTermConfig, logger: Logger, mediaRoot: string) {
+export function attachmentProcessor(
+  config: QQTermConfig,
+  logger: Logger,
+  mediaRoot: string,
+  isSessionFeatureEnabled?: () => boolean,
+) {
   return async (ctx: MiddlewareContext, next: () => Promise<void>): Promise<void> => {
+    if (isSessionFeatureEnabled !== undefined && !isSessionFeatureEnabled()) {
+      await next();
+      return;
+    }
     const msg = ctx.message as { attachments?: RawAttachment[] };
 
     try {

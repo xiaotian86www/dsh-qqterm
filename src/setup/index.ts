@@ -25,6 +25,15 @@ export interface EnsureCredentialsOptions {
   boundAppId?: () => string | null;
   /** 指令面板设置页的命令目录（网关未就绪时返回空数组） */
   panelCommands?: () => PanelCommandWire[];
+  getSessionFeatureEnabled?: () => boolean;
+  onSetSessionFeatureEnabled?: (enabled: boolean) => boolean | Promise<boolean>;
+}
+
+export interface BoundCredentialRouteOptions {
+  panelCommands?: () => PanelCommandWire[];
+  profileDir?: string;
+  getSessionFeatureEnabled?: () => boolean;
+  onSetSessionFeatureEnabled?: (enabled: boolean) => boolean | Promise<boolean>;
 }
 
 /** setup 层交给装配根持有的对象：绑定会话的创建、挂载与统一释放都在这里。 */
@@ -37,6 +46,7 @@ export interface SetupRuntime {
     config: Record<string, unknown>,
     panelCommands?: () => PanelCommandWire[],
     profileDir?: string,
+    sessionFeature?: Pick<BoundCredentialRouteOptions, 'getSessionFeatureEnabled' | 'onSetSessionFeatureEnabled'>,
   ): void;
   dispose(): void;
 }
@@ -75,6 +85,8 @@ export function createSetupRuntime(): SetupRuntime {
         },
         currentConfig: () => options.config,
         ...(options.panelCommands === undefined ? {} : { panelCommands: options.panelCommands }),
+        ...(options.getSessionFeatureEnabled === undefined ? {} : { getSessionFeatureEnabled: options.getSessionFeatureEnabled }),
+        ...(options.onSetSessionFeatureEnabled === undefined ? {} : { onSetSessionFeatureEnabled: options.onSetSessionFeatureEnabled }),
         profileDir: options.profileDir,
       });
 
@@ -85,13 +97,15 @@ export function createSetupRuntime(): SetupRuntime {
       }
     },
 
-    registerBoundCredentialRoutes(ctx, logger, appId, config, panelCommands, profileDir) {
+    registerBoundCredentialRoutes(ctx, logger, appId, config, panelCommands, profileDir, sessionFeature) {
       mountBindRoutes(ctx, null, logger, {
         boundAppId: () => appId,
         onManualCredentials: (credentials) => persistCredentials(credentials, logger, profileDir),
         currentConfig: () => config,
         ...(panelCommands === undefined ? {} : { panelCommands }),
         profileDir,
+        ...(sessionFeature?.getSessionFeatureEnabled === undefined ? {} : { getSessionFeatureEnabled: sessionFeature.getSessionFeatureEnabled }),
+        ...(sessionFeature?.onSetSessionFeatureEnabled === undefined ? {} : { onSetSessionFeatureEnabled: sessionFeature.onSetSessionFeatureEnabled }),
       });
     },
 

@@ -115,6 +115,11 @@ export class QuestionChannel {
     });
   }
 
+  /** 关闭会话功能时把所有待答问题交回宿主。 */
+  public handoffAllPending(): void {
+    for (const sessionId of [...this.pending.keys()]) this.handoffPending(sessionId);
+  }
+
   public hasPending(sessionId: string): boolean {
     return this.pending.has(sessionId);
   }

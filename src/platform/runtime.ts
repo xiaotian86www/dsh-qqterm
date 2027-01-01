@@ -30,6 +30,7 @@ export interface PlatformHandlers {
 /** 平台层的跨层依赖：构造时只带配置，连到宿主存储后再建 bot 与中间件。 */
 export interface PlatformDeps {
   replyPersistence: ReplyPersistence;
+  isSessionFeatureEnabled?: () => boolean;
 }
 
 /** 平台层供装配注入其他层的连接能力。 */
@@ -46,6 +47,8 @@ export interface PlatformConnection {
   /** 启动监督循环与媒体清理；立即返回，不等待连接。 */
   start(): void;
   stop(): Promise<void>;
+  /** 命令表或会话开关变化后重新同步面板与菜单。 */
+  refreshCommands(): Promise<void>;
 }
 
 export function onGatewayConnected(
@@ -61,8 +64,8 @@ export function createPlatformConnection(
   logger: Logger,
   paths: { gatewayDir: string; mediaRoot: string },
 ): PlatformConnection {
-  let runtime: { start(): void; stop(): Promise<void> } | undefined;
-  const requireRuntime = (): { start(): void; stop(): Promise<void> } => {
+  let runtime: { start(): void; stop(): Promise<void>; refreshCommands(): Promise<void> } | undefined;
+  const requireRuntime = (): { start(): void; stop(): Promise<void>; refreshCommands(): Promise<void> } => {
     if (runtime === undefined) throw new Error('平台连接尚未 wire');
     return runtime;
   };
@@ -90,7 +93,10 @@ export function createPlatformConnection(
       const chat = createPlatformPort(bot as unknown as QQBotSender, { owner: config.access.owner });
       const mediaSender = createMediaSender(bot as unknown as MediaSenderLike, config.access.owner);
       const outboundImages = new OutboundImages(bot as unknown as ImageSenderLike, config.access.owner);
-      setupMiddlewares({ bot, config, logger, replyStore, mediaRoot: paths.mediaRoot });
+      setupMiddlewares({
+        bot, config, logger, replyStore, mediaRoot: paths.mediaRoot,
+        ...(deps.isSessionFeatureEnabled === undefined ? {} : { isSessionFeatureEnabled: deps.isSessionFeatureEnabled }),
+      });
       const supervisor = createGatewaySupervisor({
         start: (signal) => bot.start(signal),
         logger,
@@ -102,30 +108,26 @@ export function createPlatformConnection(
         stopCleanup = undefined;
       };
       // 连上或恢复后现查命令；结果不缓存，设置页与平台读同一份事实。
-      const syncPanels = (): void => {
-        void (async () => {
-          try {
-            const results = await syncCommandPanels(bot.api, commandPanelCatalog(() => handlers.visibleCommands()), {
-              enabled: config.panel.enabled,
-              shown: config.panel.commands,
-              logger,
-            });
-            logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
-          } catch (err) {
-            logger.warn(`qqterm: 指令面板同步失败: ${errorMessage(err)}`);
-          }
-        })();
+      const syncPanels = async (): Promise<void> => {
+        try {
+          const results = await syncCommandPanels(bot.api, commandPanelCatalog(() => handlers.visibleCommands()), {
+            enabled: config.panel.enabled,
+            shown: config.panel.commands,
+            logger,
+          });
+          logger.info(`指令面板已同步: ${formatPanelSummary(results)}`);
+        } catch (err) {
+          logger.warn(`qqterm: 指令面板同步失败: ${errorMessage(err)}`);
+        }
       };
-      const syncMenu = (): void => {
+      const syncMenu = async (): Promise<void> => {
         if (!config.menu.autoSync) return;
-        void (async () => {
-          try {
-            const result = await syncCommandMenu(bot.api, handlers.visibleCommands(), logger);
-            logger.info(`自定义菜单已同步: ${result.count} 项`);
-          } catch (err) {
-            logger.warn(`qqterm: 自定义菜单同步失败: ${errorMessage(err)}`);
-          }
-        })();
+        try {
+          const result = await syncCommandMenu(bot.api, handlers.visibleCommands(), logger);
+          logger.info(`自定义菜单已同步: ${result.count} 项`);
+        } catch (err) {
+          logger.warn(`qqterm: 自定义菜单同步失败: ${errorMessage(err)}`);
+        }
       };
 
       bot.on('message', async (mCtx: MiddlewareContext) => {
@@ -161,8 +163,8 @@ export function createPlatformConnection(
       onGatewayConnected(bot, (event) => {
         supervisor.markConnected();
         logger.info(`Bot ${event} appId=${config.appId}`);
-        syncPanels();
-        syncMenu();
+        void syncPanels();
+        void syncMenu();
       });
 
       runtime = {
@@ -180,6 +182,9 @@ export function createPlatformConnection(
           gatewaySession.flush();
           replyStore.dispose();
         },
+        refreshCommands: async () => {
+          await Promise.all([syncPanels(), syncMenu()]);
+        },
       };
       return {
         chat,
@@ -194,6 +199,10 @@ export function createPlatformConnection(
 
     stop() {
       return requireRuntime().stop();
+    },
+
+    refreshCommands() {
+      return requireRuntime().refreshCommands();
     },
   };
 }

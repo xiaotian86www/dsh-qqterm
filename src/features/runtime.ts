@@ -1,6 +1,5 @@
 import type { QQTermConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import { errorMessage } from '../errors.ts';
 import type { HostPort } from './host-port.ts';
 import type { ShellPort } from './shell-port.ts';
 import type { InboundPort, OutboundPort } from './ports.ts';
@@ -16,8 +15,6 @@ import type { SlashCommand } from './commands/types.ts';
 import { createSessionInbound } from './session/inbound.ts';
 import { QuestionChannel } from './question-channel.ts';
 import { ApprovalChannel } from './approval-channel.ts';
-import { commandLink } from './format/inline.ts';
-import { displaySessionId } from './session/session-id.ts';
 import type { SessionPrefs } from './session/prefs.ts';
 import { createSessionLinkRewriter } from './file-links.ts';
 import { renderLifecycleNotice } from './lifecycle-notice.ts';
@@ -30,6 +27,8 @@ export interface FeatureRuntimeDeps {
   installer: PluginInstaller;
   prefs: SessionPrefs;
   fallbackWorkspacePath: string;
+  /** 命令表或开关状态变化后通知平台重新同步面板与菜单 */
+  refreshCommands?: () => void | Promise<void>;
 }
 
 export interface FeatureRuntime {
@@ -39,6 +38,8 @@ export interface FeatureRuntime {
   start(): void;
   /** 停用功能：提交退出通知并收尾会话；可重复调用。 */
   stop(): Promise<void>;
+  isSessionFeatureEnabled(): boolean;
+  setSessionFeatureEnabled(enabled: boolean): void;
 }
 
 /** 功能层供装配注入其他层的端口；装配根不直接调用其中的运行时动作。 */
@@ -46,6 +47,8 @@ export interface FeaturePorts {
   readonly inbound: InboundPort;
   /** 当前可用命令；每次调用现查能力，不缓存 */
   visibleCommands(): readonly SlashCommand[];
+  isSessionFeatureEnabled(): boolean;
+  setSessionFeatureEnabled(enabled: boolean): void;
 }
 
 interface Assembled {
@@ -74,6 +77,8 @@ export function createFeatureRuntime(config: QQTermConfig, logger: Logger): Feat
       return {
         inbound: ready.inbound,
         visibleCommands: () => requireReady().commands.visible(),
+        isSessionFeatureEnabled: () => requireReady().manager.isSessionFeatureEnabled(),
+        setSessionFeatureEnabled: (enabled) => { requireReady().manager.setSessionFeatureEnabled(enabled); },
       };
     },
 
@@ -82,21 +87,7 @@ export function createFeatureRuntime(config: QQTermConfig, logger: Logger): Feat
       if (started) throw new Error('功能层已启动');
       if (stopped) throw new Error('功能层已停止');
       started = true;
-      const manager = assembled.manager;
       assembled.outbound.text(renderLifecycleNotice('started'));
-      restoring = manager.restoreCurrentSession()
-        .then(async (outcome) => {
-          if (outcome.kind !== 'failed' || stopped) return;
-          const reason = outcome.locked ? '另一个客户端正在使用' : '宿主报错';
-          const text = [
-            `⚠️ 上次的会话没能恢复（${reason}）`,
-            commandLink(`/sessions resume ${displaySessionId(outcome.sessionId)}`, '重试恢复'),
-          ].join('\n');
-          requireReady().outbound.text(text);
-        })
-        .catch((err: unknown) => {
-          logger.warn(`启动恢复会话失败: ${errorMessage(err)}`);
-        });
     },
 
     async stop() {
@@ -107,6 +98,14 @@ export function createFeatureRuntime(config: QQTermConfig, logger: Logger): Feat
       assembled.outbound.text(renderLifecycleNotice('stopped'));
       await restoring;
       await assembled.manager.disposeAll();
+    },
+
+    isSessionFeatureEnabled() {
+      return requireReady().manager.isSessionFeatureEnabled();
+    },
+
+    setSessionFeatureEnabled(enabled) {
+      requireReady().manager.setSessionFeatureEnabled(enabled);
     },
   };
 }
@@ -146,6 +145,10 @@ function assemble(
       questionChannel.handoffPending(sessionId);
       void approvalChannel.handoffPending(sessionId);
     },
+    handoffAllPending: () => {
+      questionChannel.handoffAllPending();
+      approvalChannel.handoffAllPending();
+    },
   };
   manager = new SessionManager(host, agents, config, logger, prefs, fallbackWorkspacePath, interactions);
   const basePresent = createSessionPresenter(sessionViewOf(manager));
@@ -166,6 +169,7 @@ function assemble(
     sendText,
     sendFile: (path) => outbound.file(path),
     shell,
+    refreshCommands: deps.refreshCommands,
     gitSummaryMaxFiles: config.gitSummary.maxFiles,
   });
   const inbound = createSessionInbound({
@@ -188,12 +192,12 @@ function assemble(
       host.onRequests({
         question: (request, next) => {
           const sessionId = request.sessionId;
-          if (sessionId === undefined || manager.findBySessionId(sessionId) === undefined) return next();
+          if (sessionId === undefined || !manager.acceptsSession(sessionId)) return next();
           return questionChannel.handleRequest(request, next);
         },
         approval: (request, next) => {
           const sessionId = request.sessionId;
-          if (sessionId === undefined || manager.findBySessionId(sessionId) === undefined) return next();
+          if (sessionId === undefined || !manager.acceptsSession(sessionId)) return next();
           return approvalChannel.handleRequest(request, next);
         },
       });

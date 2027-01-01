@@ -22,6 +22,7 @@ export interface MiddlewareSetupOptions {
   logger: Logger;
   replyStore: ReplyStore;
   mediaRoot: string;
+  isSessionFeatureEnabled?: () => boolean;
 }
 
 export function setupMiddlewares(options: MiddlewareSetupOptions): void {
@@ -66,7 +67,7 @@ export function setupMiddlewares(options: MiddlewareSetupOptions): void {
   }));
 
   // 进入功能层前附件必须已落盘，功能层只读 localPath。
-  bot.use(attachmentProcessor(config, logger, mediaRoot));
+  bot.use(attachmentProcessor(config, logger, mediaRoot, options.isSessionFeatureEnabled));
 
   bot.use(typingIndicator());
 

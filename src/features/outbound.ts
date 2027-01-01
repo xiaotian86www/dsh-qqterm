@@ -78,45 +78,45 @@ class OutboundRouter {
     if (event === undefined) return Promise.resolve();
 
     if (event.type === 'llm/retry') {
-      if (event.retry > RETRY_NOTICE_AFTER) {
+      if (event.retry > RETRY_NOTICE_AFTER && this.manager.acceptsSession(sessionId)) {
         const record = this.manager.findBySessionId(sessionId);
-        if (record !== undefined) {
-          return this.enqueue(() => this.send(record, formatRetryNotice(event)), `notice sessionId=${sessionId}`);
-        }
+        return this.enqueue(() => this.send(sessionId, record, formatRetryNotice(event)), `notice sessionId=${sessionId}`);
       }
       return Promise.resolve();
     }
 
+    if (!this.manager.acceptsSession(sessionId)) return Promise.resolve();
     const record = this.manager.findBySessionId(sessionId);
-    if (record === undefined) return Promise.resolve();
 
     switch (event.type) {
       case 'assistant/message':
-        return this.onMessage(record, event);
+        return this.onMessage(sessionId, record, event);
       case 'tool/call':
         this.onToolCall(event);
         return Promise.resolve();
       case 'tool/result':
-        return this.onToolResult(record, event);
+        return this.onToolResult(sessionId, record, event);
       case 'turn/end':
         return this.onTurnEnd(sessionId, record, event);
     }
     return Promise.resolve();
   }
 
-  private onMessage(record: SessionRecord, event: MessageEvent): Promise<void> {
-    const cwd = this.manager.directoryForAgent(record.agent);
+  private async onMessage(sessionId: string, record: SessionRecord | undefined, event: MessageEvent): Promise<void> {
+    const cwd = record === undefined
+      ? await this.manager.directoryForSession(sessionId)
+      : this.manager.directoryForAgent(record.agent);
     const segments = segmentMessageContent(event.content)
       .flatMap((segment) => (segment.kind === 'text' ? splitMarkdownImages(segment.text, cwd) : [segment]))
       .map((segment) => {
         if (segment.kind !== 'text') return segment;
         const closed = closeOpenFence(segment.text);
         if (closed !== segment.text) {
-          this.logger.warn(`qqterm: 模型正文的围栏没有闭合，已补上收尾（会话 ${record.sessionId}）`);
+          this.logger.warn(`qqterm: 模型正文的围栏没有闭合，已补上收尾（会话 ${sessionId}）`);
         }
-        return { ...segment, text: rewriteLocalFileLinks(closed, cwd, record.sessionId) };
+        return { ...segment, text: rewriteLocalFileLinks(closed, cwd, sessionId) };
       });
-    return this.enqueue(() => this.queueSegments(record, segments), `message sessionId=${record.sessionId}`);
+    return this.enqueue(() => this.queueSegments(sessionId, segments), `message sessionId=${sessionId}`);
   }
 
   async replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void> {
@@ -125,12 +125,12 @@ class OutboundRouter {
         type: 'assistant/message',
         data: { message: { content: [...delivery.content] } },
       });
-      if (event?.type === 'assistant/message') return this.onMessage(record, event);
+      if (event?.type === 'assistant/message') return this.onMessage(record.sessionId, record, event);
     }
     return Promise.resolve();
   }
 
-  private async queueSegments(record: SessionRecord, segments: readonly MessageSegment[]): Promise<void> {
+  private async queueSegments(sessionId: string, segments: readonly MessageSegment[]): Promise<void> {
     const lastText = segments.reduce(
       (last, segment, index) => (segment.kind === 'text' && segment.text.trim() !== '' ? index : last),
       -1,
@@ -145,7 +145,7 @@ class OutboundRouter {
         continue;
       }
       if (segment.text.trim() === '') continue;
-      this.sender.text(await this.present(record.sessionId, segment.text, index === lastText));
+      this.sender.text(await this.present(sessionId, segment.text, index === lastText));
     }
   }
 
@@ -165,7 +165,7 @@ class OutboundRouter {
     this.toolCalls.set(event.callId, { name: event.name, args: event.arguments });
   }
 
-  private onToolResult(record: SessionRecord, event: ToolResultEvent): Promise<void> {
+  private onToolResult(sessionId: string, record: SessionRecord | undefined, event: ToolResultEvent): Promise<void> {
     const call = this.toolCalls.get(event.callId);
     this.toolCalls.delete(event.callId);
     if (call === undefined) return Promise.resolve();
@@ -176,35 +176,36 @@ class OutboundRouter {
       call.name,
       call.args,
       event.raw as unknown as ToolResultData,
-      () => this.manager.presentToolResult(record.sessionId, call.name, call.args, event.raw),
+      () => record === undefined ? undefined : this.manager.presentToolResult(record.sessionId, call.name, call.args, event.raw),
     );
     if (!text) return Promise.resolve();
 
-    return this.enqueue(() => this.send(record, text), `tool result sessionId=${record.sessionId}`);
+    return this.enqueue(() => this.send(sessionId, record, text), `tool result sessionId=${sessionId}`);
   }
 
-  private onTurnEnd(sessionId: string, record: SessionRecord, event: TurnEndEvent): Promise<void> {
+  private onTurnEnd(sessionId: string, record: SessionRecord | undefined, event: TurnEndEvent): Promise<void> {
     const failure = extractTurnError(event.reason);
     return this.enqueue(() => this.finishTurn(sessionId, record, failure), `turn end sessionId=${sessionId}`);
   }
 
   private async finishTurn(
     sessionId: string,
-    record: SessionRecord,
+    record: SessionRecord | undefined,
     failure: { code: string; message: string } | undefined,
   ): Promise<void> {
     if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
-      await this.reportFailure(record, failure);
+      await this.reportFailure(sessionId, record, failure);
     }
     this.logger.debug(`qqterm: turn/end sessionId=${sessionId}`);
   }
 
   private async reportFailure(
-    record: SessionRecord,
+    sessionId: string,
+    record: SessionRecord | undefined,
     failure: { code: string; message: string },
   ): Promise<void> {
-    const canRetry = RETRYABLE_FAILURE_CODES.has(failure.code) && (record.lastPrompt ?? '').trim() !== '';
-    await this.send(record, formatTurnFailure(failure, canRetry));
+    const canRetry = RETRYABLE_FAILURE_CODES.has(failure.code) && (record?.lastPrompt ?? '').trim() !== '';
+    await this.send(sessionId, record, formatTurnFailure(failure, canRetry));
   }
 
 
@@ -212,8 +213,15 @@ class OutboundRouter {
     return rewriteLocalFileLinks(text, this.manager.directoryForAgent(record.agent), record.sessionId);
   }
 
-  private async send(record: SessionRecord, text: string): Promise<void> {
-    this.sender.text(await this.present(record.sessionId, this.compose(record, text)));
+  private async send(sessionId: string, record: SessionRecord | undefined, text: string): Promise<void> {
+    let composed = text;
+    if (record !== undefined) {
+      composed = this.compose(record, text);
+    } else {
+      const cwd = await this.manager.directoryForSession(sessionId);
+      if (cwd !== undefined) composed = rewriteLocalFileLinks(text, cwd, sessionId);
+    }
+    this.sender.text(await this.present(sessionId, composed));
   }
 
   private enqueue(task: () => Promise<void>, context: string): Promise<void> {

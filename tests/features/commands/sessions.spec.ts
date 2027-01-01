@@ -59,7 +59,8 @@ type ManagerStub = Partial<Record<
   unknown
 >>;
 
-function makeManager(over: ManagerStub = {}) {
+function makeManager(over: ManagerStub = {}, options: { acceptAll?: boolean } = {}) {
+  let acceptAll = options.acceptAll ?? false;
   const manager = {
     // 默认一个 repo 工作区里只有一条会话；用例直接注入 listWorkspaceGroups
     listWorkspaceGroups: vi.fn(async () => groupsOf(entry({ workspace: 'repo' }))),
@@ -89,6 +90,8 @@ function makeManager(over: ManagerStub = {}) {
     sessionReferencesAvailable: vi.fn(() => false),
     // 默认没有工作树；归档回执据此决定要不要交代清理策略
     hasWorktree: vi.fn(() => false),
+    acceptsAllSessions: vi.fn(() => acceptAll),
+    setAcceptAllSessions: vi.fn((enabled: boolean) => { acceptAll = enabled; }),
     ...over,
   };
   return manager as unknown as SessionManager;
