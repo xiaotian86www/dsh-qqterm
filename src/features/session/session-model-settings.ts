@@ -100,20 +100,20 @@ export class SessionModelSettings {
     return record ? record.agentPreset : (this.pendingSession().preset ?? this.ctx.defaultPresetId());
   }
 
-  getModelSettings(): ModelSettingsView {
-    const record = this.ctx.getSessionRecord();
+  getModelSettings(sessionId?: string): ModelSettingsView {
+    const record = this.ctx.getSessionRecord(sessionId);
     return {
       hasSession: record !== undefined,
-      current: this.getEffectiveModel(),
+      current: this.getEffectiveModel(sessionId),
       default: this.host.resolveDefault(),
     };
   }
 
-  getPresetSettings(): PresetSettingsView {
-    const record = this.ctx.getSessionRecord();
+  getPresetSettings(sessionId?: string): PresetSettingsView {
+    const record = this.ctx.getSessionRecord(sessionId);
     return {
       hasSession: record !== undefined,
-      current: this.getEffectivePreset(),
+      current: this.getEffectivePreset(sessionId),
       default: this.ctx.defaultPresetId(),
     };
   }
@@ -161,10 +161,14 @@ export class SessionModelSettings {
     options: SettingWriteOptions = {},
   ): Promise<ModelSwitchOutcome> {
     const key = this.ctx.sessionKey();
-    const record = this.ctx.getSessionRecord();
+    const sessionId = options.sessionId;
+    const record = this.ctx.getSessionRecord(sessionId);
     const writeDefault = options.writeDefault === true;
+    if (sessionId !== undefined && record === undefined) {
+      return { provider: route.provider, model: route.model, reason: 'failed', message: '指定会话未连接' };
+    }
 
-    return this.ctx.serializeSelection(record?.sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<ModelSwitchOutcome> => {
+    return this.ctx.serializeSelection(record?.sessionId ?? sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<ModelSwitchOutcome> => {
       const current = record ? this.routeOf(record) : (this.pendingSession().model ?? this.host.resolveDefault());
       const fallback = this.host.resolveDefault();
       // 只写模型名时命令传空 provider，由当前路由继承；校验与写入都用解析后的目标
@@ -303,8 +307,8 @@ export class SessionModelSettings {
     return this.effortViewOf(route, this.selectedEffortFor(route, record));
   }
 
-  async getEffortSettings(): Promise<EffortSettingsView> {
-    const record = this.ctx.getSessionRecord();
+  async getEffortSettings(sessionId?: string): Promise<EffortSettingsView> {
+    const record = this.ctx.getSessionRecord(sessionId);
     const currentRoute = record ? this.routeOf(record) : (this.pendingSession().model ?? this.host.resolveDefault());
     const currentView = await this.effortViewOf(currentRoute, this.selectedEffortFor(currentRoute, record));
     const defaultRoute = this.host.resolveDefault();
@@ -342,10 +346,14 @@ export class SessionModelSettings {
     options: SettingWriteOptions = {},
   ): Promise<EffortSwitchOutcome> {
     const key = this.ctx.sessionKey();
-    const record = this.ctx.getSessionRecord();
+    const sessionId = options.sessionId;
+    const record = this.ctx.getSessionRecord(sessionId);
     const writeDefault = options.writeDefault === true;
+    if (sessionId !== undefined && record === undefined) {
+      return { ok: false, reason: 'failed', message: '指定会话未连接' };
+    }
 
-    return this.ctx.serializeSelection(record?.sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<EffortSwitchOutcome> => {
+    return this.ctx.serializeSelection(record?.sessionId ?? sessionId ?? DEFAULT_SELECTION_KEY, async (): Promise<EffortSwitchOutcome> => {
       const currentRoute = record ? this.routeOf(record) : (this.pendingSession().model ?? this.host.resolveDefault());
       const reasoning = await this.host.reasoningInfo(currentRoute);
       if (!reasoning || reasoning.efforts.length === 0) return { ok: false, reason: 'unsupported' };
@@ -582,7 +590,13 @@ export class SessionModelSettings {
 
     const targetId = resolved.id;
     const writeDefault = options.writeDefault === true;
-    const record = this.ctx.currentRecord(key);
+    const sessionId = options.sessionId;
+    const record = sessionId === undefined
+      ? this.ctx.currentRecord(key)
+      : this.ctx.getSessionRecord(sessionId);
+    if (sessionId !== undefined && record === undefined) {
+      return { ok: false, reason: 'failed', message: '指定会话未连接' };
+    }
 
     // preset 是会话创建参数：运行中的会话不能改，必须先明确改默认值
     if (record && !writeDefault) {

@@ -57,14 +57,16 @@ export class SessionPermissions {
     return this.namesOf(presets).filter((name) => name !== 'auto' && name !== 'custom');
   }
 
-  getView(): PermissionSettingsView {
-    const record = this.context.currentRecord(this.context.sessionKey());
+  getView(sessionId?: string): PermissionSettingsView {
+    const record = sessionId === undefined
+      ? this.context.currentRecord(this.context.sessionKey())
+      : this.context.findRecord(sessionId);
     const presets = this.service();
     const defaultPreset = this.defaultPreset(presets);
     return {
       hasSession: record !== undefined,
-      current: this.currentOf(presets, record) ?? defaultPreset,
-      pendingAuto: record === undefined && this.pending.permission === 'auto',
+      current: this.currentOf(presets, record, sessionId === undefined) ?? defaultPreset,
+      pendingAuto: sessionId === undefined && record === undefined && this.pending.permission === 'auto',
       default: defaultPreset,
     };
   }
@@ -74,12 +76,13 @@ export class SessionPermissions {
     const record = sessionId === undefined
       ? this.context.currentRecord(this.context.sessionKey())
       : this.context.findRecord(sessionId);
-    return this.currentOf(presets, record) ?? this.defaultPreset(presets);
+    return this.currentOf(presets, record, sessionId === undefined) ?? this.defaultPreset(presets);
   }
 
   private currentOf(
     presets: PermissionPresetsLike,
     record: SessionRecord | undefined,
+    allowPending = true,
   ): string | undefined {
     if (record) {
       try {
@@ -89,7 +92,7 @@ export class SessionPermissions {
       }
       return undefined;
     }
-    const pending = this.pending.permission;
+    const pending = allowPending ? this.pending.permission : undefined;
     if (pending !== undefined && this.namesOf(presets).includes(pending)) return pending;
     return undefined;
   }
@@ -164,7 +167,13 @@ export class SessionPermissions {
     if (!names.includes(preset)) return { ok: false, reason: 'unknown-preset' };
 
     const writeDefault = options.writeDefault === true;
-    const record = this.context.currentRecord(key);
+    const sessionId = options.sessionId;
+    const record = sessionId === undefined
+      ? this.context.currentRecord(key)
+      : this.context.findRecord(sessionId);
+    if (sessionId !== undefined && record === undefined) {
+      return { ok: false, reason: 'failed', message: '指定会话未连接' };
+    }
     const defaultPreset = this.defaultPreset(presets);
     const current = this.currentOf(presets, record) ?? defaultPreset;
     const currentSame = current === preset;
@@ -176,7 +185,7 @@ export class SessionPermissions {
     ): PermissionSettingsView => ({
       hasSession: record !== undefined,
       current: currentAfter,
-      pendingAuto: record === undefined && this.pending.permission === 'auto',
+      pendingAuto: sessionId === undefined && record === undefined && this.pending.permission === 'auto',
       default: defaultAfter,
     });
 
