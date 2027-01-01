@@ -234,6 +234,8 @@ export interface PermissionSettingsView {
 
 export interface SettingWriteOptions {
   writeDefault?: boolean;
+  /** 显式指定的会话；缺省为当前聊天会话 */
+  sessionId?: string;
 }
 
 export interface PermissionSwitchOutcome {

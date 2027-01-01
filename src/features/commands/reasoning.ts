@@ -4,6 +4,7 @@ import { commandLinkRaw } from '../format/inline.ts';
 import { effortLabel } from '../format/effort-label.ts';
 import type { EffortOption } from '../model-port.ts';
 import { defaultActionLink } from './receipt.ts';
+import { openSettingsTarget, splitSettingsInput } from './settings-session.ts';
 
 const UNSUPPORTED_REASON = '⚠️ 当前模型不支持思考强度';
 
@@ -27,18 +28,23 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
       '`/reasoning <档位>` 只改当前思考强度',
       '`/reasoning default` 当前恢复模型默认档位',
       '`/reasoning <档位|default> --default` 同时改默认思考强度',
+      '`/reasoning s:<会话>` 查看指定会话的思考强度',
+      '`/reasoning s:<会话> <档位|default> [--default]` 改指定会话的思考强度，带 `--default` 时同时改默认',
     ].join('\n'),
     handler: async (cmdCtx) => {
+      const input = splitSettingsInput(cmdCtx.raw ?? '');
       let parsed: ReturnType<typeof parseArgs>;
       try {
-        parsed = parseArgs(cmdCtx.raw ?? '', REASONING_SPEC);
+        parsed = parseArgs(input.rest, REASONING_SPEC);
       } catch (err) {
         if (err instanceof ArgError) return err.message;
         throw err;
       }
 
       if (parsed.words.length === 0) {
-        const view = await manager.getEffortSettings();
+        const opened = await openSettingsTarget(manager, input.target, '读取思考强度');
+        if (!opened.ok) return opened.text;
+        const view = await manager.getEffortSettings(opened.sessionId);
         if (!view.options || view.options.length === 0) {
           return UNSUPPORTED_REASON;
         }
@@ -51,7 +57,7 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
           `**默认**: ${view.default ? optionLabel(view.default) : '—'}`,
           '',
           commandLinkRaw(
-            `/reasoning ${MODEL_DEFAULT}`,
+            `/reasoning ${input.prefix}${MODEL_DEFAULT}`,
             `/reasoning 默认（跟随模型）${view.currentDefaulted ? ' ✅' : ''}`,
           ),
         ];
@@ -60,7 +66,7 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
           // 跟随模型时选中的仍是「默认」，不再给具体档位打 ✅
           const isCurrent = !view.currentDefaulted && view.current?.id === option.id;
           lines.push(
-            commandLinkRaw(`/reasoning ${option.id}`, `/reasoning ${optionLabel(option)}${isCurrent ? ' ✅' : ''}`),
+            commandLinkRaw(`/reasoning ${input.prefix}${option.id}`, `/reasoning ${optionLabel(option)}${isCurrent ? ' ✅' : ''}`),
           );
         }
 
@@ -68,13 +74,19 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
       }
 
       if (parsed.words.length > 1) {
-        return '⚠️ 用法: /reasoning <档位|default> [--default]';
+        return '⚠️ 用法: /reasoning [s:<会话>] <档位|default> [--default]';
       }
 
       const arg = (parsed.words[0] as string).toLowerCase();
       const isDefault = arg === MODEL_DEFAULT;
       const writeDefault = parsed.options.default === true;
-      const outcome = await manager.selectEffort(isDefault ? undefined : arg, { writeDefault });
+      const opened = await openSettingsTarget(manager, input.target, '修改思考强度');
+      if (!opened.ok) return opened.text;
+      const writeOptions = {
+        writeDefault,
+        ...(opened.sessionId === undefined ? {} : { sessionId: opened.sessionId }),
+      };
+      const outcome = await manager.selectEffort(isDefault ? undefined : arg, writeOptions);
 
       if (!outcome.ok) {
         if (outcome.reason === 'unsupported') return UNSUPPORTED_REASON;
@@ -86,7 +98,7 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
         return `❌ 思考强度切换失败${outcome.message ? `: ${outcome.message}` : ''}`;
       }
 
-      const view = outcome.view ?? await manager.getEffortSettings();
+      const view = outcome.view ?? await manager.getEffortSettings(opened.sessionId);
       const options = outcome.options ?? view.options;
       const label = options?.find((option) => option.id === outcome.effort);
       const display = isDefault ? '模型默认' : (label ? optionLabel(label) : outcome.effort ?? arg);
@@ -110,7 +122,7 @@ export function reasoningCommand({ manager }: CommandDeps): SlashCommand {
       if (!writeDefault) {
         const defaultDiffers = isDefault ? !view.defaultDefaulted : view.default?.id !== arg;
         if (defaultDiffers) {
-          lines.push('', defaultActionLink(`/reasoning ${arg} --default`));
+          lines.push('', defaultActionLink(`/reasoning ${input.prefix}${arg} --default`));
         }
       }
 

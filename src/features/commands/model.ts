@@ -4,6 +4,7 @@ import { commandLinkRaw } from '../format/inline.ts';
 import { effortLabel } from '../format/effort-label.ts';
 import type { ModelRoute } from '../model-port.ts';
 import { defaultActionLink } from './receipt.ts';
+import { openSettingsTarget, splitSettingsInput } from './settings-session.ts';
 
 const MODEL_SPEC = {
   command: 'model',
@@ -21,19 +22,24 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
       '`/model` 查看当前与默认模型',
       '`/model <provider/model>` 只改当前模型',
       '`/model <provider/model> --default` 同时改默认模型',
+      '`/model s:<会话>` 查看指定会话的模型',
+      '`/model s:<会话> <provider/model> [--default]` 改指定会话的模型，带 `--default` 时同时改默认',
     ].join('\n'),
     handler: async (cmdCtx) => {
+      const input = splitSettingsInput(cmdCtx.raw ?? '');
       let parsed: ReturnType<typeof parseArgs>;
       try {
-        parsed = parseArgs(cmdCtx.raw ?? '', MODEL_SPEC);
+        parsed = parseArgs(input.rest, MODEL_SPEC);
       } catch (err) {
         if (err instanceof ArgError) return err.message;
         throw err;
       }
 
       if (parsed.words.length === 0) {
+        const opened = await openSettingsTarget(manager, input.target, '读取模型配置');
+        if (!opened.ok) return opened.text;
         const models = await manager.listAvailableModels();
-        const view = manager.getModelSettings();
+        const view = manager.getModelSettings(opened.sessionId);
         const lines: string[] = [
           '### 🤖 模型配置',
           '',
@@ -42,7 +48,7 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
         ];
 
         // 思考强度是模型配置的一部分：有档位才显示，免得给不支持思考的模型挂一行噪声
-        const effort = await manager.getEffortSettings();
+        const effort = await manager.getEffortSettings(opened.sessionId);
         if (effort.current) {
           lines.push(`**思考强度**: ${effortLabel(effort.current)}`);
         }
@@ -63,19 +69,19 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
               const isCurrent = view.current.provider === m.provider && view.current.model === m.id;
               const suffix = isCurrent ? ' ✅' : '';
               lines.push(
-                commandLinkRaw(`/model ${m.provider}/${m.id}`, `/model ${shortModelName(m.id, m.name)}${suffix}`),
+                commandLinkRaw(`/model ${input.prefix}${m.provider}/${m.id}`, `/model ${shortModelName(m.id, m.name)}${suffix}`),
               );
             }
           }
         }
 
-        lines.push('', '手动指定: `/model provider/model`');
+        lines.push('', `手动指定: \`/model ${input.prefix}provider/model\``);
 
         return lines.join('\n');
       }
 
       if (parsed.words.length > 1) {
-        return '⚠️ 用法: /model provider/model [--default]';
+        return '⚠️ 用法: /model [s:<会话>] provider/model [--default]';
       }
 
       const arg = parsed.words[0] as string;
@@ -85,15 +91,21 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
         const parts = arg.split('/');
         provider = parts[0] ?? '';
         model = parts.slice(1).join('/');
-        if (!provider || !model) return '⚠️ 用法: /model provider/model [--default]';
+        if (!provider || !model) return '⚠️ 用法: /model [s:<会话>] provider/model [--default]';
       } else {
         // 仅指定 model 名：空 provider 表示由 manager 继承当前路由
         model = arg;
       }
-      if (!model) return '⚠️ 用法: /model provider/model [--default]';
+      if (!model) return '⚠️ 用法: /model [s:<会话>] provider/model [--default]';
 
       const writeDefault = parsed.options.default === true;
-      const outcome = await manager.setModelOverride({ provider, model }, { writeDefault });
+      const opened = await openSettingsTarget(manager, input.target, '修改模型');
+      if (!opened.ok) return opened.text;
+      const options = {
+        writeDefault,
+        ...(opened.sessionId === undefined ? {} : { sessionId: opened.sessionId }),
+      };
+      const outcome = await manager.setModelOverride({ provider, model }, options);
       if (outcome.reason === 'unknown-model') {
         return `⚠️ 未知模型: \`${outcome.provider}/${outcome.model}\``;
       }
@@ -101,7 +113,7 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
         return `❌ 模型切换失败: ${outcome.message ?? '未知错误'}`;
       }
 
-      const view = outcome.view ?? manager.getModelSettings();
+      const view = outcome.view ?? manager.getModelSettings(opened.sessionId);
       const target = `${outcome.provider}/${outcome.model}`;
       const sameRoute = (route: ModelRoute): boolean =>
         route.provider === outcome.provider && route.model === outcome.model;
@@ -126,7 +138,7 @@ export function modelCommand({ manager }: CommandDeps): SlashCommand {
       }
 
       if (!writeDefault && !sameRoute(view.default)) {
-        lines.push('', defaultActionLink(`/model ${target} --default`));
+        lines.push('', defaultActionLink(`/model ${input.prefix}${target} --default`));
       }
 
       return lines.join('\n');

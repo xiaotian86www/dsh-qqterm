@@ -3,6 +3,7 @@ import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
 import type { PermissionPresetEntry } from '../session/index.ts';
 import { defaultActionLink } from './receipt.ts';
+import { openSettingsTarget, splitSettingsInput } from './settings-session.ts';
 
 // 宿主只给 id，中文名由这里维护
 const PRESET_LABELS: Record<string, string> = {
@@ -39,12 +40,15 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
       '`/permission` 查看当前与默认权限预设',
       '`/permission <预设>` 只改当前权限预设',
       '`/permission <预设> --default` 同时改默认权限预设',
+      '`/permission s:<会话>` 查看指定会话的权限预设',
+      '`/permission s:<会话> <预设> [--default]` 改指定会话的权限预设，带 `--default` 时同时改默认',
       '`auto` 只改当前，不能设为默认',
     ].join('\n'),
     handler: async (cmdCtx) => {
+      const input = splitSettingsInput(cmdCtx.raw ?? '');
       let parsed: ReturnType<typeof parseArgs>;
       try {
-        parsed = parseArgs(cmdCtx.raw ?? '', PERMISSION_SPEC);
+        parsed = parseArgs(input.rest, PERMISSION_SPEC);
       } catch (err) {
         if (err instanceof ArgError) return err.message;
         throw err;
@@ -59,7 +63,9 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
         id ? presetLabel(id, entries.find((entry) => entry.id === id)) : '—';
 
       if (parsed.words.length === 0) {
-        const view = manager.getPermissionSettings();
+        const opened = await openSettingsTarget(manager, input.target, '读取权限预设');
+        if (!opened.ok) return opened.text;
+        const view = manager.getPermissionSettings(opened.sessionId);
         const lines: string[] = [
           '### 🛡️ 权限预设',
           '',
@@ -70,19 +76,25 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
         for (const entry of entries) {
           const label = presetLabel(entry.id, entry);
           const suffix = entry.id === view.current ? ' ✅' : entry.id === 'auto' ? ' · EXP' : '';
-          lines.push(commandLinkRaw(`/permission ${entry.id}`, `/permission ${label}${suffix}`));
+          lines.push(commandLinkRaw(`/permission ${input.prefix}${entry.id}`, `/permission ${label}${suffix}`));
         }
 
         return lines.join('\n');
       }
 
       if (parsed.words.length > 1) {
-        return '⚠️ 用法: /permission <预设> [--default]';
+        return '⚠️ 用法: /permission [s:<会话>] <预设> [--default]';
       }
 
       const target = parsed.words[0] as string;
       const writeDefault = parsed.options.default === true;
-      const outcome = await manager.setPermissionPreset(target, { writeDefault });
+      const opened = await openSettingsTarget(manager, input.target, '修改权限预设');
+      if (!opened.ok) return opened.text;
+      const options = {
+        writeDefault,
+        ...(opened.sessionId === undefined ? {} : { sessionId: opened.sessionId }),
+      };
+      const outcome = await manager.setPermissionPreset(target, options);
 
       if (!outcome.ok) {
         switch (outcome.reason) {
@@ -95,7 +107,7 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
         }
       }
 
-      const view = outcome.view ?? manager.getPermissionSettings();
+      const view = outcome.view ?? manager.getPermissionSettings(opened.sessionId);
       const label = labelOf(target);
       const currentChanged = outcome.unchanged !== true;
       const defaultChanged = outcome.defaultChanged === true;
@@ -123,7 +135,7 @@ export function permissionCommand({ manager }: CommandDeps): SlashCommand {
       }
 
       if (!writeDefault && target !== 'auto' && target !== view.default) {
-        lines.push('', defaultActionLink(`/permission ${target} --default`));
+        lines.push('', defaultActionLink(`/permission ${input.prefix}${target} --default`));
       }
 
       return lines.join('\n');

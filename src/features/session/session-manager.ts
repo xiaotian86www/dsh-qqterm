@@ -300,12 +300,12 @@ export class SessionManager {
 
   getEffectivePreset(sessionId?: string): string | undefined { return this.modelSettings.getEffectivePreset(sessionId); }
 
-  getModelSettings(): ModelSettingsView { return this.modelSettings.getModelSettings(); }
+  getModelSettings(sessionId?: string): ModelSettingsView { return this.modelSettings.getModelSettings(sessionId); }
 
-  getPresetSettings(): PresetSettingsView { return this.modelSettings.getPresetSettings(); }
+  getPresetSettings(sessionId?: string): PresetSettingsView { return this.modelSettings.getPresetSettings(sessionId); }
 
-  getPermissionSettings(): PermissionSettingsView {
-    return this.permissions.getView();
+  getPermissionSettings(sessionId?: string): PermissionSettingsView {
+    return this.permissions.getView(sessionId);
   }
 
   getWorktreeSettings(): { hasSession: boolean; current: boolean } {
@@ -449,7 +449,7 @@ export class SessionManager {
 
   async getEffortView(sessionId?: string): Promise<EffortView> { return this.modelSettings.getEffortView(sessionId); }
 
-  async getEffortSettings(): Promise<EffortSettingsView> { return this.modelSettings.getEffortSettings(); }
+  async getEffortSettings(sessionId?: string): Promise<EffortSettingsView> { return this.modelSettings.getEffortSettings(sessionId); }
 
   async selectEffort(effort: string | undefined, options: SettingWriteOptions = {}): Promise<EffortSwitchOutcome> { return this.modelSettings.selectEffort(effort, options); }
 

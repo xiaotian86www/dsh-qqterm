@@ -3,6 +3,7 @@ import { ArgError, parseArgs } from './args.ts';
 import { commandLinkRaw } from '../format/inline.ts';
 import { unavailableCommandReply } from './availability.ts';
 import { defaultActionLink } from './receipt.ts';
+import { openSettingsTarget, splitSettingsInput } from './settings-session.ts';
 
 const PRESET_SPEC = {
   command: 'preset',
@@ -21,12 +22,15 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
       '`/preset` 查看当前与默认 preset',
       '`/preset <id>` 没有会话时设置当前 preset',
       '`/preset <id> --default` 设置默认 preset（没有会话时同时设置当前 preset）',
+      '`/preset s:<会话>` 查看指定会话的 preset',
+      '`/preset s:<会话> <id> --default` 设置默认 preset（指定会话的 preset 不可改）',
     ].join('\n'),
     handler: async (cmdCtx) => {
       if (!manager.presetsAvailable()) return unavailableCommandReply(cmdCtx, 'preset');
+      const input = splitSettingsInput(cmdCtx.raw ?? '');
       let parsed: ReturnType<typeof parseArgs>;
       try {
-        parsed = parseArgs(cmdCtx.raw ?? '', PRESET_SPEC);
+        parsed = parseArgs(input.rest, PRESET_SPEC);
       } catch (err) {
         if (err instanceof ArgError) return err.message;
         throw err;
@@ -38,7 +42,9 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
           return '⚠️ 当前部署无可用的 agent preset';
         }
 
-        const view = manager.getPresetSettings();
+        const opened = await openSettingsTarget(manager, input.target, '读取 preset');
+        if (!opened.ok) return opened.text;
+        const view = manager.getPresetSettings(opened.sessionId);
         const lines: string[] = [
           '### 🧩 Agent Preset',
           '',
@@ -49,7 +55,7 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
         for (const p of presets) {
           const display = p.name ? `${p.name} (${p.id})` : p.id;
           // 列表链接固定不带 --default，✅ 固定标当前值，不随有无当前会话变化
-          const command = `/preset ${p.id}`;
+          const command = `/preset ${input.prefix}${p.id}`;
           const checked = p.id === view.current;
           lines.push(commandLinkRaw(command, `/preset ${display}${checked ? ' ✅' : ''}`));
         }
@@ -58,12 +64,18 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
       }
 
       if (parsed.words.length > 1) {
-        return '⚠️ 用法: /preset <id> [--default]';
+        return '⚠️ 用法: /preset [s:<会话>] <id> [--default]';
       }
 
       const target = parsed.words[0] as string;
       const writeDefault = parsed.options.default === true;
-      const outcome = await manager.setPresetOverride(target, { writeDefault });
+      const opened = await openSettingsTarget(manager, input.target, '修改 preset');
+      if (!opened.ok) return opened.text;
+      const options = {
+        writeDefault,
+        ...(opened.sessionId === undefined ? {} : { sessionId: opened.sessionId }),
+      };
+      const outcome = await manager.setPresetOverride(target, options);
       if (!outcome.ok) {
         switch (outcome.reason) {
           case 'unknown-preset':
@@ -72,7 +84,7 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
             return [
               '❌ preset 不能修改当前会话，只支持默认值',
               '',
-              commandLinkRaw(`/preset ${target} --default`, `/preset ${target} --default`),
+              commandLinkRaw(`/preset ${input.prefix}${target} --default`, `/preset ${input.prefix}${target} --default`),
             ].join('\n');
           case 'broken':
             return `❌ preset ${target} 加载失败: ${outcome.message ?? '未知错误'}`;
@@ -84,7 +96,7 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
       }
 
       const resolved = outcome.presetId ?? target;
-      const view = manager.getPresetSettings();
+      const view = manager.getPresetSettings(opened.sessionId);
       const defaultChanged = outcome.defaultChanged === true;
       const lines: string[] = [];
 
@@ -103,7 +115,7 @@ export function presetCommand({ manager }: CommandDeps): SlashCommand {
           lines.push(`⚠️ 默认 preset 没写成: ${outcome.defaultError}`);
         }
         if (!writeDefault && resolved !== view.default) {
-          lines.push('', defaultActionLink(`/preset ${resolved} --default`));
+          lines.push('', defaultActionLink(`/preset ${input.prefix}${resolved} --default`));
         }
         return lines.join('\n');
       }
