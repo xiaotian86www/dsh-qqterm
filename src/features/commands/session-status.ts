@@ -51,7 +51,7 @@ function renderState(progress: SessionTurnProgress | undefined): string {
   if (!progress) return `${RUNNING_MARK} 生成中`;
   const parts: string[] = [];
   if (progress.step !== undefined) parts.push(`第 ${progress.step} 步`);
-  // elapsedMs 是本轮从 turn/start 起的累计时间；标「共」避免被读成当前这一步的耗时
+  // elapsedMs 是本轮从 turn-start 起的累计时间；标「共」避免被读成当前这一步的耗时
   parts.push(`共 ${formatDuration(progress.elapsedMs)}`);
   parts.push(progress.waiting === 'tool'
     ? (progress.toolName ? `正在 \`${progress.toolName}\`` : '正在执行工具')

@@ -1,86 +1,51 @@
-import type { EffortOption } from '../model-port.ts';
-import type { ModelRoute } from '../model-port.ts';
+import type { EffortOption, ModelRoute, ModelSelection } from '../model-port.ts';
+import type { SessionEvent } from '../events.ts';
 import type { WorktreeReceiptFacts } from './worktree.ts';
 
 export type { EffortOption } from '../model-port.ts';
 export type {
   AgentPresetsLike,
   PermissionPresetsLike,
-  SettingsDescriptorLike,
-  SettingsLike,
 } from '../host-port.ts';
 
-export interface AgentOptionsLike {
-  provider?: string;
-  model?: string;
-  /** 缺省用 provider 默认值 */
-  reasoningEffort?: string;
-}
-
-export type AgentSetup = (agentCtx: unknown) => Promise<void> | void;
-
-/** totalTokens 是上下文总量，不等于 input + output，展示时不要拿它当合计 */
-export interface SessionUsageLike {
-  inputTokens?: number;
-  outputTokens?: number;
-  cacheReadTokens?: number;
-  cacheWriteTokens?: number;
-  totalTokens?: number;
-}
-
-export interface SessionEventLike {
-  type: string;
-  seq?: number;
-  /** Unix epoch 毫秒（进度展示用；可能缺省） */
-  time?: number;
-  data?: {
-    usage?: SessionUsageLike;
-    message?: {
-      content?: Array<{ type: string; text?: string }>;
-      [key: string]: unknown;
-    };
-    [key: string]: unknown;
-  };
-  message?: {
-    content?: Array<{ type: string; text?: string }>;
-    [key: string]: unknown;
-  };
-  [key: string]: unknown;
-}
-
-export interface DshAgent {
+/** 功能层操作一个已打开会话所需的最小能力；宿主类型与标识换算留在适配层。 */
+export interface SessionHandle {
   readonly id: string;
-  readonly ctx: unknown;
   readonly status: 'idle' | 'running';
-  readonly session: {
-    readonly id: string;
-    /** 会话头：只读列子会话祖先所需的派生关系，不拿它做状态判定 */
-    readonly header?: {
-      readonly id?: string;
-      readonly cwd?: string;
-      readonly parentSession?: string;
-      readonly origin?: string;
-    };
-    readEvents(): Promise<readonly SessionEventLike[]>;
-    /** 最近一次请求头，读会话实际生效的 provider/model/思考强度 */
-    requestHeader?(): RequestHeaderLike | undefined;
-  };
-  cancel(cause: { kind: string }): void;
-  followup(message: unknown): void;
-  /** 插话：把消息交给最近一步消费（不中止当前轮） */
-  steer(message: unknown): void;
-  /** 插话前用它判断消息是否还在宿主的等待队列里 */
-  readonly inbox: {
+  readonly cwd?: string;
+  readonly parentSession?: string;
+  readonly origin?: string;
+  readonly agentPreset?: string;
+  readEvents(): Promise<readonly SessionEvent[]>;
+  requestHeader?(): RequestHeaderLike | undefined;
+  /** 请求中止当前工作，不改变会话是否打开 */
+  cancel(): void;
+  /** 发送一条用户消息；返回宿主分配的消息 id */
+  send(text: string, placement: 'followup' | 'steer'): { messageId: string };
+  queued(): {
     readonly nextTurn: readonly { id: string }[];
     readonly nextStep: readonly { id: string }[];
   };
   whenIdle(): Promise<void>;
-  /**
-   * `select()` 往会话里 append 一条 `model/selection`，下一步生效；校验与部署默认值由调用方负责。
-   */
-  model: {
-    select(selection: { provider: string; model: string; reasoningEffort?: string }): void;
-  };
+  selectModel(selection: ModelSelection): void;
+}
+
+export type SessionResolveOutcome =
+  | { ok: true; session: SessionHandle }
+  | { ok: false; reason: 'not-found' | 'locked' | 'failed'; message?: string };
+
+export type SessionCreateOutcome =
+  | { ok: true; sessionId: string; agentPreset?: string }
+  | { ok: false; reason: 'failed' | 'locked' | 'not-found'; message?: string };
+
+/** 会话的打开、创建、取消与枚举统一从这一能力进入。 */
+export interface SessionControl {
+  mintSessionId(): string;
+  get(sessionId: string): SessionHandle | undefined;
+  list(): readonly SessionHandle[];
+  resolve(sessionId: string): Promise<SessionResolveOutcome>;
+  create(options: { cwd?: string; sessionId?: string; agentPreset?: string }): Promise<SessionCreateOutcome>;
+  cancel(sessionId: string): Promise<{ ok: boolean; message?: string }>;
 }
 
 export type HostCommandRun =
@@ -166,30 +131,6 @@ export interface EffortSwitchOutcome {
   message?: string;
 }
 
-export interface DshAgentHandle {
-  agent: DshAgent;
-  dispose(): Promise<void>;
-}
-
-export interface DshAgentRegistry {
-  get(sessionId: string): DshAgent | undefined;
-  list(): readonly DshAgent[];
-  resume(options: {
-    resumeSessionId: string;
-    agentOptions?: AgentOptionsLike;
-    setup?: AgentSetup;
-  }): Promise<DshAgentHandle>;
-  create(options: {
-    sessionId: string;
-    meta?: { cwd?: string; isSeeded?: boolean; parentSession?: string; agentPreset?: string };
-    seed?: readonly unknown[];
-    /** seeded fork 的继承前缀长度 */
-    inheritedEventCount?: number;
-    agentOptions?: AgentOptionsLike;
-    setup?: AgentSetup;
-  }): Promise<DshAgentHandle>;
-}
-
 export interface PresetEntry {
   id: string;
   name?: string;
@@ -255,17 +196,11 @@ export interface PermissionSwitchOutcome {
   message?: string;
 }
 
-export interface PresetComposition {
-  agentPreset?: string;
-  setup?: AgentSetup;
-}
-
-/** `handle` 只在 create/resume 时有；借来的 agent 只能 cancel，卸载时丢引用 */
+/** 会话记录只持有中性句柄；功能层不负责释放宿主创建的会话。 */
 export interface SessionRecord {
   sessionKey: string;
   sessionId: string;
-  agent: DshAgent;
-  handle?: DshAgentHandle;
+  agent: SessionHandle;
   agentPreset?: string;
   /** 最近一条用户消息（agent 实际看到的 body）；宿主没有重跑已结束一轮的 API，重发只能靠它再开一轮 */
   lastPrompt?: string;

@@ -68,7 +68,7 @@ export function stopCommand({ manager }: CommandDeps): SlashCommand {
         // 没有会话就没有可停的生成或任务；空闲会话仍可能有后台任务，不能只看 running
         if (record === undefined) return '⚠️ 当前没有进行中的生成或后台任务';
 
-        // cancel 由宿主以 turn/end 收尾当前轮，出站侧据此结束本轮；任务停止由宿主的 jobs 注册表处理。
+  // cancel 后由宿主收尾当前轮，适配层转成结束事件；任务停止由宿主的任务服务处理。
         return stopActivityReceipt(
           record.sessionId,
           manager.stopSessionActivity(record.sessionId),
@@ -159,8 +159,8 @@ export function steerCommand({ manager }: CommandDeps): SlashCommand {
 
       const { agent } = record;
       const short = record.sessionId;
-      const queued = agent.inbox.nextTurn;
-      const stepping = agent.inbox.nextStep;
+      const queued = agent.queued().nextTurn;
+      const stepping = agent.queued().nextStep;
 
       if (exactId !== undefined) {
         // 已经插过的不重复提交：队列项已被移到 next-step
@@ -230,8 +230,8 @@ export function unqueueCommand({ manager }: CommandDeps): SlashCommand {
 
       const { agent } = record;
       const short = record.sessionId;
-      const queued = agent.inbox.nextTurn;
-      const stepping = agent.inbox.nextStep;
+      const queued = agent.queued().nextTurn;
+      const stepping = agent.queued().nextStep;
       let itemId: string;
 
       if (exactId !== undefined) {

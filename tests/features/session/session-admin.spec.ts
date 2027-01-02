@@ -12,8 +12,18 @@ import type { Context } from '@deepseek-ai/cordis';
 import { withPlatform } from '../../fixtures/platform.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { Logger } from '../../../src/types.ts';
-import type { DshAgent, DshAgentHandle, DshAgentRegistry } from '../../../src/features/session/types.ts';
 import type { SessionInteractions } from '../../../src/features/session/session-manager.ts';
+
+interface DshAgent {
+  id: string;
+  ctx: Context;
+  status: 'idle' | 'running';
+  session: { id: string; readEvents(): Promise<readonly unknown[]>; header?: { id: string; cwd?: string } };
+  cancel: ReturnType<typeof vi.fn>;
+  followup: ReturnType<typeof vi.fn>;
+  whenIdle: ReturnType<typeof vi.fn>;
+}
+interface DshAgentHandle { agent: DshAgent; dispose: ReturnType<typeof vi.fn> }
 
 const env = vi.hoisted(() => ({ home: '' }));
 
@@ -88,26 +98,29 @@ function hostServices() {
 function createRegistry() {
   const handles: DshAgentHandle[] = [];
   const live = new Map<string, DshAgent>();
+  const track = (handle: DshAgentHandle): DshAgentHandle => {
+    handles.push(handle);
+    live.set(handle.agent.id, handle.agent);
+    return handle;
+  };
   const registry = {
     get: vi.fn((id: string) => live.get(id)),
     list: vi.fn(() => [...new Set(live.values())]),
     resume: vi.fn(async ({ resumeSessionId }: { resumeSessionId: string }) => {
       const handle = fakeHandle(resumeSessionId);
-      handles.push(handle);
-      live.set(handle.agent.id, handle.agent);
+      track(handle);
       live.set(resumeSessionId, handle.agent);
       return handle;
     }),
     create: vi.fn(async ({ sessionId, meta }: { sessionId: string; meta?: { cwd?: string } }) => {
       // 宿主把建会话时传的 cwd 写进 header.cwd：工作区归属按它算
       const handle = fakeHandle(sessionId, meta?.cwd);
-      handles.push(handle);
-      live.set(handle.agent.id, handle.agent);
+      track(handle);
       live.set(sessionId, handle.agent);
       return handle;
     }),
   };
-  return { registry, handles };
+  return { registry, handles, track };
 }
 
 function createLogger(): Logger {
@@ -254,10 +267,42 @@ function createManager(ctx: Context, registry = createRegistry().registry, logge
     provider: 'p',
     model: 'm',
   } as QQTermConfig);
+  const readCtx = ctx as unknown as { get(name: string): unknown };
+  const baseController = readCtx.get('sessionController') as Record<string, unknown> | undefined;
+  const sessionController = {
+    ...baseController,
+    resolveAgent: async (sessionId: string) => {
+      const live = registry.get(sessionId) ?? registry.list().find((agent) => agent.id === sessionId);
+      if (live !== undefined) return { agent: live };
+      try {
+        const handle = await registry.resume({ resumeSessionId: sessionId });
+        return { agent: handle.agent };
+      } catch (err) {
+        const name = (err as { name?: string } | null)?.name;
+        const code = (err as { code?: string } | null)?.code;
+        if (name === 'SessionPersistenceNotFoundError' || code === 'session/not-found') {
+          return { error: { code: 'session/not-found', message: (err as Error).message } };
+        }
+        return { error: { code: code ?? 'session/failed', message: (err as Error).message } };
+      }
+    },
+    create: async (options: { cwd?: string; sessionId?: string; agentPreset?: string }) => {
+      const handle = await registry.create({
+        sessionId: options.sessionId ?? `session-${Date.now()}`,
+        meta: { cwd: options.cwd },
+      });
+      return { sessionId: handle.agent.id, ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }) };
+    },
+    cancel: async ({ sessionId }: { sessionId: string }) => {
+      registry.get(sessionId)?.cancel({ kind: 'user' });
+    },
+  };
   const hostCtx = Object.create(ctx) as Context & { get(name: string): unknown };
-  hostCtx.get = (name: string) => name === 'agents' ? registry : (ctx as unknown as { get(name: string): unknown }).get(name);
+  hostCtx.get = (name: string) => name === 'agents' ? registry
+    : name === 'sessionController' ? sessionController
+      : readCtx.get(name);
   const host = createHostAdapter(hostCtx, logger);
-  const manager = new SessionManager(host, host.agents?.() ?? (registry as DshAgentRegistry), config, logger, prefsStore(), `${env.home}/workspace`, interactions);
+  const manager = new SessionManager(host, config, logger, prefsStore(), `${env.home}/workspace`, interactions);
   managers.push(manager);
   return { manager, registry, logger };
 }
@@ -305,9 +350,10 @@ describe('listWorkspaceGroups', () => {
       sessions: [{ id, cwd: WORKSPACE(), createdAt: 1 }],
       workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [id] }],
     });
-    const { manager } = createManager(ctx);
+    const { manager, registry } = createManager(ctx);
     await manager.switchSession(shortSessionId(id));
-    manager.findBySessionId(id)!.agent.status = 'running';
+    const raw = registry.get(id)!;
+    raw.status = 'running';
 
     const groups = await manager.listWorkspaceGroups();
     const entry = groups.flatMap((group) => group.sessions).find((session) => session.id === shortSessionId(id));
@@ -496,8 +542,8 @@ describe('listWorkspaceGroups — 工作树随列表快照补齐', () => {
       ],
       workspaces: [{ id: 'w1', path: WORKSPACE(), title: 'repo', sessionIds: [liveId, coldId] }],
       worktrees: {
-        [liveId]: [{ worktree: { path: join(env.home, 'tree-a'), branch: 'qq/a' } }],
-        [coldId]: [{ worktree: { path: join(env.home, 'tree-b'), branch: 'qq/b' } }],
+        [liveId]: [{ worktree: { path: join(env.home, 'tree-a'), branch: 'qq/a' }, owned: true }],
+        [coldId]: [{ worktree: { path: join(env.home, 'tree-b'), branch: 'qq/b' }, owned: true }],
       },
     });
     const { manager } = createManager(ctx);
@@ -725,8 +771,9 @@ describe('archiveSession', () => {
 
     expect(outcome.ok).toBe(true);
     expect(archivedIds.has(id)).toBe(true);
-    // 进程内 agent 必须先停掉，否则宿主会把会话判成「仍在运行」
-    expect(handles[0]?.dispose).toHaveBeenCalled();
+    // 宿主拥有 agent 生命周期，归档只释放 QQ 侧视图
+    expect(handles[0]?.dispose).not.toHaveBeenCalled();
+    expect(handles[0]?.agent.cancel).not.toHaveBeenCalled();
     expect(manager.getSessionRecord()).toBeUndefined();
     // 映射不能还指着归档会话，否则下一条消息会被宿主的 pre-step 闸门拒掉
     expect(persistedId()).toBeUndefined();
@@ -825,9 +872,9 @@ describe('工作区跟随会话', () => {
         { id: 'session-b', cwd: other, createdAt: 2 },
       ],
     });
-    const { registry } = createRegistry();
+    const { registry, track } = createRegistry();
     registry.resume.mockImplementation(async ({ resumeSessionId }: { resumeSessionId: string }) => (
-      fakeHandle(resumeSessionId, resumeSessionId === 'session-b' ? other : WORKSPACE())
+      track(fakeHandle(resumeSessionId, resumeSessionId === 'session-b' ? other : WORKSPACE()))
     ));
     const { manager } = createManager(ctx, registry);
 
@@ -1001,10 +1048,10 @@ describe('changeChatDirectory（换工作目录）', () => {
       withQuery: true,
       sessions: [{ id: 'session-a', cwd: WORKSPACE() }],
     });
-    const { registry } = createRegistry();
+    const { registry, track } = createRegistry();
     registry.resume.mockImplementation(async ({ resumeSessionId }: { resumeSessionId: string }) => {
       // session-a 能 resume；/new 铸的新 id 在盘上不存在，直接走创建分支
-      if (resumeSessionId === 'session-a') return fakeHandle('session-a', WORKSPACE());
+      if (resumeSessionId === 'session-a') return track(fakeHandle('session-a', WORKSPACE()));
       throw new Error('session not found');
     });
     const { manager } = createManager(ctx, registry);
@@ -1032,10 +1079,10 @@ describe('changeChatDirectory（换工作目录）', () => {
       withQuery: true,
       sessions: [{ id: 'session-a', cwd: WORKSPACE() }],
     });
-    const { registry } = createRegistry();
+    const { registry, track } = createRegistry();
     registry.resume.mockImplementation(async ({ resumeSessionId }: { resumeSessionId: string }) => {
       // 老会话能 resume；/new 清掉指针后没有会话，直接走创建分支
-      if (resumeSessionId === 'session-a') return fakeHandle('session-a', WORKSPACE());
+      if (resumeSessionId === 'session-a') return track(fakeHandle('session-a', WORKSPACE()));
       throw new Error('session not found');
     });
     const { manager } = createManager(ctx, registry);
@@ -1056,7 +1103,8 @@ describe('changeChatDirectory（换工作目录）', () => {
 
 describe('/pull 的待办判定', () => {
   const TARGET = 'session-pull-target';
-  const events = [{ seq: 1, type: 'turn/start', data: { turn: 1 } }];
+  const events = [{ kind: 'turn-start' }];
+  const rawEvents = [{ type: 'turn/start', data: {} }];
 
   function livePullRegistry() {
     const agent = fakeAgent(TARGET);
@@ -1070,7 +1118,7 @@ describe('/pull 的待办判定', () => {
     const ctx = createCtx({
       sessions: [{ id: TARGET, cwd: WORKSPACE() }],
       withQuery: true,
-      sessionEvents: { [TARGET]: events },
+      sessionEvents: { [TARGET]: rawEvents },
     });
     const pendingUserAction = vi.fn(() => 'question' as const);
     const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
@@ -1084,7 +1132,7 @@ describe('/pull 的待办判定', () => {
     const ctx = createCtx({
       sessions: [{ id: TARGET, cwd: WORKSPACE() }],
       withQuery: true,
-      sessionEvents: { [TARGET]: events },
+      sessionEvents: { [TARGET]: rawEvents },
     });
     const pendingUserAction = vi.fn(() => 'approval' as const);
     const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
@@ -1097,7 +1145,7 @@ describe('/pull 的待办判定', () => {
     const ctx = createCtx({
       sessions: [{ id: TARGET, cwd: WORKSPACE() }],
       withQuery: true,
-      sessionEvents: { [TARGET]: events },
+      sessionEvents: { [TARGET]: rawEvents },
     });
     const pendingUserAction = vi.fn(() => undefined);
     const { manager } = createManager(ctx, registry, createLogger(), makeInteractions({ pendingUserAction }));
@@ -1110,7 +1158,7 @@ describe('/pull 的待办判定', () => {
     const ctx = createCtx({
       sessions: [{ id: TARGET, cwd: WORKSPACE() }],
       withQuery: true,
-      sessionEvents: { [TARGET]: events },
+      sessionEvents: { [TARGET]: rawEvents },
     });
     const pendingUserAction = vi.fn(() => 'question' as const);
     const { manager } = createManager(ctx, createRegistry().registry, createLogger(), makeInteractions({ pendingUserAction }));
@@ -1127,8 +1175,13 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
   function liveRegistry(id = TARGET) {
     const agent = fakeAgent(id);
     const { registry, handles } = createRegistry();
-    registry.get.mockImplementation((sessionId: string) => (sessionId === id ? agent : undefined));
-    registry.list.mockImplementation(() => [agent]);
+    const baseGet = registry.get.getMockImplementation()!;
+    const baseList = registry.list.getMockImplementation()!;
+    registry.get.mockImplementation((sessionId: string) => (sessionId === id ? agent : baseGet(sessionId)));
+    registry.list.mockImplementation(() => {
+      const listed = baseList();
+      return listed.includes(agent) ? listed : [...listed, agent];
+    });
     return { agent, registry, handles };
   }
 
@@ -1267,7 +1320,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
   });
 
 
-  it('卸载：只 dispose 自己创建的 agent，借来的只丢引用', async () => {
+  it('卸载：只丢 QQ 侧视图，不 dispose 宿主 agent', async () => {
     const { agent, registry, handles } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
     const { manager } = createManager(ctx, registry);
@@ -1276,9 +1329,9 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     await manager.sendTo(shortSessionId(TARGET), 'hi');
     await manager.disposeAll();
 
-    expect(handles[0]?.dispose).toHaveBeenCalled();
+    expect(handles[0]?.dispose).not.toHaveBeenCalled();
     expect(agent.cancel).not.toHaveBeenCalled();
-    expect(manager.size).toBe(0);
+    expect(manager.size).toBe(2);
   });
 
   it('卸载时借来的会话交还挂起项，不停掉它的轮次', async () => {
@@ -1297,22 +1350,27 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     expect(handoffPending).toHaveBeenCalledWith(shortSessionId(TARGET));
     expect(cancelPending).not.toHaveBeenCalledWith(shortSessionId(TARGET));
     expect(agent.cancel).not.toHaveBeenCalled();
-    expect(handles[0]?.dispose).toHaveBeenCalled();
+    expect(handles[0]?.dispose).not.toHaveBeenCalled();
   });
 
-  it('外部把同一 id 换成另一个 agent：旧记录被摘掉，不再转发', async () => {
-    const { registry } = liveRegistry();
+  it('外部把同一 id 换成另一个 agent：查询改为指向新 agent', async () => {
+    const { agent, registry } = liveRegistry();
     const ctx = createCtx({ sessions: [] });
     const { manager } = createManager(ctx, registry);
     await manager.sendTo(shortSessionId(TARGET), 'hi');
-    expect(manager.findBySessionId(shortSessionId(TARGET))).toBeDefined();
+    const before = manager.findBySessionId(shortSessionId(TARGET));
+    expect(before?.agent).toBeDefined();
 
     // 宿主用同一个 sessionId 重开了另一个 agent
     const replacement = fakeAgent(TARGET);
     registry.get.mockImplementation(() => replacement);
 
-    expect(manager.findBySessionId(shortSessionId(TARGET))).toBeUndefined();
-    expect(manager.size).toBe(0);
+    const after = manager.findBySessionId(shortSessionId(TARGET));
+    expect(after?.agent).not.toBe(before?.agent);
+    expect(after?.agent.id).toBe(shortSessionId(TARGET));
+    await manager.sendTo(shortSessionId(TARGET), '又一次');
+    expect(replacement.followup).toHaveBeenCalled();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
   });
 
   it('stopAllActivity 中止所有 running 会话，清掉待答状态', async () => {
@@ -1324,7 +1382,7 @@ describe('多会话：已获取集合 / /to / 切走不释放', () => {
     const current = await manager.getOrCreate();
     await manager.sendTo(shortSessionId(TARGET), 'hi');
     Object.assign(agent, { status: 'running' });
-    Object.assign(current.agent, { status: 'running' });
+    Object.assign(handles.at(-1)!.agent, { status: 'running' });
 
     const outcome = manager.stopAllActivity();
 

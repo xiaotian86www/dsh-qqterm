@@ -1,4 +1,4 @@
-import type { HostPort, SettingsLike } from '../host-port.ts';
+import type { HostPort } from '../host-port.ts';
 import type { Logger } from '../../types.ts';
 import { errorMessage } from '../../errors.ts';
 import type { SessionRecord } from './types.ts';
@@ -18,14 +18,11 @@ export interface PermissionContext {
   sessionKey(): string;
   currentRecord(key: string): SessionRecord | undefined;
   findRecord(sessionId: string): SessionRecord | undefined;
-  settings(): SettingsLike;
 }
-
-const PERMISSION_SETTINGS_NS = 'permission';
 
 export class SessionPermissions {
   constructor(
-    private readonly host: Pick<HostPort, 'permissionPresets'>,
+    private readonly host: Pick<HostPort, 'permissionPresets' | 'setDefaultPermissionPreset'>,
     private readonly logger: Logger,
     private readonly pending: PendingPermission,
     private readonly context: PermissionContext,
@@ -133,9 +130,8 @@ export class SessionPermissions {
 
   private restoreDefault(preset: string): void {
     try {
-      void this.context
-        .settings()
-        .update(PERMISSION_SETTINGS_NS, { defaultPreset: preset })
+      void this.host
+        .setDefaultPermissionPreset(preset)
         .catch((err: unknown) => {
           this.logger.warn(`default permission restore failed: preset=${preset} ${errorMessage(err)}`);
         });
@@ -224,7 +220,7 @@ export class SessionPermissions {
     let defaultError: string | undefined;
     if (writeDefault && !defaultSame) {
       try {
-        await this.context.settings().update(PERMISSION_SETTINGS_NS, { defaultPreset: preset });
+        await this.host.setDefaultPermissionPreset(preset);
         defaultChanged = true;
       } catch (err) {
         defaultError = errorMessage(err);

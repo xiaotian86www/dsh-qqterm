@@ -48,11 +48,11 @@ QQ 超级终端（`dsh-qqterm`）是一个 [DeepSeek Harness](https://github.com
 
 ### 方式二：命令行安装
 
-把插件装进一个新的 `qqterm` profile，再启动 DSH：
+插件依赖 `web` profile 提供的会话控制能力，把插件装进 `web` profile 后再启动 DSH：
 
 ```bash
-npx @deepseek-ai/dsh plugin --profile qqterm add dsh-qqterm
-npx @deepseek-ai/dsh --profile qqterm
+npx @deepseek-ai/dsh plugin --profile web add dsh-qqterm
+npx @deepseek-ai/dsh --profile web
 ```
 
 首次启动时若还没有凭据，终端会显示绑定二维码，用手机 QQ 扫码即可。

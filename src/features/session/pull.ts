@@ -4,16 +4,10 @@
  * 待办只认 QQ 通道的 pending 队列：队列里挂着的审批 / 问题才算等待，与 /status 同源；
  * 会话日志只提供最近消息。冷会话不读待办。
  */
-import type { MessageContentBlock } from '../events.ts';
-
-export interface PullEventLike {
-  seq: number;
-  type: string;
-  data?: unknown;
-}
+import type { MessageContentBlock, SessionEvent } from '../events.ts';
 
 export interface PullSnapshot {
-  events: readonly PullEventLike[];
+  events: readonly SessionEvent[];
   /** QQ 当前挂着的待审批 */
   awaitingApproval: boolean;
   /** QQ 当前挂着的待答问题 */
@@ -25,15 +19,6 @@ export type PullUnit =
   | { kind: 'question' }
   | { kind: 'message'; content: MessageContentBlock[] };
 
-type Data = Record<string, unknown>;
-
-function dataOf(event: PullEventLike): Data {
-  const data = event.data;
-  return data !== null && typeof data === 'object' && !Array.isArray(data)
-    ? (data as Data)
-    : {};
-}
-
 function renderable(content: readonly MessageContentBlock[]): boolean {
   return content.some((block) => {
     if (block.type === 'image') return block.offloaded !== true;
@@ -41,16 +26,13 @@ function renderable(content: readonly MessageContentBlock[]): boolean {
   });
 }
 
-function recentMessages(events: readonly PullEventLike[], limit: number): PullUnit[] {
+function recentMessages(events: readonly SessionEvent[], limit: number): PullUnit[] {
   const units: PullUnit[] = [];
   if (limit <= 0) return units;
   for (let i = events.length - 1; i >= 0 && units.length < limit; i -= 1) {
-    if (events[i]!.type !== 'assistant/message') continue;
-    const message = dataOf(events[i]!).message;
-    if (message === null || typeof message !== 'object') continue;
-    const content = (message as { content?: unknown }).content;
-    if (!Array.isArray(content)) continue;
-    const blocks = content as MessageContentBlock[];
+    const event = events[i]!;
+    if (event.kind !== 'assistant-message') continue;
+    const blocks = event.content;
     if (!renderable(blocks)) continue;
     units.push({ kind: 'message', content: blocks });
   }

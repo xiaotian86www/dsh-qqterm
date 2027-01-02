@@ -1,27 +1,22 @@
 /** 非当前会话的署名与行内入口；只拼链接，不判断会话状态。 */
 import { actionRow, commandLink } from './format/inline.ts';
 import { sessionReferenceToken } from './session/session-reference.ts';
+import type { SessionEvent } from './events.ts';
 
 const TITLE_MAX = 20;
 
 export const UNNAMED_SESSION_TITLE = '未命名会话';
 
-export interface SessionTitleEventLike {
-  type?: string;
-  data?: { title?: unknown };
-}
-
 export interface SessionTitleRecordLike {
-  agent: { session: { readEvents(): Promise<readonly unknown[]> } };
+  agent: { readEvents(): Promise<readonly SessionEvent[]> };
 }
 
 export async function sessionTitleOf(record: SessionTitleRecordLike): Promise<string | undefined> {
   try {
     let title: string | undefined;
-    for (const raw of await record.agent.session.readEvents()) {
-      const event = raw as SessionTitleEventLike | null | undefined;
-      if (event?.type === 'session/title' && typeof event.data?.title === 'string' && event.data.title.trim() !== '') {
-        title = event.data.title;
+    for (const event of await record.agent.readEvents()) {
+      if (event?.kind === 'session-title' && event.title.trim() !== '') {
+        title = event.title;
       }
     }
     return title;

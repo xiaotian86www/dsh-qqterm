@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type QQTermConfig } from './config.ts';
 import { bootstrapGateway, type GatewayRoot } from './gateway/index.ts';
-import type { DshAgentRegistry, SlashCommand } from './features/index.ts';
+import type { SlashCommand } from './features/index.ts';
 import { outsideHmrTransaction, resolveProfileDir } from './host/index.ts';
 import { createSetupRuntime, persistCredentialsToProfile } from './setup/index.ts';
 import type { Logger } from './types.ts';
@@ -26,6 +26,8 @@ export const inject = [
   'sessionPersistence',
   'sessionQuery',
   'sessionTitle',
+  // 会话恢复、创建、取消与列表元数据都由宿主会话控制器负责；缺它不激活。
+  'sessionController',
   'permissionPresets',
   'settings',
   // 宿主斜杠命令登记簿：/compact 的判定与执行都走它。
@@ -47,7 +49,6 @@ export type { QQTermConfig } from './config.ts';
 const HMR_GRACE_MS = 2000;
 
 export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
-  const agents = (ctx as unknown as Record<string, unknown>).agents as DshAgentRegistry;
   const logger = (ctx as unknown as Record<string, unknown>).logger as Logger;
   const profileDir = resolveProfileDir(ctx);
   const setup = createSetupRuntime();
@@ -112,7 +113,7 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
           boundAppId = credentials.appId;
           // 网关必须建在 HMR 事务之外：否则它派生的每条入站消息都带着
           // 「正在应用变更」标记，之后写配置会被宿主当成嵌套事务拒绝
-          void outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, agents, {
+          void outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, {
             ...config,
             appId: credentials.appId,
             appSecret: credentials.appSecret,
@@ -152,5 +153,5 @@ export async function apply(ctx: Context, config: QQTermConfig): Promise<void> {
 
   const resolvedConfig: QQTermConfig = { ...config, appId, appSecret };
 
-  gateway = await outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, agents, resolvedConfig, logger, { onCommandsReady, profileDir }));
+  gateway = await outsideHmrTransaction(ctx, () => bootstrapGateway(ctx, resolvedConfig, logger, { onCommandsReady, profileDir }));
 }

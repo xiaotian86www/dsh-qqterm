@@ -5,14 +5,12 @@ export type { SessionTask, SessionTaskList, SessionTaskStatus } from './session-
 export { WorktreeError, worktreeErrorText, worktreeReceipt, sessionOpenedHead } from './worktree.ts';
 export type { WorktreeReceiptFacts } from './worktree.ts';
 export type {
-  AgentSetup,
-  AgentOptionsLike,
-  SessionEventLike,
-  DshAgent,
-  DshAgentHandle,
-  DshAgentRegistry,
+  SessionHandle,
+  SessionControl,
+  SessionCreateOutcome,
+  SessionResolveOutcome,
+  RequestHeaderLike,
   AgentPresetsLike,
-  PresetComposition,
   PresetEntry,
   PresetSwitchOutcome,
   ModelSwitchOutcome,
@@ -21,7 +19,6 @@ export type {
   PresetSettingsView,
   PermissionSettingsView,
   SettingWriteOptions,
-  SettingsDescriptorLike,
   EffortOption,
   EffortView,
   EffortSwitchOutcome,

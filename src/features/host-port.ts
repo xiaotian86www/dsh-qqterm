@@ -1,12 +1,7 @@
 import type { ModelPort, ModelSelection } from './model-port.ts';
+import type { SessionEvent } from './events.ts';
 import type { SchedulePort } from './schedule-port.ts';
-import type { DshAgentRegistry } from './session/types.ts';
-
-export interface AdapterLogger {
-  info(msg: string): void;
-  warn(msg: string): void;
-  debug?(msg: string): void;
-}
+import type { HostCommandRun, SessionControl } from './session/types.ts';
 
 /** agent-presets 服务接口（可选）：部署里没有 agent-preset-registry 时整个注册表不存在 */
 export interface AgentPresetsLike {
@@ -14,20 +9,6 @@ export interface AgentPresetsLike {
   resolve(id?: string): Promise<{ id: string; broken?: string }>;
   mount(agentCtx: unknown, id?: string): Promise<unknown>;
   list(): Promise<Array<{ id: string; name?: string; description?: string; broken?: string; isDefault?: boolean }>>;
-}
-
-/** dsh-settings 服务接口（写 profile 配置的唯一入口） */
-export interface SettingsLike {
-  /** 合并写入某个插件条目的 volatile 字段（expectedRevision 省略时不做冲突检查） */
-  update(ns: string, patch: Record<string, unknown>, expectedRevision?: number): Promise<void>;
-  /** 读出各命名空间的生效值（只读；宿主 ui-conversation 的 busyEnter 从这里取） */
-  describe(): readonly SettingsDescriptorLike[];
-}
-
-/** 只取读 busyEnter 需要的字段 */
-export interface SettingsDescriptorLike {
-  readonly ns: string;
-  readonly value?: Record<string, unknown>;
 }
 
 /** permission-presets 服务接口：一个预设 = 沙箱模式 + 审批策略；names 除配置表外，Auto 审查集成在线时还多一个 auto。 */
@@ -53,24 +34,6 @@ export interface PermissionPresetsLike {
   };
 }
 
-/**
- * 宿主 `sessionReferenceResolver` 的候选（只取用得到的两个字段）。
- *
- * mention 是不透明字符串，编码由宿主决定；插件只做匹配，不拼。
- */
-export interface SessionMentionCandidate {
-  sessionId: string;
-  mention: string;
-}
-
-export interface SessionReferenceResolverLike {
-  remoteExportCandidates(
-    agent: unknown,
-    query: string,
-    signal: AbortSignal,
-  ): Promise<readonly SessionMentionCandidate[]>;
-}
-
 /** 用户输入的会话目标解析结果；候选范围与短 id 规则由宿主决定。 */
 export type HostSessionTargetLookup =
   | { ok: true; id: string }
@@ -91,12 +54,6 @@ export type HostWorkspaceTargetLookup =
     count?: number;
     matches?: readonly string[];
   };
-export interface HostSessionEvent {
-  seq: number;
-  type: string;
-  data?: unknown;
-}
-
 /** 宿主转交给功能层的提问请求（只携带回答所需字段，不暴露宿主 agent/session） */
 export interface HostUserQuestionOption {
   label: string;
@@ -151,38 +108,17 @@ export interface HostRequestHandlers {
   ): Promise<HostApprovalOutcome>;
 }
 
-export type HostSessionAgentOutcome =
-  | { ok: true; agent: unknown }
-  | { ok: false; reason: 'not-found' | 'locked' | 'failed'; message?: string };
-
-export type HostCreateSessionOutcome =
-  | { ok: true; sessionId: string; agentPreset?: string }
-  | { ok: false; reason: 'failed' | 'locked' | 'not-found'; message?: string };
-
 export interface HostSessionPort {
-  /** 宿主是否真的提供 sessionController 的 resolve/create/cancel；缺省视为没有，走旧注册表路径。 */
-  readonly hostSessionControl?: boolean;
-  /** 会话代理注册表：对外提供的会话与请求使用同一套会话标识。 */
-  agents?(): DshAgentRegistry;
-  /** 生成一个新的会话 id。 */
-  mintSessionId(): string;
-  /**
-   * 让宿主登记或恢复一个普通会话并返回其 live agent。仅 web 组合包提供；
-   * QQ 不再自己 acquire/resume，agent 的生命周期和写所有权归宿主。
-   */
-  resolveSessionAgent?(sessionId: string): Promise<HostSessionAgentOutcome>;
-  /** 让宿主创建一个会话；返回宿主分配的 id 与生效的 preset。 */
-  createHostSession?(options: { cwd?: string; sessionId?: string; agentPreset?: string }): Promise<HostCreateSessionOutcome>;
-  /** 请求宿主取消会话当前工作；不获取或持有 agent。 */
-  cancelSession?(sessionId: string): Promise<{ ok: boolean; message?: string }>;
-  sessionEvents(sessionId: string): Promise<readonly unknown[]>;
+  /** 会话打开、创建、取消与枚举。 */
+  sessionControl(): SessionControl;
+  sessionEvents(sessionId: string): Promise<readonly SessionEvent[]>;
   /**
    * 读一条会话的完整日志（克隆、经回放校验；不 attach、不 resume、不争写所有权）。
    *
    * 会话不存在、服务缺失或回放校验失败都返回 undefined：调用方只把它当
    * 「这次读不到」，不据此重建会话。
    */
-  sessionLog(sessionId: string): Promise<readonly HostSessionEvent[] | undefined>;
+  sessionLog(sessionId: string): Promise<readonly SessionEvent[] | undefined>;
   /** 会话不存在、服务缺失或读取失败返回 undefined */
   sessionHeader(sessionId: string): Promise<SessionHeaderLike | undefined>;
   /**
@@ -213,14 +149,6 @@ export interface HostSessionPort {
    * 标题是展示性数据：任何失败都按会话隔离并返回已有结果，绝不抛错。
    */
   sessionTitles(ids: readonly string[]): Promise<Map<string, string>>;
-  /**
-   * 会话有没有建过工作树（日志里 worktree 投影的 created 非空）。
-   *
-   * 经 `sessionQuery.observeSession` 读取并释放观测租约，冷会话也能答且不 attach。
-   * 读取接口缺失、会话不存在、读取失败都返回 undefined——调用方只当
-   * 「这次查不到」，不据此改会话状态。
-   */
-  sessionWorktree(sessionId: string): Promise<boolean | undefined>;
   /**
    * 批量读会话有没有建过工作树。
    *
@@ -288,11 +216,9 @@ export interface HostSessionPort {
   onSessionEvent(
     handler: (
       sessionId: string,
-      event: { type: string; data: Record<string, unknown> },
+      event: SessionEvent,
     ) => void,
   ): void;
-  /** 构造一条宿主认的 user 消息（用户消息是标题/轮次的人机触发条件） */
-  createUserMessage(text: string): { id: string };
 }
 
 export interface HostWorkspacePort {
@@ -315,8 +241,6 @@ export interface HostWorkspacePort {
   isWorkspaceTarget(raw: string): boolean;
   /** 把用户输入的工作区短 id（可缩写）解析成登记的工作区；只匹配有主目录的工作区。 */
   resolveWorkspaceTarget(raw: string): HostWorkspaceTargetLookup;
-  /** 工作区服务；必需，由注入保证存在。 */
-  workspaceRegistry(): WorkspaceRegistryLike;
   /**
    * 默认工作区目录：宿主的 `workingDirectory.defaultDirectory`（部署兜底目录，
    * 未配置时是启动目录）。
@@ -364,14 +288,24 @@ export interface HostInteractionPort {
   onRequests(handlers: HostRequestHandlers): void;
   /** agent-presets 服务（可选）：缺失时 /preset 按未知指令处理，建会话不挂 preset */
   agentPresets(): AgentPresetsLike | undefined;
-  /** dsh-settings 服务：写部署默认 preset 的唯一入口 */
-  settings(): SettingsLike;
+  /** 写入部署默认 agent preset；宿主配置服务缺失或写入失败时抛错 */
+  setDefaultAgentPreset(presetId: string): Promise<void>;
+  /** 写入部署默认权限预设；宿主配置服务缺失或写入失败时抛错 */
+  setDefaultPermissionPreset(preset: string): Promise<void>;
+  /** 生成中的新消息是排队还是插话；配置缺失或未知值按排队 */
+  busyEnterBehavior(): 'queue' | 'steer';
   /** permission-presets 服务：沙箱模式与审批策略的唯一写入口 */
   permissionPresets(): PermissionPresetsLike;
-  /** 宿主命令登记簿：/compact 的判定与执行都走它 */
-  commands(): CommandsRegistryLike;
-  /** 会话 projection 注册表：模型选择、工作树、团队状态都从这里读 */
-  sessionProjections(): SessionProjectionsLike;
+  /** 转交宿主命令登记簿；宿主服务的查找、执行与参数拼装由适配层完成 */
+  runHostCommand(sessionId: string, name: string, args: readonly string[]): Promise<HostCommandRun>;
+  /** 会话最近使用与待定的模型选择 */
+  sessionModelSelection(sessionId: string): SessionModelSelectionState | undefined;
+  /** 会话创建的工作树记录 */
+  sessionWorktreeCreations(sessionId: string): readonly SessionWorktreeCreation[];
+  /** 会话是否开启团队模式；没有团队投影时 undefined */
+  sessionTeamEnabled(sessionId: string): boolean | undefined;
+  /** 会话当前活动时间线或待办；读不到按空列表 */
+  sessionTasks(sessionId: string): SessionTaskList;
   /** 跨会话引用服务（可选）：缺时 `@s:id` 原样留在正文里 */
   sessionReferences(): SessionReferencesLike | undefined;
   /** 排队消息改写入口（可选）：只有 web 组合包挂载，缺时 /steer、/unqueue 按未知指令处理 */
@@ -382,12 +316,7 @@ export interface HostInteractionPort {
   schedule(): SchedulePort | undefined;
 }
 
-export interface HostCapabilityPort {
-  /** 探测结果摘要（启动契约检查用） */
-  readonly capabilities: string[];
-}
-
-export interface HostPort extends ModelPort, HostSessionPort, HostWorkspacePort, HostInteractionPort, HostCapabilityPort {}
+export interface HostPort extends ModelPort, HostSessionPort, HostWorkspacePort, HostInteractionPort {}
 /** 工作区快照（供 /sessions 分组展示） */
 export interface WorkspaceInfo {
   id: string;
@@ -484,38 +413,6 @@ export interface SessionHeaderLike {
   agentPreset?: string;
 }
 
-/** 工作区实体最小契约（对齐 dsh-workspace Workspace） */
-export interface WorkspaceLike {
-  readonly id: string;
-  /** 默认环境 id；主目录经 registry.environments.mainDirectory 解析 */
-  readonly defaultEnvironmentId: string;
-  /** 显示标题（宿主的自动标题 = 目录名） */
-  readonly title?: string;
-  /** 该工作区的会话记账（顺序即侧边栏顺序） */
-  readonly sessionIds?: readonly string[];
-  attachSession(sessionId: string): Promise<void>;
-}
-
-/** workspaceRegistry 服务最小契约（对齐 dsh-workspace WorkspaceRegistry） */
-export interface WorkspaceRegistryLike {
-  /** 获取主目录对应的现有工作区；不存在时创建（幂等；路径须已存在且为目录） */
-  create(path: string, title?: string): Promise<WorkspaceLike>;
-  /** 工作区列表（按侧边栏顺序） */
-  list(): readonly WorkspaceLike[];
-  /** 工作区环境存储：解析默认环境的主目录 */
-  readonly environments: {
-    mainDirectory(id: string): string;
-  };
-  resolveBySession(sessionId: string): WorkspaceLike | undefined;
-  readonly archivedSessionIds: readonly string[];
-  /** registry 全局置顶集（最近置顶在前） */
-  readonly pinnedSessionIds: readonly string[];
-  /** 归档一个会话；`stopActivity` 为真时先让 providers 停掉该会话的工作 */
-  archiveSession(sessionId: string, options?: { stopActivity?: boolean }): Promise<void>;
-  /** 取消归档（幂等） */
-  unarchiveSession(sessionId: string): Promise<void>;
-}
-
 /** 目录所在仓库的 HEAD（分支可能没有：detached HEAD） */
 export interface RepoHead {
   readonly commit: string;
@@ -559,23 +456,29 @@ export interface WorktreeServiceLike {
 export interface TeamServiceLike {
   setEnabled(sessionId: string, enabled: boolean, signal?: AbortSignal): Promise<void>;
 }
-/**
- * ctx.sessionProjections 的最小契约。
- *
- * 投影经宿主已注册的可见视图读取；适配层还原 QQ 需要的日志状态形状。
- */
-export interface SessionProjectionsLike {
-  projection(sessionId: string, key: string): unknown;
-}
-
-export interface CommandsRegistryLike {
-  find(sessionId: string, name: string): unknown;
-  execute(
-    sessionId: string,
-    line: string,
-    attachments: readonly unknown[],
-    signal: AbortSignal,
-  ): Promise<{ result: { kind: 'success' | 'error'; text?: string } } | undefined>;
-}
-
 export type HostSelection = ModelSelection;
+
+export interface SessionModelSelectionState {
+  lastUsed?: HostSelection | null;
+  pending?: HostSelection | null;
+}
+
+export interface SessionWorktreeCreation {
+  worktree: CreatedWorktreeLike;
+  owned: boolean;
+}
+
+/** 宿主时间线的 retired 任务与待办的 in_progress 都归一成同一组展示状态。 */
+export type SessionTaskStatus = 'pending' | 'active' | 'paused' | 'blocked' | 'done';
+
+export interface SessionTask {
+  title: string;
+  status: SessionTaskStatus;
+  /** 在任务树里的层级，顶层为 0；待办没有层级，恒为 0。 */
+  depth: number;
+}
+
+export type SessionTaskList =
+  | { kind: 'timeline'; title: string; tasks: SessionTask[] }
+  | { kind: 'todo'; tasks: SessionTask[] }
+  | { kind: 'empty'; tasks: [] };

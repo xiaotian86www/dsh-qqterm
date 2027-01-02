@@ -1,9 +1,4 @@
-/** 未知类型或关键字段缺失时返回 undefined。 */
-
-export interface RawSessionEvent {
-  type: string;
-  data: Record<string, unknown>;
-}
+/** 功能层消费的中性会话事件；宿主事件词表只在适配层出现。 */
 
 export interface TurnEndReason {
   kind?: string;
@@ -22,33 +17,70 @@ export interface MessageContentBlock {
   image?: { mediaType: string; bytes: Uint8Array };
 }
 
-export interface MessageEvent {
-  type: 'assistant/message';
-  content: MessageContentBlock[];
+export interface SessionUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  totalTokens?: number;
 }
 
-export interface ToolCallEvent {
-  type: 'tool/call';
+interface EventMeta {
+  seq?: number;
+  /** Unix epoch 毫秒（进度展示用；可能缺省） */
+  time?: number;
+}
+
+export interface UserMessageEvent extends EventMeta {
+  kind: 'user-message';
+  text: string;
+  append: boolean;
+}
+
+export interface AssistantMessageEvent extends EventMeta {
+  kind: 'assistant-message';
+  content: MessageContentBlock[];
+  usage?: SessionUsage;
+}
+
+export interface ToolCallEvent extends EventMeta {
+  kind: 'tool-call';
   callId: string;
   name: string;
   arguments: string;
 }
 
-export interface ToolResultEvent {
-  type: 'tool/result';
+export interface ToolResultEvent extends EventMeta {
+  kind: 'tool-result';
   callId: string;
   error?: { name: string; code: string };
   raw: Record<string, unknown>;
 }
 
-export interface TurnEndEvent {
-  type: 'turn/end';
+export interface TurnStartEvent extends EventMeta {
+  kind: 'turn-start';
+}
+
+export interface TurnEndEvent extends EventMeta {
+  kind: 'turn-end';
   reason: TurnEndReason;
 }
 
-/** llm/retry 只用于计数：重试次数以宿主实际行为为准，不能按配置里的配额猜。 */
-export interface RetryEvent {
-  type: 'llm/retry';
+export interface StepStartEvent extends EventMeta {
+  kind: 'step-start';
+  step?: number;
+}
+
+export interface RequestContextEvent extends EventMeta {
+  kind: 'request-context';
+  contextWindow?: number;
+  provider?: string;
+  model?: string;
+}
+
+/** 重试只用于计数：重试次数以宿主实际行为为准，不能按配置里的配额猜。 */
+export interface RetryEvent extends EventMeta {
+  kind: 'retry';
   retry: number;
   maxRetries?: number;
   provider: string;
@@ -56,73 +88,45 @@ export interface RetryEvent {
   failure?: { code: string; message: string };
 }
 
+export interface RetryStartedEvent extends EventMeta {
+  kind: 'retry-started';
+}
+
+export interface InboxSplicedEvent extends EventMeta {
+  kind: 'inbox-spliced';
+}
+
+export interface SessionTitleEvent extends EventMeta {
+  kind: 'session-title';
+  title: string;
+}
+
+/** 功能层不关心的事件，只保留顺序与时间。 */
+export interface OtherEvent extends EventMeta {
+  kind: 'other';
+}
+
+export type SessionEvent =
+  | UserMessageEvent
+  | AssistantMessageEvent
+  | ToolCallEvent
+  | ToolResultEvent
+  | TurnStartEvent
+  | TurnEndEvent
+  | StepStartEvent
+  | RequestContextEvent
+  | RetryEvent
+  | RetryStartedEvent
+  | InboxSplicedEvent
+  | SessionTitleEvent
+  | OtherEvent;
+
 export type OutboundEvent =
-  | MessageEvent
+  | AssistantMessageEvent
   | ToolCallEvent
   | ToolResultEvent
   | TurnEndEvent
   | RetryEvent;
-
-function parseRetryFailure(raw: unknown): { code: string; message: string } | undefined {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const { code, message } = raw as { code?: unknown; message?: unknown };
-  if (typeof code !== 'string' && typeof message !== 'string') return undefined;
-  return {
-    code: typeof code === 'string' ? code : 'UNKNOWN',
-    message: typeof message === 'string' ? message : '',
-  };
-}
-
-export function parseEvent(raw: RawSessionEvent): OutboundEvent | undefined {
-  switch (raw.type) {
-    case 'assistant/message': {
-      const message = (raw.data as { message?: { content?: MessageContentBlock[] } }).message;
-      if (message === undefined || !Array.isArray(message.content)) return undefined;
-      return { type: 'assistant/message', content: message.content };
-    }
-
-    case 'tool/call': {
-      const data = raw.data as { callId?: string; name?: string; arguments?: string };
-      if (!data.callId || !data.name) return undefined;
-      return { type: 'tool/call', callId: data.callId, name: data.name, arguments: data.arguments ?? '' };
-    }
-
-    case 'tool/result': {
-      const data = raw.data as { message?: { source?: { callId?: string } }; error?: { name: string; code: string } };
-      const callId = data.message?.source?.callId;
-      if (!callId) return undefined;
-      return { type: 'tool/result', callId, error: data.error, raw: raw.data };
-    }
-
-    case 'turn/end': {
-      const reason = (raw.data as { reason?: TurnEndReason }).reason ?? {};
-      return { type: 'turn/end', reason };
-    }
-
-    case 'llm/retry': {
-      const data = raw.data as {
-        retry?: unknown;
-        maxRetries?: unknown;
-        provider?: unknown;
-        delayMs?: unknown;
-        failure?: unknown;
-      };
-      if (typeof data.retry !== 'number' || data.retry <= 0) return undefined;
-      const failure = parseRetryFailure(data.failure);
-      return {
-        type: 'llm/retry',
-        retry: data.retry,
-        ...(typeof data.maxRetries === 'number' ? { maxRetries: data.maxRetries } : {}),
-        provider: typeof data.provider === 'string' ? data.provider : '',
-        ...(typeof data.delayMs === 'number' ? { delayMs: data.delayMs } : {}),
-        ...(failure !== undefined ? { failure } : {}),
-      };
-    }
-
-    default:
-      return undefined;
-  }
-}
 
 export function extractTurnError(reason: TurnEndReason): { code: string; message: string } | undefined {
   if (reason.kind !== 'error') return undefined;

@@ -192,14 +192,13 @@ async function performAction(
   action: ScheduleAction,
   task: ScheduleTaskInfo,
 ): Promise<string> {
-  const expectedUpdatedAt = task.updatedAt ?? null;
   const outcome = action === 'pause'
-    ? await schedule.setActive(task.id, false, expectedUpdatedAt)
+    ? await schedule.setActive(task.id, false)
     : action === 'resume'
-      ? await schedule.setActive(task.id, true, expectedUpdatedAt)
+      ? await schedule.setActive(task.id, true)
       : action === 'run'
         ? await schedule.run(task.id)
-        : await schedule.remove(task.id, expectedUpdatedAt);
+        : await schedule.remove(task.id);
   if (!outcome.ok) return actionFailure(action, outcome.reason);
   return ACTION_DONE[action](taskTitle(task.title), taskIdText(task));
 }

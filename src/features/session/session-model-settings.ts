@@ -1,10 +1,9 @@
-import type { HostPort, HostSelection, SessionProjectionsLike } from '../host-port.ts';
-import type { DshAgent } from './types.ts';
+import type { HostPort, HostSelection, SessionModelSelectionState } from '../host-port.ts';
+import type { SessionHandle } from './types.ts';
 import type { ModelRoute, ReasoningInfo } from '../model-port.ts';
 import { errorMessage } from '../../errors.ts';
 import type { Logger } from '../../types.ts';
 import type {
-  AgentOptionsLike,
   AgentPresetsLike,
   EffortOption,
   EffortSettingsView,
@@ -18,17 +17,9 @@ import type {
   RequestHeaderLike,
   SessionRecord,
   SettingWriteOptions,
-  SettingsLike,
 } from './types.ts';
 
 const DEFAULT_SELECTION_KEY = '@default';
-const PRESET_SETTINGS_NS = 'agent-preset-registry';
-
-interface SelectionState {
-  lastUsed?: HostSelection | null;
-  pending?: HostSelection | null;
-}
-
 function toHostSelection(input: {
   provider?: string;
   model?: string;
@@ -59,19 +50,18 @@ export interface ModelSettingsContext {
 
 export class SessionModelSettings {
   constructor(
-    private readonly host: HostPort,
+    private readonly host: Pick<
+      HostPort,
+      | 'agentPresets' | 'defaultSelection' | 'hasModel' | 'reasoningInfo' | 'resolveDefault'
+      | 'saveDefaultSelection' | 'sessionModelSelection' | 'setDefaultAgentPreset'
+    >,
     private readonly logger: Logger,
     private readonly pendingSession: () => PendingModelState,
-    private readonly projections: () => SessionProjectionsLike,
     private readonly ctx: ModelSettingsContext,
   ) {}
 
   private getPresetsService(): AgentPresetsLike | undefined {
     return this.host.agentPresets();
-  }
-
-  private getSettingsService(): SettingsLike {
-    return this.host.settings();
   }
 
   /** 会话内读宿主记录的选择；无会话时先取待定值，再退回核心默认 */
@@ -230,7 +220,7 @@ export class SessionModelSettings {
             ...(keepEffort !== undefined ? { reasoningEffort: keepEffort } : {}),
           };
           try {
-            record.agent.model.select(selected);
+            record.agent.selectModel(selected);
             currentAfter = {
               provider: target.provider,
               model: target.model,
@@ -431,7 +421,7 @@ export class SessionModelSettings {
           this.pendingSession().effort = { value: effort };
         } else {
           try {
-            record.agent.model.select({
+            record.agent.selectModel({
               provider: currentRoute.provider,
               model: currentRoute.model,
               ...(effort !== undefined ? { reasoningEffort: effort } : {}),
@@ -489,7 +479,7 @@ export class SessionModelSettings {
 
 
   /** 会话当前选择：待生效选择 → 最近请求头（排除适配器默认档位）→ 上次使用 → 部署默认选择 */
-  hostSelection(agent?: DshAgent): HostSelection | undefined {
+  hostSelection(agent?: SessionHandle): HostSelection | undefined {
     if (agent) {
       const state = this.selectionState(agent);
       if (state?.pending) return toHostSelection(state.pending);
@@ -511,10 +501,9 @@ export class SessionModelSettings {
     return this.defaultSelection();
   }
 
-  selectionState(agent: DshAgent): SelectionState | undefined {
+  selectionState(agent: SessionHandle): SessionModelSelectionState | undefined {
     try {
-      const state = this.projections().projection(agent.id, 'modelSelection') as SelectionState | undefined;
-      return state ?? undefined;
+      return this.host.sessionModelSelection(agent.id);
     } catch (err) {
       this.logger.debug(
         `modelSelection projection unavailable: ${errorMessage(err)}`,
@@ -523,9 +512,9 @@ export class SessionModelSettings {
     }
   }
 
-  requestHeader(agent: DshAgent): RequestHeaderLike | undefined {
+  requestHeader(agent: SessionHandle): RequestHeaderLike | undefined {
     try {
-      return agent.session.requestHeader?.();
+      return agent.requestHeader?.();
     } catch {
       return undefined;
     }
@@ -549,23 +538,6 @@ export class SessionModelSettings {
       if (hit) return hit;
     }
     return reasoning.efforts[0];
-  }
-
-  /** 传响应式 getter 而非快照：未选过模型的会话要一直跟随核心默认值；记录过 model/selection 后宿主优先用会话自己的选择 */
-  agentOptionsFor(): AgentOptionsLike {
-    const fallback = (): ModelRoute => this.host.resolveDefault();
-    const current = (): HostSelection | undefined => this.defaultSelection();
-    return {
-      get provider() {
-        return current()?.provider ?? fallback().provider;
-      },
-      get model() {
-        return current()?.model ?? fallback().model;
-      },
-      get reasoningEffort() {
-        return current()?.reasoningEffort;
-      },
-    };
   }
 
 
@@ -622,7 +594,7 @@ export class SessionModelSettings {
     let defaultError: string | undefined;
     if (writeDefault && !defaultSame) {
       try {
-        await this.getSettingsService().update(PRESET_SETTINGS_NS, { selectedDefault: targetId });
+        await this.host.setDefaultAgentPreset(targetId);
         defaultChanged = true;
       } catch (err) {
         defaultError = errorMessage(err);

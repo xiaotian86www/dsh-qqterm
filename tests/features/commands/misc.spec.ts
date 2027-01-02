@@ -22,13 +22,13 @@ function record(
   const sessionId = opts.sessionId ?? CURRENT;
   const events = opts.title === undefined
     ? []
-    : [{ type: 'session/title', data: { title: opts.title } }];
+    : [{ kind: 'session-title', title: opts.title }];
   const value = {
     sessionId,
     agent: {
       status,
       cancel: vi.fn(),
-      session: { id: sessionId, readEvents: async () => events },
+      readEvents: async () => events,
     },
   } as unknown as SessionRecord;
   return { value };
@@ -56,9 +56,9 @@ function makeManager(over: {
     sessionTitle: vi.fn(async (id: string) => {
       const matched = [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
         .find((record) => record.sessionId === id);
-      const events = (await matched?.agent.session.readEvents()) ?? [];
-      const last = [...events].reverse().find((event) => event.type === 'session/title');
-      return typeof last?.data?.title === 'string' ? last.data.title : undefined;
+      const events = (await matched?.agent.readEvents()) ?? [];
+      const last = [...events].reverse().find((event) => event.kind === 'session-title');
+      return last?.kind === 'session-title' ? last.title : undefined;
     }),
     switchSession: vi.fn(async () => over.switchOutcome ?? { ok: true as const }),
     resolveSessionTarget: vi.fn(async (raw: string) => {

@@ -4,7 +4,6 @@ import type { HostPort } from './host-port.ts';
 import type { ShellPort } from './shell-port.ts';
 import type { InboundPort, OutboundPort } from './ports.ts';
 import type { PluginInstaller } from './commands/plugin-admin.ts';
-import type { DshAgentRegistry } from './session/index.ts';
 import { SessionManager } from './session/index.ts';
 import type { SessionInteractions } from './session/session-manager.ts';
 import { createSessionPresenter, type SessionPresenter } from './session-source.ts';
@@ -20,7 +19,6 @@ import { createSessionLinkRewriter } from './file-links.ts';
 import { renderLifecycleNotice } from './lifecycle-notice.ts';
 
 export interface FeatureRuntimeDeps {
-  agents: DshAgentRegistry;
   host: HostPort;
   outbound: OutboundPort;
   shell: ShellPort;
@@ -116,7 +114,7 @@ function assemble(
   config: QQTermConfig,
   logger: Logger,
 ): Assembled {
-  const { agents, host, outbound, shell, installer, prefs, fallbackWorkspacePath } = deps;
+  const { host, outbound, shell, installer, prefs, fallbackWorkspacePath } = deps;
   let manager!: SessionManager;
   let present!: SessionPresenter;
   const channelPresent: SessionPresenter = (sessionId, markdown, withFooter) =>
@@ -150,7 +148,7 @@ function assemble(
       approvalChannel.handoffAllPending();
     },
   };
-  manager = new SessionManager(host, agents, config, logger, prefs, fallbackWorkspacePath, interactions);
+  manager = new SessionManager(host, config, logger, prefs, fallbackWorkspacePath, interactions);
   const basePresent = createSessionPresenter(sessionViewOf(manager));
   // 提问、审批等正文不一定走 outbound 路由，但本地文件链接也要按会话改写；
   // 只要会话已获取，即使暂时解析不出目录，绝对路径链接仍会改写。

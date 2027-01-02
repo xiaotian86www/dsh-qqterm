@@ -8,7 +8,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { handleInbound, inboundBody } from '../../src/features/inbound.ts';
 import { receiptSessionLinks } from '../../src/features/session-source.ts';
-import { createHostAdapter } from '../../src/host/adapter.ts';
 import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { InboundMessage } from '../../src/features/ports.ts';
 import type { Logger } from '../../src/types.ts';
@@ -51,14 +50,13 @@ function makeRecord(sessionId: string, status: 'idle' | 'running' = 'running'): 
   const whenIdle = vi.fn(() => new Promise<void>(() => {}));
   const agent = {
     id: sessionId,
-    ctx: {} as never,
     status,
-    session: { id: sessionId, readEvents: async () => [] },
+    readEvents: async () => [],
     cancel: vi.fn(),
-    followup,
-    steer: vi.fn(),
-    inbox: { nextTurn: [], nextStep: [] },
+    send: followup,
+    queued: () => ({ nextTurn: [], nextStep: [] }),
     whenIdle,
+    selectModel: vi.fn(),
   };
   const record: SessionRecord = {
     sessionKey: 'qqterm:app:chat',
@@ -79,9 +77,8 @@ function managerOf(
     // 入站只消费 submitPrompt 的结果，落点判定在 manager 单测里覆盖
     submitPrompt: vi.fn((record: SessionRecord, text: string) => {
       record.lastPrompt = text;
-      const message = createHostAdapter({} as never).createUserMessage(text) as { id: string }; 
-      record.agent.followup(message);
-      return { messageId: message.id, placement };
+      record.agent.send(text, placement === 'started' ? 'followup' : 'steer');
+      return { messageId: 'message-1', placement };
     }),
     isCurrentSession: vi.fn(() => true),
     canMutateQueue: vi.fn(() => canMutateQueue),
@@ -92,10 +89,9 @@ function managerOf(
   } as unknown as SessionManager;
 }
 
-/** followup 收到的 UserMessage 正文 */
+/** 句柄 send 收到的正文 */
 function textOf(message: unknown): string {
-  const content = (message as { content?: Array<{ text?: string }> }).content ?? [];
-  return content.map(block => block.text ?? '').join('');
+  return String(message ?? '');
 }
 
 const sendTextOf = (): ReturnType<typeof vi.fn> => vi.fn(async (_body: string) => {});
@@ -129,7 +125,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
       new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), 100); }),
     ]);
     expect(returned).toBe(true);
-    expect(record.agent.followup).toHaveBeenCalledTimes(1);
+    expect(record.agent.send).toHaveBeenCalledTimes(1);
     expect(sendText).toHaveBeenCalledTimes(1);
     const body = String(sendText.mock.calls[0]?.[0]);
     expect(body).toContain('✅ 正在排队');
@@ -146,7 +142,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
 
     await deliver(manager, sendText, '继续');
 
-    expect(record.agent.followup).toHaveBeenCalledTimes(1);
+    expect(record.agent.send).toHaveBeenCalledTimes(1);
     expect(sendText.mock.calls[0]?.[0])
       .toBe(`✅ 已插话 · \`s:a\`\n\n${receiptSessionLinks('s:a', false)}`);
   });

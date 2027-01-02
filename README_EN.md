@@ -48,11 +48,11 @@ It ships no model and is not another assistant: it lets you use DSH’s models, 
 
 ### Option 2: Install from the command line
 
-Install the plugin into a new `qqterm` profile and start DSH:
+The plugin depends on the session-control capability provided by the `web` profile, so install it into the `web` profile and then start DSH:
 
 ```bash
-npx @deepseek-ai/dsh plugin --profile qqterm add dsh-qqterm
-npx @deepseek-ai/dsh --profile qqterm
+npx @deepseek-ai/dsh plugin --profile web add dsh-qqterm
+npx @deepseek-ai/dsh --profile web
 ```
 
 The first launch shows a binding QR code in the terminal if there are no credentials yet. Scan it with QQ on your phone.

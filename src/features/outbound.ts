@@ -18,14 +18,13 @@ import {
   formatTurnFailure,
 } from './retry-renderer.ts';
 import {
-  parseEvent,
   extractTurnError,
-  type MessageEvent,
+  type AssistantMessageEvent,
   type ToolCallEvent,
   type ToolResultEvent,
   type TurnEndEvent,
   type MessageContentBlock,
-  type RawSessionEvent,
+  type SessionEvent,
 } from './events.ts';
 import { errorMessage } from '../errors.ts';
 import { closeOpenFence } from './text/markdown-fence.ts';
@@ -33,8 +32,8 @@ import type { HostPort } from './host-port.ts';
 
 export interface OutboundFeature {
   /** 功能层自己注册宿主回调；装配处只把订阅入口交进来。 */
-  install(host: HostPort): void;
-  routeSessionEvent(sessionId: string, event: RawSessionEvent): Promise<void>;
+  install(host: Pick<HostPort, 'onSessionEvent'>): void;
+  routeSessionEvent(sessionId: string, event: SessionEvent): Promise<void>;
   replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void>;
 }
 
@@ -73,11 +72,8 @@ class OutboundRouter {
     this.present = present;
   }
 
-  public route(sessionId: string, raw: RawSessionEvent): Promise<void> {
-    const event = parseEvent(raw);
-    if (event === undefined) return Promise.resolve();
-
-    if (event.type === 'llm/retry') {
+  public route(sessionId: string, event: SessionEvent): Promise<void> {
+    if (event.kind === 'retry') {
       if (event.retry > RETRY_NOTICE_AFTER && this.manager.acceptsSession(sessionId)) {
         const record = this.manager.findBySessionId(sessionId);
         return this.enqueue(() => this.send(sessionId, record, formatRetryNotice(event)), `notice sessionId=${sessionId}`);
@@ -88,21 +84,21 @@ class OutboundRouter {
     if (!this.manager.acceptsSession(sessionId)) return Promise.resolve();
     const record = this.manager.findBySessionId(sessionId);
 
-    switch (event.type) {
-      case 'assistant/message':
+    switch (event.kind) {
+      case 'assistant-message':
         return this.onMessage(sessionId, record, event);
-      case 'tool/call':
+      case 'tool-call':
         this.onToolCall(event);
         return Promise.resolve();
-      case 'tool/result':
+      case 'tool-result':
         return this.onToolResult(sessionId, record, event);
-      case 'turn/end':
+      case 'turn-end':
         return this.onTurnEnd(sessionId, record, event);
     }
     return Promise.resolve();
   }
 
-  private async onMessage(sessionId: string, record: SessionRecord | undefined, event: MessageEvent): Promise<void> {
+  private async onMessage(sessionId: string, record: SessionRecord | undefined, event: AssistantMessageEvent): Promise<void> {
     const cwd = record === undefined
       ? await this.manager.directoryForSession(sessionId)
       : this.manager.directoryForAgent(record.agent);
@@ -121,11 +117,10 @@ class OutboundRouter {
 
   async replayDelivery(record: SessionRecord, delivery: ReplayDelivery): Promise<void> {
     if (delivery.content.length > 0) {
-      const event = parseEvent({
-        type: 'assistant/message',
-        data: { message: { content: [...delivery.content] } },
+      return this.onMessage(record.sessionId, record, {
+        kind: 'assistant-message',
+        content: [...delivery.content],
       });
-      if (event?.type === 'assistant/message') return this.onMessage(record.sessionId, record, event);
     }
     return Promise.resolve();
   }
@@ -196,7 +191,7 @@ class OutboundRouter {
     if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
       await this.reportFailure(sessionId, record, failure);
     }
-    this.logger.debug(`qqterm: turn/end sessionId=${sessionId}`);
+    this.logger.debug(`qqterm: turn-end sessionId=${sessionId}`);
   }
 
   private async reportFailure(
@@ -262,10 +257,10 @@ export function createOutboundRouter(
       host.onSessionEvent((sessionId, event) => {
         try {
           void feature.routeSessionEvent(sessionId, event).catch((err: unknown) => {
-            logger.error(`qqterm: 会话事件处理失败 sessionId=${sessionId} type=${event.type}: ${errorMessage(err)}`);
+            logger.error(`qqterm: 会话事件处理失败 sessionId=${sessionId} type=${event.kind}: ${errorMessage(err)}`);
           });
         } catch (err) {
-          logger.error(`qqterm: 会话事件处理失败 sessionId=${sessionId} type=${event.type}: ${errorMessage(err)}`);
+          logger.error(`qqterm: 会话事件处理失败 sessionId=${sessionId} type=${event.kind}: ${errorMessage(err)}`);
         }
       });
     },

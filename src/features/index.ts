@@ -5,7 +5,7 @@ export { renderLifecycleNotice } from './lifecycle-notice.ts';
 export type { LifecycleNotice } from './lifecycle-notice.ts';
 export type { SessionPrefs } from './session/prefs.ts';
 export type { FeatureRuntime, FeatureRuntimeDeps } from './runtime.ts';
-export type { DshAgent, DshAgentHandle, DshAgentRegistry } from './session/index.ts';
+export type { SessionControl, SessionHandle, SessionCreateOutcome, SessionResolveOutcome, RequestHeaderLike } from './session/index.ts';
 export type {
   AskAnswer,
   AskHandle,
@@ -18,17 +18,14 @@ export type {
   OutboundPort,
 } from './ports.ts';
 export type { Attachment, AttachmentKind, Quote } from './inbound.ts';
-export type { MessageContentBlock, RawSessionEvent } from './events.ts';
+export type { MessageContentBlock, SessionEvent, SessionUsage, TurnEndReason } from './events.ts';
 export type {
-  AdapterLogger,
   AgentPresetsLike,
-  CommandsRegistryLike,
   CreatedWorktreeLike,
   HostApprovalOutcome,
   HostApprovalRequest,
   HostPort,
   HostSelection,
-  HostSessionEvent,
   HostSessionInfo,
   HostSessionTargetLookup,
   HostWorkspaceTargetLookup,
@@ -39,15 +36,15 @@ export type {
   QueueMutationLike,
   SessionArchiveOutcome,
   SessionHeaderLike,
-  SessionProjectionsLike,
-  SessionReferenceResolverLike,
+  SessionModelSelectionState,
   SessionReferencesLike,
   SessionRenameOutcome,
-  SettingsLike,
+  SessionTask,
+  SessionTaskList,
+  SessionTaskStatus,
+  SessionWorktreeCreation,
   TeamServiceLike,
   WorkspaceInfo,
-  WorkspaceLike,
-  WorkspaceRegistryLike,
   WorktreeServiceLike,
 } from './host-port.ts';
 export type {

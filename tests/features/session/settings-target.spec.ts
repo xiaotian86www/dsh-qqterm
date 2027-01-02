@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { HostPort, HostSelection, SessionProjectionsLike } from '../../../src/features/host-port.ts';
+import type { HostPort, HostSelection } from '../../../src/features/host-port.ts';
 import type { Logger } from '../../../src/types.ts';
 import type { PermissionPresetsLike, SessionRecord } from '../../../src/features/session/types.ts';
 import { SessionModelSettings, type ModelSettingsContext } from '../../../src/features/session/session-model-settings.ts';
@@ -36,7 +36,7 @@ function modelHarness(current: SessionRecord | undefined, targets: SessionRecord
   const select = new Map<string, ReturnType<typeof vi.fn>>();
   for (const record of records.values()) {
     selections.set(record.agent.id, { provider: 'p', model: 'm', ...(record.sessionId === 's-default' ? { reasoningEffort: 'low' } : {}) });
-    select.set(record.sessionId, (record.agent.model.select as ReturnType<typeof vi.fn>));
+    select.set(record.sessionId, (record.agent.selectModel as ReturnType<typeof vi.fn>));
   }
   const pending: ModelHarness['pending'] = {};
   const serialized: string[] = [];
@@ -58,16 +58,15 @@ function modelHarness(current: SessionRecord | undefined, targets: SessionRecord
     hasModel: vi.fn(async () => true),
     reasoningInfo: vi.fn(async () => ({ efforts: EFFORTS, defaultEffort: 'low' })),
     agentPresets: () => presets,
-    settings: () => ({ update }),
-  } as unknown as HostPort;
-
-  const projections: SessionProjectionsLike = {
-    projection: (agentId, key) => {
-      if (key !== 'modelSelection') return undefined;
+    setDefaultAgentPreset: vi.fn(async (presetId: string) => {
+      await update('agent-preset-registry', { selectedDefault: presetId });
+    }),
+    sessionModelSelection: (agentId: string) => {
       const lastUsed = selections.get(agentId);
       return lastUsed ? { lastUsed } : undefined;
     },
-  };
+  } as unknown as HostPort;
+
   const ctx: ModelSettingsContext = {
     sessionKey: () => SESSION_KEY,
     getSessionRecord: (sessionId) => {
@@ -82,14 +81,14 @@ function modelHarness(current: SessionRecord | undefined, targets: SessionRecord
     defaultPresetId: () => 'default-preset',
     resolvePersistedPreset: async () => undefined,
   };
-  const settings = new SessionModelSettings(host, logger(), () => pending, () => projections, ctx);
+  const settings = new SessionModelSettings(host, logger(), () => pending, ctx);
   for (const record of records.values()) {
     const id = record.sessionId;
     const selectionsForAgent = selections;
-    (record.agent.model.select as ReturnType<typeof vi.fn>).mockImplementation((next: HostSelection) => {
+    (record.agent.selectModel as ReturnType<typeof vi.fn>).mockImplementation((next: HostSelection) => {
       selectionsForAgent.set(record.agent.id, { ...next });
     });
-    select.set(id, record.agent.model.select as ReturnType<typeof vi.fn>);
+    select.set(id, record.agent.selectModel as ReturnType<typeof vi.fn>);
   }
   return {
     host,
@@ -108,8 +107,8 @@ function modelHarness(current: SessionRecord | undefined, targets: SessionRecord
 function modelRecord(sessionId: string, agentPreset = 'preset-a'): SessionRecord {
   const agent = {
     id: `agent-${sessionId}`,
-    session: {},
-    model: { select: vi.fn() },
+    readEvents: vi.fn(async () => []),
+    selectModel: vi.fn(),
   };
   return {
     sessionKey: SESSION_KEY,
@@ -125,7 +124,7 @@ describe('SessionModelSettings 显式会话目标', () => {
     const target = modelRecord('s-target');
     const h = modelHarness(current, [target]);
     // 让目标会话的选择不同于当前会话
-    target.agent.model.select({ provider: 'p', model: 'target-model', reasoningEffort: 'high' });
+    target.agent.selectModel({ provider: 'p', model: 'target-model', reasoningEffort: 'high' });
 
     const currentView = h.settings.getModelSettings();
     const targetView = h.settings.getModelSettings('s-target');
@@ -141,7 +140,7 @@ describe('SessionModelSettings 显式会话目标', () => {
     const current = modelRecord('s-current');
     const target = modelRecord('s-target');
     const h = modelHarness(current, [target]);
-    target.agent.model.select({ provider: 'p', model: 'm', reasoningEffort: 'low' });
+    target.agent.selectModel({ provider: 'p', model: 'm', reasoningEffort: 'low' });
     h.select.get('s-target')!.mockClear();
     h.select.get('s-current')!.mockClear();
 
@@ -165,7 +164,7 @@ describe('SessionModelSettings 显式会话目标', () => {
   it('显式目标换思考强度只写目标会话，不写待定', async () => {
     const target = modelRecord('s-target');
     const h = modelHarness(undefined, [target]);
-    target.agent.model.select({ provider: 'p', model: 'm', reasoningEffort: 'low' });
+    target.agent.selectModel({ provider: 'p', model: 'm', reasoningEffort: 'low' });
     h.select.get('s-target')!.mockClear();
 
     const outcome = await h.settings.selectEffort('high', { sessionId: 's-target' });
@@ -265,9 +264,13 @@ describe('SessionPermissions 显式会话目标', () => {
       sessionKey: () => SESSION_KEY,
       currentRecord: (key) => (key === SESSION_KEY ? current : undefined),
       findRecord: (id) => records.get(id),
-      settings: () => ({ update }),
     };
-    const settings = new SessionPermissions({ permissionPresets: () => service }, logger(), pending, context);
+    const settings = new SessionPermissions({
+      permissionPresets: () => service,
+      setDefaultPermissionPreset: async (preset: string) => {
+        await update('permission', { defaultPreset: preset });
+      },
+    }, logger(), pending, context);
     return { settings, pending, service, update, currentBySession };
   }
 
