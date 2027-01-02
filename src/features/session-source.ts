@@ -132,7 +132,7 @@ export function sessionListLinks(
 ): string {
   return actionRow(...compactSessionLinks(sessionId, {
     referenceable: options.referenceable ?? false,
-    switchable: false,
+    switchable: true,
     statusLabel: `${options.statusMark ?? ''}状态`,
   }));
 }
@@ -147,34 +147,29 @@ export function sessionNewLinks(
   }));
 }
 
-/** 助手消息尾部的完整入口。 */
+/** 助手消息尾部与回执、会话列表共用同一套常用入口，完整操作从「更多」进入。 */
 export function sessionMessageLinks(
   sessionId: string,
   options: { referenceable?: boolean; archivable?: boolean } = {},
 ): string {
-  const links = [sessionReplyLink(sessionId)];
-  if (options.referenceable) links.push(sessionReferenceLink(sessionId));
-  links.push(sessionPullLink(sessionId), sessionStatusLink(sessionId));
-  links.push(sessionTasksLink(sessionId), sessionDiffLink(sessionId));
-  links.push(sessionResumeLink(sessionId));
-  links.push(sessionStopLink(sessionId));
-  if (options.archivable) links.push(sessionArchiveLink(sessionId));
-  return actionRow(...links);
+  return actionRow(...compactSessionLinks(sessionId, {
+    referenceable: options.referenceable ?? false,
+    switchable: true,
+    archivable: options.archivable ?? true,
+  }));
 }
 
 function compactSessionLinks(
   sessionId: string,
-  options: { referenceable: boolean; switchable: boolean; statusLabel?: string },
+  options: { referenceable: boolean; switchable: boolean; archivable?: boolean; statusLabel?: string },
 ): string[] {
   const links = [sessionReplyLink(sessionId)];
   if (options.referenceable) links.push(sessionReferenceLink(sessionId));
   links.push(sessionStatusLink(sessionId, options.statusLabel));
   if (options.switchable) links.push(sessionResumeLink(sessionId));
-  links.push(
-    sessionStopLink(sessionId),
-    sessionArchiveLink(sessionId),
-    commandLink(`/actions ${sessionId}`, '更多'),
-  );
+  links.push(sessionStopLink(sessionId));
+  if (options.archivable !== false) links.push(sessionArchiveLink(sessionId));
+  links.push(commandLink(`/actions ${sessionId}`, '更多'));
   return links;
 }
 
@@ -188,7 +183,7 @@ export function decorateSessionMessage(
   text: string,
   sessionId: string,
   title?: string,
-  archivable = false,
+  archivable = true,
   referenceable = false,
   withFooter = true,
 ): string {

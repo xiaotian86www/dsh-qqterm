@@ -193,7 +193,7 @@ function shortTitle(entry: { title?: string }): string {
   return clip(raw, TITLE_MAX);
 }
 
-/** 工作区入口不展示工作目录：短 id 与标题就是新会话快捷入口，取不到短 id 或目录不存在时只保留文字。 */
+/** 工作区行不展示工作目录；短 id 与标题是纯文字，新建会话走单独的快捷入口。 */
 function workspaceEntry(group: Pick<WorkspaceGroup, 'title' | 'shortId' | 'missing'>): string {
   const name = clip(cleanInline(group.title), TITLE_MAX);
   const short = group.shortId;
@@ -201,8 +201,13 @@ function workspaceEntry(group: Pick<WorkspaceGroup, 'title' | 'shortId' | 'missi
   if (group.missing) {
     return name === '' ? `\`${short}\`` : `**${name}** · \`${short}\``;
   }
-  const label = name === '' ? short : `${short} · ${name}`;
-  return commandLink(`/new ${short} -- `, label);
+  return name === '' ? `\`${short}\`` : `\`${short}\` · ${name}`;
+}
+
+/** 新会话入口只按短 id 寻址；取不到短 id 或目录不存在时不给入口。 */
+function workspaceNewLink(group: Pick<WorkspaceGroup, 'shortId' | 'missing'>): string | undefined {
+  if (group.shortId === undefined || group.missing) return undefined;
+  return commandLink(`/new ${group.shortId} -- `, '新会话');
 }
 
 /** 只按短 id 寻址；取不到短 id 的工作区不给入口。 */
@@ -223,7 +228,7 @@ function workspaceHeader(
     return group.missing ? [`**${label}**`, '⚠️ 目录不存在'] : [`**${label}**`];
   }
   const pin = group.pinned === true ? '📌 ' : '';
-  const body = [workspaceEntry(group), options.pinLink]
+  const body = [workspaceEntry(group), workspaceNewLink(group), options.pinLink]
     .filter((part): part is string => part !== undefined).join(' · ');
   const lines = [`${pin}${body}`];
   if (group.missing) lines.push('⚠️ 目录不存在');
@@ -259,7 +264,7 @@ export function sessionMark(activity: SessionActivity): string {
 function renderRow(entry: WorkspaceSession): string {
   const body: string[] = [];
   const id = displayId(entry.id);
-  body.push(id);
+  body.push(`\`${id}\``);
   body.push(shortTitle(entry));
   const time = formatRelativeTime(entry.updatedAt);
   if (time !== '—') body.push(time);
@@ -269,12 +274,7 @@ function renderRow(entry: WorkspaceSession): string {
   return `${body.join(' · ')}${tail}`;
 }
 
-/** 当前会话这一行也走同一个命令；仍用按钮是因为 QQ 把 `<qqbot-cmd-input>` 渲染成带内边距的块，纯文本行混在一起会错位。 */
-function renderLine(entry: WorkspaceSession, label: string): string {
-  return commandLink(`/sessions resume ${displayId(entry.id)}`, label);
-}
-
-/** 行尾快捷操作；行首标题已能打开/接回会话。 */
+/** 行尾快捷操作；整行是纯文字，切换也放在这一行。 */
 function quickLinks(entry: WorkspaceSession, referenceable: boolean): string {
   const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs, entry.runningChildren, entry.pendingUserAction));
   return sessionListLinks(entry.id, {
@@ -385,7 +385,8 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
             const outcome = await manager.switchSession(target.entry.id);
             if (outcome.ok) {
               const unarchived = outcome.unarchived ? '（已取消归档）' : '';
-              return `✅ 已切换到会话「${shortTitle(target.entry)}」 · \`${displayId(target.entry.id)}\`${unarchived}`;
+              const links = sessionReceiptLinks(target.entry.id, manager.sessionReferencesAvailable());
+              return `✅ 已切换到会话「${shortTitle(target.entry)}」 · \`${displayId(target.entry.id)}\`${unarchived}\n\n${links}`;
             }
             switch (outcome.reason) {
               case 'not-found':
@@ -422,7 +423,8 @@ export function sessionsCommand({ manager, logger }: CommandDeps): SlashCommand 
 
             const outcome = await manager.renameSessionWithOpen(target.entry.id, title);
             if (outcome.ok) {
-              return `✅ 会话名已改为「${clip(cleanInline(outcome.title), TITLE_MAX)}」 · \`${displayId(target.entry.id)}\``;
+              const links = sessionReceiptLinks(target.entry.id, manager.sessionReferencesAvailable());
+              return `✅ 会话名已改为「${clip(cleanInline(outcome.title), TITLE_MAX)}」 · \`${displayId(target.entry.id)}\`\n\n${links}`;
             }
             switch (outcome.reason) {
               case 'no-session':
@@ -695,7 +697,7 @@ function renderGroups(
     }
     if (entry === undefined) continue;
     if (shown[i - 1]?.group.id !== group.id) lines.push('');
-    lines.push(renderLine(entry, renderRow(entry)));
+    lines.push(renderRow(entry));
     lines.push(quickLinks(entry, referenceable));
   }
 
