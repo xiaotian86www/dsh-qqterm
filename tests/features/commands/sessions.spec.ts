@@ -162,7 +162,7 @@ describe('/sessions 列表', () => {
     const text = await run(manager, '');
 
     expect(text.startsWith('### 🗂 全部会话（1 个工作区 · 3 个会话）')).toBe(true);
-    expect(text).toContain('`w:a1b2c3d4` · repo · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>');
+    expect(text).toContain('**repo** · `w:a1b2c3d4` · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions pin w:a1b2c3d4" show="置顶"/>');
     expect(text).toContain('\n`s:aaaa1111` · 生成中的 · ');
     expect(text).toContain('text="/status s:aaaa1111" show="⚡ 状态"');
@@ -406,12 +406,12 @@ describe('/sessions 列表', () => {
     });
     const text = await run(manager, '');
 
-    expect(text).toContain('`w:a1b2c3d4` · repo · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>');
-    expect(text).toContain('`w:b1b2c3d4` · docs · <qqbot-cmd-input text="/new w:b1b2c3d4 -- " show="新会话"/>');
+    expect(text).toContain('**repo** · `w:a1b2c3d4` · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>');
+    expect(text).toContain('**docs** · `w:b1b2c3d4` · <qqbot-cmd-input text="/new w:b1b2c3d4 -- " show="新会话"/>');
     expect(text).toContain('\n`s:aaaa1111` · 本区会话 · ');
     expect(text).toContain('\n`s:bbbb2222` · 别的项目 · ');
     expect(text).not.toContain('本区会话 · repo');
-    expect(text.indexOf('`w:a1b2c3d4` · repo')).toBeLessThan(text.indexOf('`w:b1b2c3d4` · docs'));
+    expect(text.indexOf('**repo** · `w:a1b2c3d4`')).toBeLessThan(text.indexOf('**docs** · `w:b1b2c3d4`'));
   });
 
   it('没有会话的工作区不展示，只列有会话的工作区', async () => {
@@ -564,7 +564,7 @@ describe('/sessions 列表', () => {
     const text = await run(manager, '');
 
     expect(text).toContain(
-      '`w:a1b2c3d4` · repo · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>',
+      '**repo** · `w:a1b2c3d4` · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>',
     );
     expect(text).not.toContain('show="w:a1b2c3d4 · repo"');
     expect(text).not.toContain('D:\\my_ws');
@@ -583,7 +583,7 @@ describe('/sessions 列表', () => {
 
     const text = await run(manager, '');
 
-    expect(text).toContain('\n未命名工作区\n');
+    expect(text).toContain('\n**未命名工作区**\n');
     expect(text).not.toContain('C:\\my projects');
     expect(text).not.toContain('/sessions pin');
   });
@@ -860,11 +860,11 @@ describe('/sessions pin', () => {
     const text = await run(manager, '');
 
     expect(text.startsWith('### 🗂 全部会话（2 个工作区 · 1 个会话）')).toBe(true);
-    expect(text).toContain('📌 `w:e1b2c3d4` · 空项目 · <qqbot-cmd-input text="/new w:e1b2c3d4 -- " show="新会话"/>');
+    expect(text).toContain('**空项目** · `w:e1b2c3d4` · <qqbot-cmd-input text="/new w:e1b2c3d4 -- " show="新会话"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions unpin w:e1b2c3d4" show="取消置顶"/>');
     expect(text).not.toContain('（暂无会话）');
-    expect(text).toContain('show="取消置顶"/>\n\n`w:b1b2c3d4` · 最近的 · <qqbot-cmd-input text="/new w:b1b2c3d4 -- " show="新会话"/>');
-    expect(text.indexOf('📌 `w:e1b2c3d4`')).toBeLessThan(text.indexOf('`w:b1b2c3d4` · 最近的'));
+    expect(text).toContain('show="取消置顶"/>\n\n**最近的** · `w:b1b2c3d4` · <qqbot-cmd-input text="/new w:b1b2c3d4 -- " show="新会话"/>');
+    expect(text.indexOf('**空项目** · `w:e1b2c3d4`')).toBeLessThan(text.indexOf('**最近的** · `w:b1b2c3d4`'));
   });
 
   it('置顶工作区里的会话全归档时仍保留标题，归档入口照给', async () => {
@@ -891,12 +891,12 @@ describe('/sessions pin', () => {
     const text = await run(manager, '');
 
     expect(text.startsWith('### 🗂 全部会话（2 个工作区 · 1 个会话）')).toBe(true);
-    expect(text).toContain('📌 **旧项目**');
+    expect(text).toContain('**旧项目**');
     expect(text).not.toContain('（暂无会话）');
     expect(text.endsWith('show="已归档"/>')).toBe(true);
   });
 
-  it('工作区视图把置顶工作区排在最前并标 📌', async () => {
+  it('工作区视图把置顶工作区排在最前，状态由取消置顶入口表达', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => [
         { id: 'w:a1b2c3d4', shortId: 'w:a1b2c3d4', title: '甲', path: '/a', missing: false, sessions: [] },
@@ -907,10 +907,10 @@ describe('/sessions pin', () => {
     const text = await run(manager, 'workspaces');
 
     expect(text.startsWith('### 🗂 全部工作区（2 个）')).toBe(true);
-    expect(text).toContain('📌 `w:b1b2c3d4` · 乙 · <qqbot-cmd-input text="/new w:b1b2c3d4 -- " show="新会话"/>');
+    expect(text).toContain('**乙** · `w:b1b2c3d4` · <qqbot-cmd-input text="/new w:b1b2c3d4 -- " show="新会话"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions unpin w:b1b2c3d4" show="取消置顶"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions pin w:a1b2c3d4" show="置顶"/>');
-    expect(text.indexOf('📌 `w:b1b2c3d4`')).toBeLessThan(text.indexOf('`w:a1b2c3d4` · 甲'));
+    expect(text.indexOf('**乙** · `w:b1b2c3d4`')).toBeLessThan(text.indexOf('**甲** · `w:a1b2c3d4`'));
   });
 });
 
@@ -937,11 +937,11 @@ describe('/sessions workspaces', () => {
 
     expect(text.startsWith('### 🗂 全部工作区（2 个）')).toBe(true);
     expect(text).toContain(
-      '`w:a1b2c3d4` · repo · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>',
+      '**repo** · `w:a1b2c3d4` · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>',
     );
     // 没有会话的工作区同样占一行，短 id 与标题是文字，另给新会话入口
     expect(text).toContain(
-      '`w:e1b2c3d4` · 空项目 · <qqbot-cmd-input text="/new w:e1b2c3d4 -- " show="新会话"/>',
+      '**空项目** · `w:e1b2c3d4` · <qqbot-cmd-input text="/new w:e1b2c3d4 -- " show="新会话"/>',
     );
     expect(text).not.toContain('/repo');
     expect(text).not.toContain('/empty');
@@ -1051,9 +1051,9 @@ describe('/sessions archived', () => {
 
     expect(text.startsWith('### 🗄 已归档（1 个工作区 · 1 个会话）')).toBe(true);
     expect(text).toContain('旧需求');
-    expect(text).toContain('`w:a1b2c3d4` · repo · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>');
+    expect(text).toContain('**repo** · `w:a1b2c3d4` · <qqbot-cmd-input text="/new w:a1b2c3d4 -- " show="新会话"/>');
     expect(text).not.toContain('/repo');
-    expect(text.indexOf('`w:a1b2c3d4` · repo')).toBeLessThan(text.indexOf('text="/sessions unarchive s:22222222"'));
+    expect(text.indexOf('**repo** · `w:a1b2c3d4`')).toBeLessThan(text.indexOf('text="/sessions unarchive s:22222222"'));
     expect(text).toContain('<qqbot-cmd-input text="/sessions unarchive s:22222222" show="s:22222222 · 旧需求');
     // 行里不再重复工作区
     expect(text).not.toContain('旧需求 · repo');
