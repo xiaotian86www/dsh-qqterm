@@ -158,7 +158,7 @@ describe('QQ 消息全链路', () => {
     expect([...joined].filter(char => char === 'B')).toHaveLength(1000);
   });
 
-  it('当前会话消息带完整尾部入口，切到别的会话后原消息仍指向原会话', async () => {
+  it('当前会话消息带统一尾部入口，切到别的会话后原消息仍指向原会话', async () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '你好');
     const original = manager.getSessionRecord()!;
@@ -170,7 +170,7 @@ describe('QQ 消息全链路', () => {
 
     const originalText = `来自原当前会话\n\n${sessionMessageLinks(original.sessionId, { archivable: true })}`;
     expect(bot.texts()).toEqual([originalText]);
-    for (const command of ['/to s:', '/pull s:', '/sessions resume s:']) {
+    for (const command of ['/to s:', '/status s:', '/sessions resume s:', '/actions s:']) {
       expect(originalText).toContain(command);
     }
 

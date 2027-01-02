@@ -100,31 +100,27 @@ describe('来源行与尾部动作', () => {
       .toBe('<qqbot-cmd-input text="/tasks s:04de1556" show="任务"/>');
   });
 
-  it('消息尾部给完整入口；没有引用与归档时省略这两项', () => {
+  it('消息尾部与回执使用同一套常用入口，并以更多结尾', () => {
+    expect(sessionMessageLinks('s:04de1556'))
+      .toBe(sessionReceiptLinks('s:04de1556'));
     expect(sessionMessageLinks('s:04de1556'))
       .toBe('<qqbot-cmd-input text="/to s:04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/pull s:04de1556" show="回放"/>'
         + ' · <qqbot-cmd-input text="/status s:04de1556" show="状态"/>'
-        + ' · <qqbot-cmd-input text="/tasks s:04de1556" show="任务"/>'
-        + ' · <qqbot-cmd-input text="/diff s:04de1556" show="差异"/>'
-        + ' · <qqbot-cmd-input text="/sessions resume s:04de1556" show="切换"/>'
-        + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>');
-  });
-
-  it('消息尾部有引用与归档时按固定顺序补齐', () => {
-    expect(sessionMessageLinks('s:04de1556', {
-      referenceable: true,
-      archivable: true,
-    }))
-      .toBe('<qqbot-cmd-input text="/to s:04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="@s:04de1556 " show="引用"/>'
-        + ' · <qqbot-cmd-input text="/pull s:04de1556" show="回放"/>'
-        + ' · <qqbot-cmd-input text="/status s:04de1556" show="状态"/>'
-        + ' · <qqbot-cmd-input text="/tasks s:04de1556" show="任务"/>'
-        + ' · <qqbot-cmd-input text="/diff s:04de1556" show="差异"/>'
         + ' · <qqbot-cmd-input text="/sessions resume s:04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>'
-        + ' · <qqbot-cmd-input text="/sessions archive s:04de1556" show="归档"/>');
+        + ' · <qqbot-cmd-input text="/sessions archive s:04de1556" show="归档"/>'
+        + ' · <qqbot-cmd-input text="/actions s:04de1556" show="更多"/>');
+  });
+
+  it('消息尾部有引用时在回复后补引用；无归档能力时不生成归档', () => {
+    expect(sessionMessageLinks('s:04de1556', { referenceable: true }))
+      .toBe(sessionReceiptLinks('s:04de1556', true));
+    expect(sessionMessageLinks('s:04de1556', { archivable: false }))
+      .toBe('<qqbot-cmd-input text="/to s:04de1556 -- " show="回复"/>'
+        + ' · <qqbot-cmd-input text="/status s:04de1556" show="状态"/>'
+        + ' · <qqbot-cmd-input text="/sessions resume s:04de1556" show="切换"/>'
+        + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>'
+        + ' · <qqbot-cmd-input text="/actions s:04de1556" show="更多"/>');
   });
 
   it('回执只给常用入口，引用随能力出现，并以更多结尾', () => {
@@ -145,7 +141,7 @@ describe('来源行与尾部动作', () => {
         + ' · <qqbot-cmd-input text="/actions s:04de1556" show="更多"/>');
   });
 
-  it('列表行带状态标记且不给切换', () => {
+  it('列表行带状态标记并给切换', () => {
     expect(sessionListLinks('s:04de1556', {
       referenceable: true,
       statusMark: '⚡ ',
@@ -153,6 +149,7 @@ describe('来源行与尾部动作', () => {
       .toBe('<qqbot-cmd-input text="/to s:04de1556 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="@s:04de1556 " show="引用"/>'
         + ' · <qqbot-cmd-input text="/status s:04de1556" show="⚡ 状态"/>'
+        + ' · <qqbot-cmd-input text="/sessions resume s:04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>'
         + ' · <qqbot-cmd-input text="/sessions archive s:04de1556" show="归档"/>'
         + ' · <qqbot-cmd-input text="/actions s:04de1556" show="更多"/>');
@@ -183,13 +180,11 @@ describe('来源行与尾部动作', () => {
     expect(decorateSessionMessage('hello', 's:04de1556', '修登录', true))
       .toBe('> `s:04de1556` · 修登录\n\nhello\n\n'
         + '<qqbot-cmd-input text="/to s:04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/pull s:04de1556" show="回放"/>'
         + ' · <qqbot-cmd-input text="/status s:04de1556" show="状态"/>'
-        + ' · <qqbot-cmd-input text="/tasks s:04de1556" show="任务"/>'
-        + ' · <qqbot-cmd-input text="/diff s:04de1556" show="差异"/>'
         + ' · <qqbot-cmd-input text="/sessions resume s:04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>'
-        + ' · <qqbot-cmd-input text="/sessions archive s:04de1556" show="归档"/>');
+        + ' · <qqbot-cmd-input text="/sessions archive s:04de1556" show="归档"/>'
+        + ' · <qqbot-cmd-input text="/actions s:04de1556" show="更多"/>');
   });
 });
 
@@ -201,16 +196,14 @@ describe('createSessionPresenter', () => {
     canReference: () => over.referenceable ?? false,
   });
 
-  it('当前会话不加来源头，正文后给回复、回放、状态、任务、差异、切换、停止', async () => {
+  it('当前会话不加来源头，正文后给常用入口与更多', async () => {
     expect(await createSessionPresenter(view({ current: true }))('s:04de1556', 'hello'))
       .toBe('hello\n\n'
         + '<qqbot-cmd-input text="/to s:04de1556 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/pull s:04de1556" show="回放"/>'
         + ' · <qqbot-cmd-input text="/status s:04de1556" show="状态"/>'
-        + ' · <qqbot-cmd-input text="/tasks s:04de1556" show="任务"/>'
-        + ' · <qqbot-cmd-input text="/diff s:04de1556" show="差异"/>'
         + ' · <qqbot-cmd-input text="/sessions resume s:04de1556" show="切换"/>'
-        + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>');
+        + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>'
+        + ' · <qqbot-cmd-input text="/actions s:04de1556" show="更多"/>');
   });
 
   it('当前会话有引用与归档能力时尾部包含引用与归档入口', async () => {
@@ -218,13 +211,11 @@ describe('createSessionPresenter', () => {
       .toBe('hello\n\n'
         + '<qqbot-cmd-input text="/to s:04de1556 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="@s:04de1556 " show="引用"/>'
-        + ' · <qqbot-cmd-input text="/pull s:04de1556" show="回放"/>'
         + ' · <qqbot-cmd-input text="/status s:04de1556" show="状态"/>'
-        + ' · <qqbot-cmd-input text="/tasks s:04de1556" show="任务"/>'
-        + ' · <qqbot-cmd-input text="/diff s:04de1556" show="差异"/>'
         + ' · <qqbot-cmd-input text="/sessions resume s:04de1556" show="切换"/>'
         + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>'
-        + ' · <qqbot-cmd-input text="/sessions archive s:04de1556" show="归档"/>');
+        + ' · <qqbot-cmd-input text="/sessions archive s:04de1556" show="归档"/>'
+        + ' · <qqbot-cmd-input text="/actions s:04de1556" show="更多"/>');
   });
 
   it('当前会话的消息发出后再切换会话，已有尾部入口仍指向原会话', async () => {
@@ -245,18 +236,16 @@ describe('createSessionPresenter', () => {
     expect(await present('s:04de1556', '   ')).toBe('   ');
   });
 
-  it('非当前会话保持来源头与完整尾部动作（含回放），不带尾部动作时只留来源头', async () => {
+  it('非当前会话保持来源头与统一尾部动作，不带尾部动作时只留来源头', async () => {
     const present = createSessionPresenter(view({ referenceable: true }));
     expect(await present('s:04de1556', 'hello'))
       .toBe('> `s:04de1556` · 修登录\n\nhello\n\n'
         + '<qqbot-cmd-input text="/to s:04de1556 -- " show="回复"/>'
         + ' · <qqbot-cmd-input text="@s:04de1556 " show="引用"/>'
-        + ' · <qqbot-cmd-input text="/pull s:04de1556" show="回放"/>'
         + ' · <qqbot-cmd-input text="/status s:04de1556" show="状态"/>'
-        + ' · <qqbot-cmd-input text="/tasks s:04de1556" show="任务"/>'
-        + ' · <qqbot-cmd-input text="/diff s:04de1556" show="差异"/>'
         + ' · <qqbot-cmd-input text="/sessions resume s:04de1556" show="切换"/>'
-        + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>');
+        + ' · <qqbot-cmd-input text="/stop s:04de1556" show="停止"/>'
+        + ' · <qqbot-cmd-input text="/actions s:04de1556" show="更多"/>');
     expect(await present('s:04de1556', 'hello', false)).toBe('> `s:04de1556` · 修登录\n\nhello');
   });
 });

@@ -110,17 +110,14 @@ function setup(opts?: {
   return { outbound, bot, record, outbox, sendFile };
 }
 
-const diffLinkOf = (id: string): string => `<qqbot-cmd-input text="/diff ${id}" show="差异"/>`;
 const sourceOf = (id: string, title = '未命名会话'): string => `> \`${id}\` · ${title}`;
 const footerOf = (id: string): string =>
   `<qqbot-cmd-input text="/to ${id} -- " show="回复"/>`
-  + ` · <qqbot-cmd-input text="/pull ${id}" show="回放"/>`
   + ` · <qqbot-cmd-input text="/status ${id}" show="状态"/>`
-  + ` · <qqbot-cmd-input text="/tasks ${id}" show="任务"/>`
-  + ` · ${diffLinkOf(id)}`
   + ` · <qqbot-cmd-input text="/sessions resume ${id}" show="切换"/>`
   + ` · <qqbot-cmd-input text="/stop ${id}" show="停止"/>`
-  + ` · <qqbot-cmd-input text="/sessions archive ${id}" show="归档"/>`;
+  + ` · <qqbot-cmd-input text="/sessions archive ${id}" show="归档"/>`
+  + ` · <qqbot-cmd-input text="/actions ${id}" show="更多"/>`;
 const currentFooterOf = footerOf;
 
 describe('OutboundRouter: 接收全部会话总开关', () => {
