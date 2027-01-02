@@ -4,7 +4,7 @@ import type {
   SessionEvent,
   SessionUsage,
   TurnEndReason,
-} from '../features/events.ts';
+} from '../features/index.ts';
 
 type Raw = Record<string, unknown>;
 

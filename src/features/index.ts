@@ -18,7 +18,7 @@ export type {
   OutboundPort,
 } from './ports.ts';
 export type { Attachment, AttachmentKind, Quote } from './inbound.ts';
-export type { MessageContentBlock, SessionEvent } from './events.ts';
+export type { MessageContentBlock, SessionEvent, SessionUsage, TurnEndReason } from './events.ts';
 export type {
   AgentPresetsLike,
   CreatedWorktreeLike,
