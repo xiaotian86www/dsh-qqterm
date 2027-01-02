@@ -8,6 +8,7 @@ User-visible changes to QQ SuperTerm (`dsh-qqterm`). The format follows [Keep a 
 
 ### Changed
 
+- Workspace rows in the `/sessions` views now put the bold title before the short id, and pinned workspaces are no longer marked with `📌` (the Pin / Unpin shortcut still shows the state); session rows still start with the short id, so the two row types no longer look alike.
 - Successful `/sessions resume` and `/sessions rename` receipts now end with the same common shortcut row used by steer, unqueue, stop, and unarchive receipts.
 - Assistant message footers now use the same common shortcuts as command receipts and session-list rows (Reply, Reference, Status, Switch, Stop, Archive, omitting Reference, Switch, and Archive where they do not apply) and end with "More", which opens the full `/actions` list; message footers no longer list Replay, Tasks, and Diff separately.
 - Session-list rows in `/sessions` are now plain text: workspace rows show the short id and title with a separate "New session" shortcut, and session rows add a "Switch" shortcut. Workspace rows in the archived list and the workspace overview are likewise plain text with a "New session" shortcut, while archived session rows remain an unarchive button.

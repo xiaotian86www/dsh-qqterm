@@ -193,15 +193,11 @@ function shortTitle(entry: { title?: string }): string {
   return clip(raw, TITLE_MAX);
 }
 
-/** 工作区行不展示工作目录；短 id 与标题是纯文字，新建会话走单独的快捷入口。 */
-function workspaceEntry(group: Pick<WorkspaceGroup, 'title' | 'shortId' | 'missing'>): string {
-  const name = clip(cleanInline(group.title), TITLE_MAX);
+/** 工作区行不展示工作目录；标题粗体在前、短 id 在后，与以 id 开头的会话行区分，新建会话走单独的快捷入口。 */
+function workspaceEntry(group: Pick<WorkspaceGroup, 'title' | 'shortId'>): string {
+  const name = clip(cleanInline(group.title), TITLE_MAX) || '未命名工作区';
   const short = group.shortId;
-  if (short === undefined) return name === '' ? '未命名工作区' : `**${name}**`;
-  if (group.missing) {
-    return name === '' ? `\`${short}\`` : `**${name}** · \`${short}\``;
-  }
-  return name === '' ? `\`${short}\`` : `\`${short}\` · ${name}`;
+  return short === undefined ? `**${name}**` : `**${name}** · \`${short}\``;
 }
 
 /** 新会话入口只按短 id 寻址；取不到短 id 或目录不存在时不给入口。 */
@@ -227,10 +223,9 @@ function workspaceHeader(
     const label = name || '未分组';
     return group.missing ? [`**${label}**`, '⚠️ 目录不存在'] : [`**${label}**`];
   }
-  const pin = group.pinned === true ? '📌 ' : '';
   const body = [workspaceEntry(group), workspaceNewLink(group), options.pinLink]
     .filter((part): part is string => part !== undefined).join(' · ');
-  const lines = [`${pin}${body}`];
+  const lines = [body];
   if (group.missing) lines.push('⚠️ 目录不存在');
   return lines;
 }
