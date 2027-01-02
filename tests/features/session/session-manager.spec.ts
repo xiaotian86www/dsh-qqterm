@@ -14,7 +14,7 @@ import { compactCommand } from '../../../src/features/commands/session.ts';
 import type { CommandDeps } from '../../../src/features/commands/types.ts';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { Logger } from '../../../src/types.ts';
-import type { DshAgent, DshAgentHandle, DshAgentRegistry, SessionEventLike } from '../../../src/features/session/types.ts';
+import type { RawSessionEvent } from '../../../src/host/session-events.ts';
 import { WorktreeError, worktreeErrorText } from '../../../src/features/session/worktree.ts';
 
 const env = vi.hoisted(() => ({ home: '' }));
@@ -30,6 +30,26 @@ const PEER = 'user1';
 const KEY = `qqterm:${APP_ID}:chat`;
 const MINTED = /^s:[0-9a-f]{8}$/;
 const shortSessionId = (id: string): string => `s:${id.replace(/^session-/, '').slice(0, 8).toLowerCase()}`;
+
+/** 宿主原始 agent 的测试替身形状 */
+interface DshAgent {
+  id: string;
+  ctx: Context;
+  status: 'idle' | 'running';
+  session: { id: string; header?: { cwd?: string; agentPreset?: string } };
+  cancel: ReturnType<typeof vi.fn>;
+  followup: ReturnType<typeof vi.fn>;
+  steer?: ReturnType<typeof vi.fn>;
+  whenIdle: ReturnType<typeof vi.fn>;
+  model: { select(selection: AgentSelection): void };
+}
+interface DshAgentHandle { agent: DshAgent; dispose: ReturnType<typeof vi.fn> }
+interface DshAgentRegistry {
+  get(sessionId: string): DshAgent | undefined;
+  list(): readonly DshAgent[];
+  resume(options: { resumeSessionId: string }): Promise<DshAgentHandle>;
+  create(options: { sessionId: string; meta?: { cwd?: string }; agentPreset?: string }): Promise<DshAgentHandle>;
+}
 
 type AgentSelection = { provider: string; model: string; reasoningEffort?: string };
 /** 宿主 agent.model.select 的落点：sessionId → 最近一次选择 */
@@ -119,6 +139,7 @@ function fakeAgent(id: string): DshAgent {
     session: { id, readEvents: async () => [] },
     cancel: vi.fn(),
     followup: vi.fn(),
+    steer: vi.fn(),
     whenIdle: vi.fn(async () => {}),
     // 宿主 dsh-agent 的 agent.model.select：append model/selection 事件
     model: {
@@ -258,8 +279,38 @@ function createManagerWithCtx(
   // 用原型而不是 spread：模块测试会在 ctx 上定义「属性访问即抛」的 getter 验证软读
   const hostCtx = Object.create(ctx) as Context & Record<string, unknown>;
   Object.defineProperty(hostCtx, 'agents', { value: registry, configurable: true, enumerable: true });
+  const existingController = (ctx as unknown as { get?(name: string): unknown }).get?.('sessionController') as Record<string, unknown> | undefined;
+  const sessionController = {
+    ...existingController,
+    resolveAgent: existingController?.resolveAgent ?? (async (id: string) => {
+      const live = registry.get(id);
+      if (live !== undefined) return { agent: live };
+      try {
+        const handle = await registry.resume({ resumeSessionId: id });
+        return { agent: handle.agent };
+      } catch (err) {
+        const raw = err as { name?: unknown; code?: unknown; message?: unknown } | null;
+        const message = typeof raw?.message === 'string' ? raw.message : String(err);
+        const notFound = raw?.name === 'SessionPersistenceNotFoundError' || raw?.code === 'session/not-found';
+        const locked = raw?.code === 'session/agent-busy' || raw?.code === 'session/writer-held';
+        return { error: { code: notFound ? 'session/not-found' : locked ? 'session/agent-busy' : 'failed', message } };
+      }
+    }),
+    create: existingController?.create ?? (async (request: { sessionId?: string; cwd?: string; agentPreset?: string }) => {
+      const handle = await registry.create({
+        sessionId: request.sessionId ?? '',
+        meta: { ...(request.cwd === undefined ? {} : { cwd: request.cwd }) },
+        ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }),
+      });
+      return { sessionId: handle.agent.id, ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }) };
+    }),
+    cancel: existingController?.cancel ?? (async (request: { sessionId: string }) => {
+      registry.get(request.sessionId)?.cancel({ kind: 'user' });
+    }),
+  };
   hostCtx.get = (name: string) => {
     if (name === 'agents') return registry;
+    if (name === 'sessionController') return sessionController;
     const ctxGet = (ctx as unknown as { get?(service: string): unknown }).get;
     if (typeof ctxGet === 'function' && (ctxGet as { defaultServicesGet?: boolean }).defaultServicesGet !== true) {
       const value = ctxGet(name);
@@ -275,7 +326,7 @@ function createManagerWithCtx(
       .on(event, handler, opts);
   const host = createHostAdapter(hostCtx, logger);
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json`, logger });
-  const manager = new SessionManager(host, host.agents?.() ?? (registry as DshAgentRegistry), config, logger, prefs, `${env.home}/workspace`);
+  const manager = new SessionManager(host, config, logger, prefs, `${env.home}/workspace`);
   managers.push(manager);
   return manager;
 }
@@ -330,7 +381,7 @@ describe('getOrCreate — 对照组（主路径行为正确）', () => {
     expect(registry.create).not.toHaveBeenCalled();
   });
 
-  it('session 当初的 preset 锁定：优先 header.agentPreset，而非部署默认 preset', async () => {
+  it('session 当初的 preset 锁定：读取宿主会话 header，不采用部署默认', async () => {
     const prefs = prefsStore();
     prefs.setSessionId(KEY, 'session-current');
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
@@ -358,8 +409,6 @@ describe('getOrCreate — 对照组（主路径行为正确）', () => {
 
     const record = await createManagerWithCtx(registry, ctx).getOrCreate();
 
-    // header 读取必须走宿主真实接口（不能调用宿主没有的 load），否则 preset 锁定语义失效
-    expect(presets.resolve).toHaveBeenCalledWith('locked-preset');
     expect(record.agentPreset).toBe('locked-preset');
   });
 });
@@ -1089,14 +1138,14 @@ function lastAgentOptions(registry: { create: { mock: { calls: unknown[][] } } }
 describe('思考强度 — 宿主选择与重建', () => {
   const REASONING = { 'p/m': { efforts: EFFORTS, defaultEffort: 'high' } };
 
-  it('未显式设置时档位跟随模型默认，create 只带路由', async () => {
+  it('未显式设置时档位跟随模型默认，创建不携带模型选择', async () => {
     const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const host = effortCtx(REASONING);
     const manager = createManagerWithCtx(registry, host.ctx);
 
     await manager.getOrCreate();
 
-    expect(lastAgentOptions(registry)).toEqual({ provider: 'p', model: 'm' });
+    expect(lastAgentOptions(registry)).toBeUndefined();
     expect(await manager.getEffortView()).toMatchObject({
       defaulted: true,
       current: { id: 'high', name: 'High' },
@@ -1408,7 +1457,7 @@ describe('workspace/session-archived — 外部归档清指针', () => {
     expect(prefsStore().getSessionId('qqterm:app1:other')).toBe('s:keep');
   });
 
-  it('摘掉本进程持有的记录：cancel + dispose，/status 变回没有会话', async () => {
+  it('外部归档只摘本进程指针，不自行取消或释放宿主会话', async () => {
     prefsStore().setSessionId(KEY, 'session-current');
     const { ctx } = archiveCtx();
     const held = fakeHandle('session-current');
@@ -1418,8 +1467,8 @@ describe('workspace/session-archived — 外部归档清指针', () => {
 
     await manager.handleSessionArchived('s:current');
 
-    expect(held.agent.cancel).toHaveBeenCalled();
-    expect(held.dispose).toHaveBeenCalled();
+    expect(held.agent.cancel).not.toHaveBeenCalled();
+    expect(held.dispose).not.toHaveBeenCalled();
     expect(await manager.getStatus()).toMatchObject({ active: false });
   });
 
@@ -1559,7 +1608,8 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const manager = createManagerWithCtx(registry, absentCtx());
     const record = await manager.getOrCreate();
-    record.agent.status = 'running';
+    const raw = registry.get('session-current') as unknown as { status: 'running' };
+    raw.status = 'running';
 
     expect(manager.stopSessionActivity(record.sessionId)).toEqual({ cancelled: true, jobs: 0 });
   });
@@ -1580,6 +1630,7 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
     const current = await manager.getOrCreate();
     const currentRaw = allHandles.at(-1)!.agent;
     currentRaw.status = 'running';
+    registry.list = vi.fn(() => [currentRaw, otherAgent]);
     const switched = await manager.switchSession('s:other', { openOnly: true });
     expect(switched.ok).toBe(true);
 
@@ -1602,7 +1653,7 @@ describe('stopSessionActivity / stopAllActivity — 停止生成与后台任务'
 
 describe('getTurnProgress — 生成中的现场', () => {
   /** 已获取会话的事件流由用例提供；resume 成功即进入 records */
-  function progressManager(events: SessionEventLike[]) {
+  function progressManager(events: RawSessionEvent[]) {
     prefsStore().setSessionId(KEY, 'session-live');
     const { registry } = createRegistry(async ({ resumeSessionId }) => ({
       agent: {
@@ -1617,8 +1668,8 @@ describe('getTurnProgress — 生成中的现场', () => {
 
   it('工具还没返回：给出步骤、工具名与本轮耗时', async () => {
     const startedAt = Date.now() - 65_000;
-    const events: SessionEventLike[] = [
-      { type: 'turn/start', time: startedAt },
+    const events: RawSessionEvent[] = [
+      { type: 'turn/start', time: startedAt, data: {} },
       { type: 'step/start', time: startedAt + 100, data: { turn: 1, step: 2 } },
       { type: 'tool/call', time: Date.now() - 12_000, data: { turn: 1, step: 2, callId: 'c1', name: 'read' } },
     ];
@@ -1633,11 +1684,11 @@ describe('getTurnProgress — 生成中的现场', () => {
   it('工具返回后等待模型，并把重试退避带出来', async () => {
     const startedAt = Date.now() - 30_000;
     const resultAt = Date.now() - 8_000;
-    const events: SessionEventLike[] = [
-      { type: 'turn/start', time: startedAt },
-      { type: 'step/start', time: startedAt, data: { turn: 1, step: 1 } },
+    const events: RawSessionEvent[] = [
+      { type: 'turn/start', time: startedAt, data: {} },
+      { type: 'step/start', time: startedAt, data: { step: 1 } },
       { type: 'tool/call', time: startedAt + 1000, data: { callId: 'c1', name: 'grep' } },
-      { type: 'tool/result', time: resultAt, data: { message: { callId: 'c1', isError: false } } },
+      { type: 'tool/result', time: resultAt, data: { message: { source: { callId: 'c1' }, isError: false } } },
       { type: 'llm/retry', time: Date.now() - 1000, data: { retry: 2, delayMs: 5000 } },
     ];
     const manager = progressManager(events);
@@ -1651,8 +1702,8 @@ describe('getTurnProgress — 生成中的现场', () => {
 
   it('重试已开始后不再显示退避', async () => {
     const startedAt = Date.now() - 20_000;
-    const events: SessionEventLike[] = [
-      { type: 'turn/start', time: startedAt },
+    const events: RawSessionEvent[] = [
+      { type: 'turn/start', time: startedAt, data: {} },
       { type: 'step/start', time: startedAt, data: { step: 1 } },
       { type: 'llm/retry', time: startedAt + 1000, data: { retry: 1, delayMs: 2000 } },
       { type: 'llm/retry-started', time: startedAt + 3000, data: { retry: 1 } },
@@ -1664,8 +1715,8 @@ describe('getTurnProgress — 生成中的现场', () => {
   });
 
   it('本轮已结束或日志缺时间时返回 undefined', async () => {
-    const closed: SessionEventLike[] = [
-      { type: 'turn/start', time: Date.now() - 1000 },
+    const closed: RawSessionEvent[] = [
+      { type: 'turn/start', time: Date.now() - 1000, data: {} },
       { type: 'turn/end', time: Date.now(), data: { reason: 'completed' } },
     ];
     const manager = progressManager(closed);
@@ -1889,7 +1940,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(info?.branch).toBeUndefined();
   });
 
-  it('建树失败：会话不保留、指针不落盘，意图保留可重试', async () => {
+  it('建树失败：会话不接回、指针不落盘，意图保留可重试', async () => {
     const repo = makeRepo();
     const tree: WorktreeTree = {
       path: join(repo, '.agents', 'worktrees', 'dsh-x'),
@@ -1922,7 +1973,6 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect((first as WorktreeError).base).toBe('main');
 
     expect(handles).toHaveLength(1);
-    expect(handles[0]!.dispose).toHaveBeenCalledTimes(1);
     expect(handles[0]!.agent.cancel).toHaveBeenCalled();
     // 会话没进已获取集合，指针也没有落下：重发一次会重新尝试
     expect(manager.size).toBe(0);
@@ -1934,7 +1984,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     expect(manager.chatDirectory()).toBe(repo);
   });
 
-  it('会话只读：建树被拒，会话不创建，只报原因', async () => {
+  it('会话只读：建树被拒，本次不接回会话，只报原因', async () => {
     const repo = makeRepo();
     const { registry, handles } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
     const { ctx } = worktreeCtx({
@@ -1955,7 +2005,7 @@ describe('getOrCreate — 新会话开在工作树里', () => {
     // 只报原因：不替用户挑权限预设，也不给提权建议
     expect((failed as WorktreeError).message).not.toContain('/permission');
     expect(handles).toHaveLength(1);
-    expect(handles[0]!.dispose).toHaveBeenCalledTimes(1);
+    expect(handles[0]!.agent.cancel).toHaveBeenCalled();
     expect(manager.size).toBe(0);
     expect(persistedId()).toBeUndefined();
     expect(manager.chatDirectory()).toBe(repo);
@@ -2113,49 +2163,6 @@ describe('getOrCreate — 新会话开在工作树里', () => {
   });
 });
 
-describe('getOrCreate — 恢复会话时重建被清理的工作树', () => {
-  it('树目录不在了：resume 后 restore，目录回树路径', async () => {
-    const treeDir = join(env.home, 'gone-tree');
-    mkdirSync(treeDir, { recursive: true });
-    prefsStore().setSessionId(KEY, 'session-current');
-    const tree: WorktreeTree = { path: treeDir, branch: 'dsh-x', baseCommit: 'abc1234', repositoryRoot: env.home };
-    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
-    const { ctx, restore } = worktreeCtx({
-      projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
-    });
-    const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatDirectory(treeDir);
-    rmSync(treeDir, { recursive: true, force: true });
-
-    await manager.getOrCreate();
-
-    expect(restore).toHaveBeenCalledTimes(1);
-    expect(manager.chatDirectory()).toBe(treeDir);
-  });
-
-  it('重建失败：抛 restore 错误、释放句柄，指针保留', async () => {
-    const treeDir = join(env.home, 'gone-tree');
-    mkdirSync(treeDir, { recursive: true });
-    prefsStore().setSessionId(KEY, 'session-current');
-    const handle = fakeHandle('session-current');
-    const tree: WorktreeTree = { path: treeDir, branch: 'dsh-x', baseCommit: 'abc1234', repositoryRoot: env.home };
-    const { registry } = createRegistry(async () => handle);
-    const { ctx } = worktreeCtx({
-      restore: async () => { throw new Error('fatal: worktree path already exists'); },
-      projection: (key) => (key === 'worktree' ? { created: [{ worktree: tree, owned: true }] } : undefined),
-    });
-    const manager = createManagerWithCtx(registry, ctx);
-    await manager.changeChatDirectory(treeDir);
-    rmSync(treeDir, { recursive: true, force: true });
-
-    await expect(manager.getOrCreate())
-      .rejects.toBeInstanceOf(WorktreeError);
-
-    expect(handle.dispose).toHaveBeenCalledTimes(1);
-    expect(persistedId()).toBe('session-current');
-  });
-});
-
 // ── prompt 落点：宿主 busyEnter 决定排队 / 插话 ──
 
 /** 指定 settings.describe 返回值（undefined 表示没有 settings 服务） */
@@ -2165,10 +2172,10 @@ function placementCtx(describe?: () => unknown): Context {
   return base as unknown as Context;
 }
 
-async function runningRecord(manager: InstanceType<typeof SessionManager>) {
+async function runningRecord(manager: InstanceType<typeof SessionManager>, rawAgent: DshAgent) {
   const record = await manager.getOrCreate();
-  record.agent.status = 'running';
-  record.agent.steer = vi.fn();
+  rawAgent.status = 'running';
+  rawAgent.steer = vi.fn();
   return record;
 }
 
@@ -2179,6 +2186,7 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
       { ns: 'ui-conversation', value: { busyEnter: 'steer' } },
     ])));
     const record = await manager.getOrCreate();
+    await manager.getOrCreate();
     const rawAgent = allHandles.at(-1)!.agent;
     rawAgent.steer = vi.fn();
 
@@ -2195,8 +2203,9 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const manager = createManagerWithCtx(registry, placementCtx(() => ([
       { ns: 'ui-conversation', value: { busyEnter: 'queue' } },
     ])));
-    const record = await runningRecord(manager);
+    await manager.getOrCreate();
     const rawAgent = allHandles.at(-1)!.agent;
+    const record = await runningRecord(manager, rawAgent);
 
     const submitted = await manager.submitPrompt(record, '继续');
 
@@ -2210,8 +2219,9 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const manager = createManagerWithCtx(registry, placementCtx(() => ([
       { ns: 'ui-conversation', value: { busyEnter: 'steer' } },
     ])));
-    const record = await runningRecord(manager);
+    await manager.getOrCreate();
     const rawAgent = allHandles.at(-1)!.agent;
+    const record = await runningRecord(manager, rawAgent);
 
     const submitted = await manager.submitPrompt(record, '继续');
 
@@ -2223,16 +2233,18 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
   it('设置服务缺失或读失败：按排队处理，不冒充插话', async () => {
     const { registry: missingRegistry, allHandles: missingHandles } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const missing = createManagerWithCtx(missingRegistry, placementCtx());
-    const missingRecord = await runningRecord(missing);
+    await missing.getOrCreate();
     const missingRawAgent = missingHandles.at(-1)!.agent;
+    const missingRecord = await runningRecord(missing, missingRawAgent);
     expect((await missing.submitPrompt(missingRecord, '继续')).placement).toBe('queued');
     expect(missingRawAgent.followup).toHaveBeenCalledTimes(1);
 
     prefsStore().clearSessionId(KEY);
     const { registry: brokenRegistry, allHandles: brokenHandles } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
     const broken = createManagerWithCtx(brokenRegistry, placementCtx(() => { throw new Error('EIO'); }));
-    const brokenRecord = await runningRecord(broken);
+    await broken.getOrCreate();
     const brokenRawAgent = brokenHandles.at(-1)!.agent;
+    const brokenRecord = await runningRecord(broken, brokenRawAgent);
     expect((await broken.submitPrompt(brokenRecord, '继续')).placement).toBe('queued');
     expect(brokenRawAgent.steer).not.toHaveBeenCalled();
   });
@@ -2242,8 +2254,9 @@ describe('submitPrompt — 落点由宿主 ui-conversation.busyEnter 决定', ()
     const manager = createManagerWithCtx(registry, placementCtx(() => ([
       { ns: 'ui-conversation', value: { busyEnter: 'later' } },
     ])));
-    const record = await runningRecord(manager);
+    await manager.getOrCreate();
     const rawAgent = allHandles.at(-1)!.agent;
+    const record = await runningRecord(manager, rawAgent);
 
     expect((await manager.submitPrompt(record, '继续')).placement).toBe('queued');
     expect(rawAgent.steer).not.toHaveBeenCalled();

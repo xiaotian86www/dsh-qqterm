@@ -169,7 +169,7 @@ describe('/pull', () => {
   });
 
   it('指定会话走列表寻址，命中完整 id', async () => {
-    const manager = makeManager({ snapshot: snapshot({ events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'hi' }] } } }] }) });
+    const manager = makeManager({ snapshot: snapshot({ events: [{ kind: 'assistant-message', content: [{ type: 'text', text: 'hi' }] }] }) });
     const replay = { replayDelivery: vi.fn(async () => {}) };
 
     await run(manager, '3f2a9b1c', replay);
@@ -183,7 +183,7 @@ describe('/pull', () => {
       record: record(),
       snapshot: snapshot({
         events: [
-          { seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正文' }] } } },
+          { kind: 'assistant-message', content: [{ type: 'text', text: '正文' }] },
         ],
       }),
     });
@@ -203,9 +203,9 @@ describe('/pull', () => {
       record: record(),
       snapshot: snapshot({
         events: [
-          { seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '第一条' }] } } },
-          { seq: 2, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '第二条' }] } } },
-          { seq: 3, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '第三条' }] } } },
+          { kind: 'assistant-message', content: [{ type: 'text', text: '第一条' }] },
+          { kind: 'assistant-message', content: [{ type: 'text', text: '第二条' }] },
+          { kind: 'assistant-message', content: [{ type: 'text', text: '第三条' }] },
         ],
       }),
     });
@@ -261,7 +261,7 @@ describe('/pull', () => {
     const manager = makeManager({
       current: CURRENT,
       record: record(),
-      snapshot: snapshot({ events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正文' }] } } }] }),
+      snapshot: snapshot({ events: [{ kind: 'assistant-message', content: [{ type: 'text', text: '正文' }] }] }),
     });
 
     expect(await run(manager, '')).toBe('❌ 回放失败：出站通道不可用');
@@ -270,7 +270,7 @@ describe('/pull', () => {
   it('冷会话先接回已获取集合，不切指针', async () => {
     const manager = makeManager({
       current: CURRENT,
-      snapshot: snapshot({ events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正文' }] } } }] }),
+      snapshot: snapshot({ events: [{ kind: 'assistant-message', content: [{ type: 'text', text: '正文' }] }] }),
       open: { ok: true },
     });
     manager.findBySessionId = vi.fn().mockReturnValueOnce(undefined).mockReturnValue(record());
@@ -286,7 +286,7 @@ describe('/pull', () => {
   it('接不回来时按原因回绝，不回放', async () => {
     const base = {
       current: CURRENT,
-      snapshot: snapshot({ events: [{ seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正文' }] } } }] }),
+      snapshot: snapshot({ events: [{ kind: 'assistant-message', content: [{ type: 'text', text: '正文' }] }] }),
     };
     const replayDelivery = vi.fn(async () => {});
 

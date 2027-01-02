@@ -11,7 +11,17 @@ import { join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type QQTermConfig } from '../../../src/config.ts';
 import type { Logger } from '../../../src/types.ts';
-import type { DshAgent, DshAgentRegistry, PermissionPresetsLike } from '../../../src/features/session/types.ts';
+import type { PermissionPresetsLike } from '../../../src/features/session/types.ts';
+
+interface DshAgent {
+  id: string;
+  ctx: Context;
+  status: 'idle' | 'running';
+  session: { id: string; readEvents(): Promise<readonly unknown[]> };
+  cancel: ReturnType<typeof vi.fn>;
+  followup: ReturnType<typeof vi.fn>;
+  whenIdle: ReturnType<typeof vi.fn>;
+}
 
 const env = vi.hoisted(() => ({ home: '' }));
 
@@ -109,12 +119,45 @@ function createCtx(
   agents?: unknown,
 ): Context {
   const host = hostServices();
+  const registry = agents as ReturnType<typeof createRegistry> | undefined;
+  const sessionController = {
+    ...host.sessionController,
+    resolveAgent: async (sessionId: string) => {
+      const live = registry?.get(sessionId) ?? registry?.list().find((agent) => agent.id === sessionId);
+      if (live !== undefined) return { agent: live };
+      try {
+        const handle = await registry?.resume({ resumeSessionId: sessionId });
+        return handle === undefined
+          ? { error: { code: 'session/not-found', message: `session "${sessionId}" not found` } }
+          : { agent: handle.agent };
+      } catch (err) {
+        const name = (err as { name?: string } | null)?.name;
+        return {
+          error: {
+            code: name === 'SessionPersistenceNotFoundError' ? 'session/not-found' : 'session/failed',
+            message: (err as Error).message,
+          },
+        };
+      }
+    },
+    create: async (options: { cwd?: string; sessionId?: string; agentPreset?: string }) => {
+      const handle = await registry!.create({
+        sessionId: options.sessionId ?? `session-${Date.now()}`,
+        meta: { cwd: options.cwd },
+      });
+      return { sessionId: handle.agent.id, ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }) };
+    },
+    cancel: async ({ sessionId }: { sessionId: string }) => {
+      registry?.get(sessionId)?.cancel({ kind: 'user' });
+    },
+  };
   return {
     ...host,
+    sessionController,
     permissionPresets: permissions,
     settings,
     agents,
-    get: (name: string) => (name === 'workspaceRegistry' ? host.workspaceRegistry : name === 'permissionPresets' ? permissions : name === 'settings' ? settings : name === 'agents' ? agents : undefined),
+    get: (name: string) => (name === 'workspaceRegistry' ? host.workspaceRegistry : name === 'permissionPresets' ? permissions : name === 'settings' ? settings : name === 'agents' ? agents : name === 'sessionController' ? sessionController : undefined),
     on: vi.fn(),
   } as unknown as Context;
 }
@@ -134,9 +177,8 @@ function createManager(
     model: 'm',
   } as QQTermConfig);
   const host = createHostAdapter(createCtx(permissions, settings, registry), logger);
-  const agents = host.agents?.() ?? registry;
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
-  const manager = new SessionManager(host, agents as unknown as DshAgentRegistry, config, logger, prefs, `${env.home}/workspace`);
+  const manager = new SessionManager(host, config, logger, prefs, `${env.home}/workspace`);
   managers.push(manager);
   return manager;
 }

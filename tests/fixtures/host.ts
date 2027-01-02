@@ -10,12 +10,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { vi } from 'vitest';
 import { ConfigSchema, type QQTermConfig } from '../../src/config.ts';
 import type { Logger } from '../../src/types.ts';
-import type {
-  DshAgent,
-  DshAgentHandle,
-  DshAgentRegistry,
-  SessionEventLike,
-} from '../../src/features/session/types.ts';
+import type { SessionEventLike } from '../../src/features/session/types.ts';
 
 /** 端到端用例里唯一的 QQ 用户（白名单 owner） */
 export const OWNER = 'owner-openid';
@@ -48,8 +43,21 @@ export function capturingLogger(): CapturingLogger {
   };
 }
 
-/** 宿主 agent 替身：日记（readEvents）与会话事件同源，followup 只记录不执行 */
-export interface FakeAgent extends DshAgent {
+/** 宿主原始 agent 替身：日记（readEvents）与会话事件同源，followup 只记录不执行 */
+export interface FakeAgent {
+  id: string;
+  ctx: Context;
+  status: 'idle' | 'running';
+  session: {
+    id: string;
+    header: { id: string; createdAt: number; cwd?: string };
+    readEvents(): Promise<readonly unknown[]>;
+  };
+  cancel: ReturnType<typeof vi.fn>;
+  followup: ReturnType<typeof vi.fn>;
+  steer: ReturnType<typeof vi.fn>;
+  whenIdle: ReturnType<typeof vi.fn>;
+  model: { select: ReturnType<typeof vi.fn> };
   /** 会话事件日志（宿主 readEvents 的返回物） */
   readonly events: SessionEventLike[];
   /** 所有 followup 消息（agent 实际收到的用户消息） */
@@ -74,6 +82,7 @@ export function fakeAgent(id: string, cwd?: string): FakeAgent {
     followup: vi.fn((message: unknown) => {
       followups.push(message);
     }),
+    steer: vi.fn(),
     whenIdle: vi.fn(async () => {}),
     model: { select: vi.fn() },
     events,
@@ -85,20 +94,30 @@ export function fakeAgent(id: string, cwd?: string): FakeAgent {
   return agent as unknown as FakeAgent;
 }
 
+/** 宿主 agent 句柄替身：只用于夹具内部的创建与释放记账 */
+export interface FakeAgentHandle {
+  agent: FakeAgent;
+  dispose(): Promise<void>;
+}
+
 /** 宿主 agents 服务替身：create 造新 agent，resume 只认已注册（冷会话一律 not-found） */
-export interface FakeAgents extends DshAgentRegistry {
+export interface FakeAgents {
   /** 进程内活着的 agent（sessionId → agent） */
-  readonly live: Map<string, DshAgent>;
+  readonly live: Map<string, FakeAgent>;
   /** create 造出来的 agent（按创建顺序） */
   readonly created: FakeAgent[];
   /** 直接注册一个 live agent（模拟 Web 端已经开着的会话） */
   add(agent: FakeAgent): void;
+  get(sessionId: string): FakeAgent | undefined;
+  list(): readonly FakeAgent[];
+  resume(options: { resumeSessionId: string }): Promise<FakeAgentHandle>;
+  create(options: { sessionId: string; meta?: { cwd?: string } }): Promise<FakeAgentHandle>;
 }
 
 export function fakeAgents(): FakeAgents {
-  const live = new Map<string, DshAgent>();
+  const live = new Map<string, FakeAgent>();
   const created: FakeAgent[] = [];
-  const handleOf = (agent: FakeAgent): DshAgentHandle => ({
+  const handleOf = (agent: FakeAgent): FakeAgentHandle => ({
     agent,
     dispose: async () => {
       live.delete(agent.id);
@@ -111,9 +130,9 @@ export function fakeAgents(): FakeAgents {
     add(agent: FakeAgent): void {
       live.set(agent.id, agent);
     },
-    get: (sessionId: string): DshAgent | undefined => live.get(sessionId),
-    list: (): readonly DshAgent[] => [...live.values()],
-    resume: async ({ resumeSessionId }: { resumeSessionId: string }): Promise<DshAgentHandle> => {
+    get: (sessionId: string): FakeAgent | undefined => live.get(sessionId),
+    list: (): readonly FakeAgent[] => [...live.values()],
+    resume: async ({ resumeSessionId }: { resumeSessionId: string }): Promise<FakeAgentHandle> => {
       const agent = live.get(resumeSessionId);
       if (agent === undefined) {
         // 与宿主 persistence 同语义：会话不在盘上（只有这种失败允许首次创建）
@@ -123,7 +142,7 @@ export function fakeAgents(): FakeAgents {
       }
       return handleOf(agent as FakeAgent);
     },
-    create: async (options: { sessionId: string; meta?: { cwd?: string } }): Promise<DshAgentHandle> => {
+    create: async (options: { sessionId: string; meta?: { cwd?: string } }): Promise<FakeAgentHandle> => {
       const agent = fakeAgent(options.sessionId, options.meta?.cwd);
       created.push(agent);
       live.set(options.sessionId, agent);
@@ -131,7 +150,7 @@ export function fakeAgents(): FakeAgents {
     },
   };
 
-  return agents as unknown as FakeAgents;
+  return agents;
 }
 
 export interface HostFixtureOptions {
@@ -202,6 +221,27 @@ export function createHostFixture(options: HostFixtureOptions): HostFixture {
     commands: { find: () => undefined, execute: async () => undefined },
     permissionPresets: { names: [], optionOf: () => undefined },
     agents,
+    sessionController: {
+      resolveAgent: async (sessionId: string) => {
+        const agent = agents.get(sessionId);
+        return agent === undefined
+          ? { error: { code: 'session/not-found', message: `session "${sessionId}" not found` } }
+          : { agent };
+      },
+      create: async (options: { sessionId?: string; cwd?: string; agentPreset?: string }) => {
+        const handle = await agents.create({
+          sessionId: options.sessionId ?? `session-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          meta: { cwd: options.cwd },
+        });
+        return {
+          sessionId: handle.agent.id,
+          ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
+        };
+      },
+      cancel: async ({ sessionId }: { sessionId: string }) => {
+        agents.get(sessionId)?.cancel({ kind: 'user' });
+      },
+    },
   };
   const reflect = (ctx as unknown as { reflect: { provide(name: string, service: unknown): void } }).reflect;
   for (const [name, service] of Object.entries(services)) reflect.provide(name, service);

@@ -2,23 +2,23 @@ import type { HostPort, HostSessionInfo } from '../host-port.ts';
 import type { Logger } from '../../types.ts';
 import type { SessionPrefs } from './prefs.ts';
 import type { SessionWorktrees } from './session-worktrees.ts';
-import type { DshAgentRegistry } from './types.ts';
-import type { PendingUserAction, SessionRecord, WorkspaceGroup, WorkspaceSession } from './types.ts';
+import type { SessionControl, SessionHandle, PendingUserAction, SessionRecord, WorkspaceGroup, WorkspaceSession } from './types.ts';
 import { isDirectory } from './workspace.ts';
 import { errorMessage } from '../../errors.ts';
 
-function runningDescendantCount(rootId: string, agents: DshAgentRegistry): number {
+function runningDescendantCount(rootId: string, sessions: SessionControl): number {
   let count = 0;
-  for (const agent of agents.list()) {
+  for (const agent of sessions.list()) {
     if (agent.status !== 'running') continue;
     const visited = new Set<string>([agent.id]);
-    let header = agent.session.header;
-    while (header?.origin === 'subagent' && header.parentSession !== undefined) {
-      const parentId = header.parentSession;
+      let current: SessionHandle | undefined = agent;
+    while (current.origin === 'subagent' && current.parentSession !== undefined) {
+      const parentId = current.parentSession;
       if (parentId === rootId) { count += 1; break; }
       if (visited.has(parentId)) break;
       visited.add(parentId);
-      header = agents.get(parentId)?.session.header;
+      current = sessions.get(parentId);
+      if (current === undefined) break;
     }
   }
   return count;
@@ -33,8 +33,8 @@ export interface SessionListingContext {
 
 export class SessionListing {
   constructor(
-    private readonly host: HostPort,
-    private readonly agents: DshAgentRegistry,
+    private readonly host: Pick<HostPort, 'archivedSessionIds' | 'listVisibleSessions' | 'liveJobCounts' | 'pinnedSessionIds' | 'sessionTitles' | 'sessionWorktrees' | 'workspaceList'>,
+    private readonly sessions: SessionControl,
     private readonly prefs: SessionPrefs,
     private readonly worktrees: SessionWorktrees,
     private readonly logger: Logger,
@@ -84,7 +84,7 @@ export class SessionListing {
         live: session.live,
         running: record?.agent.status === 'running',
         liveJobs: liveJobs.get(session.id) ?? 0,
-        runningChildren: runningDescendantCount(session.id, this.agents),
+        runningChildren: runningDescendantCount(session.id, this.sessions),
         ...(pending === undefined ? {} : { pendingUserAction: pending }),
         isSeeded: session.isSeeded,
         archived: archived.has(session.id),

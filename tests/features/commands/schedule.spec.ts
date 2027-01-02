@@ -20,7 +20,6 @@ const sendText = async () => {};
 const PAUSE_ID = 't:aaaa1111';
 const RUN_ID = 't:bbbb2222';
 const REMOVE_ID = 't:cccc3333';
-const UPDATED = '2026-12-31T23:00:00.000Z';
 
 function task(overrides: Partial<ScheduleTaskInfo> & { id: string }): ScheduleTaskInfo {
   return {
@@ -183,25 +182,25 @@ describe('/schedule', () => {
     expect(await run('view abcdef', port)).toBe('⚠️ 定时任务 id 不唯一');
   });
 
-  it('暂停、恢复、立即执行、删除都带乐观并发参数并回执标题与短 id', async () => {
+  it('暂停、恢复、立即执行、删除都作用于目标任务并回执标题与短 id', async () => {
     const tasks = [
-      task({ id: PAUSE_ID, title: '晨报', updatedAt: UPDATED }),
-      task({ id: RUN_ID, title: '巡检', updatedAt: UPDATED }),
+      task({ id: PAUSE_ID, title: '晨报' }),
+      task({ id: RUN_ID, title: '巡检' }),
       task({ id: REMOVE_ID, title: '清理' }),
     ];
     const port = makePort(tasks);
     expect(await run('pause aaaa', port)).toBe('✅ 已暂停定时任务「晨报」 · `t:aaaa1111`');
-    expect(port.setActive).toHaveBeenLastCalledWith(PAUSE_ID, false, UPDATED);
+    expect(port.setActive).toHaveBeenLastCalledWith(PAUSE_ID, false);
     expect(await run('resume t:aaaa1111', port)).toBe('✅ 已恢复定时任务「晨报」 · `t:aaaa1111`');
-    expect(port.setActive).toHaveBeenLastCalledWith(PAUSE_ID, true, UPDATED);
+    expect(port.setActive).toHaveBeenLastCalledWith(PAUSE_ID, true);
     expect(await run('run t:BBBB', port)).toBe('✅ 已提交立即执行「巡检」 · `t:bbbb2222`');
     expect(port.run).toHaveBeenLastCalledWith(RUN_ID);
     expect(await run('remove cccc', port)).toBe('✅ 已删除定时任务「清理」 · `t:cccc3333`');
-    expect(port.remove).toHaveBeenLastCalledWith(REMOVE_ID, null);
+    expect(port.remove).toHaveBeenLastCalledWith(REMOVE_ID);
   });
 
   it('失败按类别回执，不把宿主原始错误抛给用户', async () => {
-    const base = task({ id: PAUSE_ID, title: '晨报', updatedAt: UPDATED });
+    const base = task({ id: PAUSE_ID, title: '晨报' });
     const port = makePort([base], {
       setActive: vi.fn()
         .mockResolvedValueOnce({ ok: false, reason: 'conflict' })

@@ -1,21 +1,27 @@
-/** 任务投影归一：只认宿主的活动时间线树；没有活动树才回落到待办。 */
+// 任务投影归一：只认宿主的活动时间线树；没有活动树才回落到待办。
 import { describe, it, expect, vi } from 'vitest';
-import { readSessionTaskList } from '../../../src/features/session/session-tasks.ts';
-import type { SessionProjectionsLike } from '../../../src/features/host-port.ts';
+import { createHostAdapter } from '../../../src/host/adapter.ts';
 
-function projections(values: Record<string, unknown>, thrown: Record<string, Error> = {}): SessionProjectionsLike {
-  return {
-    projection: (_sessionId: string, key: string) => {
-      const error = thrown[key];
-      if (error !== undefined) throw error;
-      return values[key];
+function sessionTasks(values: Record<string, unknown>, thrown: Record<string, Error> = {}) {
+  const session = { id: 'session-1' };
+  const services: Record<string, unknown> = {
+    agents: { get: () => ({ id: 'agent-1', session }) },
+    sessionProjections: {
+      getProjections: (_session: unknown, keys: readonly string[] = []) => {
+        const key = keys[0] ?? '';
+        const error = thrown[key];
+        if (error !== undefined) throw error;
+        return { values: key in values ? { [key]: values[key] } : {} };
+      },
     },
   };
+  const ctx = { get: (name: string) => services[name], ...services } as never;
+  return createHostAdapter(ctx).sessionTasks('session-1');
 }
 
-describe('readSessionTaskList', () => {
+describe('sessionTasks', () => {
   it('活动树按兄弟顺序深度优先展开，隐藏 retired 任务及其子树', () => {
-    const result = readSessionTaskList(projections({
+    const result = sessionTasks({
       timeline: {
         view: {
           activeTreeId: 'active',
@@ -38,7 +44,7 @@ describe('readSessionTaskList', () => {
           ],
         },
       },
-    }), 'session-1');
+    });
     expect(result).toEqual({
       kind: 'timeline',
       title: '发布新版本',
@@ -54,14 +60,14 @@ describe('readSessionTaskList', () => {
   });
 
   it('没有活动树时回落到待办，并映射 in_progress / completed', () => {
-    const result = readSessionTaskList(projections({
+    const result = sessionTasks({
       timeline: { view: { activeTreeId: null, trees: [{ id: 't', title: '未激活', tasks: [] }] } },
       todos: [
         { content: '写测试', status: 'pending' },
         { content: '跑测试', status: 'in_progress' },
         { content: '提交', status: 'completed' },
       ],
-    }), 'session-1');
+    });
     expect(result).toEqual({
       kind: 'todo',
       tasks: [
@@ -73,15 +79,15 @@ describe('readSessionTaskList', () => {
   });
 
   it('时间线有活动树但任务全 retired 时仍按时间线返回空清单，不改读待办', () => {
-    const result = readSessionTaskList(projections({
+    const result = sessionTasks({
       timeline: { view: { activeTreeId: 't', trees: [{ id: 't', title: '归档计划', tasks: [{ id: 'x', parent: null, title: '完成了', status: 'retired' }] }] } },
       todos: [{ content: '不该出现', status: 'pending' }],
-    }), 'session-1');
+    });
     expect(result).toEqual({ kind: 'timeline', title: '归档计划', tasks: [] });
   });
 
   it('忽略缺字段、未知状态和找不到父任务的任务', () => {
-    const result = readSessionTaskList(projections({
+    const result = sessionTasks({
       todos: [
         null,
         { content: 42, status: 'pending' },
@@ -94,23 +100,20 @@ describe('readSessionTaskList', () => {
         { id: 'ok', parent: null, title: 3, status: 'pending' },
         { id: 'ok2', parent: null, title: '正常', status: 'active' },
       ] }] } },
-    }), 'session-1');
+    });
     expect(result).toEqual({ kind: 'timeline', title: '', tasks: [{ title: '正常', status: 'active', depth: 0 }] });
   });
 
-  it('单个投影读取失败时记下键并继续尝试另一个，全部没有数据才算空', () => {
-    const errors: string[] = [];
-    const result = readSessionTaskList(projections({
+  it('时间线投影读取失败时回落到待办，全部失败才为空', () => {
+    expect(sessionTasks({
       todos: [{ content: '兜底待办', status: 'pending' }],
-    }, { timeline: new Error('timeline boom') }), 'session-1', (key) => errors.push(key));
-    expect(result).toEqual({ kind: 'todo', tasks: [{ title: '兜底待办', status: 'pending', depth: 0 }] });
-    expect(errors).toEqual(['timeline']);
-
-    const onUnavailable = vi.fn();
-    expect(readSessionTaskList(projections({}, {
+    }, { timeline: new Error('timeline boom') })).toEqual({
+      kind: 'todo',
+      tasks: [{ title: '兜底待办', status: 'pending', depth: 0 }],
+    });
+    expect(sessionTasks({}, {
       timeline: new Error('timeline boom'),
       todos: new Error('todos boom'),
-    }), 'session-1', onUnavailable)).toEqual({ kind: 'empty', tasks: [] });
-    expect(onUnavailable).toHaveBeenCalledTimes(2);
+    })).toEqual({ kind: 'empty', tasks: [] });
   });
 });

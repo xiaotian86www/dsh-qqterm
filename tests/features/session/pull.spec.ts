@@ -5,13 +5,20 @@
  */
 import { describe, it, expect } from 'vitest';
 import { pickPullUnits } from '../../../src/features/session/pull.ts';
-import type { PullEventLike, PullSnapshot, PullUnit } from '../../../src/features/session/pull.ts';
+import type { PullSnapshot, PullUnit } from '../../../src/features/session/pull.ts';
+import type { SessionEvent } from '../../../src/features/events.ts';
 
-function ev(seq: number, type: string, data?: unknown): PullEventLike {
-  return { seq, type, data };
+function ev(seq: number, type: string, data?: unknown): SessionEvent {
+  if (type === 'turn/start') return { seq, kind: 'turn-start' };
+  if (type === 'turn/end') return { seq, kind: 'turn-end', reason: 'complete' };
+  if (type === 'assistant/message') {
+    const message = (data as { message: { content: Extract<SessionEvent, { kind: 'assistant-message' }>['content'] } }).message;
+    return { seq, kind: 'assistant-message', content: message.content };
+  }
+  return { seq, kind: 'other' };
 }
 
-function snapshot(events: PullEventLike[], over: Partial<PullSnapshot> = {}): PullSnapshot {
+function snapshot(events: SessionEvent[], over: Partial<PullSnapshot> = {}): PullSnapshot {
   return { events, awaitingApproval: false, awaitingQuestion: false, ...over };
 }
 
@@ -31,7 +38,7 @@ function shape(units: PullUnit[]): string[] {
   });
 }
 
-function assistant(seq: number, content: unknown[], turn = 1): PullEventLike {
+function assistant(seq: number, content: Extract<SessionEvent, { kind: 'assistant-message' }>['content'], turn = 1): SessionEvent {
   return ev(seq, 'assistant/message', { turn, step: 1, message: { role: 'assistant', content } });
 }
 

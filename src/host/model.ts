@@ -11,8 +11,8 @@ import type {
   ModelRoute,
   ModelSelection,
   ReasoningInfo,
-  AdapterLogger,
 } from '../features/index.ts';
+import type { AdapterLogger } from './logger.ts';
 import { errorMessage } from '../errors.ts';
 import { optionalService } from './optional-service.ts';
 

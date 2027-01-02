@@ -22,7 +22,6 @@ import { createOutbound, type Outbound } from '../transport/index.ts';
 import {
   createFeatureRuntime,
   createPluginResultPresenter,
-  type DshAgentRegistry,
   type FeatureRuntime,
   type HostPort,
   type ShellPort,
@@ -38,7 +37,6 @@ export interface BootstrapOptions {
 
 /** 装配根句柄：持有所有长生命周期对象并决定停止顺序。 */
 export class GatewayRoot {
-  private readonly agents: DshAgentRegistry;
   private readonly options: BootstrapOptions;
   private readonly sender: Outbound;
   private readonly connection: PlatformConnection;
@@ -56,7 +54,6 @@ export class GatewayRoot {
 
   constructor(
     ctx: Context,
-    agents: DshAgentRegistry,
     config: QQTermConfig,
     logger: Logger,
     options: BootstrapOptions,
@@ -67,7 +64,6 @@ export class GatewayRoot {
     const mediaRoot = resolve(pluginHome, 'media');
     this.fallbackWorkspacePath = resolve(pluginHome, 'workspace');
     this.host = createHostAdapter(ctx, logger);
-    this.agents = this.host.agents?.() ?? agents;
     this.replyPersistence = new ReplyIdsStore({
       appId: config.appId,
       logger,
@@ -123,7 +119,6 @@ export class GatewayRoot {
     const presenter = createPluginResultPresenter(outbound.port);
     const plugin = installer.wire({ store: this.hostState, present: presenter.pluginOp });
     feature = features.wire({
-      agents: this.agents,
       host: this.host,
       outbound: outbound.port,
       shell: this.shell,
@@ -166,12 +161,11 @@ export class GatewayRoot {
 
 export async function bootstrapGateway(
   ctx: Context,
-  agents: DshAgentRegistry,
   config: QQTermConfig,
   logger: Logger,
   options: BootstrapOptions = {},
 ): Promise<GatewayRoot> {
-  const root = new GatewayRoot(ctx, agents, config, logger, options);
+  const root = new GatewayRoot(ctx, config, logger, options);
   root.wire();
   attachHostLifecycle(ctx, {
     name: 'qqterm.lifecycle',

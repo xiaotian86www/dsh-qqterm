@@ -36,6 +36,13 @@ type RawEvent = Parameters<ReturnType<typeof createOutboundRouter>['routeSession
 
 const shortSessionId = (id: string): string => `s:${id.replace(/^session-/, '').slice(0, 8).toLowerCase()}`;
 
+/** 宿主原始 agent（测试只通过它注入事件、检查原始发送记录） */
+function rawAgent(host: Host, sessionId: string): Agent {
+  const agent = host.agents.list().find((item) => shortSessionId(item.id) === sessionId);
+  if (agent === undefined) throw new Error(`no raw agent for ${sessionId}`);
+  return agent;
+}
+
 /** 让出站发送链（fire-and-forget 的 Promise 链）跑完 */
 async function settle(): Promise<void> {
   for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve));
@@ -47,7 +54,7 @@ function setup(): { host: Host; bot: Bot; manager: Manager } {
   const bot = fakeQQBot();
   const hostPort = createHostAdapter(host.ctx, host.logger);
   const prefs = new SessionPrefsStore({ path: `${env.home}/model-prefs.json` });
-  const manager = new SessionManager(hostPort, hostPort.agents?.() ?? host.agents, host.config, host.logger, prefs, `${env.home}/workspace`);
+  const manager = new SessionManager(hostPort, host.config, host.logger, prefs, `${env.home}/workspace`);
   const sender = createOutbound(host.logger);
   sender.wire({
     chat: createPlatformPort(bot, { owner: host.config.access.owner }),
@@ -112,7 +119,7 @@ describe('QQ 消息全链路', () => {
     // 原文留档（轮次失败后的「重发」靠它）
     expect(record!.lastPrompt).toBe('你好');
 
-    const agent = record!.agent as Agent;
+    const agent = rawAgent(host, record!.sessionId);
     expect(agent.followups).toHaveLength(1);
     const message = agent.followups[0] as {
       content: Array<{ type: string; text?: string }>;
@@ -134,7 +141,7 @@ describe('QQ 消息全链路', () => {
   it('长回复按上限分片，内容不丢', async () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '讲个长故事');
-    const agent = manager.getSessionRecord()!.agent as Agent;
+    const agent = rawAgent(host, manager.getSessionRecord()!.sessionId);
 
     const limit = TEXT_CHUNK_LIMIT;
     const text = `${'A'.repeat(limit)}\n${'B'.repeat(1000)}`;
@@ -155,7 +162,7 @@ describe('QQ 消息全链路', () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '你好');
     const original = manager.getSessionRecord()!;
-    const originalAgent = original.agent as Agent;
+    const originalAgent = rawAgent(host, original.sessionId);
 
     host.sessionEvent(originalAgent, assistant('来自原当前会话'));
     host.sessionEvent(originalAgent, TURN_END);
@@ -215,7 +222,7 @@ describe('QQ 消息全链路', () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '你好');
     const record = manager.getSessionRecord()!;
-    const agent = record.agent as Agent;
+    const agent = host.agents.list().find((item) => shortSessionId(item.id) === record.sessionId)!;
 
     bot.failNext(1);
     host.sessionEvent(agent, assistant('第一条重试后送达'));
@@ -239,7 +246,7 @@ describe('QQ 消息全链路', () => {
     const { host, bot, manager } = setup();
     await inbound(host, manager, bot, '你好');
     const record = manager.getSessionRecord()!;
-    const agent = record.agent as Agent;
+    const agent = host.agents.list().find((item) => shortSessionId(item.id) === record.sessionId)!;
 
     bot.failNext(10);
     host.sessionEvent(agent, assistant('这条会挂起'));

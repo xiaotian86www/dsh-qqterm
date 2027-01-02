@@ -37,17 +37,17 @@ interface RecordOptions {
 function record(sessionId: string, options: RecordOptions = {}) {
   const events = options.title === undefined
     ? []
-    : [{ type: 'session/title', data: { title: options.title } }];
+    : [{ kind: 'session-title', title: options.title }];
   return {
     sessionId,
     agent: {
       status: options.status ?? 'running',
       cancel: vi.fn(),
-      session: { id: sessionId, readEvents: async () => events },
-      inbox: {
+      readEvents: async () => events,
+      queued: () => ({
         nextTurn: (options.nextTurn ?? []).map((id) => ({ id })),
         nextStep: (options.nextStep ?? []).map((id) => ({ id })),
-      },
+      }),
     },
   } as unknown as SessionRecord;
 }
@@ -93,9 +93,9 @@ function makeManager(over: {
     sessionTitle: vi.fn(async (id: string) => {
       const matched = [...(over.acquired ?? []), ...(over.current ? [over.current] : [])]
         .find((record) => record.sessionId === id);
-      const events = (await matched?.agent.session.readEvents()) ?? [];
-      const last = [...events].reverse().find((event) => event.type === 'session/title');
-      return typeof last?.data?.title === 'string' ? last.data.title : undefined;
+      const events = (await matched?.agent.readEvents()) ?? [];
+      const last = [...events].reverse().find((event) => event.kind === 'session-title');
+      return last?.kind === 'session-title' ? last.title : undefined;
     }),
     canMutateQueue: vi.fn(() => true),
     sessionReferencesAvailable: vi.fn(() => false),

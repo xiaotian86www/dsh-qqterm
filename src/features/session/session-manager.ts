@@ -4,7 +4,7 @@ import { SessionWorktrees } from './session-worktrees.ts';
 import { SessionPermissions } from './session-permissions.ts';
 import { SessionModelSettings } from './session-model-settings.ts';
 import { SessionListing } from './session-listing.ts';
-import { readSessionTaskList, type SessionTaskList } from './session-tasks.ts';
+import type { SessionTaskList } from './session-tasks.ts';
 import { translateSessionReferences } from './session-reference.ts';
 import type { SessionPrefs } from './prefs.ts';
 import {
@@ -15,31 +15,25 @@ import {
   type WorktreeReceiptFacts,
 } from './worktree.ts';
 import type {
-  CommandsRegistryLike,
   CreatedWorktreeLike,
   HostPort,
   HostSelection,
-  SessionProjectionsLike,
 } from '../host-port.ts';
 import { mkdirSync } from 'node:fs';
 import { sessionTitleOf } from '../session-source.ts';
 import type { Logger } from '../../types.ts';
 import type { QQTermConfig } from '../../config.ts';
 import type { ModelRoute, ModelEntry } from '../model-port.ts';
+import type { SessionEvent } from '../events.ts';
 import type {
-  SessionEventLike,
-  DshAgent,
-  DshAgentHandle,
-  DshAgentRegistry,
+  SessionHandle,
+  SessionControl,
   AgentPresetsLike,
-  PresetComposition,
   PresetEntry,
   PresetSwitchOutcome,
   ModelSwitchOutcome,
   EffortView,
   EffortSwitchOutcome,
-  AgentOptionsLike,
-  SettingsLike,
   PermissionPresetEntry,
   PermissionSwitchOutcome,
   ModelSettingsView,
@@ -82,26 +76,23 @@ import type {
 import type { PullSnapshot } from './pull.ts';
 import { errorMessage } from '../../errors.ts';
 
-const BUSY_ENTER_SETTINGS_NS = 'ui-conversation';
-const BUSY_ENTER_FIELD = 'busyEnter';
-
 /** 与宿主 latestCompletedPrefixBoundary 同口径，边界规则不能各自演化 */
-export function latestCompletedPrefixBoundary(events: readonly unknown[]): number | undefined {
-  const list = events as Array<{ type?: string; seq?: number; surfaceOp?: string }>;
-  let lastTurnEndSeq: number | undefined;
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const candidate = list[i];
-    if (candidate?.type === 'turn/end') {
-      lastTurnEndSeq = candidate.seq;
+export function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): number | undefined {
+  let lastEnd = -1;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event?.kind === 'turn-end' && event.seq !== undefined) {
+      lastEnd = i;
       break;
     }
   }
-  if (lastTurnEndSeq === undefined) return undefined;
-  let boundary = lastTurnEndSeq;
-  for (const next of list.slice(boundary + 1)) {
-    if (next.type === 'turn/start'
-      || (next.type === 'user/message' && next.surfaceOp === 'append')
-      || next.type === 'agent/inbox/spliced') break;
+  if (lastEnd === -1) return undefined;
+  let boundary = events[lastEnd]!.seq!;
+  for (let i = lastEnd + 1; i < events.length; i += 1) {
+    const next = events[i]!;
+    if (next.kind === 'turn-start'
+      || (next.kind === 'user-message' && next.append)
+      || next.kind === 'inbox-spliced') break;
     if (next.seq !== undefined) boundary = next.seq;
   }
   return boundary;
@@ -138,12 +129,12 @@ export interface SessionInteractions {
 }
 
 /** 只扫内存中 live 的 agent：运行中的子会话必然活着，免为一次 /status 列全部持久化会话 */
-function runningDescendantCount(rootId: string, agents: DshAgentRegistry): number {
+function runningDescendantCount(rootId: string, sessions: SessionControl): number {
   let count = 0;
-  for (const agent of agents.list()) {
+  for (const agent of sessions.list()) {
     if (agent.status !== 'running') continue;
     const visited = new Set<string>([agent.id]);
-    let header = agent.session.header;
+    let header: SessionHandle | undefined = agent;
     while (header?.origin === 'subagent' && header.parentSession !== undefined) {
       const parentId = header.parentSession;
       if (parentId === rootId) {
@@ -152,7 +143,7 @@ function runningDescendantCount(rootId: string, agents: DshAgentRegistry): numbe
       }
       if (visited.has(parentId)) break;
       visited.add(parentId);
-      header = agents.get(parentId)?.session.header;
+      header = sessions.get(parentId);
     }
   }
   return count;
@@ -160,12 +151,8 @@ function runningDescendantCount(rootId: string, agents: DshAgentRegistry): numbe
 
 export class SessionManager {
   private readonly currentByKey = new Map<string, string>();
-  /** 仅旧路径（宿主没有 sessionController）下由 QQ dispose 的 agent id，不存 agent 或会话记录。 */
-  private readonly legacyOwned = new Set<string>();
-  private readonly legacyAgents = new Map<string, DshAgent>();
-  private readonly releasedAgents = new WeakSet<DshAgent>();
-  private readonly recordViews = new WeakMap<DshAgent, SessionRecord>();
-  private disposingLegacy = false;
+  private readonly releasedAgents = new WeakSet<SessionHandle>();
+  private readonly recordViews = new WeakMap<SessionHandle, SessionRecord>();
   /**
    * 同 key 正在进行的 getOrCreate（singleflight）。
    *
@@ -183,7 +170,7 @@ export class SessionManager {
   private pendingSession: PendingSession = { worktree: false, team: false };
   private readonly prefs: SessionPrefs;
   private readonly host: HostPort;
-  private readonly agents: DshAgentRegistry;
+  private readonly sessions: SessionControl;
   private readonly config: QQTermConfig;
   private readonly logger: Logger;
   private readonly interactions?: SessionInteractions;
@@ -194,7 +181,6 @@ export class SessionManager {
 
   constructor(
     host: HostPort,
-    agents: DshAgentRegistry,
     config: QQTermConfig,
     logger: Logger,
     prefs: SessionPrefs,
@@ -202,7 +188,7 @@ export class SessionManager {
     interactions?: SessionInteractions,
   ) {
     this.interactions = interactions;
-    this.agents = agents;
+    this.sessions = host.sessionControl();
     this.config = config;
     this.logger = logger;
     this.host = host;
@@ -214,18 +200,16 @@ export class SessionManager {
       fallbackWorkspacePath,
       this.logger,
     );
-    this.worktrees = new SessionWorktrees(this.host, () => this.sessionProjections, this.logger);
+    this.worktrees = new SessionWorktrees(this.host, this.logger);
     this.permissions = new SessionPermissions(this.host, this.logger, this.pendingSession, {
       sessionKey: () => this.sessionKey(),
       currentRecord: (key) => this.currentRecord(key),
       findRecord: (sessionId) => this.findBySessionId(sessionId),
-      settings: () => this.getSettingsService(),
     });
     this.modelSettings = new SessionModelSettings(
       this.host,
       this.logger,
       () => this.pendingSession,
-      () => this.sessionProjections,
       {
         sessionKey: () => this.sessionKey(),
         getSessionRecord: (id) => this.getSessionRecord(id),
@@ -235,13 +219,12 @@ export class SessionManager {
         resolvePersistedPreset: (id) => this.resolvePersistedPreset(id),
       },
     );
-    this.listing = new SessionListing(this.host, this.agents, this.prefs, this.worktrees, this.logger, {
+    this.listing = new SessionListing(this.host, this.sessions, this.prefs, this.worktrees, this.logger, {
       sessionKey: () => this.sessionKey(),
       currentSessionId: (key) => this.currentSessionId(key),
       recordOf: (id) => this.findBySessionId(id),
       pendingUserAction: (id) => this.interactions?.pendingUserAction(id),
     });
-    this.logger.info(`host adapter capabilities: ${this.host.capabilities.join(', ')}`);
     this.registerAgentDisposed();
     this.registerSessionArchived();
   }
@@ -277,10 +260,6 @@ export class SessionManager {
    */
   private getPresetsService(): AgentPresetsLike | undefined {
     return this.host.agentPresets();
-  }
-
-  private getSettingsService(): SettingsLike {
-    return this.host.settings();
   }
 
   private defaultPresetId(): string | undefined {
@@ -377,7 +356,7 @@ export class SessionManager {
    * 待定当前值必须赶在首条消息前落到刚建好的会话上；单项失败只记警示，不影响其余设置、
    * 也不丢会话。前台建会话后 `setCurrent` 清掉待定值；后台不接指针，值留给下一条消息。
    */
-  private async applyPendingSettings(agent: DshAgent, key: string): Promise<string | undefined> {
+  private async applyPendingSettings(agent: SessionHandle, key: string): Promise<string | undefined> {
     const warnings: string[] = [];
     const pendingModel = this.pendingSession.model;
     const pendingEffort = this.pendingSession.effort;
@@ -406,7 +385,7 @@ export class SessionManager {
 
       if (hasModel && (pendingModel !== undefined || effort !== undefined)) {
         try {
-          agent.model.select({
+          agent.selectModel({
             provider: base.provider,
             model: base.model,
             ...(effort !== undefined ? { reasoningEffort: effort } : {}),
@@ -439,7 +418,7 @@ export class SessionManager {
    * 必须赶在首条消息之前：宿主工具的 when 在步骤准备时求值，晚一步第一轮就看不到
    * 团队工具。失败不回滚会话，原因带回回执。
    */
-  private async enableTeam(agent: DshAgent, key: string): Promise<string | undefined> {
+  private async enableTeam(agent: SessionHandle, key: string): Promise<string | undefined> {
     return this.worktrees.setTeamEnabled(agent, true, key);
   }
 
@@ -453,9 +432,7 @@ export class SessionManager {
 
   async selectEffort(effort: string | undefined, options: SettingWriteOptions = {}): Promise<EffortSwitchOutcome> { return this.modelSettings.selectEffort(effort, options); }
 
-    private hostSelection(agent?: DshAgent): HostSelection | undefined { return this.modelSettings.hostSelection(agent); }
-
-  private agentOptionsFor(): AgentOptionsLike { return this.modelSettings.agentOptionsFor(); }
+    private hostSelection(agent?: SessionHandle): HostSelection | undefined { return this.modelSettings.hostSelection(agent); }
 
     async setPresetOverride(presetId: string, options: SettingWriteOptions = {}): Promise<PresetSwitchOutcome> { return this.modelSettings.setPresetOverride(presetId, options); }
 
@@ -549,14 +526,14 @@ export class SessionManager {
   hasCurrentSession(): boolean {
     const sessionId = this.currentSessionId();
     if (sessionId === undefined) return false;
-    return this.currentRecord() !== undefined || this.agents.get(sessionId) !== undefined;
+    return this.currentRecord() !== undefined || this.sessions.get(sessionId) !== undefined;
   }
 
   renameSession(sessionId: string, title: string): RenameSessionOutcome {
     const record = this.findAttachedRecord(sessionId);
     if (record) return this.renameRecord(record, title);
 
-    const live = this.agents.get(sessionId);
+    const live = this.sessions.get(sessionId);
     if (live === undefined) return { ok: false, reason: 'no-session' };
     return this.renameLive(sessionId, title);
   }
@@ -609,15 +586,7 @@ export class SessionManager {
   }
 
   listAcquiredSessions(): readonly SessionRecord[] {
-    if (this.host.hostSessionControl === true) {
-      return this.agents.list().filter((agent) => !this.releasedAgents.has(agent)).map((agent) => this.recordFor(agent));
-    }
-    const out: SessionRecord[] = [];
-    for (const id of this.legacyOwned) {
-      const record = this.findBySessionId(id);
-      if (record !== undefined) out.push(record);
-    }
-    return out;
+    return this.sessions.list().filter((agent) => !this.releasedAgents.has(agent)).map((agent) => this.recordFor(agent));
   }
 
   /**
@@ -628,7 +597,7 @@ export class SessionManager {
     const record = this.findBySessionId(sessionId);
     if (record === undefined) return { cancelled: false, jobs: 0 };
     const cancelled = record.agent.status === 'running';
-    if (cancelled) record.agent.cancel({ kind: 'user' });
+    if (cancelled) record.agent.cancel();
     return { cancelled, jobs: this.host.killLiveJobs(sessionId) };
   }
 
@@ -637,7 +606,7 @@ export class SessionManager {
     let jobs = 0;
     for (const record of this.listAcquiredSessions()) {
       if (record.agent.status === 'running') {
-        record.agent.cancel({ kind: 'user' });
+        record.agent.cancel();
         this.cancelPendingFor(record.sessionId);
         cancelled.push(record.sessionId);
       }
@@ -675,7 +644,7 @@ export class SessionManager {
   async runningChildCount(sessionId?: string): Promise<number> {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return 0;
-    return runningDescendantCount(record.sessionId, this.agents);
+    return runningDescendantCount(record.sessionId, this.sessions);
   }
 
   async getTokenUsage(sessionId?: string): Promise<TokenUsageStats> {
@@ -683,13 +652,13 @@ export class SessionManager {
     const stats: TokenUsageStats = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     if (!record) return stats;
 
-    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId);
     if (!events) return stats;
 
     for (const event of events) {
-      if (event.type !== 'assistant/message') continue;
+      if (event.kind !== 'assistant-message') continue;
 
-      const usage = event.data?.usage;
+      const usage = event.usage;
       if (!usage) continue;
       stats.input += usage.inputTokens ?? 0;
       stats.output += usage.outputTokens ?? 0;
@@ -705,25 +674,22 @@ export class SessionManager {
     const usage: SessionContextUsage = {};
     if (!record) return usage;
 
-    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId);
     if (!events || events.length === 0) return usage;
 
     for (let i = events.length - 1; i >= 0; i--) {
       const event = events[i];
       if (!event) continue;
 
-      if (event.type === 'assistant/message' && usage.used === undefined) {
-        const total = event.data?.usage?.totalTokens;
+      if (event.kind === 'assistant-message' && usage.used === undefined) {
+        const total = event.usage?.totalTokens;
         if (typeof total === 'number') usage.used = total;
       }
 
-      if (event.type === 'request/context' && usage.window === undefined) {
-        const data = event.data as
-          | { contextWindow?: unknown; provider?: unknown; model?: unknown }
-          | undefined;
-        if (typeof data?.contextWindow === 'number') usage.window = data.contextWindow;
-        if (typeof data?.provider === 'string') usage.provider = data.provider;
-        if (typeof data?.model === 'string') usage.model = data.model;
+      if (event.kind === 'request-context' && usage.window === undefined) {
+        if (typeof event.contextWindow === 'number') usage.window = event.contextWindow;
+        if (typeof event.provider === 'string') usage.provider = event.provider;
+        if (typeof event.model === 'string') usage.model = event.model;
       }
 
       if (usage.used !== undefined && usage.window !== undefined) break;
@@ -740,14 +706,14 @@ export class SessionManager {
     const record = this.getSessionRecord(sessionId);
     if (!record) return undefined;
 
-    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId);
     if (!events || events.length === 0) return undefined;
 
     let startIndex = -1;
     for (let i = events.length - 1; i >= 0; i--) {
-      const type = events[i]?.type;
-      if (type === 'turn/end') return undefined;
-      if (type === 'turn/start') {
+      const kind = events[i]?.kind;
+      if (kind === 'turn-end') return undefined;
+      if (kind === 'turn-start') {
         startIndex = i;
         break;
       }
@@ -765,52 +731,37 @@ export class SessionManager {
     for (let i = startIndex + 1; i < events.length; i++) {
       const event = events[i];
       if (!event) continue;
-      const data = event.data as Record<string, unknown> | undefined;
       const time = typeof event.time === 'number' ? event.time : waitingSince;
 
-      switch (event.type) {
-        case 'step/start': {
-          const value = data?.step;
-          if (typeof value === 'number') step = value;
+      switch (event.kind) {
+        case 'step-start': {
+          if (typeof event.step === 'number') step = event.step;
           waitingSince = time;
           break;
         }
-        case 'tool/call': {
-          const callId = data?.callId;
-          const name = data?.name;
-          if (typeof callId === 'string' && typeof name === 'string') {
-            pending.set(callId, { name, since: time });
-          }
+        case 'tool-call': {
+          pending.set(event.callId, { name: event.name, since: time });
           waitingSince = time;
           retry = undefined;
           break;
         }
-        case 'tool/result': {
-          const message = data?.message as { callId?: unknown } | undefined;
-          const callId = typeof message?.callId === 'string' ? message.callId : undefined;
-          if (callId !== undefined) {
-            pending.delete(callId);
-          } else {
-            const oldest = pending.keys().next();
-            if (!oldest.done) pending.delete(oldest.value);
-          }
+        case 'tool-result': {
+          pending.delete(event.callId);
           waitingSince = time;
           break;
         }
-        case 'assistant/message': {
+        case 'assistant-message': {
           waitingSince = time;
           retry = undefined;
           break;
         }
-        case 'llm/retry': {
-          const attempt = data?.retry;
-          const delayMs = data?.delayMs;
-          if (typeof attempt === 'number' && typeof delayMs === 'number') {
-            retry = { attempt, delayMs, since: time };
+        case 'retry': {
+          if (typeof event.delayMs === 'number') {
+            retry = { attempt: event.retry, delayMs: event.delayMs, since: time };
           }
           break;
         }
-        case 'llm/retry-started': {
+        case 'retry-started': {
           retry = undefined;
           waitingSince = time;
           break;
@@ -841,17 +792,17 @@ export class SessionManager {
     const record = this.getSessionRecord();
     if (!record) return '';
 
-    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId);
     if (!events || events.length === 0) return '';
 
     const lines: string[] = [`# QQ 会话导出\n`, `> session: ${record.sessionId}\n`];
 
     for (const event of events) {
-      if (event.type === 'user/message') {
-        const text = extractMessageText(event.message);
+      if (event.kind === 'user-message') {
+        const text = event.text;
         if (text) lines.push(`## 用户\n\n${text}\n`);
-      } else if (event.type === 'assistant/message') {
-        const text = extractMessageText(event.message);
+      } else if (event.kind === 'assistant-message') {
+        const text = extractMessageText(event.content);
         if (text) lines.push(`## 助手\n\n${text}\n`);
       }
     }
@@ -861,12 +812,12 @@ export class SessionManager {
 
   private async countMessages(record: SessionRecord | undefined): Promise<number> {
     if (!record) return 0;
-    const events = await this.host.sessionEvents(record.sessionId) as readonly SessionEventLike[];
+    const events = await this.host.sessionEvents(record.sessionId);
     if (!events) return 0;
 
     let count = 0;
     for (const event of events) {
-      if (event.type === 'user/message' || event.type === 'assistant/message') {
+      if (event.kind === 'user-message' || event.kind === 'assistant-message') {
         count += 1;
       }
     }
@@ -888,38 +839,9 @@ export class SessionManager {
     return result;
   }
 
-  private get commands(): CommandsRegistryLike {
-    return this.host.commands();
-  }
-
-  private get sessionProjections(): SessionProjectionsLike {
-    return this.host.sessionProjections();
-  }
-
   private persistSessionId(sessionKey: string, sessionId: string): void {
     if (this.prefs.getSessionId(sessionKey) !== sessionId) {
       this.prefs.setSessionId(sessionKey, sessionId);
-    }
-  }
-
-  private async composePreset(presetId?: string): Promise<PresetComposition> {
-    const presets = this.getPresetsService();
-    if (!presets) return {};
-
-    try {
-      const resolved = await presets.resolve(presetId);
-      const resolvedId = resolved.id;
-      return {
-        agentPreset: resolvedId,
-        setup: async (agentCtx: unknown) => {
-          await presets.mount(agentCtx, resolvedId);
-        },
-      };
-    } catch (err) {
-      this.logger.warn(
-        `qqterm: preset ${presetId ?? '(default)'} unavailable: ${errorMessage(err)} — using host composition`,
-      );
-      return {};
     }
   }
 
@@ -979,7 +901,7 @@ export class SessionManager {
     key: string,
   ): Promise<SessionOpenResult> {
     const mapped = this.prefs.getSessionId(key);
-    let sessionId = mapped ?? this.host.mintSessionId();
+    let sessionId = mapped ?? this.sessions.mintSessionId();
     this.logger.info(`getOrCreate: key=${key} sessionId=${sessionId}`);
 
     let directory = this.chatDirectory();
@@ -992,93 +914,47 @@ export class SessionManager {
       return { record: known };
     }
 
-    let agent: DshAgent;
-    let handle: DshAgentHandle | undefined;
+    let agent: SessionHandle;
     let agentPreset: string | undefined;
     let worktree: SpawnedWorktree | undefined;
     let teamError: string | undefined;
     let settingWarning: string | undefined;
 
-    const live = this.agents.get(sessionId);
+    const live = this.sessions.get(sessionId);
     if (live) {
       agent = live;
       agentPreset = await this.resolvePersistedPreset(sessionId);
       directory = this.host.sessionDirectory(sessionId) ?? directory;
       this.logger.info(`reusing live agent: key=${key}`);
     } else {
-      // resume/create 共用同一组合：解析一次，避免重复 resolve/mount 目录
       const persistedPreset = await this.resolvePersistedPreset(sessionId);
       const presetId = mapped === undefined
-        ? (this.pendingSession.preset ?? persistedPreset)
+        ? (this.pendingSession.preset ?? persistedPreset ?? this.defaultPresetId())
         : persistedPreset;
-      const useHost = this.host.hostSessionControl === true && this.host.resolveSessionAgent !== undefined;
-      const composed = useHost ? undefined : await this.composePreset(presetId);
-      agentPreset = composed ? composed.agentPreset : presetId;
-      try {
-        if (useHost) {
-          const resolved = await this.host.resolveSessionAgent!(sessionId);
-          if (resolved.ok) {
-            agent = resolved.agent as DshAgent;
-            directory = this.host.sessionDirectory(sessionId) ?? directory;
-            const resumedRoute = this.hostSelection(agent) ?? this.host.resolveDefault();
-            this.logger.info(`host resumed session: key=${key} preset=${agentPreset ?? 'none'} route=${resumedRoute.provider}/${resumedRoute.model}`);
-          } else {
-            const failure = Object.assign(new Error(resolved.message ?? resolved.reason), { code: resolved.reason });
-            if (!(await this.mayCreateAfterResumeFailure(key, sessionId, failure))) throw failure;
-            mkdirSync(directory, { recursive: true });
-            const created = await this.spawnSession(key, sessionId, directory, agentPreset, undefined, this.pendingSession.worktree);
-            agent = created.agent;
-            handle = created.handle;
-            directory = created.directory;
-            worktree = created.worktree;
-            if (this.pendingSession.team) teamError = await this.enableTeam(agent, key);
-            settingWarning = await this.applyPendingSettings(agent, key);
-            this.logger.info(`host created session: key=${key} sessionId=${sessionId} preset=${agentPreset ?? 'none'} cwd=${directory}`);
-          }
-        } else {
-          // 与核心一致：agentOptions 是响应式 getter，会话里记录过的选择优先
-          const resumeOptions = this.agentOptionsFor();
-          const resumed = await this.agents.resume({
-            resumeSessionId: sessionId,
-            agentOptions: resumeOptions,
-            ...(composed?.setup ? { setup: composed.setup } : {}),
-          });
-          agent = resumed.agent;
-          handle = resumed;
-          directory = this.host.sessionDirectory(sessionId) ?? directory;
-          try {
-            directory = await this.restoreWorktree(agent, directory);
-          } catch (err) {
-            await handle.dispose().catch(() => {});
-            throw err;
-          }
-          const resumedRoute = this.hostSelection(agent) ?? this.host.resolveDefault();
-          this.logger.info(`resumed session: key=${key} preset=${agentPreset ?? 'none'} route=${resumedRoute.provider}/${resumedRoute.model}`);
-        }
-      } catch (err) {
-        if (useHost) throw err;
-        if (err instanceof WorktreeError) throw err;
-        if (!(await this.mayCreateAfterResumeFailure(key, sessionId, err))) throw err;
+      agentPreset = presetId;
+      const resolved = await this.sessions.resolve(sessionId);
+      if (resolved.ok) {
+        agent = resolved.session;
+        directory = this.host.sessionDirectory(sessionId) ?? directory;
+        const resumedRoute = this.hostSelection(agent) ?? this.host.resolveDefault();
+        this.logger.info(`host resumed session: key=${key} preset=${agentPreset ?? 'none'} route=${resumedRoute.provider}/${resumedRoute.model}`);
+      } else {
+        const failure = Object.assign(new Error(resolved.message ?? resolved.reason), { code: resolved.reason });
+        if (!(await this.mayCreateAfterResumeFailure(key, sessionId, failure))) throw failure;
         mkdirSync(directory, { recursive: true });
-        const created = await this.spawnSession(key, sessionId, directory, agentPreset, composed?.setup, this.pendingSession.worktree);
+        const created = await this.spawnSession(key, sessionId, directory, agentPreset, this.pendingSession.worktree);
         agent = created.agent;
-        handle = created.handle;
+        agentPreset = created.agentPreset ?? agentPreset;
         directory = created.directory;
         worktree = created.worktree;
         if (this.pendingSession.team) teamError = await this.enableTeam(agent, key);
         settingWarning = await this.applyPendingSettings(agent, key);
-        this.logger.info(`created new session: key=${key} sessionId=${sessionId} preset=${agentPreset ?? 'none'} cwd=${directory}`);
+        this.logger.info(`host created session: key=${key} sessionId=${sessionId} preset=${agentPreset ?? 'none'} cwd=${directory}`);
       }
     }
 
-    const record: SessionRecord = {
-      sessionKey: key,
-      sessionId: agent.id,
-      agent,
-      ...(handle ? { handle } : {}),
-      ...(agentPreset ? { agentPreset } : {}),
-    };
-    this.adoptRecord(record);
+    const record = this.recordFor(agent, key);
+    if (agentPreset !== undefined) record.agentPreset = agentPreset;
 
     const facts: SessionCreationFacts = {
       ...(worktree === undefined
@@ -1121,11 +997,10 @@ export class SessionManager {
     sessionId: string,
     directory: string,
     agentPreset: string | undefined,
-    setup: PresetComposition['setup'],
     wanted: boolean,
   ): Promise<{
-    agent: DshAgent;
-    handle?: DshAgentHandle;
+    agent: SessionHandle;
+    agentPreset?: string;
     directory: string;
     worktree?: SpawnedWorktree;
   }> {
@@ -1139,47 +1014,32 @@ export class SessionManager {
       ? undefined
       : { base, head: await this.headForWorktree(directory) };
     this.repairUnreadableDefaultPermission();
-    const hostCreate = this.host.createHostSession;
-    let created: { agent: DshAgent; dispose?: () => Promise<void> };
-    if (this.host.hostSessionControl === true && typeof hostCreate === 'function' && this.host.resolveSessionAgent !== undefined) {
-      const result = await hostCreate.call(this.host, {
-        sessionId,
-        cwd: plan?.base ?? directory,
-        ...(agentPreset ? { agentPreset } : {}),
-      });
-      if (!result.ok) throw new Error(result.message ?? '宿主创建会话失败');
-      const resolved = await this.host.resolveSessionAgent.call(this.host, result.sessionId);
-      if (!resolved.ok) throw new Error(resolved.message ?? '宿主获取会话失败');
-      created = { agent: resolved.agent as DshAgent };
-    } else {
-      const legacy = await this.agents.create({
-        sessionId,
-        // 树的池与 .git/worktrees 登记都落在基点下，所以 header.cwd 必须是基点
-        meta: {
-          cwd: plan?.base ?? directory,
-          ...(agentPreset ? { agentPreset } : {}),
-        },
-        agentOptions: this.agentOptionsFor(),
-        ...(setup ? { setup } : {}),
-      });
-      created = { agent: legacy.agent, dispose: () => legacy.dispose() };
-    }
+    const result = await this.sessions.create({
+      sessionId,
+      cwd: plan?.base ?? directory,
+      ...(agentPreset ? { agentPreset } : {}),
+    });
+    if (!result.ok) throw new Error(result.message ?? '宿主创建会话失败');
+    const resolved = await this.sessions.resolve(result.sessionId);
+    if (!resolved.ok) throw new Error(resolved.message ?? '宿主获取会话失败');
+    const agent = resolved.session;
+    const createdPreset = result.agentPreset;
 
     const worktrees = this.host.worktrees();
     if (plan === undefined || worktrees === undefined) {
-      return { agent: created.agent, ...(created.dispose ? { handle: created as unknown as DshAgentHandle } : {}), directory };
+      return { agent, ...(createdPreset === undefined ? {} : { agentPreset: createdPreset }), directory };
     }
 
     try {
       const tree = await worktrees.create(
-        created.agent.id,
+        agent.id,
         { from: plan.head.commit },
         AbortSignal.timeout(WORKTREE_TIMEOUT_MS),
       );
       this.logger.info(`created worktree: key=${key} branch=${tree.branch} path=${tree.path}`);
       return {
-        agent: created.agent,
-        ...(created.dispose ? { handle: created as unknown as DshAgentHandle } : {}),
+        agent,
+        ...(createdPreset === undefined ? {} : { agentPreset: createdPreset }),
         directory: tree.path,
         worktree: {
           tree,
@@ -1188,9 +1048,10 @@ export class SessionManager {
       };
     } catch (err) {
       this.logger.warn(`worktree creation failed: key=${key} ${errorMessage(err)}`);
-      created.agent.cancel({ kind: 'user' });
-      if (created.dispose) await created.dispose().catch(() => {});
-      else if (this.host.cancelSession) await this.host.cancelSession(sessionId);
+      agent.cancel();
+      await this.sessions.cancel(sessionId);
+      // 建树失败的会话不归本次聊天持有，下一次重试按宿主的冷会话处理。
+      this.releasedAgents.add(agent);
       throw new WorktreeError('create', worktreeFailureText(err), err, plan.head.branch);
     }
   }
@@ -1199,14 +1060,10 @@ export class SessionManager {
     return this.worktrees.headFor(directory);
   }
 
-  /** 宿主 restore 只重建检出、不切调用方目录，所以成功后才由插件把目录改回树路径 */
-  private async restoreWorktree(agent: DshAgent, directory: string): Promise<string> {
-    return this.worktrees.restore(agent, directory);
-  }
-
-  private headerCwd(agent: DshAgent): string | undefined {
+  private headerCwd(agent: SessionHandle): string | undefined {
     return this.worktrees.headerCwd(agent);
   }
+
 
   worktreeOf(sessionId?: string): WorktreeInfo | undefined {
     const record = this.getSessionRecord(sessionId);
@@ -1225,9 +1082,7 @@ export class SessionManager {
   taskListOf(sessionId?: string): SessionTaskList | undefined {
     const record = this.getSessionRecord(sessionId);
     if (record === undefined) return undefined;
-    return readSessionTaskList(this.sessionProjections, record.sessionId, (key, err) => {
-      this.logger.debug(`task projection unavailable: key=${key} ${errorMessage(err)}`);
-    });
+    return this.host.sessionTasks(record.sessionId);
   }
 
   hasWorktree(sessionId: string): boolean {
@@ -1261,28 +1116,18 @@ export class SessionManager {
   }
 
   private releaseRecord(sessionId: string): void {
-    this.legacyOwned.delete(sessionId);
-    const agent = this.agents.get(sessionId) ?? this.legacyAgents.get(sessionId);
-    this.legacyAgents.delete(sessionId);
+    const agent = this.sessions.get(sessionId);
     if (agent !== undefined) this.releasedAgents.add(agent);
   }
 
-  private adoptRecord(record: SessionRecord): void {
-    if (this.host.hostSessionControl === true || this.disposingLegacy) return;
-    this.legacyOwned.add(record.sessionId);
-    this.legacyAgents.set(record.sessionId, record.agent);
-    this.recordViews.set(record.agent, record);
-  }
-
-  private recordFor(agent: DshAgent, sessionKey: string = this.sessionKey()): SessionRecord {
+  private recordFor(agent: SessionHandle, sessionKey: string = this.sessionKey()): SessionRecord {
     const cached = this.recordViews.get(agent);
     if (cached !== undefined) return cached;
-    const header = agent.session?.header as { agentPreset?: string } | undefined;
     const record: SessionRecord = {
       sessionKey,
       sessionId: agent.id,
       agent,
-      ...(header?.agentPreset === undefined ? {} : { agentPreset: header.agentPreset }),
+      ...(agent.agentPreset === undefined ? {} : { agentPreset: agent.agentPreset }),
     };
     this.recordViews.set(agent, record);
     return record;
@@ -1290,36 +1135,21 @@ export class SessionManager {
 
   /** 会话是否 live 由宿主的 agent 注册表说话；QQ 只做一次只读投影，不保留记录。 */
   findBySessionId(sessionId: string): SessionRecord | undefined {
-    const live = this.agents.get(sessionId);
-    if (this.host.hostSessionControl === true) {
-      return live === undefined || this.releasedAgents.has(live) ? undefined : this.recordFor(live);
-    }
-    const tracked = this.legacyAgents.get(sessionId);
-    if (tracked !== undefined && live !== undefined && live !== tracked) {
-      this.legacyOwned.delete(sessionId);
-      this.legacyAgents.delete(sessionId);
-      this.releasedAgents.add(tracked);
-      this.cancelPendingFor(sessionId);
-      return undefined;
-    }
-    const agent = live ?? tracked;
-    if (agent === undefined || this.releasedAgents.has(agent)) return undefined;
-    const record = this.recordFor(agent);
-    this.adoptRecord(record);
-    return record;
+    const live = this.sessions.get(sessionId);
+    return live === undefined || this.releasedAgents.has(live) ? undefined : this.recordFor(live);
   }
 
   private findAttachedRecord(sessionId: string): SessionRecord | undefined {
     return this.findBySessionId(sessionId);
   }
 
-  findByAgent(agent: DshAgent): SessionRecord | undefined {
-    const live = this.agents.get(agent.id);
+  findByAgent(agent: SessionHandle): SessionRecord | undefined {
+    const live = this.sessions.get(agent.id);
     return live === agent && !this.releasedAgents.has(agent) ? this.recordFor(agent) : undefined;
   }
 
   hasLiveSession(sessionId: string): boolean {
-    return this.agents.get(sessionId) !== undefined;
+    return this.sessions.get(sessionId) !== undefined;
   }
 
   /**
@@ -1432,22 +1262,17 @@ export class SessionManager {
     );
     // 留档重发用：宿主没有重跑已结束一轮的 API
     record.lastPrompt = body;
-    const message = this.host.createUserMessage(body);
     const running = record.agent.status === 'running';
     const steering = running && this.busyEnterBehavior() === 'steer';
-    if (steering) record.agent.steer(message);
-    else record.agent.followup(message);
+    const message = record.agent.send(body, steering ? 'steer' : 'followup');
     const placement: PromptPlacement = !running ? 'started' : steering ? 'steered' : 'queued';
-    return { messageId: message.id, placement };
+    return { messageId: message.messageId, placement };
   }
 
   /** 只有显式 steer 才插话，读不到设置时也按排队 */
   private busyEnterBehavior(): 'queue' | 'steer' {
     try {
-      const descriptor = this.getSettingsService()
-        .describe()
-        .find((entry) => entry.ns === BUSY_ENTER_SETTINGS_NS);
-      return descriptor?.value?.[BUSY_ENTER_FIELD] === 'steer' ? 'steer' : 'queue';
+      return this.host.busyEnterBehavior();
     } catch (err) {
       this.logger.debug(`busyEnter unavailable: ${errorMessage(err)}`);
       return 'queue';
@@ -1723,17 +1548,15 @@ export class SessionManager {
     if (worktree && !this.worktreeAvailableAt(directory)) {
       throw new WorktreeError('create', WORKTREE_NOT_REPO_REASON);
     }
-    const sessionId = this.host.mintSessionId();
+    const sessionId = this.sessions.mintSessionId();
     const persistedPreset = await this.resolvePersistedPreset(sessionId);
     const presetId = this.pendingSession.preset ?? persistedPreset;
-    const composed = await this.composePreset(presetId);
     mkdirSync(directory, { recursive: true });
     const created = await this.spawnSession(
       key,
       sessionId,
       directory,
-      composed.agentPreset,
-      composed.setup,
+      presetId,
       worktree,
     );
     this.pendingSession.worktree = false;
@@ -1746,10 +1569,8 @@ export class SessionManager {
       sessionKey: key,
       sessionId: created.agent.id,
       agent: created.agent,
-      handle: created.handle,
-      ...(composed.agentPreset ? { agentPreset: composed.agentPreset } : {}),
+      ...(presetId ? { agentPreset: presetId } : {}),
     };
-    this.adoptRecord(record);
     const finalSessionId = created.agent.id;
     const attachCwd = this.headerCwd(created.agent) ?? directory;
     if (attachCwd) void this.host.attachSessionToWorkspace(finalSessionId, attachCwd);
@@ -1790,7 +1611,7 @@ export class SessionManager {
     this.workspace.setChatDir(directory);
   }
 
-  directoryForAgent(agent: DshAgent): string | undefined {
+  directoryForAgent(agent: SessionHandle): string | undefined {
     const record = this.findByAgent(agent);
     if (!record) return undefined;
     return this.host.sessionDirectory(record.sessionId);
@@ -1927,11 +1748,10 @@ export class SessionManager {
       }
     }
 
-    const existing = this.findBySessionId(sessionId);
-    if (existing) {
-      this.touch(existing);
-      this.adoptRecord(existing);
-      if (!openOnly) {
+      const existing = this.findBySessionId(sessionId);
+      if (existing) {
+        this.touch(existing);
+        if (!openOnly) {
         this.setCurrent(key, sessionId);
         this.setChatDir(this.headerCwd(existing.agent) ?? this.host.sessionDirectory(sessionId) ?? this.chatDirectory());
       }
@@ -1939,55 +1759,22 @@ export class SessionManager {
       return unarchived ? { ok: true, unarchived: true } : { ok: true };
     }
 
-    let agent: DshAgent;
-    let handle: DshAgentHandle | undefined;
+    let agent: SessionHandle;
 
-    const live = this.agents.get(sessionId);
+    const live = this.sessions.get(sessionId);
     if (live) {
       agent = live;
     } else {
-      if (this.host.hostSessionControl === true && this.host.resolveSessionAgent !== undefined) {
-        const resolved = await this.host.resolveSessionAgent(sessionId);
-        if (!resolved.ok) {
-          this.logger.warn(`host session resolve failed: key=${key} target=${sessionId} reason=${resolved.reason} ${resolved.message ?? ''}`);
-          return resolved.reason === 'not-found'
-            ? { ok: false, reason: 'not-found' }
-            : resolved.reason === 'locked'
-              ? { ok: false, reason: 'locked' }
-              : { ok: false, reason: 'failed', ...(resolved.message === undefined ? {} : { message: resolved.message }) };
-        }
-        agent = resolved.agent as DshAgent;
-      } else {
-        // undefined = 宿主没有 stat 能力，按存在处理，交给 resume 判定
-        const exists = await this.host.sessionExists(sessionId);
-        if (exists === false) return { ok: false, reason: 'not-found' };
-        const presetId = await this.resolvePersistedPreset(sessionId);
-        const composed = await this.composePreset(presetId);
-        try {
-          const resumeOptions = this.agentOptionsFor();
-          const resumed = await this.agents.resume({
-            resumeSessionId: sessionId,
-            agentOptions: resumeOptions,
-            ...(composed.setup ? { setup: composed.setup } : {}),
-          });
-          agent = resumed.agent;
-          handle = resumed;
-          try {
-            await this.restoreWorktree(agent, this.host.sessionDirectory(sessionId) ?? this.chatDirectory());
-          } catch (err) {
-            await handle.dispose().catch(() => {});
-            return { ok: false, reason: 'failed', message: errorMessage(err) };
-          }
-        } catch (err) {
-          const raw = errorMessage(err);
-          const locked = (err as { name?: string } | null)?.name === 'SessionAlreadyOwnedError'
-            || /already ?owned|ownership|write handle/i.test(raw);
-          this.logger.warn(`session switch failed: key=${key} target=${sessionId} err=${raw}`);
-          return locked
+      const resolved = await this.sessions.resolve(sessionId);
+      if (!resolved.ok) {
+        this.logger.warn(`host session resolve failed: key=${key} target=${sessionId} reason=${resolved.reason} ${resolved.message ?? ''}`);
+        return resolved.reason === 'not-found'
+          ? { ok: false, reason: 'not-found' }
+          : resolved.reason === 'locked'
             ? { ok: false, reason: 'locked' }
-            : { ok: false, reason: 'failed', message: raw };
-        }
+            : { ok: false, reason: 'failed', ...(resolved.message === undefined ? {} : { message: resolved.message }) };
       }
+      agent = resolved.session;
     }
 
     const directory = this.host.sessionDirectory(sessionId) ?? this.chatDirectory();
@@ -1998,8 +1785,7 @@ export class SessionManager {
     const attachCwd = this.headerCwd(agent) ?? directory;
     if (attachCwd) void this.host.attachSessionToWorkspace(sessionId, attachCwd);
 
-    this.adoptRecord({ sessionKey: key, sessionId, agent, ...(handle ? { handle } : {}) });
-    this.logger.info(`session switched: key=${key} sessionId=${sessionId} acquired=${handle ? 'owned' : 'borrowed'}`);
+    this.logger.info(`session switched: key=${key} sessionId=${sessionId} acquired=borrowed`);
     return unarchived ? { ok: true, unarchived: true } : { ok: true };
   }
 
@@ -2012,14 +1798,8 @@ export class SessionManager {
       this.clearPointer(key);
       cleared += 1;
     }
-    const legacy = this.legacyOwned.has(sessionId);
-    const held = legacy ? this.findBySessionId(sessionId) : undefined;
     this.releaseRecord(sessionId);
     this.cancelPendingFor(sessionId);
-    if (held !== undefined) {
-      held.agent.cancel({ kind: 'user' });
-      if (held.handle) await held.handle.dispose().catch(() => {});
-    }
     this.logger.info(`session archived externally: id=${sessionId} pointers=${cleared}`);
   }
 
@@ -2034,9 +1814,6 @@ export class SessionManager {
     const key = this.sessionKey();
     const wasCurrent = this.currentSessionId(key) === sessionId;
 
-    const legacy = this.legacyOwned.has(sessionId);
-    const held = legacy ? this.findBySessionId(sessionId) : undefined;
-    if (legacy && held?.handle) await held.handle.dispose().catch(() => {});
     this.releaseRecord(sessionId);
     this.cancelPendingFor(sessionId);
     const outcome = await this.host.archiveSession(sessionId);
@@ -2092,61 +1869,24 @@ export class SessionManager {
   ): Promise<HostCommandRun> {
     const record = this.findBySessionId(sessionId);
     if (record === undefined) return { kind: 'unsupported' };
-    const commands = this.commands;
-    if (commands.find(record.sessionId, name) === undefined) return { kind: 'unsupported' };
-    const line = args.length === 0 ? `/${name}` : `/${name} ${args.join(' ')}`;
-
-    try {
-      const executed = await commands.execute(record.sessionId, line, [], new AbortController().signal);
-      if (executed === undefined) return { kind: 'unsupported' };
-      const { kind, text } = executed.result;
-      return text === undefined ? { kind } : { kind, text };
-    } catch (err) {
-      const message = errorMessage(err);
-      this.logger.warn(`host command failed: name=${name} err=${message}`);
-      return { kind: 'threw', message };
-    }
+    return this.host.runHostCommand(record.sessionId, name, args);
   }
 
   async disposeAll(): Promise<void> {
     this.currentByKey.clear();
-    const owned = [...this.legacyOwned];
-    this.legacyOwned.clear();
-    this.disposingLegacy = true;
-    try {
-    for (const id of owned) {
-      const held = this.findBySessionId(id);
-      if (held !== undefined && held.handle !== undefined) {
-        this.cancelPendingFor(id);
-        this.releasedAgents.add(held.agent);
-        held.agent.cancel({ kind: 'user' });
-        await held.handle.dispose().catch(() => {});
-      } else {
-        this.handoffPendingFor(id);
-      }
+    for (const agent of this.sessions.list()) {
+      if (!this.releasedAgents.has(agent)) this.handoffPendingFor(agent.id);
     }
-    } finally {
-      this.disposingLegacy = false;
-    }
-    this.legacyAgents.clear();
-    for (const agent of this.agents.list()) {
-      if (!this.releasedAgents.has(agent) && !owned.includes(agent.id)) this.handoffPendingFor(agent.id);
-    }
-    this.logger.info(`all QQ session views released; host agents untouched (owned=${owned.length})`);
+    this.logger.info('all QQ session views released; host agents untouched');
   }
 
   get size(): number {
-    if (this.host.hostSessionControl === true) return this.agents.list().filter((agent) => !this.releasedAgents.has(agent)).length;
-    return this.legacyOwned.size;
+    return this.sessions.list().filter((agent) => !this.releasedAgents.has(agent)).length;
   }
 }
 
-function extractMessageText(
-  message: SessionEventLike['message'],
-): string {
-  const blocks = message?.content;
+function extractMessageText(blocks: readonly { type: string; text?: string }[] | undefined): string {
   if (!blocks || !Array.isArray(blocks)) return '';
-
   const parts: string[] = [];
   for (const block of blocks) {
     if (block.type === 'text' && block.text) {

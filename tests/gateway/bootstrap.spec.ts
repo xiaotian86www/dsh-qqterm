@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Context } from '@deepseek-ai/cordis';
 import type { QQTermConfig } from '../../src/config.ts';
-import type { DshAgentRegistry } from '../../src/features/index.ts';
 import type { PlatformHandlers } from '../../src/platform/index.ts';
 import { GatewayRoot, bootstrapGateway } from '../../src/gateway/bootstrap.ts';
 
@@ -95,8 +94,8 @@ const CONFIG = { appId: 'app-1', debug: false } as unknown as QQTermConfig;
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const options = { profileDir: '/profile' };
 
-function makeRoot(onCommandsReady = vi.fn(), agents = {} as DshAgentRegistry): GatewayRoot {
-  return new GatewayRoot({} as Context, agents, CONFIG, logger, {
+function makeRoot(onCommandsReady = vi.fn()): GatewayRoot {
+  return new GatewayRoot({} as Context, CONFIG, logger, {
     ...options,
     onCommandsReady,
   });
@@ -143,8 +142,7 @@ describe('GatewayRoot 装配顺序', () => {
 
   it('wire 只注入依赖并接好各层端口，不启动连接和定时器', () => {
     const onCommandsReady = vi.fn();
-    const agents = {} as DshAgentRegistry;
-    const root = makeRoot(onCommandsReady, agents);
+    const root = makeRoot(onCommandsReady);
 
     root.wire();
 
@@ -170,7 +168,6 @@ describe('GatewayRoot 装配顺序', () => {
       present: expect.any(Function),
     });
     expect(mocks.feature.wire).toHaveBeenCalledWith({
-      agents,
       host: mocks.host,
       outbound: mocks.senderPort,
       shell: mocks.shell,
@@ -232,7 +229,7 @@ describe('GatewayRoot 装配顺序', () => {
   });
 
   it('bootstrapGateway 只 wire 并注册宿主生命周期，启动和停止由生命周期触发', async () => {
-    await bootstrapGateway({} as Context, {} as DshAgentRegistry, CONFIG, logger, options);
+    await bootstrapGateway({} as Context, CONFIG, logger, options);
 
     expect(mocks.connection.wire).toHaveBeenCalledTimes(1);
     expect(mocks.connection.start).not.toHaveBeenCalled();

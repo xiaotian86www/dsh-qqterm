@@ -12,7 +12,6 @@ export interface ScheduleTaskInfo {
   /** 下次发生时刻（活动任务）或最终时刻（暂停/结束），RFC3339 UTC 字符串 */
   scheduledAt?: string;
   executionActive?: boolean;
-  updatedAt?: string;
   lastDeliveryAt?: string;
 }
 
@@ -33,10 +32,10 @@ export type ScheduleClearResult =
 export interface SchedulePort {
   /** 全量任务，按宿主顺序；每次现读，不缓存。 */
   list(): Promise<ScheduleTaskInfo[]>;
-  /** 把用户输入的任务短 id（可缩写）解析成任务；附带最新快照供乐观并发使用。 */
+  /** 把用户输入的任务短 id（可缩写）解析成任务。 */
   find(rawId: string): Promise<ScheduleFindResult>;
-  setActive(id: string, active: boolean, expectedUpdatedAt: string | null): Promise<ScheduleActionResult>;
+  setActive(id: string, active: boolean): Promise<ScheduleActionResult>;
   run(id: string): Promise<ScheduleActionResult>;
-  remove(id: string, expectedUpdatedAt: string | null): Promise<ScheduleActionResult>;
+  remove(id: string): Promise<ScheduleActionResult>;
   clearEnded(): Promise<ScheduleClearResult>;
 }

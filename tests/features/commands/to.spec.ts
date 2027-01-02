@@ -94,9 +94,9 @@ function makeManager(over: {
     findBySessionId: vi.fn(() => over.record),
     sessionTitle: vi.fn(async (id: string) => {
       if (over.record?.sessionId !== id) return undefined;
-      const events = await over.record.agent.session.readEvents();
-      const last = [...events].reverse().find((event) => event.type === 'session/title');
-      return typeof last?.data?.title === 'string' ? last.data.title : undefined;
+      const events = await over.record.agent.readEvents();
+      const last = [...events].reverse().find((event) => event.kind === 'session-title');
+      return last?.kind === 'session-title' ? last.title : undefined;
     }),
     isCurrentSession: vi.fn(() => over.current ?? false),
     sessionReferencesAvailable: vi.fn(() => over.referenceable ?? false),
@@ -347,7 +347,7 @@ describe('/to', () => {
       groups: groups([entry({ id: CURRENT })]),
       record: {
         sessionId: TARGET,
-        agent: { session: { readEvents: async () => [{ type: 'session/title', data: { title: '日志标题' } }] } },
+        agent: { readEvents: async () => [{ kind: 'session-title', title: '日志标题' }] },
       } as unknown as SessionRecord,
     });
     const text = await run(manager, `${TARGET} -- hi`);

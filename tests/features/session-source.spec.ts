@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import type { SessionEvent } from '../../src/features/events.ts';
 import {
   UNNAMED_SESSION_TITLE,
   createSessionPresenter,
@@ -297,40 +298,40 @@ describe('sessionTargetLabel', () => {
 });
 
 describe('sessionTitleOf', () => {
-  function recordWithEvents(read: () => Promise<readonly { type?: string; data?: { title?: unknown } }[]>) {
-    return { agent: { session: { readEvents: read } } };
+  function recordWithEvents(read: () => Promise<readonly SessionEvent[]>) {
+    return { agent: { readEvents: read } };
   }
 
   it('取最新一条 session/title', async () => {
     const record = recordWithEvents(async () => [
-      { type: 'session/title', data: { title: '旧标题' } },
-      { type: 'assistant/message', data: {} },
-      { type: 'session/title', data: { title: '修登录' } },
+      { kind: 'session-title', title: '旧标题' },
+      { kind: 'assistant-message', content: [] },
+      { kind: 'session-title', title: '修登录' },
     ]);
     expect(await sessionTitleOf(record)).toBe('修登录');
   });
 
   it('每次读取事件流，新追加的标题会被看到', async () => {
-    const events: Array<{ type?: string; data?: { title?: unknown } }> = [
-      { type: 'session/title', data: { title: '旧标题' } },
+    const events: SessionEvent[] = [
+      { kind: 'session-title', title: '旧标题' },
     ];
     const record = recordWithEvents(async () => events);
     expect(await sessionTitleOf(record)).toBe('旧标题');
 
-    events.push({ type: 'session/title', data: { title: '新标题' } });
+    events.push({ kind: 'session-title', title: '新标题' });
     expect(await sessionTitleOf(record)).toBe('新标题');
   });
 
   it('空白标题不覆盖已有标题', async () => {
     const record = recordWithEvents(async () => [
-      { type: 'session/title', data: { title: '旧标题' } },
-      { type: 'session/title', data: { title: '   ' } },
+      { kind: 'session-title', title: '旧标题' },
+      { kind: 'session-title', title: '   ' },
     ]);
     expect(await sessionTitleOf(record)).toBe('旧标题');
   });
 
   it('没有标题事件时返回 undefined', async () => {
-    const record = recordWithEvents(async () => [{ type: 'user/message', data: {} }]);
+    const record = recordWithEvents(async () => [{ kind: 'other' }]);
     expect(await sessionTitleOf(record)).toBeUndefined();
   });
 

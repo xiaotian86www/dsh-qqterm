@@ -62,25 +62,25 @@ function makeManager(options: StubOptions = {}) {
   const active = options.active ?? true;
   const events = options.title === undefined
     ? []
-    : [{ type: 'session/title', data: { title: options.title } }];
+    : [{ kind: 'session-title', title: options.title }];
   const record = active
     ? {
       sessionId: SESSION_ID,
       agent: {
         status: options.agentStatus ?? 'idle',
-        session: { readEvents: async () => events },
+        readEvents: async () => events,
       },
     }
     : undefined;
 
-  let lookupRecord: (id?: string) => { agent?: { status?: string; session?: { readEvents?: () => Promise<unknown[]> } } } | undefined = () => undefined;
+  let lookupRecord: (id?: string) => { agent?: { status?: string; readEvents?: () => Promise<unknown[]> } } | undefined = () => undefined;
   const manager = {
     sessionReferencesAvailable: vi.fn(() => options.referenceable ?? false),
     isRunningSession: vi.fn((id: string) => lookupRecord(id)?.agent?.status === 'running'),
     sessionTitle: vi.fn(async (id: string) => {
-      const events = (await lookupRecord(id)?.agent?.session?.readEvents?.()) ?? [];
-      const titleEvent = [...events].reverse().find((event) => (event as { type?: string }).type === 'session/title') as { data?: { title?: string } } | undefined;
-      return titleEvent?.data?.title;
+      const events = (await lookupRecord(id)?.agent?.readEvents?.()) ?? [];
+      const titleEvent = [...events].reverse().find((event) => (event as { kind?: string }).kind === 'session-title') as { title?: string } | undefined;
+      return titleEvent?.title;
     }),
     getStatus: vi.fn((sessionId?: string) => {
       const found = lookupRecord(sessionId);
@@ -155,7 +155,7 @@ function makeManager(options: StubOptions = {}) {
     }),
     switchSession: vi.fn(async () => ({ ok: true })),
   } as unknown as SessionManager;
-  lookupRecord = (id?: string) => (manager.getSessionRecord as unknown as (id?: string) => { agent?: { status?: string; session?: { readEvents?: () => Promise<unknown[]> } } } | undefined)(id);
+  lookupRecord = (id?: string) => (manager.getSessionRecord as unknown as (id?: string) => { agent?: { status?: string; readEvents?: () => Promise<unknown[]> } } | undefined)(id);
   return manager;
 }
 
@@ -488,7 +488,7 @@ function makeOtherManager(): SessionManager {
     sessionId: OTHER_ID,
     agent: {
       status: 'running',
-      session: { readEvents: async () => [{ type: 'session/title', data: { title: '后台会话' } }] },
+      readEvents: async () => [{ kind: 'session-title', title: '后台会话' }],
     },
   };
   (manager.listAcquiredSessions as unknown as ReturnType<typeof vi.fn>).mockReturnValue([
@@ -562,7 +562,7 @@ describe('/status <会话 id>', () => {
       sessionId: OTHER_ID,
       agent: {
         status: 'running',
-        session: { readEvents: async () => [{ type: 'session/title', data: { title: '后台会话' } }] },
+        readEvents: async () => [{ kind: 'session-title', title: '后台会话' }],
       },
     };
     let opened = false;

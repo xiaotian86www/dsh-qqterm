@@ -25,7 +25,7 @@ describe('host adapter', () => {
 
   it('会话标识符合功能层短 id 定义，并在适配层登记宿主映射', () => {
     const adapter = createHostAdapter(makeCtx({ agents: { list: () => [], get: () => undefined } }));
-    const ids = new Set(Array.from({ length: 100 }, () => adapter.mintSessionId()));
+    const ids = new Set(Array.from({ length: 100 }, () => adapter.sessionControl().mintSessionId()));
     expect(ids.size).toBe(100);
     for (const id of ids) expect(id).toMatch(/^s:[0-9a-f]{8}$/);
   });
@@ -39,13 +39,13 @@ describe('host adapter', () => {
       sessionProjections: { getProjections },
     }));
 
-    expect(adapter.sessionProjections().projection('s1', 'team')).toBeUndefined();
-    expect(getProjections).toHaveBeenCalledWith(session, ['team']);
-    expect(adapter.sessionProjections().projection('s1', 'todos')).toBeUndefined();
+    expect(adapter.sessionTeamEnabled('s1')).toBeUndefined();
+    expect(getProjections).toHaveBeenCalledWith(session, ['agentTeam']);
+    expect(adapter.sessionTasks('s1')).toEqual({ kind: 'empty', tasks: [] });
 
     live = false;
     getProjections.mockClear();
-    expect(adapter.sessionProjections().projection('s1', 'todos')).toBeUndefined();
+    expect(adapter.sessionTasks('s1')).toEqual({ kind: 'empty', tasks: [] });
     expect(getProjections).not.toHaveBeenCalled();
   });
 
@@ -57,9 +57,9 @@ describe('host adapter', () => {
       sessionProjections: { getProjections: () => ({ values }) },
     }));
 
-    expect(adapter.sessionProjections().projection('s1', 'worktree')).toEqual({ created });
+    expect(adapter.sessionWorktreeCreations('s1')).toEqual(created);
     values.worktree = { created } as never;
-    expect(adapter.sessionProjections().projection('s1', 'worktree')).toBeUndefined();
+    expect(adapter.sessionWorktreeCreations('s1')).toEqual([]);
   });
 
   it('投影读取：模型选择从最近与下一次选择还原待定状态', () => {
@@ -83,18 +83,18 @@ describe('host adapter', () => {
     };
 
     selected = selections.pending;
-    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({ lastUsed: a, pending: b });
+    expect(adapter.sessionModelSelection('s1')).toEqual({ lastUsed: a, pending: b });
     selected = selections.effort;
-    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({
+    expect(adapter.sessionModelSelection('s1')).toEqual({
       lastUsed: a,
       pending: { ...a, reasoningEffort: 'low' },
     });
     selected = selections.settled;
-    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({ lastUsed: b, pending: null });
+    expect(adapter.sessionModelSelection('s1')).toEqual({ lastUsed: b, pending: null });
     selected = selections.initial;
-    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({ lastUsed: null, pending: a });
+    expect(adapter.sessionModelSelection('s1')).toEqual({ lastUsed: null, pending: a });
     selected = selections.empty;
-    expect(adapter.sessionProjections().projection('s1', 'modelSelection')).toEqual({ lastUsed: null, pending: null });
+    expect(adapter.sessionModelSelection('s1')).toEqual({ lastUsed: null, pending: null });
   });
 
   it('sessionEvents：异步读取宿主会话事件', async () => {
@@ -102,7 +102,7 @@ describe('host adapter', () => {
     const adapter = createHostAdapter(makeCtx({
       agents: { get: () => ({ session: { readEvents: async () => events } }) },
     }));
-    expect(await adapter.sessionEvents('s1')).toBe(events);
+    expect(await adapter.sessionEvents('s1')).toEqual([{ seq: 0, kind: 'other' }]);
   });
 
   it('sessionHeader：取 stat().header（agentPreset 在 header 顶层）', async () => {
@@ -418,7 +418,6 @@ describe('workspaceRegistry 必需', () => {
     });
 
     const adapter = createHostAdapter(ctx as never);
-    expect(adapter.workspaceRegistry()?.list()).toEqual([]);
     expect([...adapter.archivedSessionIds()]).toEqual(['s:s1']);
   });
 
@@ -442,140 +441,6 @@ describe('workspaceRegistry 必需', () => {
 
     const adapter = createHostAdapter(ctx as never);
     expect((await adapter.listSessions())[0]).toMatchObject({ updatedAt: 500, blank: true });
-  });
-});
-
-describe('会话有没有工作树（sessionWorktree）', () => {
-  it('从 observeSession 的 worktree 数组判断建树记录，并在读完后释放租约', async () => {
-    const dispose = vi.fn();
-    const observeSession = vi.fn(async () => ({
-      projections: { values: { worktree: [{ worktree: { path: '/tmp/t', branch: 'b' } }] } },
-      [Symbol.dispose]: dispose,
-    }));
-    const adapter = createHostAdapter(makeCtx({ sessionQuery: { observeSession } }));
-
-    expect(await adapter.sessionWorktree('s1')).toBe(true);
-    expect(observeSession).toHaveBeenCalledWith('s1', { projectionMode: 'all' });
-    expect(dispose).toHaveBeenCalledTimes(1);
-  });
-
-  it('投影里没有建树记录 → false', async () => {
-    const adapter = createHostAdapter(makeCtx({
-      sessionQuery: { observeSession: async () => ({ projections: { values: { worktree: [] } } }) },
-    }));
-
-    expect(await adapter.sessionWorktree('s1')).toBe(false);
-  });
-
-  it('缺 observeSession、没有该投影或读失败都回 undefined（不抛）', async () => {
-    const noObserve = createHostAdapter(makeCtx({ sessionQuery: {} }));
-    expect(await noObserve.sessionWorktree('s1')).toBeUndefined();
-
-    const noWorktree = createHostAdapter(makeCtx({
-      sessionQuery: { observeSession: async () => ({ projections: { values: {} } }) },
-    }));
-    expect(await noWorktree.sessionWorktree('s1')).toBeUndefined();
-
-    const failing = createHostAdapter(makeCtx({
-      sessionQuery: { observeSession: async () => { throw new Error('EIO'); } },
-    }));
-    expect(await failing.sessionWorktree('s1')).toBeUndefined();
-  });
-
-  it('读投影抛错时仍释放租约', async () => {
-    const dispose = vi.fn();
-    const observation = {
-      get projections(): never { throw new Error('EIO'); },
-      [Symbol.dispose]: dispose,
-    };
-    const adapter = createHostAdapter(makeCtx({
-      sessionQuery: { observeSession: async () => observation },
-    }));
-
-    expect(await adapter.sessionWorktree('s1')).toBeUndefined();
-    expect(dispose).toHaveBeenCalledTimes(1);
-  });
-
-  it('投影缺席、非数组或读取抛错时改读原始日志的 plugin:worktree/created 记录', async () => {
-    const noWorktree = createHostAdapter(makeCtx({
-      sessionQuery: {
-        observeSession: async () => ({ projections: { values: {} } }),
-        readSession: async () => ({ events: [{ type: 'message/append', data: {} }, createdWorktreeEvent()] }),
-      },
-    }));
-    expect(await noWorktree.sessionWorktree('s1')).toBe(true);
-
-    const nonArray = createHostAdapter(makeCtx({
-      sessionQuery: {
-        observeSession: async () => ({ projections: { values: { worktree: { created: [] } } } }),
-        readSession: async () => ({ events: [createdWorktreeEvent()] }),
-      },
-    }));
-    expect(await nonArray.sessionWorktree('s1')).toBe(true);
-
-    const failing = createHostAdapter(makeCtx({
-      sessionQuery: {
-        observeSession: async () => { throw new Error('failed to project session'); },
-        readSession: async () => ({ events: [createdWorktreeEvent()] }),
-      },
-    }));
-    expect(await failing.sessionWorktree('s1')).toBe(true);
-  });
-
-  it('worktree 投影形状不符（非数组且非缺席）记 warn 并改读原始日志', async () => {
-    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
-    const adapter = createHostAdapter(makeCtx({
-      sessionQuery: {
-        observeSession: async () => ({ projections: { values: { worktree: 'yes' } } }),
-        readSession: async () => ({ events: [createdWorktreeEvent()] }),
-      },
-    }), logger);
-
-    expect(await adapter.sessionWorktree('s1')).toBe(true);
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn.mock.calls[0]?.[0]).toContain('worktree 投影形状不符');
-  });
-
-  it('worktree 投影缺席（缓存未命中/未注册）不记 warn，静默走权威日志', async () => {
-    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
-    const adapter = createHostAdapter(makeCtx({
-      sessionQuery: {
-        observeSession: async () => ({ projections: { values: {} } }),
-        readSession: async () => ({ events: [] }),
-      },
-    }), logger);
-
-    expect(await adapter.sessionWorktree('s1')).toBe(false);
-    expect(logger.warn).not.toHaveBeenCalled();
-  });
-
-  it('原始日志判定与宿主 fold 同口径：ignorable、记录类型、四字段非空且无多余键', async () => {
-    const read = (events: unknown[]) => createHostAdapter(makeCtx({
-      sessionQuery: { readSession: async () => ({ events }) },
-    })).sessionWorktree('s1');
-    const data = createdWorktreeEvent().data as Record<string, unknown>;
-    const { repositoryRoot: _omitted, ...missingField } = data;
-
-    expect(await read([])).toBe(false);
-    expect(await read([{ type: 'message/append', data: {} }])).toBe(false);
-    expect(await read([createdWorktreeEvent()])).toBe(true);
-    expect(await read([createdWorktreeEvent({ ignorable: false })])).toBe(false);
-    expect(await read([createdWorktreeEvent({ type: 'plugin:worktree/entered' })])).toBe(false);
-    expect(await read([createdWorktreeEvent({ data: { ...data, branch: '' } })])).toBe(false);
-    expect(await read([createdWorktreeEvent({ data: { ...data, branch: 7 } })])).toBe(false);
-    expect(await read([createdWorktreeEvent({ data: missingField })])).toBe(false);
-    expect(await read([createdWorktreeEvent({ data: { ...data, extra: 1 } })])).toBe(false);
-    expect(await read([createdWorktreeEvent({ data: null })])).toBe(false);
-  });
-
-  it('原始日志也读不到（无 readSession、抛错、没有 events）仍回 undefined，不抛', async () => {
-    expect(await createHostAdapter(makeCtx({ sessionQuery: {} })).sessionWorktree('s1')).toBeUndefined();
-    expect(await createHostAdapter(makeCtx({
-      sessionQuery: { readSession: async () => { throw new Error('corrupt'); } },
-    })).sessionWorktree('s1')).toBeUndefined();
-    expect(await createHostAdapter(makeCtx({
-      sessionQuery: { readSession: async () => undefined },
-    })).sessionWorktree('s1')).toBeUndefined();
   });
 });
 
@@ -811,12 +676,6 @@ describe('workspaceList', () => {
 
     expect(adapter.workspaceList()).toEqual([]);
     expect(registry.environments.mainDirectory).not.toHaveBeenCalled();
-  });
-
-  it('服务缺少 environments.mainDirectory 时报不完整', () => {
-    const adapter = createHostAdapter(makeCtx({ workspaceRegistry: { list: () => [] } }));
-
-    expect(() => adapter.workspaceRegistry()).toThrow('workspaceRegistry 服务不完整');
   });
 
   it('list() 抛错时返回空数组并 warn', () => {
@@ -1141,9 +1000,13 @@ describe('jobs（可选服务）', () => {
       const services: Record<string, unknown> = { agents: { get: () => agent } };
       const adapter = createHostAdapter(makeCtx(services));
 
-      const settings = { update: async () => undefined, describe: () => [] };
+      const settings = { update: vi.fn(async () => undefined), describe: () => [] };
       services.settings = settings;
-      expect(adapter.settings()).toBe(settings);
+      await adapter.setDefaultAgentPreset('coder');
+      expect(settings.update).toHaveBeenCalledWith('agent-preset-registry', { selectedDefault: 'coder' });
+      await adapter.setDefaultPermissionPreset('strict');
+      expect(settings.update).toHaveBeenCalledWith('permission', { defaultPreset: 'strict' });
+      expect(adapter.busyEnterBehavior()).toBe('queue');
 
       const permissionPresets = { names: [], defaultPreset: 'strict', current: vi.fn(() => 'strict'), set: vi.fn() };
       services.permissionPresets = permissionPresets;
@@ -1153,14 +1016,15 @@ describe('jobs（可选服务）', () => {
 
       const commands = { find: vi.fn(() => undefined), execute: vi.fn(async () => undefined) };
       services.commands = commands;
-      adapter.commands().find('s1', 'status');
+      expect(await adapter.runHostCommand('s1', 'status', [])).toEqual({ kind: 'unsupported' });
       expect(commands.find).toHaveBeenCalledWith(agent, 'status');
-      await adapter.commands().execute('s1', '/status', [], new AbortController().signal);
+      commands.find.mockReturnValue({ definitionId: 'status' });
+      expect(await adapter.runHostCommand('s1', 'status', [])).toEqual({ kind: 'unsupported' });
       expect(commands.execute).toHaveBeenCalledWith(agent, '/status', [], expect.any(AbortSignal));
 
       const sessionProjections = { getProjections: vi.fn(() => ({ values: { worktree: [] } })) };
       services.sessionProjections = sessionProjections;
-      expect(adapter.sessionProjections().projection('s1', 'worktree')).toEqual({ created: [] });
+      expect(adapter.sessionWorktreeCreations('s1')).toEqual([]);
       expect(sessionProjections.getProjections).toHaveBeenCalledWith(session, ['worktree']);
 
       const agentDefaultModel = {
@@ -1306,8 +1170,9 @@ describe('请求与事件边界（HostPort 适配）', () => {
 
     expect(seen).toHaveLength(1);
     expect(seen[0]!.sessionId).toBe('s:sess-qq');
-    const event = seen[0]!.event as { data: { message: { content: Array<{ image?: { mediaType: string; bytes: Uint8Array } }> } } };
-    const block = event.data.message.content[0];
+    const event = seen[0]!.event as { kind: string; content: Array<{ image?: { mediaType: string; bytes: Uint8Array } }> };
+    expect(event.kind).toBe('assistant-message');
+    const block = event.content[0];
     expect(block?.image?.mediaType).toBe('image/png');
     expect(Array.from(block?.image?.bytes ?? [])).toEqual([1, 2, 3]);
   });
@@ -1332,8 +1197,9 @@ describe('请求与事件边界（HostPort 适配）', () => {
     }));
 
     const events = await adapter.sessionLog('s1');
-    const event = events?.[0] as { data: { message: { content: Array<{ image?: { mediaType: string; bytes: Uint8Array } }> } } } | undefined;
-    const block = event?.data.message.content[0];
+    const event = events?.[0] as { kind: string; content: Array<{ image?: { mediaType: string; bytes: Uint8Array } }> } | undefined;
+    expect(event?.kind).toBe('assistant-message');
+    const block = event?.content[0];
     expect(block?.image?.mediaType).toBe('image/jpeg');
     expect(Array.from(block?.image?.bytes ?? [])).toEqual([4, 5]);
   });
@@ -1402,7 +1268,6 @@ describe('schedule（可选服务）', () => {
         status: 'active',
         targetKind: 'session',
         scheduledAt: entry.scheduledAt,
-        updatedAt: entry.updatedAt,
         executionActive: true,
         lastDeliveryAt: '2026-12-31T00:00:02.000Z',
       },
@@ -1412,7 +1277,6 @@ describe('schedule（可选服务）', () => {
         status: 'paused',
         targetKind: 'new_once',
         scheduledAt: paused.scheduledAt,
-        updatedAt: paused.updatedAt,
         lastDeliveryAt: '2026-12-31T00:00:02.000Z',
       },
       {
@@ -1421,7 +1285,6 @@ describe('schedule（可选服务）', () => {
         status: 'ended',
         targetKind: 'new',
         scheduledAt: ended.scheduledAt,
-        updatedAt: ended.updatedAt,
       },
     ]);
     expect(tasks.every((task) => !task.id.includes('schedule-') && task.id.startsWith('t:'))).toBe(true);
@@ -1429,48 +1292,59 @@ describe('schedule（可选服务）', () => {
     expect(createHostAdapter(makeCtx({ schedule: { catalog: vi.fn(async () => []) } })).schedule()).toBeUndefined();
   });
 
-  it('管理动作转发到宿主 edit/run/deleteInactive，并保留乐观并发参数', async () => {
+  it('管理动作转发到宿主 edit/run/deleteInactive，并带上目录里的最新并发标记', async () => {
     const service = makeService();
     const adapter = createHostAdapter(makeCtx({ schedule: service }));
     const port = adapter.schedule()!;
 
-    expect(await port.setActive('t:aaaa1111', false, entry.updatedAt)).toEqual({ ok: true });
+    expect(await port.setActive('t:aaaa1111', false)).toEqual({ ok: true });
     expect(service.edit).toHaveBeenLastCalledWith({
       id: entry.id,
       action: 'update',
       patch: { active: false },
       expectedUpdatedAt: entry.updatedAt,
     });
-    expect(await port.setActive('t:aaaa1111', true, null)).toEqual({ ok: true });
+    expect(await port.setActive('t:aaaa1111', true)).toEqual({ ok: true });
     expect(service.edit).toHaveBeenLastCalledWith({
       id: entry.id,
       action: 'update',
       patch: { active: true },
-      expectedUpdatedAt: null,
+      expectedUpdatedAt: entry.updatedAt,
     });
-    expect(await port.remove('t:aaaa1111', entry.updatedAt)).toEqual({ ok: true });
+    expect(await port.remove('t:aaaa1111')).toEqual({ ok: true });
     expect(service.edit).toHaveBeenLastCalledWith({
       id: entry.id,
       action: 'delete',
       expectedUpdatedAt: entry.updatedAt,
     });
-    expect(await port.remove('t:aaaa1111', null)).toEqual({ ok: true });
-    const removedWithoutStamp = service.edit.mock.calls.at(-1)?.[0] as Record<string, unknown>;
-    expect(removedWithoutStamp.action).toBe('delete');
-    expect('expectedUpdatedAt' in removedWithoutStamp).toBe(false);
     expect(await port.run('t:aaaa1111')).toEqual({ ok: true });
     expect(service.run).toHaveBeenLastCalledWith({ id: entry.id });
     expect(await port.clearEnded()).toEqual({ ok: true, deleted: 2 });
     expect(service.deleteInactive).toHaveBeenCalledTimes(1);
+
+    const unstamped = { ...entry, updatedAt: undefined };
+    const noStampService = makeService({ catalog: vi.fn(async () => [unstamped]) });
+    const noStampPort = createHostAdapter(makeCtx({ schedule: noStampService })).schedule()!;
+    expect(await noStampPort.setActive('t:aaaa1111', false)).toEqual({ ok: true });
+    expect(noStampService.edit).toHaveBeenLastCalledWith({
+      id: entry.id,
+      action: 'update',
+      patch: { active: false },
+      expectedUpdatedAt: null,
+    });
+    expect(await noStampPort.remove('t:aaaa1111')).toEqual({ ok: true });
+    const removedWithoutStamp = noStampService.edit.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(removedWithoutStamp.action).toBe('delete');
+    expect('expectedUpdatedAt' in removedWithoutStamp).toBe(false);
   });
 
   it('动作只接收短 id：宿主完整 id 不会被转发到宿主', async () => {
     const service = makeService();
     const port = createHostAdapter(makeCtx({ schedule: service })).schedule()!;
 
-    expect(await port.setActive(entry.id, false, entry.updatedAt)).toEqual({ ok: false, reason: 'not-found' });
+    expect(await port.setActive(entry.id, false)).toEqual({ ok: false, reason: 'not-found' });
     expect(await port.run(entry.id)).toEqual({ ok: false, reason: 'not-found' });
-    expect(await port.remove(entry.id, entry.updatedAt)).toEqual({ ok: false, reason: 'not-found' });
+    expect(await port.remove(entry.id)).toEqual({ ok: false, reason: 'not-found' });
     expect(service.edit).not.toHaveBeenCalled();
     expect(service.run).not.toHaveBeenCalled();
   });
@@ -1480,7 +1354,7 @@ describe('schedule（可选服务）', () => {
     const service = makeService({ catalog: vi.fn(async () => [entry, duplicate]) });
     const port = createHostAdapter(makeCtx({ schedule: service })).schedule()!;
 
-    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'ambiguous' });
+    expect(await port.setActive('t:aaaa1111', false)).toEqual({ ok: false, reason: 'ambiguous' });
     expect(service.edit).not.toHaveBeenCalled();
   });
 
@@ -1512,10 +1386,10 @@ describe('schedule（可选服务）', () => {
     const adapter = createHostAdapter(makeCtx({ schedule: service }));
     const port = adapter.schedule()!;
 
-    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'conflict' });
-    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'not-found' });
-    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'failed' });
-    expect(await port.setActive('t:aaaa1111', false, null)).toEqual({ ok: false, reason: 'invalid' });
+    expect(await port.setActive('t:aaaa1111', false)).toEqual({ ok: false, reason: 'conflict' });
+    expect(await port.setActive('t:aaaa1111', false)).toEqual({ ok: false, reason: 'not-found' });
+    expect(await port.setActive('t:aaaa1111', false)).toEqual({ ok: false, reason: 'failed' });
+    expect(await port.setActive('t:aaaa1111', false)).toEqual({ ok: false, reason: 'invalid' });
     expect(await port.run('t:aaaa1111')).toEqual({ ok: false, reason: 'pending' });
     expect(await port.run('t:aaaa1111')).toEqual({ ok: false, reason: 'archived' });
     expect(await port.run('t:aaaa1111')).toEqual({ ok: false, reason: 'failed' });
