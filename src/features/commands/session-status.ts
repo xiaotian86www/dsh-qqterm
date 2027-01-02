@@ -2,7 +2,7 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import type { PendingUserAction, SessionContextUsage, SessionManager, SessionTurnProgress } from '../session/index.ts';
 import { num } from '../format/num.ts';
 import {
-  sessionLinkRow,
+  sessionReceiptLinks,
   sessionTargetLabel,
 } from '../session-source.ts';
 import { effortLabel } from '../format/effort-label.ts';
@@ -174,12 +174,7 @@ async function renderStatus(
 
   // 停止入口恒定给：点开时是否在生成已经变了，由 /stop 自己回答
   const referenceable = displaySessionId !== undefined && manager.sessionReferencesAvailable();
-  lines.push('', sessionLinkRow(displaySessionId, {
-    inspectable: true,
-    referenceable,
-    pull: true,
-    archivable: true,
-  }));
+  lines.push('', sessionReceiptLinks(displaySessionId, referenceable));
 
   return lines.join('\n');
 }

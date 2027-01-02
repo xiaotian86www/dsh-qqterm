@@ -444,23 +444,15 @@ describe('/status（有会话）', () => {
     expect(text.trimEnd().endsWith('/>')).toBe(true);
   });
 
-  it('会话回执末尾给归档入口，排在停止之后', async () => {
-    const text = await run(makeManager({ agentStatus: 'running' }));
-    expect(text).toContain('<qqbot-cmd-input text="/sessions archive s:9d2c4410" show="归档"/>');
-    expect(text.indexOf('show="停止"')).toBeLessThan(text.indexOf('show="归档"'));
-  });
-
-  it('有会话时给回放入口，排在回复之后、状态之前', async () => {
-    const text = await run(makeManager({ referenceable: true }));
-    expect(text).toContain('<qqbot-cmd-input text="/pull s:9d2c4410" show="回放"/>');
-    expect(text.indexOf('show="引用"')).toBeLessThan(text.indexOf('show="回放"'));
-    expect(text.indexOf('show="回放"')).toBeLessThan(text.indexOf('show="状态"'));
-  });
-
-  it('有跨会话引用服务时当前会话也给引用入口，排在状态之前', async () => {
-    const text = await run(makeManager({ referenceable: true }));
+  it('会话回执给常用入口、引用与归档，末尾用更多指向完整操作', async () => {
+    const text = await run(makeManager({ referenceable: true, agentStatus: 'running' }));
+    expect(text).toContain('<qqbot-cmd-input text="/actions s:9d2c4410" show="更多"/>');
     expect(text).toContain('<qqbot-cmd-input text="@s:9d2c4410 " show="引用"/>');
-    expect(text.indexOf('show="引用"')).toBeLessThan(text.indexOf('show="状态"'));
+    expect(text).toContain('<qqbot-cmd-input text="/sessions archive s:9d2c4410" show="归档"/>');
+    expect(text).not.toContain('show="回放"');
+    expect(text.indexOf('show="状态"')).toBeLessThan(text.indexOf('show="停止"'));
+    expect(text.indexOf('show="停止"')).toBeLessThan(text.indexOf('show="归档"'));
+    expect(text.indexOf('show="归档"')).toBeLessThan(text.indexOf('show="更多"'));
   });
 
   it('生成中状态入口在停止入口之前', async () => {
@@ -507,30 +499,35 @@ function makeOtherManager(): SessionManager {
 }
 
 describe('/status <会话 id>', () => {
-  it('按短 id 看另一个会话，尾部给回复、回放、状态、切换与停止', async () => {
+  it('按短 id 看另一个会话，尾部给回复、状态、切换、停止、归档与更多', async () => {
     const text = await run(makeOtherManager(), config, 's:11112222');
     expect(text).toContain('**会话**: 「后台会话」 · `s:11112222`');
     expect(text).toContain('**状态**: ⚡ 生成中');
     expect(text).toContain('<qqbot-cmd-input text="/to s:11112222 -- " show="回复"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/pull s:11112222" show="回放"/>');
     expect(text).toContain('<qqbot-cmd-input text="/status s:11112222" show="状态"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions resume s:11112222" show="切换"/>');
     expect(text).toContain('<qqbot-cmd-input text="/stop s:11112222" show="停止"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/actions s:11112222" show="更多"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions archive s:11112222" show="归档"/>');
+    expect(text).not.toContain('show="回放"');
     expect(text).not.toContain('<qqbot-cmd-input text="/stop" show="停止"/>');
   });
 
-  it('有引用服务时指定当前会话也给引用入口', async () => {
+  it('有引用服务时指定当前会话加上引用与归档入口', async () => {
     const text = await run(makeManager({ referenceable: true }), config, 's:9d2c4410');
     expect(text).toContain('<qqbot-cmd-input text="@s:9d2c4410 " show="引用"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions archive s:9d2c4410" show="归档"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/actions s:9d2c4410" show="更多"/>');
   });
 
-  it('目标是当前会话时照常给回复、回放、状态与切换', async () => {
+  it('目标是当前会话时照常给回复、状态、切换、停止、归档与更多', async () => {
     const text = await run(makeManager({ agentStatus: 'running' }), config, 's:9d2c4410');
     expect(text).toContain('<qqbot-cmd-input text="/to s:9d2c4410 -- " show="回复"/>');
-    expect(text).toContain('<qqbot-cmd-input text="/pull s:9d2c4410" show="回放"/>');
     expect(text).toContain('<qqbot-cmd-input text="/status s:9d2c4410" show="状态"/>');
     expect(text).toContain('<qqbot-cmd-input text="/stop s:9d2c4410" show="停止"/>');
     expect(text).toContain('<qqbot-cmd-input text="/sessions resume s:9d2c4410" show="切换"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/sessions archive s:9d2c4410" show="归档"/>');
+    expect(text).toContain('<qqbot-cmd-input text="/actions s:9d2c4410" show="更多"/>');
   });
 
   it('找不到目标时回警告，不展示当前会话', async () => {

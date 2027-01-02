@@ -7,7 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { handleInbound, inboundBody } from '../../src/features/inbound.ts';
-import { receiptSessionLinks } from '../../src/features/session-source.ts';
+import { sessionReceiptLinks } from '../../src/features/session-source.ts';
 import type { SessionManager, SessionRecord } from '../../src/features/session/index.ts';
 import type { InboundMessage } from '../../src/features/ports.ts';
 import type { Logger } from '../../src/types.ts';
@@ -144,7 +144,7 @@ describe('入站端口：派发不等待本轮 turn', () => {
 
     expect(record.agent.send).toHaveBeenCalledTimes(1);
     expect(sendText.mock.calls[0]?.[0])
-      .toBe(`✅ 已插话 · \`s:a\`\n\n${receiptSessionLinks('s:a', false)}`);
+      .toBe(`✅ 已插话 · \`s:a\`\n\n${sessionReceiptLinks('s:a')}`);
   });
 
   it('空闲会话的消息马上进 followup，不被另一个生成中的会话挡住', async () => {

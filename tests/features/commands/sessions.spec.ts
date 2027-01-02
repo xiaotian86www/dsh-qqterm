@@ -216,7 +216,7 @@ describe('/sessions 列表', () => {
     expect(lineOf('s:bbbb2222')).not.toContain('✅');
   });
 
-  it('行尾给回复、回放、状态、任务、差异、停止与归档入口', async () => {
+  it('行尾给回复、状态、停止、归档与更多入口', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 's:aaaa1111', title: '生成中的', running: true, live: true }),
@@ -236,26 +236,23 @@ describe('/sessions 列表', () => {
     expect(lineOf('s:aaaa1111')).toContain('show="s:aaaa1111 · ');
     expect(nextLineOf('s:aaaa1111')).toContain(
       '<qqbot-cmd-input text="/to s:aaaa1111 -- " show="回复"/>'
-        + ' · <qqbot-cmd-input text="/pull s:aaaa1111" show="回放"/>'
         + ' · <qqbot-cmd-input text="/status s:aaaa1111" show="⚡ 状态"/>'
-        + ' · <qqbot-cmd-input text="/tasks s:aaaa1111" show="任务"/>'
-        + ' · <qqbot-cmd-input text="/diff s:aaaa1111" show="差异"/>'
         + ' · <qqbot-cmd-input text="/stop s:aaaa1111" show="停止"/>'
-        + ' · <qqbot-cmd-input text="/sessions archive s:aaaa1111" show="归档"/>',
+        + ' · <qqbot-cmd-input text="/sessions archive s:aaaa1111" show="归档"/>'
+        + ' · <qqbot-cmd-input text="/actions s:aaaa1111" show="更多"/>',
     );
     // 还没打开的会话也照给，列表不区分打开与否；状态与停止恒定给出，不按是否在生成
     expect(text).toContain('\n<qqbot-cmd-input text="/to s:bbbb2222 -- " show="回复"');
     expect(lineOf('s:bbbb2222')).not.toContain('show="回复"');
     expect(nextLineOf('s:bbbb2222')).toContain('text="/to s:bbbb2222 -- " show="回复"');
-    expect(nextLineOf('s:bbbb2222')).toContain('text="/pull s:bbbb2222" show="回放"');
-    expect(nextLineOf('s:bbbb2222')).toContain('text="/diff s:bbbb2222" show="差异"');
     expect(nextLineOf('s:bbbb2222')).toContain('text="/status s:bbbb2222" show="状态"');
-    expect(nextLineOf('s:bbbb2222')).toContain('text="/tasks s:bbbb2222" show="任务"');
     expect(nextLineOf('s:bbbb2222')).toContain('text="/stop s:bbbb2222" show="停止"');
     expect(nextLineOf('s:bbbb2222')).toContain('text="/sessions archive s:bbbb2222" show="归档"');
+    expect(nextLineOf('s:bbbb2222')).toContain('text="/actions s:bbbb2222" show="更多"');
+    expect(nextLineOf('s:bbbb2222')).not.toContain('show="回放"');
   });
 
-  it('有跨会话引用服务时每行都给引用入口，当前行同样给', async () => {
+  it('有跨会话引用服务时每行给引用、归档与更多', async () => {
     const manager = makeManager({
       sessionReferencesAvailable: vi.fn(() => true),
       listWorkspaceGroups: vi.fn(async () => groupsOf(
@@ -272,10 +269,16 @@ describe('/sessions 列表', () => {
       return index >= 0 ? lines[index + 1] ?? '' : '';
     };
 
-    expect(nextLineOf('s:aaaa1111')).toContain('text="@s:aaaa1111 " show="引用"');
-    // 引用与回复都不按当前会话区分
+    expect(nextLineOf('s:aaaa1111')).toContain('show="引用"');
+    expect(nextLineOf('s:aaaa1111')).toContain('text="/sessions archive s:aaaa1111" show="归档"');
+    expect(nextLineOf('s:aaaa1111')).toContain('text="/actions s:aaaa1111" show="更多"');
+    expect(nextLineOf('s:aaaa1111')).not.toContain('show="回放"');
+    // 回复不按当前会话区分
     expect(nextLineOf('s:aaaa1111')).toContain('text="/to s:aaaa1111 -- " show="回复"');
-    expect(nextLineOf('s:bbbb2222')).toContain('text="@s:bbbb2222 " show="引用"');
+    expect(nextLineOf('s:bbbb2222')).toContain('show="引用"');
+    expect(nextLineOf('s:bbbb2222')).toContain('text="/sessions archive s:bbbb2222" show="归档"');
+    expect(nextLineOf('s:bbbb2222')).toContain('text="/actions s:bbbb2222" show="更多"');
+    expect(nextLineOf('s:bbbb2222')).not.toContain('show="回放"');
   });
 
   it('空闲但名下有后台任务的会话在状态入口标 ⏳', async () => {
@@ -1496,20 +1499,18 @@ describe('/sessions unarchive', () => {
 
     expect(manager.unarchiveSession).toHaveBeenCalledWith('s:22222222');
     expect(text).toContain('已取消归档');
-    // 底部是统一的一行快捷入口：取消归档后会话重新可见，状态与停止入口都成立
+    // 底部是统一的常用入口行：取消归档后会话重新可见，状态与停止入口都成立
     expect(text).toContain(
       '\n\n<qqbot-cmd-input text="/to s:22222222 -- " show="回复"/> · '
-      + '<qqbot-cmd-input text="/pull s:22222222" show="回放"/> · '
       + '<qqbot-cmd-input text="/status s:22222222" show="状态"/> · '
-      + '<qqbot-cmd-input text="/tasks s:22222222" show="任务"/> · '
-      + '<qqbot-cmd-input text="/diff s:22222222" show="差异"/> · '
       + '<qqbot-cmd-input text="/sessions resume s:22222222" show="切换"/> · '
       + '<qqbot-cmd-input text="/stop s:22222222" show="停止"/> · '
-      + '<qqbot-cmd-input text="/sessions archive s:22222222" show="归档"/>',
+      + '<qqbot-cmd-input text="/sessions archive s:22222222" show="归档"/> · '
+      + '<qqbot-cmd-input text="/actions s:22222222" show="更多"/>',
     );
   });
 
-  it('有跨会话引用服务时，取消归档回执也给引用入口', async () => {
+  it('有跨会话引用服务时，取消归档回执给引用、归档与更多', async () => {
     const manager = makeManager({
       listWorkspaceGroups: vi.fn(async () => groupsOf(
         entry({ id: 's:cccc1111' }),
@@ -1522,14 +1523,13 @@ describe('/sessions unarchive', () => {
     expect(text).toContain(
       '\n\n<qqbot-cmd-input text="/to s:22222222 -- " show="回复"/> · '
       + '<qqbot-cmd-input text="@s:22222222 " show="引用"/> · '
-      + '<qqbot-cmd-input text="/pull s:22222222" show="回放"/> · '
       + '<qqbot-cmd-input text="/status s:22222222" show="状态"/> · '
-      + '<qqbot-cmd-input text="/tasks s:22222222" show="任务"/> · '
-      + '<qqbot-cmd-input text="/diff s:22222222" show="差异"/> · '
       + '<qqbot-cmd-input text="/sessions resume s:22222222" show="切换"/> · '
       + '<qqbot-cmd-input text="/stop s:22222222" show="停止"/> · '
-      + '<qqbot-cmd-input text="/sessions archive s:22222222" show="归档"/>',
+      + '<qqbot-cmd-input text="/sessions archive s:22222222" show="归档"/> · '
+      + '<qqbot-cmd-input text="/actions s:22222222" show="更多"/>',
     );
+    expect(text).not.toContain('show="回放"');
   });
 
   it('纯短数字不按序号解释，直接拒绝', async () => {
