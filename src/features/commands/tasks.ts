@@ -1,7 +1,7 @@
 import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionTaskList, SessionTaskStatus, SessionManager } from '../session/index.ts';
 import type { SessionRecord } from '../session/index.ts';
-import { sessionLinkRow, sessionTargetLabel } from '../session-source.ts';
+import { sessionReceiptLinks, sessionTargetLabel } from '../session-source.ts';
 import { cleanInline, actionRow } from '../format/inline.ts';
 import { ArgError, parseArgs, usageHint } from './args.ts';
 import { openTargetSession } from './sessions.ts';
@@ -61,13 +61,7 @@ export async function renderTaskList(
     ? []
     : [
         '',
-        sessionLinkRow(record.sessionId, {
-          inspectable: true,
-          referenceable: manager.sessionReferencesAvailable(),
-          pull: true,
-          archivable: true,
-          compact: true,
-        }),
+        sessionReceiptLinks(record.sessionId, manager.sessionReferencesAvailable()),
       ];
   if (record !== undefined) {
     const title = await manager.sessionTitle(record.sessionId);

@@ -23,7 +23,7 @@ const { toInboundMessage } = await import('../../src/platform/inbound-adapter.ts
 const { createOutboundRouter, sessionViewOf } = await import('../../src/features/outbound.ts');
 const { createOutbound } = await import('../../src/transport/send.ts');
 const { createPlatformPort, classifyDeliveryError } = await import('../../src/platform/platform-port.ts');
-const { sessionLinkRow, createSessionPresenter } = await import('../../src/features/session-source.ts');
+const { sessionMessageLinks, createSessionPresenter } = await import('../../src/features/session-source.ts');
 const { createHostFixture, fakeAgent, OWNER } = await import('../fixtures/host.ts');
 const { SessionPrefsStore } = await import('../../src/persistence/session-prefs-store.ts');
 const { fakeQQBot } = await import('../fixtures/qq.ts');
@@ -133,7 +133,7 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(agent, TURN_END);
     await settle();
 
-    expect(bot.texts()).toEqual([`你好，我是助手\n\n${sessionLinkRow(record!.sessionId, { pull: true, inspectable: true, archivable: true })}`]);
+    expect(bot.texts()).toEqual([`你好，我是助手\n\n${sessionMessageLinks(record!.sessionId, { archivable: true })}`]);
     // 发给说话的人，且当前会话不加来源头
     expect(bot.sent[0]!.target).toEqual({ scope: 'c2c', targetId: OWNER });
   });
@@ -168,7 +168,7 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(originalAgent, TURN_END);
     await settle();
 
-    const originalText = `来自原当前会话\n\n${sessionLinkRow(original.sessionId, { pull: true, inspectable: true, archivable: true })}`;
+    const originalText = `来自原当前会话\n\n${sessionMessageLinks(original.sessionId, { archivable: true })}`;
     expect(bot.texts()).toEqual([originalText]);
     for (const command of ['/to s:', '/pull s:', '/sessions resume s:']) {
       expect(originalText).toContain(command);
@@ -228,15 +228,15 @@ describe('QQ 消息全链路', () => {
     host.sessionEvent(agent, assistant('第一条重试后送达'));
     await settle();
 
-    expect(bot.texts()).toEqual([`第一条重试后送达\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true, archivable: true })}`]);
+    expect(bot.texts()).toEqual([`第一条重试后送达\n\n${sessionMessageLinks(record.sessionId, { archivable: true })}`]);
 
     host.sessionEvent(agent, assistant('第二条正常'));
     host.sessionEvent(agent, TURN_END);
     await settle();
 
     expect(bot.texts()).toEqual([
-      `第一条重试后送达\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true, archivable: true })}`,
-      `第二条正常\n\n${sessionLinkRow(record.sessionId, { pull: true, inspectable: true, archivable: true })}`,
+      `第一条重试后送达\n\n${sessionMessageLinks(record.sessionId, { archivable: true })}`,
+      `第二条正常\n\n${sessionMessageLinks(record.sessionId, { archivable: true })}`,
     ]);
     expect(manager.currentSessionId()).toBe(record.sessionId);
     host.dispose();

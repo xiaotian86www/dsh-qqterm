@@ -109,7 +109,7 @@ export function steeredPromptReceipt(
   title: string | undefined,
   referenceable = false,
 ): string {
-  return `✅ 已插话 · ${sessionTargetLabel(sessionId, title)}\n\n${receiptSessionLinks(sessionId, referenceable)}`;
+  return `✅ 已插话 · ${sessionTargetLabel(sessionId, title)}\n\n${sessionReceiptLinks(sessionId, referenceable)}`;
 }
 
 export function unqueuedPromptReceipt(
@@ -117,60 +117,65 @@ export function unqueuedPromptReceipt(
   title: string | undefined,
   referenceable = false,
 ): string {
-  return `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}\n\n${receiptSessionLinks(sessionId, referenceable)}`;
+  return `✅ 已取消排队 · ${sessionTargetLabel(sessionId, title)}\n\n${sessionReceiptLinks(sessionId, referenceable)}`;
 }
 
-/** 终态回执共用的会话快捷入口行 */
-export function receiptSessionLinks(sessionId: string, referenceable: boolean): string {
-  return sessionLinkRow(sessionId, {
-    inspectable: true,
-    referenceable,
-    pull: true,
-    archivable: true,
-    compact: true,
-  });
+/** 回执底部的常用入口；没有会话时只给状态。 */
+export function sessionReceiptLinks(sessionId: string | undefined, referenceable = false): string {
+  if (sessionId === undefined) return commandLink('/status', '状态');
+  return actionRow(...compactSessionLinks(sessionId, { referenceable, switchable: true }));
 }
 
-export function sessionLinkRow(
-  sessionId: string | undefined,
-  options: {
-    archivable?: boolean;
-    inspectable?: boolean;
-    referenceable?: boolean;
-    pull?: boolean;
-    /** 给出切换入口；默认给，调用方按场景省略 */
-    resumable?: boolean;
-    /** 给出停止入口；默认给，调用方按场景省略 */
-    stoppable?: boolean;
-    /** 状态入口展示文本；列表用运行标记前缀 */
-    statusLabel?: string;
-    /** 回执与列表只保留常用项并追加「更多」，完整操作在 /actions 查看 */
-    compact?: boolean;
-  } = {},
+export function sessionListLinks(
+  sessionId: string,
+  options: { referenceable?: boolean; statusMark?: string } = {},
 ): string {
-  if (sessionId === undefined) {
-    return options.inspectable ? commandLink('/status', options.statusLabel ?? '状态') : '';
-  }
-  if (options.compact) {
-    const links = [sessionReplyLink(sessionId)];
-    if (options.referenceable) links.push(sessionReferenceLink(sessionId));
-    if (options.inspectable) links.push(sessionStatusLink(sessionId, options.statusLabel ?? '状态'));
-    if (options.resumable ?? true) links.push(sessionResumeLink(sessionId));
-    if (options.stoppable ?? true) links.push(sessionStopLink(sessionId));
-    if (options.archivable) links.push(sessionArchiveLink(sessionId));
-    links.push(commandLink(`/actions ${sessionId}`, '更多'));
-    return actionRow(...links);
-  }
+  return actionRow(...compactSessionLinks(sessionId, {
+    referenceable: options.referenceable ?? false,
+    switchable: false,
+    statusLabel: `${options.statusMark ?? ''}状态`,
+  }));
+}
+
+export function sessionNewLinks(
+  sessionId: string,
+  options: { current: boolean; referenceable?: boolean },
+): string {
+  return actionRow(...compactSessionLinks(sessionId, {
+    referenceable: options.referenceable ?? false,
+    switchable: !options.current,
+  }));
+}
+
+/** 助手消息尾部的完整入口。 */
+export function sessionMessageLinks(
+  sessionId: string,
+  options: { referenceable?: boolean; archivable?: boolean } = {},
+): string {
   const links = [sessionReplyLink(sessionId)];
   if (options.referenceable) links.push(sessionReferenceLink(sessionId));
-  if (options.pull) links.push(sessionPullLink(sessionId));
-  if (options.inspectable) links.push(sessionStatusLink(sessionId, options.statusLabel ?? '状态'));
-  links.push(sessionTasksLink(sessionId));
-  links.push(sessionDiffLink(sessionId));
-  if (options.resumable ?? true) links.push(sessionResumeLink(sessionId));
-  if (options.stoppable ?? true) links.push(sessionStopLink(sessionId));
+  links.push(sessionPullLink(sessionId), sessionStatusLink(sessionId));
+  links.push(sessionTasksLink(sessionId), sessionDiffLink(sessionId));
+  links.push(sessionResumeLink(sessionId));
+  links.push(sessionStopLink(sessionId));
   if (options.archivable) links.push(sessionArchiveLink(sessionId));
   return actionRow(...links);
+}
+
+function compactSessionLinks(
+  sessionId: string,
+  options: { referenceable: boolean; switchable: boolean; statusLabel?: string },
+): string[] {
+  const links = [sessionReplyLink(sessionId)];
+  if (options.referenceable) links.push(sessionReferenceLink(sessionId));
+  links.push(sessionStatusLink(sessionId, options.statusLabel));
+  if (options.switchable) links.push(sessionResumeLink(sessionId));
+  links.push(
+    sessionStopLink(sessionId),
+    sessionArchiveLink(sessionId),
+    commandLink(`/actions ${sessionId}`, '更多'),
+  );
+  return links;
 }
 
 export function sessionTargetLabel(sessionId: string, title?: string): string {
@@ -191,11 +196,9 @@ export function decorateSessionMessage(
   if (body === '') return '';
   const head = `${sessionSourceHeader(sessionId, title)}\n\n${body}`;
   if (!withFooter) return head;
-  return `${head}\n\n${sessionLinkRow(sessionId, {
+  return `${head}\n\n${sessionMessageLinks(sessionId, {
     archivable,
-    inspectable: true,
     referenceable,
-    pull: true,
   })}`;
 }
 
@@ -218,11 +221,9 @@ export function createSessionPresenter(view: SessionView): SessionPresenter {
       if (!withFooter) return markdown;
       const body = markdown.trim();
       if (body === '') return markdown;
-      return `${body}\n\n${sessionLinkRow(sessionId, {
+      return `${body}\n\n${sessionMessageLinks(sessionId, {
         archivable: view.canArchive(),
-        inspectable: true,
         referenceable: view.canReference?.() ?? false,
-        pull: true,
       })}`;
     }
     return decorateSessionMessage(

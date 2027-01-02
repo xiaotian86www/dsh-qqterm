@@ -10,7 +10,7 @@ import type { CommandDeps, CommandContext } from '../../../src/features/commands
 import type { SessionManager } from '../../../src/features/session/index.ts';
 import type { SessionRecord } from '../../../src/features/session/types.ts';
 import { stopCommand } from '../../../src/features/commands/misc.ts';
-import { receiptSessionLinks } from '../../../src/features/session-source.ts';
+import { sessionReceiptLinks } from '../../../src/features/session-source.ts';
 
 const CURRENT = 's:9d2c4410';
 const OTHER = 's:04de1556';
@@ -104,7 +104,7 @@ describe('/stop', () => {
     const { value } = record('running');
     const manager = makeManager({ current: value, outcome: { cancelled: true, jobs: 0 } });
 
-    expect(await run(manager, '')).toBe(`⛔ 已中止\n\n${receiptSessionLinks(CURRENT, false)}`);
+    expect(await run(manager, '')).toBe(`⛔ 已中止\n\n${sessionReceiptLinks(CURRENT)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
     expect(manager.stopAllActivity).not.toHaveBeenCalled();
   });
@@ -114,7 +114,7 @@ describe('/stop', () => {
     const manager = makeManager({ current: value, outcome: { cancelled: true, jobs: 2 } });
 
     expect(await run(manager, ''))
-      .toBe(`⛔ 已中止生成，并停止 2 个后台任务\n\n${receiptSessionLinks(CURRENT, false)}`);
+      .toBe(`⛔ 已中止生成，并停止 2 个后台任务\n\n${sessionReceiptLinks(CURRENT)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
   });
 
@@ -122,7 +122,7 @@ describe('/stop', () => {
     const { value } = record('idle');
     const manager = makeManager({ current: value, outcome: { cancelled: false, jobs: 2 } });
 
-    expect(await run(manager, '')).toBe(`⛔ 已停止 2 个后台任务\n\n${receiptSessionLinks(CURRENT, false)}`);
+    expect(await run(manager, '')).toBe(`⛔ 已停止 2 个后台任务\n\n${sessionReceiptLinks(CURRENT)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(CURRENT);
   });
 
@@ -151,7 +151,7 @@ describe('/stop <id>', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`⛔ 已中止「修登录」 · s:04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`⛔ 已中止「修登录」 · s:04de1556\n\n${sessionReceiptLinks(OTHER)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
     // 目标命令只按目标 id 读记录，不碰当前指针，也不批量停止
     const recordCalls = (manager.getSessionRecord as unknown as { mock: { calls: unknown[][] } }).mock.calls;
@@ -167,7 +167,7 @@ describe('/stop <id>', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`⛔ 已中止「修登录」，并停止 2 个后台任务 · s:04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`⛔ 已中止「修登录」，并停止 2 个后台任务 · s:04de1556\n\n${sessionReceiptLinks(OTHER)}`);
   });
 
   it('目标会话空闲但有后台任务时只停任务，回执带 id', async () => {
@@ -178,7 +178,7 @@ describe('/stop <id>', () => {
     });
 
     expect(await run(manager, OTHER.toUpperCase()))
-      .toBe(`⛔ 已停止 3 个后台任务 · s:04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`⛔ 已停止 3 个后台任务 · s:04de1556\n\n${sessionReceiptLinks(OTHER)}`);
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);
   });
 
@@ -204,7 +204,7 @@ describe('/stop <id>', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`⛔ 已中止「修登录」 · s:04de1556\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`⛔ 已中止「修登录」 · s:04de1556\n\n${sessionReceiptLinks(OTHER)}`);
     const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
     expect(switchCalls[0]?.[1]).toEqual({ openOnly: true });
     expect(manager.stopSessionActivity).toHaveBeenCalledWith(OTHER);

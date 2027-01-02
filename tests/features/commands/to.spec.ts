@@ -27,7 +27,7 @@ const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi
 const TARGET = 's:3f2a9b1c';
 const CURRENT = 's:9d2c4410';
 
-/** 非当前会话回执底部的常用入口与「更多」（顺序与 sessionLinkRow 一致） */
+/** 非当前会话回执底部的常用入口与「更多」（顺序与 sessionReceiptLinks 一致） */
 const TARGET_LINKS = [
   '<qqbot-cmd-input text="/to s:3f2a9b1c -- " show="回复"/>',
   '<qqbot-cmd-input text="/status s:3f2a9b1c" show="状态"/>',

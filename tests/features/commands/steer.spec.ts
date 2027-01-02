@@ -13,7 +13,7 @@ import type { Logger } from '../../../src/types.ts';
 import { steerCommand } from '../../../src/features/commands/misc.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
 import { buildCommandRegistry } from '../../../src/features/commands/index.ts';
-import { receiptSessionLinks } from '../../../src/features/session-source.ts';
+import { sessionReceiptLinks } from '../../../src/features/session-source.ts';
 
 const state = vi.hoisted(() => ({ sent: [] as string[] }));
 
@@ -164,7 +164,7 @@ describe('/steer 当前会话', () => {
     const manager = makeManager({ current });
 
     expect(await run(manager))
-      .toBe(`✅ 已插话 · \`s:9d2c4410\`\n\n${receiptSessionLinks(CURRENT, false)}`);
+      .toBe(`✅ 已插话 · \`s:9d2c4410\`\n\n${sessionReceiptLinks(CURRENT)}`);
     expect(manager.steerQueued).toHaveBeenCalledWith(CURRENT, 'm-2');
     expect(current.agent.cancel).not.toHaveBeenCalled();
   });
@@ -208,7 +208,7 @@ describe('/steer 指定会话与消息', () => {
     const manager = makeManager({ current, acquired: [other] });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`✅ 已插话 · 「修登录」 · \`s:04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`✅ 已插话 · 「修登录」 · \`s:04de1556\`\n\n${sessionReceiptLinks(OTHER)}`);
     expect(manager.steerQueued).toHaveBeenCalledWith(OTHER, 'm-1');
     expect(manager.isCurrentSession).not.toHaveBeenCalled();
   });
@@ -218,7 +218,7 @@ describe('/steer 指定会话与消息', () => {
     const manager = makeManager({ acquired: [other] });
 
     expect(await run(manager, 's:04de1556 m-1'))
-      .toBe(`✅ 已插话 · \`s:04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`✅ 已插话 · \`s:04de1556\`\n\n${sessionReceiptLinks(OTHER)}`);
     expect(manager.steerQueued).toHaveBeenCalledWith(OTHER, 'm-1');
   });
 
@@ -251,7 +251,7 @@ describe('/steer 指定会话与消息', () => {
     });
 
     expect(await run(manager, '04de1556'))
-      .toBe(`✅ 已插话 · 「修登录」 · \`s:04de1556\`\n\n${receiptSessionLinks(OTHER, false)}`);
+      .toBe(`✅ 已插话 · 「修登录」 · \`s:04de1556\`\n\n${sessionReceiptLinks(OTHER)}`);
     const switchCalls = (manager.switchSession as ReturnType<typeof vi.fn>).mock.calls;
     expect(switchCalls[0]?.[1]).toEqual({ openOnly: true });
     expect(manager.steerQueued).toHaveBeenCalledWith(OTHER, 'm-1');

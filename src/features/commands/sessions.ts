@@ -6,7 +6,8 @@ import { formatRelativeTime } from '../format/time.ts';
 import { workspaceReceiptLabel, workspaceTargetFailureText } from '../session/index.ts';
 import { actionRow, cleanInline, clip, commandLink } from '../format/inline.ts';
 import {
-  sessionLinkRow,
+  sessionListLinks,
+  sessionReceiptLinks,
   sessionTargetLabel,
 } from '../session-source.ts';
 import type {
@@ -273,17 +274,12 @@ function renderLine(entry: WorkspaceSession, label: string): string {
   return commandLink(`/sessions resume ${displayId(entry.id)}`, label);
 }
 
-/** 行尾快捷操作统一由 sessionLinkRow 拼；列表不给「切换」（行首标题已能打开/接回）。 */
+/** 行尾快捷操作；行首标题已能打开/接回会话。 */
 function quickLinks(entry: WorkspaceSession, referenceable: boolean): string {
   const mark = sessionMark(sessionActivity(entry.running, entry.liveJobs, entry.runningChildren, entry.pendingUserAction));
-  return sessionLinkRow(entry.id, {
+  return sessionListLinks(entry.id, {
     referenceable,
-    pull: true,
-    inspectable: true,
-    statusLabel: `${mark}状态`,
-    resumable: false,
-    archivable: true,
-    compact: true,
+    statusMark: mark,
   });
 }
 
@@ -855,13 +851,7 @@ function renderUnarchive(
     return `⚠️ ${archiveFailureText(entry, outcome, 'unarchive')} · ${commandLink('/sessions archived', '已归档')}`;
   }
 
-  const links = sessionLinkRow(entry.id, {
-    inspectable: true,
-    referenceable,
-    pull: true,
-    archivable: true,
-    compact: true,
-  });
+  const links = sessionReceiptLinks(entry.id, referenceable);
   return [
     `♻️ 已取消归档「${shortTitle(entry)}」 · \`${displayId(entry.id)}\``,
     '',

@@ -7,7 +7,7 @@ import { ArgError, parseArgs, usageHint } from './args.ts';
 import type { CommandArgs, CommandSpec } from './args.ts';
 import {
   queuedPromptReceipt,
-  sessionLinkRow,
+  sessionReceiptLinks,
   sessionTargetLabel,
   steeredPromptReceipt,
 } from '../session-source.ts';
@@ -120,13 +120,7 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
             receipt = `✅ 已发送到${label}`;
             break;
         }
-        const links = sessionLinkRow(sessionId, {
-          inspectable: true,
-          referenceable: manager.sessionReferencesAvailable(),
-          pull: true,
-          archivable: true,
-          compact: true,
-        });
+        const links = sessionReceiptLinks(sessionId, manager.sessionReferencesAvailable());
         return `${receipt}\n\n${links}`;
       }
 

@@ -14,7 +14,7 @@ import {
 } from '../session/index.ts';
 import { buildPromptBody } from '../prompt-body.ts';
 import { takeQuote } from './quote.ts';
-import { sessionLinkRow } from '../session-source.ts';
+import { sessionNewLinks } from '../session-source.ts';
 import { errorMessage } from '../../errors.ts';
 
 const DIR_MISSING = `⚠️ --dir 后要跟目录${usageHint('new')}`;
@@ -194,12 +194,9 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
           withSettingFailure(withTeamFailure(head, started.teamError), started.settingWarning),
           started.promptError,
         );
-        const links = sessionLinkRow(started.sessionId, {
-          inspectable: true,
+        const links = sessionNewLinks(started.sessionId, {
+          current: false,
           referenceable: manager.sessionReferencesAvailable(),
-          pull: true,
-          archivable: true,
-          compact: true,
         });
         return `${receipt}\n\n${links}`;
       }
@@ -245,13 +242,9 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
           withSettingFailure(withTeamFailure(head, started.teamError), started.settingWarning),
           started.promptError,
         );
-        const links = sessionLinkRow(started.sessionId, {
-          inspectable: true,
+        const links = sessionNewLinks(started.sessionId, {
+          current: true,
           referenceable: manager.sessionReferencesAvailable(),
-          pull: true,
-          resumable: false,
-          archivable: true,
-          compact: true,
         });
         return `${receipt}\n\n${links}`;
       }

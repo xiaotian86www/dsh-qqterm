@@ -2,7 +2,7 @@ import type { CommandDeps, SlashCommand } from './types.ts';
 import type { SessionManager, SessionRecord } from '../session/index.ts';
 
 import {
-  receiptSessionLinks,
+  sessionReceiptLinks,
   sourceTitle,
   steeredPromptReceipt,
   unqueuedPromptReceipt,
@@ -20,10 +20,10 @@ function stopActivityReceipt(
     const head = outcome.jobs > 0
       ? `⛔ 已中止生成，并停止 ${outcome.jobs} 个后台任务`
       : '⛔ 已中止';
-    return `${head}\n\n${receiptSessionLinks(sessionId, referenceable)}`;
+    return `${head}\n\n${sessionReceiptLinks(sessionId, referenceable)}`;
   }
   if (outcome.jobs === 0) return '⚠️ 当前没有进行中的生成或后台任务';
-  return `⛔ 已停止 ${outcome.jobs} 个后台任务\n\n${receiptSessionLinks(sessionId, referenceable)}`;
+  return `⛔ 已停止 ${outcome.jobs} 个后台任务\n\n${sessionReceiptLinks(sessionId, referenceable)}`;
 }
 
 async function stoppedTargetReceipt(
@@ -39,10 +39,10 @@ async function stoppedTargetReceipt(
     const line = outcome.jobs > 0
       ? `${head}，并停止 ${outcome.jobs} 个后台任务 · ${id}`
       : `${head} · ${id}`;
-    return `${line}\n\n${receiptSessionLinks(record.sessionId, referenceable)}`;
+    return `${line}\n\n${sessionReceiptLinks(record.sessionId, referenceable)}`;
   }
   if (outcome.jobs === 0) return `⚠️ 没有进行中的生成或后台任务 · ${id}`;
-  return `⛔ 已停止 ${outcome.jobs} 个后台任务 · ${id}\n\n${receiptSessionLinks(record.sessionId, referenceable)}`;
+  return `⛔ 已停止 ${outcome.jobs} 个后台任务 · ${id}\n\n${sessionReceiptLinks(record.sessionId, referenceable)}`;
 }
 
 export function stopCommand({ manager }: CommandDeps): SlashCommand {
