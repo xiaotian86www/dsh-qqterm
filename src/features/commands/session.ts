@@ -199,6 +199,7 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
           referenceable: manager.sessionReferencesAvailable(),
           pull: true,
           archivable: true,
+          compact: true,
         });
         return `${receipt}\n\n${links}`;
       }
@@ -250,6 +251,7 @@ export function newCommand({ manager }: CommandDeps): SlashCommand {
           pull: true,
           resumable: false,
           archivable: true,
+          compact: true,
         });
         return `${receipt}\n\n${links}`;
       }

@@ -66,6 +66,7 @@ export async function renderTaskList(
           referenceable: manager.sessionReferencesAvailable(),
           pull: true,
           archivable: true,
+          compact: true,
         }),
       ];
   if (record !== undefined) {

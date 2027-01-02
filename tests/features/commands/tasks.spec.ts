@@ -9,25 +9,23 @@ import { tasksCommand } from '../../../src/features/commands/tasks.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
 import {
   sessionArchiveLink,
-  sessionDiffLink,
-  sessionPullLink,
   sessionReplyLink,
   sessionResumeLink,
   sessionStatusLink,
   sessionStopLink,
-  sessionTasksLink,
 } from '../../../src/features/session-source.ts';
 
 const CURRENT = 's:9d2c4410';
 const OTHER = 's:04de1556';
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const sendText = async () => {};
+const moreLink = (sessionId: string): string => `<qqbot-cmd-input text="/actions ${sessionId}" show="更多"/>`;
 const CURRENT_LINKS = `
 
-${sessionReplyLink(CURRENT)} · ${sessionPullLink(CURRENT)} · ${sessionStatusLink(CURRENT)} · ${sessionTasksLink(CURRENT)} · ${sessionDiffLink(CURRENT)} · ${sessionResumeLink(CURRENT)} · ${sessionStopLink(CURRENT)} · ${sessionArchiveLink(CURRENT)}`;
+${sessionReplyLink(CURRENT)} · ${sessionStatusLink(CURRENT)} · ${sessionResumeLink(CURRENT)} · ${sessionStopLink(CURRENT)} · ${sessionArchiveLink(CURRENT)} · ${moreLink(CURRENT)}`;
 const OTHER_LINKS = `
 
-${sessionReplyLink(OTHER)} · ${sessionPullLink(OTHER)} · ${sessionStatusLink(OTHER)} · ${sessionTasksLink(OTHER)} · ${sessionDiffLink(OTHER)} · ${sessionResumeLink(OTHER)} · ${sessionStopLink(OTHER)} · ${sessionArchiveLink(OTHER)}`;
+${sessionReplyLink(OTHER)} · ${sessionStatusLink(OTHER)} · ${sessionResumeLink(OTHER)} · ${sessionStopLink(OTHER)} · ${sessionArchiveLink(OTHER)} · ${moreLink(OTHER)}`;
 
 function record(sessionId: string, title?: string): SessionRecord {
   return { sessionId, agent: { readEvents: async () => [] } } as unknown as SessionRecord;

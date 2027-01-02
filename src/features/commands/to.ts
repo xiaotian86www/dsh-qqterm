@@ -125,6 +125,7 @@ export function toCommand({ manager, sendText }: CommandDeps): SlashCommand {
           referenceable: manager.sessionReferencesAvailable(),
           pull: true,
           archivable: true,
+          compact: true,
         });
         return `${receipt}\n\n${links}`;
       }

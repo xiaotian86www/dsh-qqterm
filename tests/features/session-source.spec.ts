@@ -255,21 +255,25 @@ describe('排队 / 插话 / 取消回执', () => {
   });
 
   it('插话回执：无论哪个会话都带目标标签与快捷入口', () => {
-    const links = sessionLinkRow('s:04de1556', { inspectable: true, pull: true, archivable: true });
+    const links = sessionLinkRow('s:04de1556', { inspectable: true, archivable: true, compact: true });
     expect(steeredPromptReceipt('s:04de1556', undefined))
       .toBe(`✅ 已插话 · \`s:04de1556\`\n\n${links}`);
     expect(steeredPromptReceipt('s:04de1556', '修登录'))
       .toBe(`✅ 已插话 · 「修登录」 · \`s:04de1556\`\n\n${links}`);
+    expect(steeredPromptReceipt('s:04de1556', '修登录', true)).toContain('show="更多"');
     expect(steeredPromptReceipt('s:04de1556', '修登录', true)).toContain('show="引用"');
+    expect(steeredPromptReceipt('s:04de1556', '修登录', true)).toContain('show="归档"');
   });
 
   it('取消回执：无论哪个会话都带目标标签与快捷入口', () => {
-    const links = sessionLinkRow('s:04de1556', { inspectable: true, pull: true, archivable: true });
+    const links = sessionLinkRow('s:04de1556', { inspectable: true, archivable: true, compact: true });
     expect(unqueuedPromptReceipt('s:04de1556', undefined))
       .toBe(`✅ 已取消排队 · \`s:04de1556\`\n\n${links}`);
     expect(unqueuedPromptReceipt('s:04de1556', '修登录'))
       .toBe(`✅ 已取消排队 · 「修登录」 · \`s:04de1556\`\n\n${links}`);
+    expect(unqueuedPromptReceipt('s:04de1556', '修登录', true)).toContain('show="更多"');
     expect(unqueuedPromptReceipt('s:04de1556', '修登录', true)).toContain('show="引用"');
+    expect(unqueuedPromptReceipt('s:04de1556', '修登录', true)).toContain('show="归档"');
   });
 
   it('两个入口都带消息 id：点哪条只改哪条', () => {

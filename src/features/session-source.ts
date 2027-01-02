@@ -127,6 +127,7 @@ export function receiptSessionLinks(sessionId: string, referenceable: boolean): 
     referenceable,
     pull: true,
     archivable: true,
+    compact: true,
   });
 }
 
@@ -143,10 +144,22 @@ export function sessionLinkRow(
     stoppable?: boolean;
     /** 状态入口展示文本；列表用运行标记前缀 */
     statusLabel?: string;
+    /** 回执与列表只保留常用项并追加「更多」，完整操作在 /actions 查看 */
+    compact?: boolean;
   } = {},
 ): string {
   if (sessionId === undefined) {
     return options.inspectable ? commandLink('/status', options.statusLabel ?? '状态') : '';
+  }
+  if (options.compact) {
+    const links = [sessionReplyLink(sessionId)];
+    if (options.referenceable) links.push(sessionReferenceLink(sessionId));
+    if (options.inspectable) links.push(sessionStatusLink(sessionId, options.statusLabel ?? '状态'));
+    if (options.resumable ?? true) links.push(sessionResumeLink(sessionId));
+    if (options.stoppable ?? true) links.push(sessionStopLink(sessionId));
+    if (options.archivable) links.push(sessionArchiveLink(sessionId));
+    links.push(commandLink(`/actions ${sessionId}`, '更多'));
+    return actionRow(...links);
   }
   const links = [sessionReplyLink(sessionId)];
   if (options.referenceable) links.push(sessionReferenceLink(sessionId));

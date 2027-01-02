@@ -283,6 +283,7 @@ function quickLinks(entry: WorkspaceSession, referenceable: boolean): string {
     statusLabel: `${mark}状态`,
     resumable: false,
     archivable: true,
+    compact: true,
   });
 }
 
@@ -859,6 +860,7 @@ function renderUnarchive(
     referenceable,
     pull: true,
     archivable: true,
+    compact: true,
   });
   return [
     `♻️ 已取消归档「${shortTitle(entry)}」 · \`${displayId(entry.id)}\``,

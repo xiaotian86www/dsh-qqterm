@@ -13,7 +13,7 @@ import type { Logger } from '../../../src/types.ts';
 import type { CommandDeps } from '../../../src/features/commands/types.ts';
 import { compactCommand, newCommand, parseNewArgs } from '../../../src/features/commands/session.ts';
 import { usageHint } from '../../../src/features/commands/args.ts';
-import { sessionArchiveLink, sessionDiffLink, sessionPullLink, sessionReferenceLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink, sessionTasksLink } from '../../../src/features/session-source.ts';
+import { sessionArchiveLink, sessionReferenceLink, sessionReplyLink, sessionResumeLink, sessionStatusLink, sessionStopLink } from '../../../src/features/session-source.ts';
 import type { Quote } from '../../../src/features/inbound.ts';
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -25,12 +25,16 @@ const config = ConfigSchema({
   access: { owner: 'user1' },
 } as QQTermConfig);
 
-// 回执底部的入口按场景拼：前台给回复、回放、状态、任务、差异、停止与归档，后台再加切换；
+// 回执底部的常用入口按场景拼：前台给回复、状态、停止与归档，后台再加切换，有引用服务时在回复后加引用，完整操作从「更多」进；
 // 停止入口恒定给，点开由 /stop 自己回答有没有在进行中的活；
 // 前台入口带新会话短 id，旧回执点开仍作用于那个会话。
+const moreLink = (sessionId: string): string => `<qqbot-cmd-input text="/actions ${sessionId}" show="更多"/>`;
 const foregroundLinks = (sessionId: string): string =>
-  `${sessionReplyLink(sessionId)} · ${sessionPullLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionTasksLink(sessionId)} · ${sessionDiffLink(sessionId)} · ${sessionStopLink(sessionId)} · ${sessionArchiveLink(sessionId)}`;
-const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionPullLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionTasksLink('session-abcdef123')} · ${sessionDiffLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')} · ${sessionArchiveLink('session-abcdef123')}`;
+  `${sessionReplyLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionStopLink(sessionId)} · ${sessionArchiveLink(sessionId)} · ${moreLink(sessionId)}`;
+const foregroundRefLinks = (sessionId: string): string =>
+  `${sessionReplyLink(sessionId)} · ${sessionReferenceLink(sessionId)} · ${sessionStatusLink(sessionId)} · ${sessionStopLink(sessionId)} · ${sessionArchiveLink(sessionId)} · ${moreLink(sessionId)}`;
+const BACKGROUND_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')} · ${sessionArchiveLink('session-abcdef123')} · ${moreLink('session-abcdef123')}`;
+const BACKGROUND_REF_LINKS = `${sessionReplyLink('session-abcdef123')} · ${sessionReferenceLink('session-abcdef123')} · ${sessionStatusLink('session-abcdef123')} · ${sessionResumeLink('session-abcdef123')} · ${sessionStopLink('session-abcdef123')} · ${sessionArchiveLink('session-abcdef123')} · ${moreLink('session-abcdef123')}`;
 
 const WORKSPACE = { ok: true as const, title: 'repo', shortId: 'w:a1b2c3d4', path: 'D:\\repo', isNew: false };
 
@@ -662,26 +666,18 @@ describe('/new --background', () => {
     expect(text).toContain(sessionStatusLink('session-abcdef123'));
   });
 
-  it('有跨会话引用服务时，前台与后台回执都在回放之前给引用入口', async () => {
+  it('有跨会话引用服务时，前台与后台回执都带引用、归档与更多', async () => {
     const manager = {
       ...makeManager(),
       sessionReferencesAvailable: vi.fn(() => true),
     };
     const foreground = await run(manager, '修一下');
-    expect(foreground).toContain([
-      sessionReplyLink('s1'),
-      sessionReferenceLink('s1'),
-      sessionPullLink('s1'),
-      sessionStatusLink('s1'),
-    ].join(' · '));
+    expect(foreground).toBe(`✅ 已开启新会话\n\n${foregroundRefLinks('s1')}`);
+    expect(foreground).not.toContain('show="回放"');
 
     const background = await run(manager, '-b 修一下');
-    expect(background).toContain([
-      sessionReplyLink('session-abcdef123'),
-      sessionReferenceLink('session-abcdef123'),
-      sessionPullLink('session-abcdef123'),
-      sessionStatusLink('session-abcdef123'),
-    ].join(' · '));
+    expect(background).toBe('✅ 已在后台开启会话\n\n' + BACKGROUND_REF_LINKS);
+    expect(background).not.toContain('show="回放"');
   });
 
   it('--team 在后台也开团队，回执不提团队模式', async () => {
